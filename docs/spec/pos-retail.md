@@ -93,7 +93,7 @@ With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:
 - **A sale.** Only what is paid in cash is rounded. 12,833 is 12,800 in cash and 12,833 by mobile money, card, credit or
   store credit. Paid 5,025 by mobile money, the other 7,808 are 7,800 in cash and the bill is 12,825. Before, the bill was
   rounded as a whole once any cash was in it, which left 7,775 to pay in coins. An amount is never rounded down to nothing.
-- **A refund.** What goes back in cash is rounded the same way, on each cash payment of the bill; mobile money goes back to
+- **A refund.** What goes back in cash is rounded the same way, once for the whole refund; mobile money goes back to
   the shilling, store credit too. The last goods of a bill take exactly what is left of it, so a sale taken back whole
   gives back what was paid. A return without a receipt paid in cash is rounded as well.
 - **The rounding line is no item.** A return that names every item gets the rounding of the bill with the last of them.
@@ -109,7 +109,10 @@ With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:
   the other ways to pay, and below it the bill, its cash and what is rounded. The receipt has a row for it.
 - **Without a connection** the till rounds by the setting. A device that does not round (the Android till) is booked at the
   cash it took: no price difference is noted, and nothing is left owing.
-- Not rounded: the shares of a split bill, a later payment of a sale on account, and the change for another currency.
+- **Money in another currency** counts at its value, like mobile money; the cash next to it, the change and a refund in the
+  company's currency are rounded, and so are the shares of a split bill
+  ([pos.md](pos.md), "Cash rounding next to another currency").
+- Not rounded: a later payment of a sale on account.
 
 ## Selling below cost (owner decision 2026-12-23; needs `retail.belowCostRequiresApproval`)
 A line that brings in less than its goods cost is sold only with a manager's approval **and** a reason, and the sale

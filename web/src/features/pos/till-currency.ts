@@ -7,8 +7,13 @@
  * server makes (TillTenderService), so the till never shows a figure the server will not accept. The sums are made on
  * whole numbers (minor units and a rate scaled by 10^8), never on fractions of a float.
  *
+ * Change in the company's own currency is given in the steps its cash is rounded to (`rule`), and the difference is on the
+ * books: 10,375 due is 10,400 where cash is rounded to 100, and 40 is nothing. Other currencies are never rounded.
+ *
  * `suggestChange` is written to be ported as it is to the other tills (Android).
  */
+
+import { cashSteps, type CashRule } from './retail-money';
 
 export interface TillRate {
   rateId: string;
@@ -182,6 +187,11 @@ export function canGiveChangeIn(currency: TillCurrency): boolean {
   return currency.allowChange !== false && currency.hasDrawer !== false && !!currency.sell?.rateId;
 }
 
+/** The change left for the company's own currency, as its cash is given: in whole steps, so possibly nothing. */
+function ownChange(rest: number, rule: CashRule | undefined, decimals: number): number {
+  return rule && rest > 0 ? Number(cashSteps(rest, rule.increment, rule.mode).toFixed(decimals)) : rest;
+}
+
 /**
  * The ways to give `changeDue` (company currency) back, for the cashier to pick from or edit:
  *
@@ -192,18 +202,24 @@ export function canGiveChangeIn(currency: TillCurrency): boolean {
  *
  * `cashIn` is the cash of each currency this sale puts in the drawer: it can be given back. A blind count hides what
  * the drawers hold, so nothing is left out for a short drawer; the server names the currency that is short.
+ *
+ * With a `rule` the part in the company's currency is given in its steps. A sale paid and changed in that currency only
+ * (`paidInOther` false, the first way) is rounded on its bill: its change is what was handed over too much.
  */
 export function suggestChange(input: {
   changeDue: number;
   till: TillCurrencies | null | undefined;
   overCurrency?: string | null;
   cashIn?: Record<string, number>;
+  rule?: CashRule;
+  paidInOther?: boolean;
 }): ChangeSuggestion[] {
-  const { changeDue, till } = input;
+  const { changeDue, till, rule } = input;
   if (!till || !(changeDue > 0)) return [];
   const base = till.baseCurrency;
+  const own = input.paidInOther ? ownChange(changeDue, rule, base.decimals) : changeDue;
   const out: ChangeSuggestion[] = [
-    { key: base.currencyCode, legs: [{ currency: base.currencyCode, amount: changeDue, value: changeDue }] },
+    { key: base.currencyCode, legs: own > 0 ? [{ currency: base.currencyCode, amount: own, value: own }] : [] },
   ];
   if (!tillCurrenciesOn(till)) return out;
   const over = (input.overCurrency ?? '').toUpperCase();
@@ -222,7 +238,8 @@ export function suggestChange(input: {
     const rest = Number((changeDue - value).toFixed(base.decimals));
     if (rest < 0) continue;
     const legs: ChangeLeg[] = [{ currency: c.currencyCode, amount, rateId: c.sell!.rateId, value }];
-    if (rest > 0) legs.push({ currency: base.currencyCode, amount: rest, value: rest });
+    const inOwn = ownChange(rest, rule, base.decimals);
+    if (inOwn > 0) legs.push({ currency: base.currencyCode, amount: inOwn, value: inOwn });
     out.push({ key: c.currencyCode, legs });
   }
   return out;
@@ -251,14 +268,17 @@ export function changeShortIn(
 }
 
 /**
- * The change as the cashier typed it: an amount per other currency, the rest in the company's currency. `error` says
- * why it cannot be given (worth more than the change, more than the drawer holds, too many decimals).
+ * The change as the cashier typed it: an amount per other currency, the rest in the company's currency (rounded as in
+ * `suggestChange`). `error` says why it cannot be given (worth more than the change, more than the drawer holds, too
+ * many decimals).
  */
 export function changeFromAmounts(input: {
   changeDue: number;
   till: TillCurrencies;
   amounts: Record<string, string | number | undefined>;
   cashIn?: Record<string, number>;
+  rule?: CashRule;
+  paidInOther?: boolean;
 }): { legs: ChangeLeg[]; error: null | { code: 'over' | 'short' | 'decimals'; currency: string } } {
   const { changeDue, till } = input;
   const base = till.baseCurrency;
@@ -279,13 +299,23 @@ export function changeFromAmounts(input: {
   }
   const rest = Number((changeDue - given).toFixed(base.decimals));
   if (rest < 0) return { legs: [], error: { code: 'over', currency: base.currencyCode } };
-  if (rest > 0) legs.push({ currency: base.currencyCode, amount: rest, value: rest });
+  const inOwn = input.paidInOther || legs.length > 0 ? ownChange(rest, input.rule, base.decimals) : rest;
+  if (inOwn > 0) legs.push({ currency: base.currencyCode, amount: inOwn, value: inOwn });
   return { legs, error: null };
 }
 
-/** `change[]` of the settle request; undefined when all of it is in the company's currency and nothing needs saying. */
-export function changePayload(legs: ChangeLeg[], baseCode: string): Array<{ currency: string; amount: number; rateId?: string }> | undefined {
-  if (!legs.some((l) => l.currency.toUpperCase() !== baseCode.toUpperCase())) return undefined;
+/** What the change is worth as it is given, in the company's currency. */
+export function changeGiven(legs: ChangeLeg[], decimals: number): number {
+  return Number(legs.reduce((s, l) => s + l.value, 0).toFixed(decimals));
+}
+
+/**
+ * `change[]` of the settle request; undefined when nothing needs saying: all of it is in the company's currency, and so
+ * is the payment. With a payment in another currency (`paidInOther`) the server is told what the cashier was: that is
+ * what left the drawer, also when the sale reaches the server later.
+ */
+export function changePayload(legs: ChangeLeg[], baseCode: string, paidInOther = false): Array<{ currency: string; amount: number; rateId?: string }> | undefined {
+  if (legs.length === 0 || (!paidInOther && !legs.some((l) => l.currency.toUpperCase() !== baseCode.toUpperCase()))) return undefined;
   return legs.map((l) => (l.rateId ? { currency: l.currency, amount: l.amount, rateId: l.rateId } : { currency: l.currency, amount: l.amount }));
 }
 
@@ -309,6 +339,43 @@ export function changeText(
   const lines = res?.changeLines ?? [];
   if (lines.length > 0) return lines.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ');
   return fmtBase(Number(res?.change ?? 0));
+}
+
+/** Whether a rate has been in force for longer than the company thinks a rate lasts (0 hours: it never gets old). */
+export function rateIsOld(inForceSince: string | null | undefined, afterHours: number | undefined, now: Date = new Date()): boolean {
+  const hours = afterHours ?? 24;
+  const since = inForceSince ? new Date(inForceSince).getTime() : NaN;
+  return hours > 0 && Number.isFinite(since) && now.getTime() - since > hours * 3_600_000;
+}
+
+/** From one rate to another in percent, with one decimal; null when there is nothing to compare. */
+export function rateChangePct(before: number | string | null | undefined, now: number | string | null | undefined): number | null {
+  const a = Number(before);
+  const b = Number(now);
+  if (!(a > 0) || !(b > 0)) return null;
+  // The + 0 turns the -0 of a very small fall into 0.
+  return Math.round(((b - a) / a) * 1000) / 10 + 0;
+}
+
+/** The same as text: "+2.7%", "-1%"; empty when nothing changed or there is nothing to compare. */
+export function rateChangeText(before: number | string | null | undefined, now: number | string | null | undefined): string {
+  const pct = rateChangePct(before, now);
+  return pct ? `${pct > 0 ? '+' : ''}${pct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%` : '';
+}
+
+/** Why a rate was refused: it is far from the one in force (or, the first time, its two sides are far apart). */
+export interface LargeRateChange {
+  side: 'buy' | 'sell';
+  rate: number | string;
+  comparedWith: 'inForce' | 'buyRate';
+  other: number | string;
+  changePct: number | string;
+}
+
+/** The changes a refused rate has to be confirmed for; empty for any other failure. */
+export function largeRateChanges(e: unknown): LargeRateChange[] {
+  const res = (e as { response?: { status?: number; data?: { code?: string; changes?: LargeRateChange[] } } })?.response;
+  return res?.status === 409 && res.data?.code === 'TILL_RATE_LARGE_CHANGE' ? res.data.changes ?? [] : [];
 }
 
 /** A rate without trailing zeros ("4,500", "1.2"). */

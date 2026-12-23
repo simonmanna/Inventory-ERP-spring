@@ -52,9 +52,10 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
         return r.body().get("id").asString();
     }
 
+    /** Enters a rate, confirmed: the tests move rates further than a day does (TillRateIT has the warning). */
     void tillRate(Books b, String ccy, String buy, String sell) {
         okAs(b, 201, "POST", "/pos/till-rates", Map.of("currencyCode", ccy, "buyRate", new BigDecimal(buy), "sellRate",
-                new BigDecimal(sell), "reason", "Rate of the day"));
+                new BigDecimal(sell), "reason", "Rate of the day", "confirmLargeChange", true));
     }
 
     /** A company whose till takes two other currencies, with an open shift on a register that has a drawer for each. */

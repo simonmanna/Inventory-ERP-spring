@@ -293,10 +293,10 @@ public class PosService {
         }
     }
 
-    private static Map<String, Object> invoiceDto(Map<String, Object> input) {
+    private Map<String, Object> invoiceDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
         // R-series: the invoice takes the total rounded for what of it is paid in cash.
-        d.put("paid", PosRounding.paid(input));
+        d.put("paid", billing.paidBy(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
                 "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "belowCostReason",
                 "expectedTotal", "expectedVersion", "occurredAt")) {

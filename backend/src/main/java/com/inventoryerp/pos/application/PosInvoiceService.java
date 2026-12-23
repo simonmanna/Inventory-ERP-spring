@@ -224,6 +224,16 @@ public class PosInvoiceService {
         this.till = till;
     }
 
+    /** How {@code input} pays its bill, as far as the bill's rounding goes ({@code paid} of an invoice request). */
+    PosRounding.Paid paidBy(Map<String, Object> input) {
+        return rounding.paid(input);
+    }
+
+    /** ADR-S106: the steps the company's own cash changes hands in. */
+    private com.inventoryerp.accounting.application.TillTenderService.CashSteps cashSteps() {
+        return rounding == null ? com.inventoryerp.accounting.application.TillTenderService.CashSteps.NONE : rounding;
+    }
+
     /**
      * ADR-S106: whether a payment request names another currency, a handed amount per tender or change legs. A request
      * that names none of them comes from a till that knows nothing of till currencies and runs the unchanged path.
@@ -267,7 +277,8 @@ public class PosInvoiceService {
         read.setReadOnly(true);
         read.executeWithoutResult(st -> till.plan(tenderInputs(tenders), changeInputs(input.get("change")),
                 (String) input.get("cashSessionId"),
-                tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, Instant.now(), false));
+                tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, cashSteps(), Instant.now(),
+                false));
     }
 
     private static List<com.inventoryerp.accounting.application.TillTenderService.TenderIn> tenderInputs(
@@ -370,7 +381,8 @@ public class PosInvoiceService {
                 PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
                 plan = till.plan(tenderInputs(tenders), changeInputs(input.get("change")),
                         (String) input.get("cashSessionId"),
-                        tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, Instant.now(), false);
+                        tip != null && "cash".equals(tip.method()) ? tip.amount() : BigDecimal.ZERO, cashSteps(),
+                        Instant.now(), false);
             }
             for (int i = 0; i < tenders.size(); i++) {
                 Map<String, Object> t = tenders.get(i);
@@ -417,7 +429,7 @@ public class PosInvoiceService {
         Totals totals = serviceCharge.savedOrder(order, items, input).withCharge();
         String partnerId = input.get("partnerId") != null ? (String) input.get("partnerId") : (String) order.get("partnerId");
         // R-series: the payment covers the rounded bill (currency, and the cash increment on what is paid in cash).
-        BigDecimal due = rounding.target(totals.total(), PosRounding.paid(input));
+        BigDecimal due = rounding.target(totals.total(), rounding.paid(input));
         // A price that moved since the sale was saved is said as such: every tender of it misses the bill by the same
         // amount, and "Tenders sum … does not match" told neither the cashier nor the till what to do.
         assertExpectedTotal(input.get("expectedTotal"), due,
@@ -728,7 +740,7 @@ public class PosInvoiceService {
                     ? serviceCharge.compute(inputs, itemTotals, order.get("orderType"), true) : null;
             Totals charged = charge == null ? itemTotals : charge.totals();
             // R-series: a rounding line takes the bill to whole currency units (and what is paid in cash to the cash
-            // increment; split bills are already whole and keep their own shares).
+            // increment; a split bill is one of these bills too).
             PosRounding.Paid paid = dto.get("paid") instanceof PosRounding.Paid p ? p : PosRounding.Paid.NO_CASH;
             PosRounding.Rounded rounded = posSale && rounding != null
                     ? rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged, paid, true)
@@ -1339,7 +1351,7 @@ public class PosInvoiceService {
             // is then the sum of what each tender is worth, and the single "cash handed over" figure is not read.
             com.inventoryerp.accounting.application.TillTenderService.Plan plan = !namesTillCurrency(tenders, dto) ? null
                     : till.plan(tenderInputs(tenders), changeInputs(dto.get("change")), (String) cashSessionId, cashTip,
-                            occurredAt != null ? occurredAt : Instant.now(), true);
+                            cashSteps(), occurredAt != null ? occurredAt : Instant.now(), true);
             Object amountTendered = plan != null ? PosSql.js(plan.handed()) : dto.get("amountTendered");
             if (amountTendered != null) {
                 double h = num(amountTendered);
@@ -1434,7 +1446,8 @@ public class PosInvoiceService {
             Map<String, Object> closed = settled ? closeOrderForInvoice(invoiceId) : null;
             Map<String, Object> tipView = tip == null ? null
                     : PosTipsService.view(tips.record(invoice, tip, (String) cashSessionId));
-            Number change = changeOf(amountTendered, tendersSum.add(cashTip));
+            // ADR-S106: the change that was given, whose part in the company's currency may have been rounded
+            Number change = tillSides ? PosSql.js(plan.given()) : changeOf(amountTendered, tendersSum.add(cashTip));
             // ADR-S106 (additive): how the change was given, when any tender or leg was in another currency
             List<Map<String, Object>> changeLines = tillSides && !plan.change().isEmpty() ? legViews(plan.change())
                     : null;
@@ -1449,12 +1462,9 @@ public class PosInvoiceService {
                 outcome.put("tip", tipView);
             }
             BusinessOutcome.record(jdbc, outcome, true);
-            Map<String, Object> res = Obj.of("paymentIds", paymentIds, "tendersSum", tendersSum.add(cashTip), "settled",
-                    settled, "paymentMode", paymentMode, "settlementStatus", settlementStatus, "receiptId",
-                    receipt.get("id"), "closed", closed, "invoiceNumber", invoice.get("invoiceNumber"));
-            if (plan != null) {
-                res.put("handed", amountTendered);
-            }
+            Map<String, Object> res = Obj.of("paymentIds", paymentIds, "settled", settled, "paymentMode", paymentMode,
+                    "settlementStatus", settlementStatus, "receiptId", receipt.get("id"), "closed", closed,
+                    "invoiceNumber", invoice.get("invoiceNumber"), "change", change);
             if (changeLines != null) {
                 res.put("changeLines", changeLines);
             }
@@ -1475,11 +1485,9 @@ public class PosInvoiceService {
             events.publishOnCommit(DomainEvents.POS_INVOICE_SETTLED, Obj.of("organizationId", orgId, "invoiceId", invoiceId,
                     "invoiceNumber", result.get("invoiceNumber"), "paymentMode", result.get("paymentMode")));
         }
-        BigDecimal tendersSum = (BigDecimal) result.get("tendersSum");
         Map<String, Object> paid = Obj.of("paymentIds", result.get("paymentIds"), "invoiceId", invoiceId,
                 "settlementStatus", result.get("settlementStatus"), "paymentMode", result.get("paymentMode"),
-                "receiptId", result.get("receiptId"), "change", changeOf(result.get("handed") != null
-                        ? result.get("handed") : dto.get("amountTendered"), tendersSum));
+                "receiptId", result.get("receiptId"), "change", result.get("change"));
         if (result.get("changeLines") != null) {
             paid.put("changeLines", result.get("changeLines"));
         }
@@ -1702,8 +1710,9 @@ public class PosInvoiceService {
      * issue is resolved. Never reachable from the online route.
      */
     public Map<String, Object> refundWithHeldStock(String invoiceId, String reason, String overrideById,
-            String overridePin, String cashSessionId, List<Map<String, Object>> linesIn) {
-        return refundAs(invoiceId, reason, overrideById, overridePin, "hold", cashSessionId, linesIn, null, null);
+            String overridePin, String cashSessionId, List<Map<String, Object>> linesIn, String refundPolicy) {
+        return refundAs(invoiceId, reason, overrideById, overridePin, "hold", cashSessionId, linesIn, null,
+                refundPolicy);
     }
 
     /**
@@ -1908,15 +1917,17 @@ public class PosInvoiceService {
             }
             BigDecimal residual = SqlRows.dec(inv, "amountResidual");
             List<Map<String, Object>> allocs = SqlRows.list(jdbc.sql("SELECT a.id, a.\"paymentId\", a.amount, a.\"refundedAmount\","
-                    + " p.\"paymentMethod\", p.\"accountId\", p.\"paymentNumber\" FROM \"PaymentAllocation\" a JOIN \"Payment\" p"
+                    + " p.\"paymentMethod\", p.\"accountId\", p.\"paymentNumber\", p.\"tenderCurrencyId\""
+                    + " FROM \"PaymentAllocation\" a JOIN \"Payment\" p"
                     + " ON p.id = a.\"paymentId\" WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ?"
                     + " AND p.direction::text = 'inbound' AND p.status::text <> 'cancelled' ORDER BY a.id ASC").params(invoiceId, orgId));
             RefundPayout plan = RefundPayout.of(allocs, roundedTotal.subtract(residual.min(roundedTotal)),
                     builder.moneyScale());
             if (rounding != null && !everythingBack && !toStoreCredit) {
                 // What goes back in cash is rounded like what came in: only the cash, and never up to all that is left
-                // of the bill while goods of it are still out.
-                RefundPayout inCash = plan.withCash(rounding::cash);
+                // of the bill while goods of it are still out. A share that goes back in the notes it came in is not:
+                // of that, what no note covers is rounded when it is paid out (TillTenderService.refund).
+                RefundPayout inCash = plan.withCash(rounding::cash, "base_original".equals(payoutPolicy));
                 BigDecimal withCash = roundedTotal.subtract(plan.total()).add(inCash.total());
                 if (withCash.compareTo(leftOnInvoice) < 0) {
                     plan = inCash;
@@ -1961,7 +1972,10 @@ public class PosInvoiceService {
             }
             List<Map<String, Object>> paymentLinks = new ArrayList<>();
             List<com.inventoryerp.accounting.application.TillTenderService.Leg> payoutLegs = new ArrayList<>();
-            BigDecimal[] payoutBase = {BigDecimal.ZERO};
+            boolean tillPayout = false;
+            BigDecimal payoutBase = BigDecimal.ZERO;
+            com.inventoryerp.accounting.application.TillTenderService.OwnCash ownCash =
+                    com.inventoryerp.accounting.application.TillTenderService.OwnCash.NONE;
             BigDecimal payoutTotal = payout;
             if (toStoreCredit && payout.signum() > 0) {
                 // R-series (exchange flow): the money stays with the business as the customer's store credit.
@@ -1976,7 +1990,7 @@ public class PosInvoiceService {
             boolean otherDrawerOk = com.inventoryerp.kernel.common.OfflineReplay.active()
                     || (posSettings != null && posSettings.sharedDrawer())
                     || com.inventoryerp.kernel.tenancy.TenantContext.has(Permissions.CASH_SESSION__CASH_OUT);
-            for (RefundPayout.Share s : payout.signum() > 0 ? plan.shares() : List.<RefundPayout.Share>of()) {
+            for (RefundPayout.Share s : payout.signum() > 0 ? plan.ownFirst() : List.<RefundPayout.Share>of()) {
                 Map<String, Object> a = s.allocation();
                 BigDecimal share = s.amount();
                 String method = (String) a.get("paymentMethod");
@@ -1990,13 +2004,19 @@ public class PosInvoiceService {
                         (String) a.get("paymentId"));
                 // ADR-S106 rule 8: a share of a payment taken in another currency follows that payment
                 com.inventoryerp.accounting.application.TillTenderService.Side side = till == null ? null
-                        : till.refund((String) a.get("paymentId"), share, payoutPolicy, cashSessionId, true);
+                        : till.refund((String) a.get("paymentId"), share, payoutPolicy, cashSessionId, cashSteps(),
+                                ownCash, true);
                 Map<String, Object> returned = side == null ? payments.createCustomerRefund(back, true, otherDrawerOk)
                         : payments.createTillRefund(back, side, otherDrawerOk);
                 if (side != null) {
+                    tillPayout = true;
                     payoutLegs.addAll(side.legs());
+                    ownCash = ownCash.plus(side.baseLegTotal().subtract(side.rounding()), side.baseLegTotal());
                 } else {
-                    payoutBase[0] = payoutBase[0].add(share);
+                    payoutBase = payoutBase.add(share);
+                    if (s.cash()) {
+                        ownCash = ownCash.plus(share, share);
+                    }
                 }
                 if (PosGiftCardService.METHOD.equals(method)) {
                     giftCards.refund((String) a.get("paymentId"), share, (String) returned.get("id"));
@@ -2056,10 +2076,11 @@ public class PosInvoiceService {
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "refundId", refundId,
                     "status", fully ? "refunded" : "partially_refunded", "amount", JsNumbers.dec(total),
                     "amountReturned", JsNumbers.dec(payoutTotal), "payments", paymentLinks, "closed", closed);
-            if (!payoutLegs.isEmpty()) {
-                // ADR-S106 (additive): what to hand back per currency, when any of it is not the company's currency
+            if (tillPayout) {
+                // ADR-S106 (additive): what to hand back per currency, when any of it is not the company's currency or
+                // is not the amount refunded to the shilling
                 outcome.put("refundPolicy", payoutPolicy);
-                outcome.put("payoutLines", payoutLines(payoutLegs, payoutBase[0]));
+                outcome.put("payoutLines", payoutLines(payoutLegs, payoutBase));
             }
             // Wave D (D5, owner decision S3): a bill refunded in full gives its tip back too (additive `tips`, only
             // when the bill had one); a partial refund leaves the tip to the manual reversal

@@ -24,6 +24,7 @@ import {
 import type { PaymentTender } from '@/features/pos/types';
 import type { ChangeLegInput } from './types';
 import { changeText } from '@/features/pos/till-currency';
+import { cashRuleFor, cashTotalFor } from '@/features/pos/retail-money';
 import { approvalAsked, namedIn, type ApprovalKind } from '@/features/pos/sale-approval';
 import { apiErrorMessage } from '@/lib/api-error';
 import { OverrideDialog, type OverrideResult } from './OverrideDialog';
@@ -84,6 +85,10 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
   }, [open, openBills, activeBillId]);
 
   if (!tableId) return null;
+
+  /** What the bill being paid comes to in cash, and how the part of it paid in cash is rounded. */
+  const cashTotal = payingBill ? cashTotalFor(payingBill.totalAmount, payingBill.rounding, null, false) : undefined;
+  const cashRule = cashRuleFor(payingBill?.rounding, null, false);
 
   const busy = addBills.isPending || assignItems.isPending || unassignItems.isPending
     || mergeBills.isPending || deleteBill.isPending || cancelSplit.isPending || splitEqually.isPending;
@@ -355,6 +360,8 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
           onRequestOverride={async () => null}
           onClose={() => setPayingBill(null)}
           onSettle={onPaySettle}
+          cashTotal={cashTotal !== payingBill.totalAmount ? cashTotal : undefined}
+          cashRule={cashRule}
           tipsEnabled={tipsEnabled}
           cashRegisterId={cashRegisterId}
           cashSessionId={cashSessionId}

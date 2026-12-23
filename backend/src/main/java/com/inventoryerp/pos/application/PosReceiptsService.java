@@ -178,7 +178,9 @@ public class PosReceiptsService {
     /**
      * ADR-S106: what a receipt adds for a sale with money in another currency. {@code tenderLines}: one line per tender
      * taken in a till currency (currency, amount, rate, value); {@code changeLines}: the change per currency, when any
-     * of it was given in another currency. Both absent for every other sale, whose receipt is unchanged.
+     * of it was given in another currency; {@code changeGiven}: what the change was worth, with {@code changeRounding}
+     * when its part in the company's currency was rounded (more than was due, or less). All absent for every other
+     * sale, whose receipt is unchanged.
      */
     private void attachCurrencyLines(Map<String, Object> inv, String invoiceId, String orgId) {
         List<Map<String, Object>> tenders = new ArrayList<>();
@@ -194,6 +196,7 @@ public class PosReceiptsService {
                                 .multiply(rs.getBigDecimal("tenderRate")).setScale(posScale(), RoundingMode.HALF_UP)))))
                 .list();
         List<Map<String, Object>> change = new ArrayList<>();
+        BigDecimal[] given = {BigDecimal.ZERO};
         boolean[] foreign = {false};
         jdbc.sql("SELECT \"currencyCode\", sum(amount) AS amount, max(rate) AS rate, sum(\"baseAmount\") AS value,"
                         + " bool_or(\"rateId\" IS NOT NULL) AS foreign FROM \"PosCashOutLine\" WHERE"
@@ -203,6 +206,7 @@ public class PosReceiptsService {
                 .query((rs, n) -> {
                     Map<String, Object> line = Obj.of("currency", rs.getString("currencyCode"), "amount",
                             PosSql.js(rs.getBigDecimal("amount")), "value", PosSql.js(rs.getBigDecimal("value")));
+                    given[0] = given[0].add(rs.getBigDecimal("value"));
                     if (rs.getBoolean("foreign")) {
                         line.put("rate", PosSql.js(rs.getBigDecimal("rate")));
                         foreign[0] = true;
@@ -214,6 +218,19 @@ public class PosReceiptsService {
         }
         if (foreign[0]) {
             inv.put("changeLines", change);
+        }
+        if (!tenders.isEmpty() || !change.isEmpty()) {
+            inv.put("changeGiven", PosSql.js(given[0]));
+            BigDecimal rounded = jdbc.sql("SELECT coalesce(sum(l.debit - l.credit), 0) FROM \"Payment\" p JOIN"
+                            + " \"JournalLine\" l ON l.\"journalEntryId\" = p.\"journalEntryId\" WHERE p.\"organizationId\""
+                            + " = ? AND p.direction = 'inbound' AND p.status <> 'cancelled' AND l.description = ? AND"
+                            + " EXISTS (SELECT 1 FROM \"PaymentAllocation\" a WHERE a.\"paymentId\" = p.id AND"
+                            + " a.\"invoiceId\" = ?)")
+                    .params(orgId, com.inventoryerp.accounting.application.TillTenderService.ROUNDING_LINE, invoiceId)
+                    .query(BigDecimal.class).single();
+            if (rounded.signum() != 0) {
+                inv.put("changeRounding", PosSql.js(rounded));
+            }
         }
     }
 
@@ -664,11 +681,16 @@ public class PosReceiptsService {
             out.add(two(t[0], t[1], w));
         }
         double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
-        double change = Math.max(0, tendered - num(inv.get("totalAmount")));
+        double change = inv.get("changeGiven") != null ? num(inv.get("changeGiven"))
+                : Math.max(0, tendered - num(inv.get("totalAmount")));
+        BigDecimal rounded = PosSql.dec(inv.get("changeRounding"));
         if (tendered > num(inv.get("amountPaid")) + 0.001) {
             out.add(two("Cash tendered:", ugx(tendered), w));
         }
-        if (change > 0) {
+        if (rounded.signum() != 0) {
+            out.add(two("Rounding:", signed(rounded), w));
+        }
+        if (change > 0 || rounded.signum() != 0) {
             out.add(two("Change:", ugx(change), w));
             out.addAll(changeLines(inv));
         }

@@ -6,8 +6,10 @@
  * the device). An item's name continues on the next row, the amount columns are as wide as the largest amount needs, and
  * the rows lead to the total, as on the server's receipt.
  */
+import { ccyAmount, changeText } from '@/features/pos/till-currency';
 import { dateAs } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import type { ChangeLegInput, PaymentTender } from './types';
 
 export const PAPER_COLUMNS = 44;
 const W = PAPER_COLUMNS;
@@ -39,9 +41,34 @@ export interface ReceiptLine {
 
 /** What was paid and given back. */
 export interface BillPaid {
-  tenders: Array<{ method: string; amount: number }>;
+  /** `handed`: what was handed over in another currency ("USD 35"); `amount` is always in the company's. */
+  tenders: Array<{ method: string; amount: number; handed?: string }>;
   tendered: number;
+  /** The change as it is given; `rounding` is what that is more (or less) than was due. */
   change: number;
+  rounding?: number;
+  /** The change in its currencies when part of it is in another one ("USD 5 + UGX 10,300"). */
+  changeText?: string;
+}
+
+/** What the till's own receipt says was paid, for a sale the server has not answered yet. */
+export function billPaid(input: {
+  tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number;
+}, billed: number): BillPaid {
+  // ADR-S106: with another currency in the sale the cash handed over is on its tenders; its value is what was paid plus
+  // the change due.
+  const tendered = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
+  const due = input.changeValue ?? Math.max(0, tendered - billed);
+  const change = input.changeGiven ?? due;
+  return {
+    tenders: input.tenders.map((t) => ({
+      method: t.method, amount: t.amount, ...(t.tenderCurrency ? { handed: ccyAmount(t.tenderAmount ?? 0, t.tenderCurrency, 6) } : {}),
+    })),
+    tendered, change,
+    ...(Math.abs(change - due) > 1e-6 ? { rounding: Number((change - due).toFixed(6)) } : {}),
+    // only a part in another currency has a rate
+    ...(input.change?.some((l) => l.rateId) ? { changeText: changeText({ changeLines: input.change }, String) } : {}),
+  };
 }
 
 export interface BillInput {
@@ -196,10 +223,12 @@ export function billText(p: BillInput): string {
   }
   if (p.paid && p.paid.tenders.length > 0) {
     const label = p.methodLabel ?? ((m: string) => m.replace(/_/g, ' '));
-    for (const t of p.paid.tenders) out.push(two(`${tx('Paid')}: ${label(t.method)}`, amount(t.amount)));
-    if (p.paid.change > 0) {
+    for (const t of p.paid.tenders) out.push(two(`${tx('Paid')}: ${label(t.method)}${t.handed ? ` ${t.handed}` : ''}`, amount(t.amount)));
+    if (p.paid.change > 0 || p.paid.rounding) {
       out.push(two(tx('Cash tendered'), amount(p.paid.tendered)));
+      if (p.paid.rounding) out.push(two(tx('Rounding'), amount(p.paid.rounding)));
       out.push(two(tx('Change'), amount(p.paid.change)));
+      if (p.paid.changeText) out.push(`  ${p.paid.changeText}`);
     }
   }
   out.push('-'.repeat(W));

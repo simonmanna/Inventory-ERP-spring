@@ -4,6 +4,7 @@ import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/p
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
 import { creditStatusKey, lastKnownCredit } from '@/features/pos/payment-rules';
+import type { QuoteRounding } from '@/features/pos/retail-money';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
 import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
@@ -1582,6 +1583,8 @@ export interface SplitBill {
   totalAmount: number;
   amountPaid: number;
   items: SplitBillItem[];
+  /** How cash is rounded and what the bill comes to in cash; on an open bill, where the company rounds cash. */
+  rounding?: QuoteRounding | null;
 }
 
 export interface SplitState {

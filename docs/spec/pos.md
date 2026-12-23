@@ -1347,17 +1347,17 @@ writes marked ⏻ answer 409 "Taking payment in other currencies is not switched
 | Route | Permission | What it does |
 |---|---|---|
 | `GET /pos/till-currencies[?cashRegisterId=]` | `pos:checkout` | What a till needs: `enabled`, `baseCurrency` (code, name, symbol, decimals, active face values) and each **active till currency that has a rate in force**: `rateMode`, `allowChange`, `buy` and `sell` (`rateId`, `rate`, `inForceSince`), face values, and `hasDrawer` when a register is named |
-| `GET /pos/till-currencies/setup` | `pos:read` | Every till currency, active or not: the same fields plus `isActive`, `sortOrder`, `pendingRates`, `drawerAccounts`, `ready`; and `requireRateApproval` |
+| `GET /pos/till-currencies/setup` | `pos:read` | Every till currency, active or not: the same fields plus `isActive`, `sortOrder`, `pendingRates`, `drawerAccounts`, `ready`; and `requireRateApproval`, `largeChangePct` |
 | `PUT /pos/till-currencies/{code}` ⏻ | `setting:update` | Add a currency or change `isActive`, `sortOrder`, `rateMode` (`single` \| `buy_sell`, default `buy_sell`), `allowChange`; a field left out keeps its value. The first save stores the starter notes of the currency and of the company's own currency |
 | `GET /pos/till-currencies/drawers[?cashRegisterId=]` | `cash_register:read` | The drawer account of each register per till currency |
 | `PUT /pos/till-currencies/{code}/drawers/{cashRegisterId}` ⏻ | `cash_register:update` | Name the drawer account (`accountId`): an active cash or petty-cash account held in that currency (ADR-S076) |
-| `POST /pos/till-rates` ⏻ (201) | `currency:update` | Enter a rate: `currencyCode`, `buyRate`, `sellRate` (left out with one rate), `effectiveAt` (left out = now), `reason`. Always new rows; `pending` when the policy asks for a second person |
+| `POST /pos/till-rates` ⏻ (201) | `currency:update` | Enter a rate: `currencyCode`, `buyRate`, `sellRate` (left out with one rate), `effectiveAt` (left out = now), `reason`, `confirmLargeChange`. Always new rows; `pending` when the policy asks for a second person |
 | `GET /pos/till-rates/history[?currencyCode=&limit=]` | `currency:read` | Every till rate, newest first: side, rate, the rate it replaced, effective time, in force since, status, reason, who entered and who approved it, when |
-| `GET /pos/till-rates/policy` | `currency:read` | `requireApproval` (default `true`) |
-| `PUT /pos/till-rates/policy` | `currency:policy` | Switch the second person on or off |
+| `GET /pos/till-rates/policy` | `currency:read` | `requireApproval` (default `true`), `largeChangePct` (default 10) |
+| `PUT /pos/till-rates/policy` | `currency:policy` | Switch the second person on or off; `largeChangePct` (0 to 1000, left out: as it is) |
 | `GET /pos/denominations/{code}` | `pos:read` | Notes and coins of a currency, largest first; `starter: true` while the company has stored none |
 | `PUT /pos/denominations/{code}` | `setting:update` | Replace the list (`denominations[]`: `faceValue`, `kind` `note` \| `coin` or empty, `isActive`) |
-| `PATCH /pos/settings` → `multiCurrency` | `setting:update` | `refundPolicies` (subset of `base_original`, `tender_original`, `tender_current`; default `[base_original]`) and `defaultRefundPolicy` (one of the allowed). `GET /pos/settings` returns it with its defaults |
+| `PATCH /pos/settings` → `multiCurrency` | `setting:update` | `refundPolicies` (subset of `base_original`, `tender_original`, `tender_current`; default `[base_original]`) and `defaultRefundPolicy` (one of the allowed); `rateOldAfterHours` (0 to 720, default 24, 0 = never). `GET /pos/settings` returns it with its defaults |
 
 A pending till rate is decided through the existing `POST /currencies/rates/{id}/approve|reject` (`currency:approve`);
 either row of an entry decides both. `POST /currencies/rates` keeps refusing the types `till_buy` and `till_sell`, and
@@ -1414,7 +1414,8 @@ What the server does:
 
 - Value of a tender = `round(tenderAmount × buy rate)` to the company currency's decimals, half up; value of a change
   leg = `round(amount × sell rate)`. One tender may be worth more than it pays, and it must be cash. The legs add up
-  exactly to the change due.
+  exactly to the change due; where the company rounds its cash, the leg in its own currency may also be the rest in
+  whole steps ("Cash rounding next to another currency" below).
 - Cash goes to the drawer account the register keeps for that currency; a mobile-money or bank tender to the named
   account, which must be held in the tender currency.
 - One journal entry per payment: the tender in at the buy rate, the receivable for `amount`, each leg in another
@@ -1638,6 +1639,58 @@ examples A and B, change legs typed by hand), `currency-drawers.test.ts` (drawer
 offline, counts, hidden amounts, opening floats, change text, closing statement), the offline cache-policy test;
 `PosTillShiftCurrencyIT.dialogsAreToldOfEachCurrency` for the answers, `PosTillCurrencySaleIT.refusedSaleMayBeSentAgain`
 for the early check.
+
+#### Cash rounding next to another currency, wrong and old rates (2026-12-23, branch `fix/pos-till-currency-rounding`; awaiting owner approval)
+
+ADR-S106, sections 15 and 16. No migration, no new route; every answer only gains keys.
+
+**Rounding.** `retail.cashRounding` ([pos-retail.md](pos-retail.md), "Cash rounding") met money in another currency badly:
+the whole bill was rounded as soon as any cash was in it. At a rate that does not end in 00, a sale paid with some dollars
+and the rest by mobile money stayed open for an amount no payment covers, and change could be due in coins that do not
+exist. Now:
+
+- Money in another currency counts at its value (`amount` of the tender), like mobile money. Only cash in the company's
+  currency is rounded: next to it, as change, and in a refund. A rest too small for any coin is dropped.
+- The change in the company's currency may be sent exact or rounded; left out, the server gives the rounded rest. Any
+  other amount is refused as before ("The change adds up to BASE X; the change due is BASE Y").
+- The difference of change and refunds is one line of the payment's entry on "Rounding Differences", described as
+  `Cash rounding · till`; the difference of the bill is the bill's rounding line, as before. The shift reconciliation, the
+  currency reconciliation and the till-to-ledger reconciliation know both.
+- `change` in the answers and `changeLines[]` are what is handed out. `GET /pos/receipts/{invoiceId}` adds `changeGiven` and
+  `changeRounding`; receipts print a "Rounding" row above the change.
+- **Split bills** follow the setting too, in the company's currency as well: `POST /pos/split-bills/{id}/settle` rounds what
+  is paid in cash, and an open bill carries `rounding` as a quote does. `expectedTotal` stays the exact total of the bill.
+- The cash of one refund is rounded once over all payments it goes back on (it was rounded payment by payment, which
+  could be up to one step more or less than the return screen said for a bill paid in cash more than once).
+- A sale in the company's currency alone runs the code it ran before, line for line.
+
+**A rate far from the one in force** answers 409 `code: TILL_RATE_LARGE_CHANGE` with `limitPct` and `changes[]` (`side`,
+`rate`, `comparedWith` `inForce` | `buyRate`, `other`, `changePct`): "The new USD rate 37500 is 900 % above the one in force
+(3750). Check it, and confirm it if it is right". Sent again with `confirmLargeChange: true` it is entered.
+
+**A rate that waits** sends a notice to everybody who may approve it (`currency:approve`, without the person who entered
+it): category `accounting`, `payload` `{kind: till_rate_pending, rateId, currencyCode, href: /currency}`. `GET
+/currencies/rates` adds `fromCode`, `toCode`, `previousRate`, `reason` and `createdByName` to each row.
+
+**An old rate.** `multiCurrency.rateOldAfterHours`: from this age on the payment window marks the rate. It stops nothing.
+
+**What a device did is booked** (`OfflineReplay` now covers these sync operations): `cash_session.close` without counts of
+other currencies was refused with `CURRENCY_NOT_COUNTED`, although this file said it is not; `sale.refund` and `sale.void`
+without `refundPolicy` took the company's default and could book notes of another currency that never left the drawer: they
+go back in the company's currency; `cash_drawer.open` without approval was refused, although
+[pos-retail.md](pos-retail.md) said it is not. A refund whose goods wait for the stock keeps the policy the device named.
+
+Screens: the payment window shows what is left for each way to pay (exact for other currencies and mobile money, rounded
+for cash), the change that is given with what it was rounded by, and since when the rate holds; "Till currencies" shows how
+far a typed rate is from the one in force, asks once more when it is far, and has the two limits; the Currency page lists
+the rates that wait with both sides, the change in percent, the reason and the person; the receipt a till prints without
+the server names the notes and the rounding.
+
+Tests: `PosTillCurrencyRoundingIT` (the examples of the ADR, change in two currencies, a tip, the direction, the three
+refund rules, part refunds, offline sales, split bills, a sale in the company's currency unchanged; each ends with the
+drawer, the shift and the ledger in agreement), `PosTillCurrencySyncIT`, `RefundPayoutTest`, `TillRateIT`,
+`TillCurrencySetupIT`, `PosCashDrawerIT`; web: `till-rounding.test.ts` (every sale of a sweep over rates, notes and bills can
+be settled, in coins that exist), `bill-text.test.ts`, `pending-rates.test.ts`.
 
 #### MC-5: the check in the browser
 

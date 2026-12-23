@@ -43,8 +43,11 @@ export function ReceiptDetailPage() {
 
   const lines = receipt.lines ?? [];
   /* What the bill holds besides goods: the server keeps these apart from the lines, or the items would not add up. */
-  const { serviceCharge, rounding, totalAmount } = receipt as unknown as {
+  const { serviceCharge, rounding, totalAmount, amountTendered, changeGiven, changeRounding } = receipt as unknown as {
     serviceCharge?: { label: string; amount: number | string } | null; rounding?: number | string | null; totalAmount?: number | string;
+    amountTendered?: number | string | null;
+    /** ADR-S106: what was handed back, and by how much that was rounded; absent when nothing was. */
+    changeGiven?: number | string | null; changeRounding?: number | string | null;
   };
   const extras = [
     ...(Number(serviceCharge?.amount ?? 0) !== 0 ? [{ label: serviceCharge!.label, amount: serviceCharge!.amount }] : []),
@@ -98,13 +101,14 @@ export function ReceiptDetailPage() {
           </div>
 
           {/* Cash change: shown only when the customer overpaid in cash. */}
-          {Number((receipt as any).amountTendered ?? 0) > Number(receipt.amountPaid) && (
-            <div className="grid grid-cols-3 gap-4 rounded-md border p-4">
-              <Field label={tx('Bill total')} value={money((receipt as any).totalAmount, currency)} />
-              <Field label={tx('Cash tendered')} value={money((receipt as any).amountTendered, currency)} />
+          {Number(amountTendered ?? 0) > Number(receipt.amountPaid) && (
+            <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+              <Field label={tx('Bill total')} value={money(totalAmount, currency)} />
+              <Field label={tx('Cash tendered')} value={money(amountTendered, currency)} />
+              {Number(changeRounding ?? 0) !== 0 ? <Field label={tx('Rounding')} value={money(changeRounding, currency)} /> : null}
               <Field
                 label={tx('Change given')}
-                value={money(Math.max(0, Number((receipt as any).amountTendered) - Number((receipt as any).totalAmount)), currency)}
+                value={money(changeGiven ?? Math.max(0, Number(amountTendered) - Number(totalAmount)), currency)}
               />
             </div>
           )}

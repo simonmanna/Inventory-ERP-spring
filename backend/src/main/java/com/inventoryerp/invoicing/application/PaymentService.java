@@ -740,8 +740,7 @@ public class PaymentService {
                 // a tender in another currency took nothing in, so its functional change is a movement of its own.
                 BigDecimal baseOut = till.baseLegTotal();
                 if ("inbound".equals(direction) && till.tender() == null) {
-                    cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "sale",
-                            amount.add(till.foreignLegValue()));
+                    cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "sale", till.ownCashIn(amount));
                 } else if (baseOut.signum() > 0) {
                     cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId,
                             "inbound".equals(direction) ? "change" : "refund", baseOut);
@@ -769,7 +768,8 @@ public class PaymentService {
      * ADR-S106 rule 7: the journal lines of a till payment with a currency side. Money in another currency comes in at
      * the buy rate; each leg in another currency leaves at the drawer's carrying value, counted after this payment's own
      * inflow, and the difference to the value given is realised exchange gain or loss. A leg in the functional currency
-     * is netted on the functional cash line when that is where the money came in, and is its own credit otherwise.
+     * is netted on the functional cash line when that is where the money came in, and is its own credit otherwise. What
+     * that leg was rounded by has a line of its own, so that the cash line is what the drawer took in or gave out.
      */
     private List<Line> tillLines(TillTenderService.Side till, String direction, String cashAccount,
             String counterAccount, BigDecimal amount, String partnerId, String org, List<TillPosted> posted) {
@@ -780,7 +780,7 @@ public class PaymentService {
             lines.add(tender != null
                     ? Line.debit(cashAccount, JsNumbers.dec(tender.value()), null).inCurrency(tender.currency(),
                             JsNumbers.dec(tender.amount()))
-                    : Line.debit(cashAccount, JsNumbers.dec(amount.add(till.foreignLegValue())), null));
+                    : Line.debit(cashAccount, JsNumbers.dec(till.ownCashIn(amount)), null));
             lines.add(new Line(counterAccount, null, JsNumbers.dec(amount), partnerId, null, null, null, null));
         } else {
             lines.add(new Line(counterAccount, JsNumbers.dec(amount), null, partnerId, null, null, null, null));
@@ -813,6 +813,13 @@ public class PaymentService {
             lines.add(Line.credit(determination.mapped("fx_gain"), JsNumbers.dec(fx), "Realised FX · till"));
         } else if (fx.signum() < 0) {
             lines.add(Line.debit(determination.mapped("fx_loss"), JsNumbers.dec(fx.negate()), "Realised FX · till"));
+        }
+        if (till.rounding().signum() > 0) {
+            lines.add(Line.debit(till.roundingAccountId(), JsNumbers.dec(till.rounding()),
+                    TillTenderService.ROUNDING_LINE));
+        } else if (till.rounding().signum() < 0) {
+            lines.add(Line.credit(till.roundingAccountId(), JsNumbers.dec(till.rounding().negate()),
+                    TillTenderService.ROUNDING_LINE));
         }
         return lines;
     }

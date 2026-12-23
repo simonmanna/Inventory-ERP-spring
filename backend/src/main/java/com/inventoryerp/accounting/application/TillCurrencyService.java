@@ -147,7 +147,9 @@ public class TillCurrencyService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", gate.isOn());
         out.put("baseCurrency", currencyView(catalogue(ForeignCash.functional(jdbc, org))));
-        out.put("requireRateApproval", rates.approvalRequired());
+        Map<String, Object> policy = rates.policy();
+        out.put("requireRateApproval", policy.get("requireApproval"));
+        out.put("largeChangePct", policy.get("largeChangePct"));
         List<Map<String, Object>> currencies = new ArrayList<>();
         Instant now = Instant.now();
         for (Row r : rows(org)) {

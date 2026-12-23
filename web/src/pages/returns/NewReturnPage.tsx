@@ -123,7 +123,7 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
   const storeCreditOffered = posSettings?.retail?.refundToStoreCredit === true && !!invoice.partner;
   const [refundTo, setRefundTo] = useState<'original' | 'store_credit'>('original');
   // ADR-S106: asked only when the sale was paid in another currency and the company allows more than one way.
-  const multi = ((posSettings as any)?.multiCurrency ?? {}) as { refundPolicies?: RefundPolicy[]; defaultRefundPolicy?: RefundPolicy };
+  const multi = posSettings?.multiCurrency ?? {};
   const policies = multi.refundPolicies ?? [];
   const paidIn = invoice.tenderCurrencies ?? [];
   const policyOffered = paidIn.length > 0 && policies.length > 1 && refundTo !== 'store_credit';
@@ -151,7 +151,8 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
   const total = selections.length === 0 ? 0 : refundTotal({
     value, left: num(invoice.totalAmount) - num(invoice.amountRefunded), decimals: currencyDecimals(currency),
     everything: lines.every((l) => l.lineKind || num(l.remaining) <= 0 || num(qty[l.id]) >= num(l.remaining)),
-    allCash: refundTo !== 'store_credit' && num(invoice.amountResidual) <= 0
+    // Notes of another currency go back as they are; only what no note covers is rounded, which the server does.
+    allCash: refundTo !== 'store_credit' && num(invoice.amountResidual) <= 0 && (paidIn.length === 0 || chosenPolicy === 'base_original')
       && invoice.tenders.every((t) => t.paymentMethod === 'cash' || num(t.amount) - num(t.refundedAmount) <= 0),
     rule: cashRuleFor(undefined, posSettings?.retail?.cashRounding, true),
   });
