@@ -2,6 +2,7 @@ import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
+import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
 import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
@@ -93,14 +94,19 @@ export function useLookupSku(sku: string | null) {
 
 /* ============== Customers (Partners with isCustomer=true) ============== */
 
-export function useCustomers(q?: string) {
-  return useQuery({
-    queryKey: ['pos-customers', q ?? ''],
-    queryFn: async () => {
-      const res = await api.get<PaginatedResult<any>>('/partners', { params: { pageSize: 50, search: q || undefined } });
-      return (res.data?.data ?? []).filter((p: any) => p.isCustomer) as Customer[];
+/**
+ * Active customers, for the sale. The list stays on the device; a search asks the server, and looks in that list until it
+ * answers. Without a connection the list is all there is.
+ */
+export function useCustomers(q?: string): { data: Customer[] } {
+  const read = async (search?: string) => (await api.get<PaginatedResult<Customer>>('/partners', {
+    params: {
+      type: 'customer', status: 'active', sortBy: 'name', sortOrder: 'asc', pageSize: search ? CUSTOMERS_SHOWN : CUSTOMERS_KEPT, search,
     },
-  });
+  })).data?.data ?? [];
+  const kept = useQuery({ queryKey: ['pos-customers', ''], queryFn: () => read() });
+  const found = useQuery({ queryKey: ['pos-customers', q], enabled: !!q, queryFn: () => read(q) });
+  return { data: (q && found.data) || matchingCustomers(kept.data ?? [], q ?? '').slice(0, CUSTOMERS_SHOWN) };
 }
 
 export function useCreateCustomer() {

@@ -2551,6 +2551,11 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - Tests: `PosBelowCostIT` (12), `PosCashRoundingIT` (8); web `sale-approval`, `retail-till`, `retail-extras`,
   `offline-queue`, `handover-start`, `handover-slip`
 
+### Refused offline sales and customers offline (2026-12-23, branch `fix/till-offline-retry`; `docs/spec/pos-retail.md` "Till" 28–29; web only)
+- [x] No new route. *Retry* sends a refused sale under a new key when the server said `safeToRetry`; the outcome is shown
+- [x] The customers of the till: `GET /partners?type=customer&status=active`, kept on the device and searched there offline
+- Tests: web `offline-queue` (6 new), `customer-search`
+
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
 No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.
