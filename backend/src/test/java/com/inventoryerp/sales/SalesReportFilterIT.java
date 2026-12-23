@@ -419,7 +419,7 @@ class SalesReportFilterIT extends SaleTestBase {
         assertThat(applied.get("branchId")).contains("Sales branch " + sfx).hasSize(2);
         assertThat(applied.get("channel")).containsExactlyInAnyOrder("Sales order", "Manual invoice");
         assertThat(run("customer-summary", period()).get("applied").size()).isZero();
-        JsonNode compared = run("sales-comparison", "from=" + today.minusDays(6) + "&to=" + today).get("compared");
+        JsonNode compared = run("sales-comparison", "from=" + today.minusDays(6) + "&to=" + today + "&span=days").get("compared");
         assertThat(compared.get("to").asString()).isEqualTo(today.minusDays(7).toString());
     }
 
@@ -510,7 +510,7 @@ class SalesReportFilterIT extends SaleTestBase {
     @Test
     @DisplayName("the presentation takes filters, names them, and leaves out the sections they do not apply to")
     void presentationFilters() {
-        String week = "from=" + today.minusDays(6) + "&to=" + today;
+        String week = "from=" + today.minusDays(6) + "&to=" + today + "&span=days";
         JsonNode deck = ok(200, "GET", "/sales/analytics/presentation?" + week + "&customerCategoryId=" + hotels, null);
         assertThat(deck.at("/kpis/revenue/current").decimalValue()).as("900 − 90 + 400").isEqualByComparingTo("1210");
         assertThat(deck.at("/kpis/revenue/previous").decimalValue()).isEqualByComparingTo("0");

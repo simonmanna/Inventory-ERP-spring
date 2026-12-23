@@ -502,37 +502,76 @@ public final class SalesReportKit {
     }
 
     /**
-     * The period before {@code [from, to]}. A month, quarter or year is compared with the one before it and one that is still
-     * running with the same stretch of the one before (1 to 22 December: 1 to 22 November; Monday to Wednesday: the same days
-     * a week earlier); several whole months with as many months, any other days with as many days. One day is compared with
-     * the day before it, also the first of a month.
+     * What the days of a period stand for, and so how far back the period lies it is compared with: {@code months} or
+     * {@code days}, or as many days as it has while both are 0. In January the same days are "this month", "this quarter" and
+     * "this year", so a page says which of them was chosen; the days alone decide only where nobody said it.
      */
-    static LocalDate[] before(LocalDate from, LocalDate to) {
-        long days = ChronoUnit.DAYS.between(from, to) + 1;
-        if (days > 1 && days <= 7 && from.getDayOfWeek() == DayOfWeek.MONDAY) {
-            return new LocalDate[] {from.minusDays(7), to.minusDays(7)};
-        }
-        int months = days == 1 || from.getDayOfMonth() != 1 ? 0 : months(from, to);
-        if (months == 0) {
-            return new LocalDate[] {from.minusDays(days), from.minusDays(1)};
-        }
-        LocalDate end = to.minusMonths(months);
-        return new LocalDate[] {from.minusMonths(months), monthEnd(to) ? end.with(TemporalAdjusters.lastDayOfMonth()) : end};
-    }
+    record Span(String id, int months, int days) {
 
-    /** How many months a period that starts on the 1st lies after the one it is compared with; 0 when months do not fit it. */
-    private static int months(LocalDate from, LocalDate to) {
-        int span = (int) ChronoUnit.MONTHS.between(from, to.withDayOfMonth(1)) + 1;
-        if (span == 1) {
-            return 1;
+        static final Span DAY = new Span("day", 0, 1);
+        static final Span WEEK = new Span("week", 0, 7);
+        static final Span MONTH = new Span("month", 1, 0);
+        static final Span QUARTER = new Span("quarter", 3, 0);
+        static final Span YEAR = new Span("year", 12, 0);
+        /** Any days, such as the last 7: compared with as many before them. */
+        static final Span DAYS = new Span("days", 0, 0);
+        private static final List<Span> NAMED = List.of(DAY, WEEK, MONTH, QUARTER, YEAR, DAYS);
+
+        /** What {@code [from, to]} is called in a request. */
+        static Span named(String id, LocalDate from, LocalDate to) {
+            Span span = NAMED.stream().filter(s -> s.id.equals(id)).findFirst().orElseThrow(() -> ApiException.badRequest(
+                    "span must be one of: day, week, month, quarter, year, days"));
+            if (!span.before(from, to)[1].isBefore(from)) {
+                throw ApiException.badRequest("The period is longer than one " + id);
+            }
+            return span;
         }
-        if (span <= 3 && from.getMonthValue() % 3 == 1) {
-            return 3;
+
+        /**
+         * What {@code [from, to]} most likely stands for. From a Monday on it is a week, unless it starts a month that is
+         * still in its first week; from the 1st on a month, a quarter, a year or several whole months.
+         */
+        static Span of(LocalDate from, LocalDate to) {
+            long n = length(from, to);
+            boolean first = from.getDayOfMonth() == 1;
+            if (n == 1) {
+                return DAY;
+            }
+            if (from.getDayOfWeek() == DayOfWeek.MONDAY && (n == 7 || n < 7 && !first)) {
+                return WEEK;
+            }
+            if (!first) {
+                return DAYS;
+            }
+            int whole = (int) ChronoUnit.MONTHS.between(from, to.withDayOfMonth(1)) + 1;
+            if (whole == 1) {
+                return MONTH;
+            }
+            if (whole <= 3 && from.getMonthValue() % 3 == 1) {
+                return QUARTER;
+            }
+            if (whole == 12 || whole < 12 && from.getMonthValue() == 1) {
+                return YEAR;
+            }
+            return monthEnd(to) ? new Span("months", whole, 0) : DAYS;
         }
-        if (span == 12 || span < 12 && from.getMonthValue() == 1) {
-            return 12;
+
+        private static long length(LocalDate from, LocalDate to) {
+            return ChronoUnit.DAYS.between(from, to) + 1;
         }
-        return monthEnd(to) ? span : 0;
+
+        /**
+         * The days {@code [from, to]} is compared with: the period before it, or the same stretch of it while this one is
+         * still running (1 to 22 December: 1 to 22 November). Whole months are compared with whole months.
+         */
+        LocalDate[] before(LocalDate from, LocalDate to) {
+            if (months == 0) {
+                long back = days > 0 ? days : length(from, to);
+                return new LocalDate[] {from.minusDays(back), to.minusDays(back)};
+            }
+            LocalDate end = to.minusMonths(months);
+            return new LocalDate[] {from.minusMonths(months), monthEnd(to) ? end.with(TemporalAdjusters.lastDayOfMonth()) : end};
+        }
     }
 
     private static boolean monthEnd(LocalDate day) {
@@ -542,6 +581,7 @@ public final class SalesReportKit {
     /**
      * The shared report filter. An unset field means "no filter". Default period: the current year to date.
      *
+     * @param span what the period stands for, as the page said it; see {@link #span()}
      * @param picks the chosen values of the pickers, by filter key ({@link #PICKS}); each may hold several values and
      *     {@link #NONE}
      * @param search words that must all appear in the row (number, customer, product, …)
@@ -551,9 +591,9 @@ public final class SalesReportKit {
      * @param asOf the day a snapshot is taken at
      * @param cap the most rows a list returns ({@link #SCREEN_ROWS} or {@link #FILE_ROWS})
      */
-    public record Filter(LocalDate from, LocalDate to, Map<String, List<String>> picks, String search, String groupBy,
-            String dimension, String compare, BigDecimal threshold, Integer days, Integer limit, String measure,
-            LocalDate asOf, int cap) {
+    public record Filter(LocalDate from, LocalDate to, Span span, Map<String, List<String>> picks, String search,
+            String groupBy, String dimension, String compare, BigDecimal threshold, Integer days, Integer limit,
+            String measure, LocalDate asOf, int cap) {
 
         /** Pickers: filter key → request parameter, a comma separated list on the wire. */
         static final Map<String, String> PICKS = new LinkedHashMap<>();
@@ -573,8 +613,8 @@ public final class SalesReportKit {
         }
 
         /** The other parameters a report run accepts. */
-        private static final Set<String> OTHER = Set.of("from", "to", SEARCH, "groupBy", "dimension", "compare",
-                "threshold", "days", "limit", "measure", AS_OF, "format");
+        private static final Set<String> OTHER = Set.of("from", "to", "span", SEARCH, "groupBy", "dimension",
+                "compare", "threshold", "days", "limit", "measure", AS_OF, "format");
 
         /** The most values one picker takes; more would be a list nobody can check. */
         private static final int MAX_PICKS = 200;
@@ -588,7 +628,7 @@ public final class SalesReportKit {
 
         /** The plain filter of a period: everything sold in it. */
         static Filter of(LocalDate from, LocalDate to) {
-            return new Filter(from, to, Map.of(), null, null, null, null, null, null, null, null, to, SCREEN_ROWS);
+            return new Filter(from, to, null, Map.of(), null, null, null, null, null, null, null, null, to, SCREEN_ROWS);
         }
 
         static Filter parse(Map<String, String> q) {
@@ -606,6 +646,8 @@ public final class SalesReportKit {
             if (from.plusYears(10).isBefore(to)) {
                 throw ApiException.badRequest("The report period cannot exceed 10 years");
             }
+            Span span = !blank(p.get("span")) ? Span.named(p.get("span").trim(), from, to) : blank(p.get("from")) ? Span.YEAR
+                    : null;
             Map<String, List<String>> picks = new LinkedHashMap<>();
             PICKS.forEach((key, param) -> {
                 List<String> v = values(p.get(param));
@@ -632,7 +674,7 @@ public final class SalesReportKit {
                         + MAX_THRESHOLD);
             }
             String compare = nz(p.get("compare"));
-            return new Filter(from, to, picks, search, nz(p.get("groupBy")), nz(p.get("dimension")),
+            return new Filter(from, to, span, picks, search, nz(p.get("groupBy")), nz(p.get("dimension")),
                     // links saved before 2026-12 say previous_period
                     "previous_period".equals(compare) ? "previous" : compare, threshold, whole(p, "days"), whole(p, "limit"),
                     nz(p.get("measure")),
@@ -675,7 +717,8 @@ public final class SalesReportKit {
             });
             boolean period = def.offers(PERIOD);
             LocalDate t = period ? to : today;
-            return new Filter(period ? from : today.withDayOfYear(1), t, kept, def.offers(SEARCH) ? search : null,
+            return new Filter(period ? from : today.withDayOfYear(1), t, period ? span : null, kept,
+                    def.offers(SEARCH) ? search : null,
                     text(def, "groupBy", groupBy), text(def, "dimension", dimension), text(def, "compare", compare),
                     !def.offers("threshold") ? null : threshold != null ? threshold
                             : new BigDecimal(def.param("threshold").fallback().toString()),
@@ -714,7 +757,7 @@ public final class SalesReportKit {
         Filter with(String key, List<String> values) {
             Map<String, List<String>> p = new LinkedHashMap<>(picks);
             p.put(key, List.copyOf(values));
-            return new Filter(from, to, p, search, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
+            return new Filter(from, to, span, p, search, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
                     cap);
         }
 
@@ -722,7 +765,7 @@ public final class SalesReportKit {
         Filter without(String key) {
             Map<String, List<String>> p = new LinkedHashMap<>(picks);
             p.remove(key);
-            return new Filter(from, to, p, search, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
+            return new Filter(from, to, span, p, search, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
                     cap);
         }
 
@@ -734,28 +777,37 @@ public final class SalesReportKit {
             return with(BRANCH, wanted.isEmpty() ? List.of("-") : wanted);
         }
 
+        /** The same filter over other days. */
         Filter withPeriod(LocalDate f, LocalDate t) {
-            return new Filter(f, t, picks, search, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
+            return over(f, t, null);
+        }
+
+        private Filter over(LocalDate f, LocalDate t, Span s) {
+            return new Filter(f, t, s, picks, search, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
                     cap);
         }
 
         /** The same filter for a file, which holds far more rows than a screen. */
         Filter forFile() {
-            return new Filter(from, to, picks, search, groupBy, dimension, compare, threshold, days, limit, measure,
+            return new Filter(from, to, span, picks, search, groupBy, dimension, compare, threshold, days, limit, measure,
                     asOf, FILE_ROWS);
         }
 
+        /** What the period stands for: what the page said, else what its days look like. */
+        @Override
+        public Span span() {
+            return span == null ? Span.of(from, to) : span;
+        }
+
         /**
-         * The period before this one ({@link #before}), or the same dates a year earlier ({@code compare=previous_year}).
+         * The period before this one ({@link Span#before}), or the same dates a year earlier ({@code compare=previous_year}).
          * Days still to come have no sales, so they are not compared.
          */
         Filter previous() {
             LocalDate end = end();
-            if ("previous_year".equals(compare)) {
-                return withPeriod(from.minusYears(1), end.minusYears(1));
-            }
-            LocalDate[] p = before(from, end);
-            return withPeriod(p[0], p[1]);
+            LocalDate[] p = "previous_year".equals(compare) ? new LocalDate[] {from.minusYears(1), end.minusYears(1)}
+                    : span().before(from, end);
+            return over(p[0], p[1], span());
         }
 
         /** The last day of the period that has come. */
@@ -791,17 +843,19 @@ public final class SalesReportKit {
 
         /** Only the picker {@code key} of this filter, over the same days. */
         Filter justPick(String key) {
-            Filter plain = new Filter(from, to, Map.of(), null, null, null, null, null, days, limit, null, asOf, cap);
+            Filter plain = new Filter(from, to, span, Map.of(), null, null, null, null, null, days, limit, null, asOf,
+                    cap);
             return picked(key) ? plain.with(key, pick(key)) : plain;
         }
 
         /** The same filter with a top-N, for a report that ranks without offering the choice. */
         Filter withLimit(Integer n) {
-            return new Filter(from, to, picks, search, groupBy, dimension, compare, threshold, days, n, measure, asOf, cap);
+            return new Filter(from, to, span, picks, search, groupBy, dimension, compare, threshold, days, n, measure, asOf,
+                    cap);
         }
 
         Filter withoutSearch() {
-            return new Filter(from, to, picks, null, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
+            return new Filter(from, to, span, picks, null, groupBy, dimension, compare, threshold, days, limit, measure, asOf,
                     cap);
         }
     }

@@ -458,6 +458,33 @@ class SalesReportFiguresIT extends SaleTestBase {
                 + "previous").get("compared"));
     }
 
+    @Test
+    @DisplayName("the same days are compared as the month, the quarter, the year or the days they stand for, on every page")
+    void whatThePeriodStandsFor() {
+        String days = "from=2026-01-01&to=2026-01-20&span=";
+        Map<String, List<String>> want = Map.of("month", List.of("2025-12-01", "2025-12-20"), "quarter", List.of("2025-10-01",
+                "2025-10-20"), "year", List.of("2025-01-01", "2025-01-20"), "days", List.of("2025-12-12", "2025-12-31"));
+        want.forEach((span, before) -> {
+            String q = days + span;
+            assertThat(span(run("sales-comparison", q).get("compared"), "from", "to")).as("report, " + span).isEqualTo(before);
+            assertThat(span(ok(200, "GET", "/sales/report-center/dashboard?" + q, null), "previousFrom", "previousTo"))
+                    .as("overview, " + span).isEqualTo(before);
+            assertThat(span(ok(200, "GET", "/sales/analytics/kpis?" + q, null).get("compared"), "from", "to"))
+                    .as("analytics, " + span).isEqualTo(before);
+            JsonNode deck = ok(200, "GET", "/sales/analytics/presentation?" + q, null);
+            assertThat(span(deck.get("previousPeriod"), "from", "to")).as("presentation, " + span).isEqualTo(before);
+            assertThat(deck.at("/period/span").asString()).isEqualTo(span);
+            assertThat(deck.at("/trend/buckets/4/from").asString()).as("the chart steps the same way").isEqualTo(before.getFirst());
+        });
+        for (String bad : List.of("fortnight", "week")) {
+            assertThat(as("GET", "/sales/report-center/run/sales-comparison?" + days + bad, null).status()).as(bad).isEqualTo(400);
+        }
+    }
+
+    private static List<String> span(JsonNode from, String first, String last) {
+        return List.of(from.get(first).asString(), from.get(last).asString());
+    }
+
     // ------------------------------------------------------------------ prices, quantities and cost
 
     @Test
@@ -544,6 +571,29 @@ class SalesReportFiguresIT extends SaleTestBase {
         row.get("_drill").get("params").properties().forEach(p -> q.append('&').append(p.getKey()).append('=').append(p.getValue()
                 .asString()));
         return run(row.get("_drill").get("report").asString(), q.toString());
+    }
+
+    @Test
+    @DisplayName("a status opens the orders it counts: a draft that waits for approval is not under Draft as well")
+    void ordersBehindAStatus() {
+        String c = customer();
+        ok(201, "POST", "/sales/orders", orderBody(branch, c, goods, 1));
+        String waiting = ok(201, "POST", "/sales/orders", orderBody(branch, c, goods, 2)).get("id").asString();
+        inTenant(() -> jdbc.sql("UPDATE \"SalesOrder\" SET \"approvalStatus\" = 'pending' WHERE id = ?").param(waiting)
+                .update());
+        order(c, goods, 3);
+        deliver(order(c, goods, 10), 4);
+        String mine = halfYear() + "&partnerId=" + c;
+        List<String> seen = new ArrayList<>();
+        for (JsonNode r : run("orders-by-status", mine).get("rows")) {
+            String status = r.at("/_drill/params/status").asString();
+            seen.add(status);
+            JsonNode list = run("order-register", mine + "&status=" + status);
+            assertThat(list.get("rows").size()).as(status).isEqualTo(r.get("count").asInt()).isEqualTo(1);
+            assertThat(total(list, "total")).as(status).isEqualByComparingTo(number(r.get("total")));
+        }
+        assertThat(seen).containsExactlyInAnyOrder("draft", "pending_approval", "confirmed", "in_fulfilment");
+        assertThat(run("order-register", mine + "&status=draft,pending_approval").get("rows").size()).isEqualTo(2);
     }
 
     @Test

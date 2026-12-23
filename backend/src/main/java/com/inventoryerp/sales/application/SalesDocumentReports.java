@@ -144,7 +144,7 @@ class SalesDocumentReports implements SalesReportSet {
                 + " \"Product\" xp ON xp.id = x.\"productId\" WHERE x.\"" + key + "\" = " + owner + ".id)";
     }
 
-    /** What the shared filter means on an order {@code o}; a status is the order's own or the stage it is shown at. */
+    /** What the shared filter means on an order {@code o}; its status is the stage it is shown at. */
     static final Scope ORDER_SCOPE = new Scope(ORDER_AT).by(BRANCH, "o.\"branchId\"").by(SALESPERSON, "o.\"ownerId\"")
             .by(TEAM, "o.\"teamId\"").by(CUSTOMER, "o.\"partnerId\"").by(CUSTOMER_CATEGORY, "p.\"categoryId\"")
             .by(PRODUCT, holds("SalesOrderLine", "orderId", "o", "", "x.\"productId\""))
@@ -152,7 +152,7 @@ class SalesDocumentReports implements SalesReportSet {
             .by(ITEM_TYPE, holds("SalesOrderLine", "orderId", "o", "", LINE_TYPE))
             .by(CHANNEL, "CASE WHEN o.\"saleType\" = 'direct' THEN 'direct_sale' ELSE 'order' END")
             .by(PAYMENT_MODE, "o.\"paymentMode\"")
-            .by(STATUS, "EXISTS (SELECT 1 FROM (VALUES (o.status), (" + STAGE + ")) st (v) WHERE {st.v})")
+            .by(STATUS, STAGE)
             .search("concat_ws(' ', o.number, o.\"customerRef\", p.name, p.code)",
                     products("SalesOrderLine", "orderId", "o"), SalesReportFacts.personName("o.\"ownerId\""));
 

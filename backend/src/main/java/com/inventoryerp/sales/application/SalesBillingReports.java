@@ -838,7 +838,7 @@ class SalesBillingReports implements SalesReportSet {
                 .add(") o UNION ALL SELECT \"partnerId\", 0, 0, amount, 0, 0, NULL FROM (")
                 .add(paymentQuery(docs, true, " AND y.received")).add(") y");
         // the documents are filtered already; a customer is only searched for by name
-        Filter found = new Filter(f.from(), f.to(), Map.of(), f.search(), null, null, null, null, null, null, null,
+        Filter found = new Filter(f.from(), f.to(), null, Map.of(), f.search(), null, null, null, null, null, null, null,
                 f.asOf(), f.cap());
         Listing all = perCustomer(found, parts, "sum(invoices) AS invoices, sum(invoiced) AS invoiced, sum(collected) AS"
                 + " collected, sum(outstanding) AS outstanding, sum(overdue) AS overdue, min(due) AS \"oldestDue\"",

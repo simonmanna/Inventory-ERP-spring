@@ -99,6 +99,11 @@ public class SalesPresentationService {
             throw ApiException.badRequest("The presentation period cannot exceed " + MAX_DAYS + " days");
         }
         Map<String, String> p = new LinkedHashMap<>(Map.of("from", from.toString(), "to", to.toString()));
+        if (!blank(q.get("span"))) {
+            p.put("span", q.get("span"));
+        } else if (blank(q.get("from"))) {
+            p.put("span", "days");
+        }
         for (String k : List.of(BRANCH, SALESPERSON, TEAM, CUSTOMER_CATEGORY)) {
             String param = Filter.PICKS.get(k);
             if (!blank(q.get(param))) {
@@ -123,7 +128,7 @@ public class SalesPresentationService {
         List<String> leftOut = new ArrayList<>();
 
         Map<String, Object> out = Obj.of("organization", db.row("SELECT name, \"currencyCode\" FROM \"Organization\" WHERE"
-                + " id = ?", org()), "period", Obj.of("from", f.from(), "to", f.to(), "days", days), "previousPeriod",
+                + " id = ?", org()), "period", Obj.of("from", f.from(), "to", f.to(), "days", days, "span", f.span().id()), "previousPeriod",
                 Obj.of("from", before.from(), "to", before.to()), "olderPeriod", Obj.of("from", before.previous().from(), "to",
                         before.previous().to()), "generatedAt", Instant.now(), "applied", facts.applied(
                         FILTERS, f, false));
@@ -281,7 +286,7 @@ public class SalesPresentationService {
             LocalDate[] b = {f.from(), f.to()};
             for (int i = 0; i < TREND_BUCKETS; i++) {
                 buckets.addFirst(b);
-                b = SalesReportKit.before(b[0], b[1]);
+                b = f.span().before(b[0], b[1]);
             }
         } else {
             for (LocalDate m = f.from().withDayOfMonth(1); !m.isAfter(f.to()); m = m.plusMonths(1)) {

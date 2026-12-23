@@ -19,6 +19,7 @@ and print.
 | Parameter | Meaning |
 |---|---|
 | `from`, `to` | Period; default the year to date, 10 years at most |
+| `span` | What the period stands for: `day`, `week`, `month`, `quarter`, `year` or `days` (any days, such as the last 7). Decides what it is [compared with](#period-comparison); 400 when the period is longer |
 | `asOf` | The day a balance is taken, for reports that offer it |
 | `branchId`, `salespersonId`, `teamId`, `partnerId`, `customerCategoryId`, `productId`, `categoryId`, `itemType`, `channel`, `paymentMode`, `status` | One value or a comma list, 200 at most. `none` = not set (a sale without a branch, a customer without a type) |
 | `search` | Words in the numbers, names and references of the report, 100 characters at most |
@@ -33,17 +34,27 @@ and print.
 - `itemType`: `product`, `menu` (dishes of the till's menu), `charge` (service charge, a line without a product).
   `paymentMode` of a sale: `cash`, `card`, `mobile_money`, `mixed`, `credit`; of a receipt: its payment method.
 - The team of a sale is the order's team, else the customer's sales team.
+- The status of an order is the stage it is shown at: a draft that waits for approval is `pending_approval` and not also
+  `draft`, an order partly delivered or invoiced is `in_fulfilment` and not also `confirmed`. So a row of Orders by Status
+  opens the orders it counts.
 - A user limited to branches sees those branches only. Reports that cannot be split by branch refuse with 403.
 
 ### Period comparison
 
-`compare=previous_period` (the default where a report compares):
+`compare=previous` (the default where a report compares; the older name `previous_period` still works) goes by what the period
+stands for, its `span`:
 
-- a month, quarter or year is compared with the one before it;
+- a week, month, quarter or year is compared with the one before it;
 - one that is still running with the same stretch of the one before, also when whole months of it have passed: 1–22 December
   with 1–22 November, 1 October – 30 November with 1 July – 31 August, 1 January – 31 October with those months a year ago;
-- several days from a Monday on, up to a whole week, with the same days a week earlier;
 - several whole months with as many months, any other days with as many days before.
+
+Dates alone do not tell: 1–20 January is this month, this quarter and this year, and the last 7 days can be the first seven of
+a month. So the web sends the `span` of the period that was chosen, also after it was turned into a custom range, until a day
+of it is changed. For other custom ranges, and for a caller that sends none, the dates decide: from a Monday on, up to a whole
+week, it is a week (unless it is the start of a month whose first week is not over); from the 1st on a month, a quarter, a year
+or whole months; anything else is days. Without `from` it is the year to date. The presentation names the span it used in
+`period.span` and takes its words from it ("weekly", "last quarter").
 
 `compare=previous_year` takes the same dates a year earlier. The answer names the compared period in `compared`.
 
@@ -80,6 +91,9 @@ screen; a name that starts like a formula is written as text.
 - The selected report and its filters are kept in the address (`?r=<key>&period=…`), so back, reload and a shared link show
   the same figures. A change applies at once; typed text and dates apply when the typing pauses.
 - While new figures load, the old ones are dimmed. A failed load says so and offers another try.
+- The browser keeps answers for a day (ADR-S083) and shows them before new ones arrive, also right after an update of the app.
+  When the shape of an answer changes, its query key gets another name (`KEY` in `report-center-api.ts`), so that a page
+  never reads an answer stored by an earlier version.
 - Sales Analytics, Sales Dashboard, Commissions & Targets, Offline payments, Unbilled Revenue Accruals and Generate
   Presentation use the same filter bar, table, tiles, export and print-out.
 
@@ -180,5 +194,5 @@ takes longer. Before these rules many of them took 30 seconds to several minutes
 - `SalesReportQueriesIT`: a query reads only what it uses, filters are not taken for a single row, the fact is the same with
   and without cost, a report that runs too long is stopped. `CompanyDayFunctionsIT`: `company_between` keeps whole company
   days and can be estimated.
-- `SalesReportPeriodTest`: the comparison rule. `SalesReportFileTest`: what the files say. `SalesCentralReportingIT` and
+- `SalesReportPeriodTest`: the comparison rule, with and without a `span`. `SalesReportFileTest`: what the files say. `SalesCentralReportingIT` and
   `SalesKpiSourceIT`: figures against the ledger and the performance module. Web: `web/src/pages/sales/**/*.test.ts`.

@@ -1778,9 +1778,10 @@ branch-restricted users, read-only):
 - **Quantities** are in the product's base unit.
 - **Balances on a past day** are rebuilt from receipts, credit notes, till refunds and write-offs up to that day. Columns
   of today's balance say "now".
-- **Period comparison.** A month, quarter or year is compared with the one before it, a running one with the same stretch
-  of the one before, the days of a week with those a week earlier; other days with as many days before
-  (`SalesReportKit.before`). Applies to the reports, the dashboards and the presentation.
+- **Period comparison.** A week, month, quarter or year is compared with the one before it, a running one with the same
+  stretch of the one before; other days with as many days before (`SalesReportKit.Span`). What a period stands for is said by
+  the page that chose it (`span`), because in January the same dates are this month, this quarter and this year; only a custom
+  range is judged by its dates. Applies to the reports, the dashboards, the analytics and the presentation.
 - **Targets.** The actual of a target covers its own days up to today. Targets about the same sales are not added up.
 - **Who follows.** Target actuals, sales analytics, the presentation, the dashboards and the performance module read the
   same fact, so their figures equal the reports. Commissions, rebates and the advisor stay on product lines, because

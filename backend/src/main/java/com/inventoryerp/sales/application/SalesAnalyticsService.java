@@ -110,16 +110,17 @@ public class SalesAnalyticsService {
 
     // ------------------------------------------------------------------ filter
 
-    /** The filter in {@code q}, over a period that starts {@code start} (of its end) while no start is given. */
-    private static Filter filter(Map<String, String> q, UnaryOperator<LocalDate> start) {
+    /** The filter in {@code q}; while it gives no start, over the {@code span} that starts {@code start} (of its end). */
+    private static Filter filter(Map<String, String> q, String span, UnaryOperator<LocalDate> start) {
         Map<String, String> p = picks(q);
-        for (String k : List.of("from", "to")) {
+        for (String k : List.of("from", "to", "span")) {
             if (!blank(q.get(k))) {
                 p.put(k, q.get(k));
             }
         }
         if (p.get("from") == null) {
             p.put("from", start.apply(p.get("to") == null ? BusinessZone.today() : SalesDb.date(p.get("to"))).toString());
+            p.put("span", span);
         }
         return Filter.parse(p).forReport(FILTERS);
     }
@@ -161,7 +162,7 @@ public class SalesAnalyticsService {
         LocalDate today = BusinessZone.today();
         LocalDate first = today.withDayOfMonth(1);
         LocalDate from12 = first.minusMonths(11);
-        Filter f = filter(picks(q), to -> to).withPeriod(from12, today);
+        Filter f = filter(picks(q), "day", to -> to).withPeriod(from12, today);
         Map<Dim, List<Map<String, Object>>> year = facts.aggregateEach(f, Dim.MONTH, Dim.CUSTOMER);
         List<Map<String, Object>> chart = new ArrayList<>(SalesReportFacts.fill(year.get(Dim.MONTH), Bucket.MONTH, from12,
                 today).stream().map(m -> Obj.of("month", m.get("k0"), "revenue", m.get("revenue"), "margin",
@@ -214,7 +215,7 @@ public class SalesAnalyticsService {
             throw ApiException.badRequest("groupBy must be one of: " + String.join(", ", new java.util.TreeSet<>(
                     DIMENSIONS.keySet())));
         }
-        Filter f = filter(q, SalesAnalyticsService::threeMonths);
+        Filter f = filter(q, "days", SalesAnalyticsService::threeMonths);
         Map<Dim, List<Map<String, Object>>> sold = facts.aggregateEach(f, dim);
         Map<String, Object> t = sold.get(null).getFirst();
         List<Map<String, Object>> found = sold.get(dim);
@@ -257,7 +258,7 @@ public class SalesAnalyticsService {
     public Map<String, Object> kpis(Map<String, String> q) {
         access.assertAllBranches();
         db.forReports();
-        Filter f = filter(q, to -> to.withDayOfMonth(1));
+        Filter f = filter(q, "month", to -> to.withDayOfMonth(1));
         SalesReportFacts.Split sold = facts.split(f, Dim.CUSTOMER);
         Map<String, Object> t = sold.total();
         Set<String> customers = new HashSet<>();
@@ -337,7 +338,7 @@ public class SalesAnalyticsService {
         access.assertAllBranches();
         access.assertCost();
         db.forReports();
-        Filter f = filter(q, SalesAnalyticsService::threeMonths);
+        Filter f = filter(q, "days", SalesAnalyticsService::threeMonths);
         boolean rebates = REBATE_PICKS.containsAll(f.picks().keySet());
         boolean freight = FREIGHT_PICKS.containsAll(f.picks().keySet());
         Map<String, Costs> by = new LinkedHashMap<>();
