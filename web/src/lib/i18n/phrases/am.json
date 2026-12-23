@@ -54,6 +54,8 @@
   "-normal": "",
   "-report data.": "-ሪፖርት መረጃ።",
   "-report…": "-ሪፖርት…",
+  "Also hide the sales totals of the open shift": "የተከፈተውን ፈረቃ ጠቅላላ ሽያጭም ደብቅ",
+  "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "ጥሬ ገንዘብ ብቻ በሚቀበል ፈረቃ፣ የመክፈቻው ገንዘብና ሽያጩ አንድ ላይ በመሳቢያው ውስጥ ምን ያህል ሊኖር እንደሚገባ ያሳያሉ።",
   "—": "",
   "— a locked period cannot be unlocked.": "",
   "— Accounting > Account Mappings": "",

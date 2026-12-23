@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.poscafe.pos.data.local.entity.LocalCashSessionEntity
+import com.poscafe.pos.data.repo.BlindClose
 import com.poscafe.pos.data.repo.CashSessionRepository
 import com.poscafe.pos.ui.components.EmptyState
 import com.poscafe.pos.ui.components.KVRow
@@ -35,7 +36,11 @@ import javax.inject.Inject
 @HiltViewModel
 class ShiftHistoryViewModel @Inject constructor(
     private val sessions: CashSessionRepository,
+    blindClose: BlindClose,
 ) : ViewModel() {
+    /** Blind closing: hides the figures of the shift that is still open. */
+    val hidden = blindClose.hidden.stateIn(viewModelScope, SharingStarted.Eagerly, BlindClose.Hidden(cash = true, sales = true))
+
     val list: StateFlow<List<LocalCashSessionEntity>> =
         sessions.recentSessions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -51,6 +56,7 @@ class ShiftHistoryViewModel @Inject constructor(
 @Composable
 fun ShiftHistoryScreen(onBack: () -> Unit, vm: ShiftHistoryViewModel = hiltViewModel()) {
     val list by vm.list.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
     val timeFmt = remember { DateTimeFormatter.ofPattern("d MMM, HH:mm").withZone(ZoneId.systemDefault()) }
 
     ManageScaffold(title = "Shift history (Z-reports)", onBack = onBack) { _ ->
@@ -97,12 +103,14 @@ fun ShiftHistoryScreen(onBack: () -> Unit, vm: ShiftHistoryViewModel = hiltViewM
     }
 
     vm.report?.let { z ->
-        ZReportDialog(z, onDismiss = { vm.clearReport() })
+        ZReportDialog(z, if (z.session.status == "open") hidden else BlindClose.Hidden(), onDismiss = { vm.clearReport() })
     }
 }
 
+private const val HIDDEN = "Hidden until the count"
+
 @Composable
-private fun ZReportDialog(z: CashSessionRepository.LocalZReport, onDismiss: () -> Unit) {
+private fun ZReportDialog(z: CashSessionRepository.LocalZReport, hidden: BlindClose.Hidden, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
@@ -110,12 +118,12 @@ private fun ZReportDialog(z: CashSessionRepository.LocalZReport, onDismiss: () -
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KVRow("Sales", "${z.salesCount}")
-                KVRow("Takings", Money.format(z.salesTotal))
+                KVRow("Takings", if (hidden.sales) HIDDEN else Money.format(z.salesTotal))
                 if (z.refunds > 0) KVRow("Refunds", "-${Money.format(z.refunds)}", valueColor = MaterialTheme.colorScheme.error)
                 KVRow("Opening float", Money.format(z.session.openingFloat))
                 if (z.payIn > 0) KVRow("Cash in", Money.format(z.payIn))
                 if (z.payOut > 0) KVRow("Cash out", "-${Money.format(z.payOut)}")
-                KVRow("Expected cash", Money.format(z.expectedCash), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
+                KVRow("Expected cash", if (hidden.cash) HIDDEN else Money.format(z.expectedCash), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
                 z.counted?.let { KVRow("Counted", Money.format(it)) }
                 z.variance?.let {
                     KVRow(

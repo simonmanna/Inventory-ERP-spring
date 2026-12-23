@@ -28,11 +28,14 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
 
     private final JdbcClient jdbc;
     private final CashSessionCurrencies sessionCurrencies;
+    private final CashSessionService sessions;
 
-    public CashRegisterService(EntityManager em, JdbcClient jdbc, CashSessionCurrencies sessionCurrencies) {
+    public CashRegisterService(EntityManager em, JdbcClient jdbc, CashSessionCurrencies sessionCurrencies,
+            CashSessionService sessions) {
         super(em, CashRegister.class);
         this.jdbc = jdbc;
         this.sessionCurrencies = sessionCurrencies;
+        this.sessions = sessions;
     }
 
     @Override
@@ -187,6 +190,11 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
         List<Map<String, Object>> currencies = sessionCurrencies.registerDrawers(id);
         if (!currencies.isEmpty()) {
             out.put("currencies", currencies);
+        }
+        // the drawer of an open shift: a caller who closes it blind is not told what it holds
+        if (sessions.blindOnRegister(id)) {
+            out.put("ledger", null);
+            currencies.forEach(c -> c.put("ledger", null));
         }
         return out;
     }
