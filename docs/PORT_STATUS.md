@@ -2474,6 +2474,7 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Blind close on the server: GET /api/v1/pos/reports/x-report, /cash-sessions/{id}/reconciliation,
   /cash-sessions/{id}/expected
 - [x] GET /api/v1/reports/accounting/pos-gl-reconciliation — POS entries only, no-receipt returns, rounding, `tenders`
+  (2026-12-23: stock taken back without a receipt and a tax without its own account no longer show as differences)
 - [x] GET /api/v1/cash-sessions/tender-settlements/sources — `directToBank`
 - Tests: `PosTillStockGuardIT` (4), `PosSoldNotIssuedIT` (2), `PosClosedPeriodSaleIT` (2),
   `PosBlindCloseAndLedgerReportIT` (3)
