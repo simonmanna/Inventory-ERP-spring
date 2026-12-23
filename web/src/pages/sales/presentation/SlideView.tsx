@@ -643,7 +643,8 @@ function CustomBody({ s }: { s: ReportSlide }) {
 export function SlideCanvas({ slide, n = null }: { slide: ReportSlide; n?: number | null }) {
   const look = useLook();
   return (
-    <div style={{ position: 'relative', width: 1280, height: 720, background: slide.kind === 'catTable' ? '#F5F7FA' : '#fff', overflow: 'hidden', fontFamily: look.cssFont, color: '#000' }}>
+    // laid out like the PowerPoint file, whatever the direction of the page around it
+    <div dir="ltr" style={{ position: 'relative', width: 1280, height: 720, background: slide.kind === 'catTable' ? '#F5F7FA' : '#fff', overflow: 'hidden', fontFamily: look.cssFont, color: '#000' }}>
       {body(slide, n, look)}
     </div>
   );

@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,8 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Plain-SQL row access for the sales tables (ADR-S011). Every statement is bound to the current
@@ -27,6 +30,11 @@ public class SalesDb {
 
     static final String NOW = "date_trunc('milliseconds', clock_timestamp())::timestamp(3)";
 
+    private static final int REPORT_SECONDS = 60;
+
+    /** SQLSTATE of a statement that ran into its time limit. */
+    private static final String CANCELLED = "57014";
+
     private final JdbcClient jdbc;
 
     public SalesDb(JdbcClient jdbc) {
@@ -35,6 +43,25 @@ public class SalesDb {
 
     JdbcClient jdbc() {
         return jdbc;
+    }
+
+    /**
+     * Postgres settings for the report queries of this transaction. Such a query is one long statement over all the sales
+     * of a period: compiling it takes longer than running it ({@code jit}), a plan kept for any period expects a handful
+     * of rows and joins them one by one, for minutes ({@code plan_cache_mode}), its sorts and hash tables outgrow the 4 MB
+     * meant for small statements ({@code work_mem}), and a merge join on the product alone, when the document is part of
+     * the key as well, reads the rows of a product again for each of its sales ({@code enable_mergejoin}).
+     *
+     * <p>In a read-only transaction a statement ends after {@value #REPORT_SECONDS} seconds: whoever asked for it has left
+     * by then, and it would hold on to one of the few database connections the tills need too. Outside a transaction this
+     * does nothing.
+     */
+    void forReports() {
+        jdbc.sql("SELECT set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true),"
+                + " set_config('work_mem', '32MB', true), set_config('enable_mergejoin', 'off', true)").query().singleRow();
+        if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            jdbc.sql("SELECT set_config('statement_timeout', '" + REPORT_SECONDS + "s', true)").query().singleRow();
+        }
     }
 
     static String org() {
@@ -52,9 +79,16 @@ public class SalesDb {
     /** Rows of {@code sql} with JSON-ready values. */
     List<Map<String, Object>> rows(String sql, Collection<?> params) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> r : jdbc.sql(sql).params(params.stream().map(SalesDb::param).toList()).query()
-                .listOfRows()) {
-            out.add(json(r));
+        try {
+            for (Map<String, Object> r : jdbc.sql(sql).params(params.stream().map(SalesDb::param).toList()).query()
+                    .listOfRows()) {
+                out.add(json(r));
+            }
+        } catch (DataAccessException e) {
+            if (e.getMostSpecificCause() instanceof SQLException s && CANCELLED.equals(s.getSQLState())) {
+                throw ApiException.badRequest("There are too many records for this. Choose a shorter period or more filters.");
+            }
+            throw e;
         }
         return out;
     }
