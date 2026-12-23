@@ -20,9 +20,6 @@ repositories {
     mavenCentral()
 }
 
-// Security patch levels over the Spring Boot BOM — keep in step with backend/build.gradle.kts.
-extra["tomcat.version"] = "11.0.29"
-
 dependencies {
     // Web / security
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
