@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { POS_MODE_OPTIONS, CAPABILITY_LABELS, resolveCapabilities, type PosCapabilities } from '@/features/pos/capabilities';
+import { POS_MODE_OPTIONS, CAPABILITY_LABELS, resolveCapabilities, withBlindClose, type PosCapabilities } from '@/features/pos/capabilities';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -62,6 +62,8 @@ export function PosSettingsPage() {
   };
 
   const current = POS_MODE_OPTIONS.find((m) => m.value === posMode);
+  // What the till will really do: the mode's default, unless the switch was set.
+  const blindClose = resolveCapabilities({ posMode, capabilities: capOverrides, showClosingAmounts }).blindClose;
 
   return (
     <div className="space-y-4">
@@ -197,9 +199,9 @@ export function PosSettingsPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{tx('Closing amounts visible to the cashier')}</CardTitle>
+            <CardTitle className="text-base">{tx('Blind session closing')}</CardTitle>
             <CardDescription>
-              {tx('When on, the shift-close and handover dialogs show the expected drawer cash and every wallet/bank figure before the count — the count verifies a known target. When off the close is blind: the cashier counts first and the expected figures and variance appear only once the count is committed. Managers always see the figures on the Cash Register page.')}
+              {tx('When on, the cashier or waiter counts the drawer without seeing how much cash the system expects; the difference is shown after the shift is closed. When off, the expected cash is shown while closing. Supervisors who may approve a cash difference always see it in the reports and on the Cash Register page.')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -207,10 +209,14 @@ export function PosSettingsPage() {
               <input
                 type="checkbox"
                 className="rounded"
-                checked={showClosingAmounts}
-                onChange={(e) => setShowClosingAmounts(e.target.checked)}
+                checked={blindClose}
+                onChange={(e) => {
+                  const next = withBlindClose(capOverrides, e.target.checked);
+                  setCapOverrides(next.capabilities);
+                  setShowClosingAmounts(next.showClosingAmounts);
+                }}
               />
-              {tx('Show the expected closing amounts while closing a shift')}
+              {tx('Hide the expected amounts while closing a session (blind closing)')}
             </label>
           </CardContent>
         </Card>
