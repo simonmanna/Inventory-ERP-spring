@@ -1053,6 +1053,9 @@ existing changes unless stated. Evidence: [J6.md](../audits/iip-evidence/J6.md).
   price, min / reorder quantity, active, can be sold) through `ProductService.update` and needs `product:update` too
   (403 otherwise). Type, unit, costing method, cost price and tracking flags cannot change by import (row error). The
   whole file applies in one transaction under a per-organization advisory lock (all or nothing); at most 5,000 rows.
+  `read-xlsx` returns what a cell holds, not what Excel shows of it: a barcode in full (not `6.00123E+12`), a price with
+  all its decimals, a formula with the result stored in the file. Only dates and formats of zeros and text (`00000`,
+  `"SKU-"000`) keep their look.
   Web: `/products/import` (button "Import" on the products list), CSV or .xlsx.
 - **E4 — barcode scan on stock forms** (web only, no new route). `components/scan/scan-box.tsx`: the warehouse
   tablet's scan box (keyboard wedge + camera via `BarcodeDetector` where it exists), now shared, plus `ScanToAdd`, which

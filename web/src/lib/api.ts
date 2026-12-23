@@ -108,6 +108,8 @@ function needsConnectionError(config: AxiosRequestConfig): AxiosError {
 }
 
 api.interceptors.request.use((config) => {
+  // With the JSON default above, axios would turn a form into JSON and lose the file in it.
+  if (config.data instanceof FormData) config.headers['Content-Type'] = 'multipart/form-data';
   const token = useAuthStore.getState().accessToken;
   if (token) {
     config.headers = config.headers ?? {};
