@@ -15,10 +15,11 @@ import org.springframework.stereotype.Component;
  * Open receivable and payable items at a date. Receivables: posted sales invoices and debit notes, credit notes as
  * negative items, and POS invoices. Payables: posted vendor bills, receipt-voucher payables (the same measure as
  * the AP aging, P1-7) and the unpaid part of suppliers' credit expenses (accounting Wave D1: their accrual credits the
- * payable control account, ADR-S051). At today or later the stored residual is used; before today the residual is
- * rebuilt as total less payment allocations and deposit applications made up to the date (a voided payment counts until
- * it was voided), for an expense as amount less the payments posted up to the date. Receipt-voucher payables are always
- * current.
+ * payable control account, ADR-S051). At today or later the stored residual is used; before today everything that
+ * changed it after the date is undone ({@link OpenAmountChanges}: payments, credit notes, refunds, write-offs, voids
+ * and reversals), so the list of a past day adds up to the ledger of that day also when a document was paid, corrected
+ * or cancelled later; for an expense it is the amount less the payments posted up to the date. Receipt-voucher payables
+ * are always current.
  *
  * <p>Finance audit A5 (P2-5): the base residual of a foreign-currency document uses its carrying rate, the rate its own
  * journal entry was posted at, when the document stores no stated rate (the default 1 of documents created through the
@@ -45,11 +46,6 @@ public class OpenItems {
         this.jdbc = jdbc;
     }
 
-    static final String DOC_RESIDUAL_AT = "(d.\"totalAmount\" - coalesce((SELECT sum(pa.amount) FROM"
-            + " \"PaymentAllocation\" pa JOIN \"Payment\" p ON p.id = pa.\"paymentId\" WHERE pa.\"documentId\" = d.id"
-            + " AND p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND (p.\"voidedAt\" IS NULL OR p.\"voidedAt\""
-            + " >= ?)), 0) - coalesce((SELECT sum(da.amount) FROM \"DepositApplication\" da WHERE da.\"documentId\" ="
-            + " d.id AND da.\"createdAt\" < ? AND (da.\"reversedAt\" IS NULL OR da.\"reversedAt\" >= ?)), 0))";
     /**
      * Finance audit A5: a document's currency code, null for the organisation's base currency. {@code currencyId} holds
      * the code ({@code USD}); a {@code Currency} id is read through the join for older rows.
@@ -69,36 +65,26 @@ public class OpenItems {
         return com.inventoryerp.accounting.application.ApOpenItemsSql.carryingRate(alias);
     }
 
-    static final String INV_RESIDUAL_AT = "(i.\"totalAmount\" - coalesce((SELECT sum(pa.amount) FROM"
-            + " \"PaymentAllocation\" pa JOIN \"Payment\" p ON p.id = pa.\"paymentId\" WHERE pa.\"invoiceId\" = i.id"
-            + " AND p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND (p.\"voidedAt\" IS NULL OR p.\"voidedAt\""
-            + " >= ?)), 0))";
-
     /** Open items of one side ({@code AR} or {@code AP}) at the context's as-of date, with partner / branch filters. */
     public List<Item> at(ReportContext ctx, String side, LocalDate asOf) {
         boolean current = !asOf.isBefore(ctx.today());
         Timestamp end = SqlRows.ts(ctx.endExclusive(asOf));
         List<Item> out = new ArrayList<>();
-        String partners = ctx.request().partnerIds().isEmpty() ? "" : " AND d.\"partnerId\" = ANY(?::text[])";
-        String branches = ctx.request().branchIds().isEmpty() ? "" : " AND d.\"branchId\" = ANY(?::text[])";
         String types = "AR".equals(side) ? "('sales_invoice', 'debit_note', 'credit_note')" : "('vendor_bill')";
-        String residual = current ? "d.\"amountResidual\"" : DOC_RESIDUAL_AT;
-        List<Object> p = new ArrayList<>();
-        if (!current) {
-            p.addAll(List.of(end, end, end, end));
-        }
-        p.add(ctx.organizationId());
-        p.add(end);
-        addFilters(ctx, p);
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentType\"::text AS kind,"
+        String residual = current ? "d.\"amountResidual\"" : "(CASE WHEN d.status::text = 'cancelled' THEN"
+                + " d.\"totalAmount\" - d.\"withholdingAmount\" ELSE d.\"amountResidual\" END"
+                + " + coalesce(ch.amount, 0))";
+        for (Map<String, Object> r : SqlRows.list(spec(ctx, end, "SELECT d.id, d.\"documentType\"::text AS kind,"
                 + " d.\"documentNumber\" AS number, d.\"partnerId\", pt.name AS \"partnerName\", d.\"issueDate\","
                 + " d.\"dueDate\", d.\"totalAmount\" AS total, " + residual + " AS residual,"
                 + " " + currencyOf("d") + " AS currency, " + carryingRate("d") + " AS rate,"
                 + " d.\"branchId\" FROM \"Document\" d JOIN \"Organization\" org ON org.id = d.\"organizationId\""
                 + " LEFT JOIN \"Partner\" pt ON pt.id = d.\"partnerId\" LEFT JOIN"
-                + " \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text"
-                + " IN " + types + " AND d.status::text IN ('posted', 'paid') AND d.\"issueDate\" < ?" + partners
-                + branches).params(p))) {
+                + " \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\")"
+                + (current ? "" : " LEFT JOIN (" + OpenAmountChanges.OF_DOCUMENTS + ") ch ON ch.id = d.id")
+                + " WHERE d.\"organizationId\" = :org AND d.\"documentType\"::text IN " + types + " AND "
+                + (current ? "d.status::text IN ('posted', 'paid')" : OpenAmountChanges.DOCUMENT_IN_FORCE)
+                + " AND d.\"issueDate\" < :end" + filters(ctx, "d")))) {
             BigDecimal res = SqlRows.dec(r, "residual");
             if (res.abs().compareTo(new BigDecimal("0.005")) < 0) {
                 continue;
@@ -108,24 +94,17 @@ public class OpenItems {
             out.add(item(ctx, r, kind, credit ? res.abs().negate() : res, route(kind, (String) r.get("id"))));
         }
         if ("AR".equals(side)) {
-            String ip = partners.replace("d.", "i.");
-            String ib = branches.replace("d.", "i.");
-            List<Object> q = new ArrayList<>();
-            if (!current) {
-                q.addAll(List.of(end, end));
-            }
-            q.add(ctx.organizationId());
-            q.add(end);
-            addFilters(ctx, q);
-            for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT i.id, 'pos_invoice' AS kind, i.\"invoiceNumber\""
-                    + " AS number, i.\"partnerId\", pt.name AS \"partnerName\", i.\"issueDate\", i.\"dueDate\","
-                    + " i.\"totalAmount\" AS total, " + (current ? "i.\"amountResidual\"" : INV_RESIDUAL_AT)
-                    + " AS residual, " + currencyOf("i") + " AS currency, " + carryingRate("i") + " AS rate,"
-                    + " i.\"branchId\""
-                    + " FROM \"Invoice\" i JOIN \"Organization\" org ON org.id = i.\"organizationId\" LEFT JOIN \"Partner\" pt ON"
-                    + " pt.id = i.\"partnerId\" LEFT JOIN \"Currency\" c ON (c.id = i.\"currencyId\" OR c.code = i.\"currencyId\") WHERE"
-                    + " i.\"organizationId\" = ? AND i.status::text IN ('posted', 'paid') AND i.\"issueDate\" < ?" + ip
-                    + ib).params(q))) {
+            for (Map<String, Object> r : SqlRows.list(spec(ctx, end, "SELECT i.id, 'pos_invoice' AS kind,"
+                    + " i.\"invoiceNumber\" AS number, i.\"partnerId\", pt.name AS \"partnerName\", i.\"issueDate\","
+                    + " i.\"dueDate\", i.\"totalAmount\" AS total, i.\"amountResidual\""
+                    + (current ? "" : " + coalesce(ch.amount, 0)") + " AS residual, " + currencyOf("i")
+                    + " AS currency, " + carryingRate("i") + " AS rate, i.\"branchId\""
+                    + " FROM \"Invoice\" i JOIN \"Organization\" org ON org.id = i.\"organizationId\""
+                    + " LEFT JOIN \"Partner\" pt ON pt.id = i.\"partnerId\" LEFT JOIN \"Currency\" c ON"
+                    + " (c.id = i.\"currencyId\" OR c.code = i.\"currencyId\")"
+                    + (current ? "" : " LEFT JOIN (" + OpenAmountChanges.OF_TILL_INVOICES + ") ch ON ch.id = i.id")
+                    + " WHERE i.\"organizationId\" = :org AND i.status::text IN ('posted', 'paid'"
+                    + (current ? "" : ", 'refunded'") + ") AND i.\"issueDate\" < :end" + filters(ctx, "i")))) {
                 BigDecimal res = SqlRows.dec(r, "residual");
                 if (res.abs().compareTo(new BigDecimal("0.005")) >= 0) {
                     out.add(item(ctx, r, "pos_invoice", res, null));
@@ -150,7 +129,8 @@ public class OpenItems {
         }
         out.sort((a, b) -> {
             int c = String.valueOf(a.partnerName()).compareToIgnoreCase(String.valueOf(b.partnerName()));
-            return c != 0 ? c : String.valueOf(a.dueDate()).compareTo(String.valueOf(b.dueDate()));
+            c = c != 0 ? c : String.valueOf(a.dueDate()).compareTo(String.valueOf(b.dueDate()));
+            return c != 0 ? c : String.valueOf(a.number()).compareTo(String.valueOf(b.number()));
         });
         return out;
     }
@@ -203,13 +183,18 @@ public class OpenItems {
         return out;
     }
 
-    private static void addFilters(ReportContext ctx, List<Object> p) {
-        if (!ctx.request().partnerIds().isEmpty()) {
-            p.add(ctx.request().partnerIds().toArray(String[]::new));
-        }
-        if (!ctx.request().branchIds().isEmpty()) {
-            p.add(ctx.request().branchIds().toArray(String[]::new));
-        }
+    /** The partner and branch filters of the report on table {@code alias}, for {@link #spec}. */
+    private static String filters(ReportContext ctx, String alias) {
+        return (ctx.request().partnerIds().isEmpty() ? "" : " AND " + alias
+                + ".\"partnerId\" = ANY(CAST(:partners AS text[]))") + (ctx.request().branchIds().isEmpty() ? ""
+                        : " AND " + alias + ".\"branchId\" = ANY(CAST(:branches AS text[]))");
+    }
+
+    /** {@code sql} with its {@code :org}, {@code :end} (the first moment after the day) and the filters' values. */
+    private JdbcClient.StatementSpec spec(ReportContext ctx, Timestamp end, String sql) {
+        return jdbc.sql(sql).param("org", ctx.organizationId()).param("end", end)
+                .param("partners", ctx.request().partnerIds().toArray(String[]::new))
+                .param("branches", ctx.request().branchIds().toArray(String[]::new));
     }
 
     private static Item item(ReportContext ctx, Map<String, Object> r, String kind, BigDecimal residual,
@@ -241,35 +226,26 @@ public class OpenItems {
             .RECEIPT_VOUCHER_PAYABLES;
 
     /**
-     * partnerId → payments not yet allocated at the date ({@code inbound} for customers), in base currency. Finance
-     * audit A5: only payments whose journal entry posted the partner's leg to the side's control accounts (receivable
-     * for inbound, payable for outbound) count, or that have no entry: a customer's credit-note refund (outbound,
-     * against the receivable) or a supplier refund (inbound, against the payable) is no unapplied payment of the other
-     * side, and neither is a payment posted to an advance or deposit account.
+     * partnerId → payments not yet allocated at the date ({@code inbound} for customers), in base currency; an
+     * allocation counts from the later of the payment's and the document's date, as in {@link #at}. Finance audit A5:
+     * only payments whose journal entry posted the partner's leg to the side's control accounts (receivable for
+     * inbound, payable for outbound) count, or that have no entry: a customer's credit-note refund (outbound, against
+     * the receivable) or a supplier refund (inbound, against the payable) is no unapplied payment of the other side,
+     * and neither is a payment posted to an advance or deposit account.
      */
     public Map<String, BigDecimal> unapplied(ReportContext ctx, String direction, LocalDate asOf) {
         Timestamp end = SqlRows.ts(ctx.endExclusive(asOf));
         Map<String, BigDecimal> out = new java.util.LinkedHashMap<>();
         String control = "inbound".equals(direction) ? "receivable" : "payable";
-        List<Object> p = new ArrayList<>(List.of(end, ctx.organizationId(), direction, end, end, control));
-        String partners = "";
-        if (!ctx.request().partnerIds().isEmpty()) {
-            partners = " AND p.\"partnerId\" = ANY(?::text[])";
-            p.add(ctx.request().partnerIds().toArray(String[]::new));
-        }
-        if (!ctx.request().branchIds().isEmpty()) {
-            partners += " AND p.\"branchId\" = ANY(?::text[])";
-            p.add(ctx.request().branchIds().toArray(String[]::new));
-        }
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT p.\"partnerId\", sum((p.amount - coalesce((SELECT"
-                + " sum(pa.amount) FROM \"PaymentAllocation\" pa WHERE pa.\"paymentId\" = p.id AND pa.\"createdAt\" < ?),"
-                + " 0)) * coalesce(p.\"exchangeRate\", 1)) AS open FROM \"Payment\" p WHERE p.\"organizationId\" = ? AND p.direction::text = ? AND"
-                + " p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND (p.\"voidedAt\" IS NULL OR p.\"voidedAt\""
-                + " >= ?) AND p.\"refundOfId\" IS NULL AND (p.\"journalEntryId\" IS NULL OR EXISTS (SELECT 1 FROM"
-                + " \"JournalLine\" jl JOIN \"Account\" ja ON ja.id = jl.\"accountId\" JOIN \"AccountCategory\" jc ON"
-                + " jc.id = ja.\"categoryId\" WHERE jl.\"journalEntryId\" = p.\"journalEntryId\" AND jc.key = ? AND"
-                + " jl.\"partnerId\" IS NOT DISTINCT FROM p.\"partnerId\"))" + partners
-                + " GROUP BY p.\"partnerId\"").params(p))) {
+        for (Map<String, Object> r : SqlRows.list(spec(ctx, end, "SELECT p.\"partnerId\", sum((p.amount - ("
+                + OpenAmountChanges.APPLIED + ")) * coalesce(p.\"exchangeRate\", 1)) AS open FROM \"Payment\" p WHERE"
+                + " p.\"organizationId\" = :org AND p.direction::text = :direction AND p.\"paymentDate\" < :end AND"
+                + " (p.\"voidedAt\" IS NULL AND p.status::text <> 'cancelled' OR " + OpenAmountChanges.VOIDED_LATER
+                + ") AND p.\"refundOfId\" IS NULL AND (p.\"journalEntryId\" IS NULL OR EXISTS (SELECT 1 FROM"
+                + " \"JournalLine\" jl JOIN \"Account\" ja ON ja.id = jl.\"accountId\" JOIN \"AccountCategory\" jc"
+                + " ON jc.id = ja.\"categoryId\" WHERE jl.\"journalEntryId\" = p.\"journalEntryId\" AND"
+                + " jc.key = :control AND jl.\"partnerId\" IS NOT DISTINCT FROM p.\"partnerId\"))" + filters(ctx, "p")
+                + " GROUP BY p.\"partnerId\"").param("direction", direction).param("control", control))) {
             BigDecimal v = SqlRows.dec(r, "open");
             if (v.signum() > 0) {
                 out.put(r.get("partnerId") == null ? "" : (String) r.get("partnerId"), v);
