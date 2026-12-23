@@ -1286,7 +1286,7 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - FX rate policy saves;
   - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
 - **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V827
-  for existing ones; existing roles with those names are untouched). V892 adds the opening-balance permissions of
+  for existing ones; existing roles with those names are untouched). V879 adds the opening-balance permissions of
   ADR-S108 to them (and to Sales Manager) where a company still has them.
 - **Evidence guards** (V826):
   - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
@@ -1919,7 +1919,7 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
 [ADR](../adr/ADR-S108-opening-balances-and-migration.md). No Nest counterpart; nothing changes for a company without a
 cut-off date.
 
-- **`JournalEntry.balanceDate`** (V890, nullable): the position an opening entry describes, 00:00 on the cut-off date in
+- **`JournalEntry.balanceDate`** (V877, nullable): the position an opening entry describes, 00:00 on the cut-off date in
   the company's time zone. Every other entry leaves it empty. `postingDate` keeps its meaning and decides periods, locks,
   ledger balances and the tie-outs. Reports ask for the balance date to tell an opening balance from a movement, never for
   the type of the journal.
@@ -1935,7 +1935,7 @@ cut-off date.
 - **`PeriodControlsService.lockThrough(day)`** moves the books lock forward to the day before the cut-off date, never back,
   with the checks and the audit row of the period controls. While an opening entry stands, `PUT /fiscal-periods/controls`
   answers 409 to a lock that is taken away or does not reach that day.
-- **Constraint trigger `journal_entry_opening_lock`** (V891, `check_journal_entry_opening_lock()`): in a company with a
+- **Constraint trigger `journal_entry_opening_lock`** (V878, `check_journal_entry_opening_lock()`): in a company with a
   cut-off date an ordinary entry dated before it is held against the books lock again when its transaction ends. It takes
   the company's row for that (`FOR SHARE`). The first opening entry holds the same row to look for such entries and to lock
   the books (`FOR NO KEY UPDATE`), so one waits for the other. An entry that finds its day locked fails with 40001, which

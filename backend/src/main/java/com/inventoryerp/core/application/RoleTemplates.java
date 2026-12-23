@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /**
  * SF-13 (sales flow audit 2026-12-01): editable sales role templates every organization starts with, so the
  * order-to-cash steps can be split between people (separation of duties). V791 created the same templates for the
- * organizations that existed then; keep the two in step when a template changes. V892 added the permissions of the move
+ * organizations that existed then; keep the two in step when a template changes. V879 added the permissions of the move
  * from the old books (ADR-S108) to the templates that carry them here.
  */
 public final class RoleTemplates {

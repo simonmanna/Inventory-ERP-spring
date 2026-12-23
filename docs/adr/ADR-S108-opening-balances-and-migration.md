@@ -9,7 +9,7 @@
   [ADR-S105](ADR-S105-company-time-zone.md) (the days of a company)
 - Changes, only for a company that has set a cut-off date: the other side of opening entries (ADR-S005, S090 and S103 say
   Retained Earnings), and `POST /opening-balances`, which is then refused
-- Migrations: **V890–V899** reserved ([registry](migration-registry.md)); step 1 uses V890–V892
+- Migrations ([registry](migration-registry.md)): step 1 uses **V877–V879**; V890–V899 are reserved for the later steps
 - Extension: no NestJS counterpart. New routes only. A company without a cut-off date gets today's behaviour, byte for
   byte in its ledger (section 10)
 
@@ -39,7 +39,7 @@ time zone. Everything before it belongs to the old books, everything from then o
   that follow.
 - An entry whose transaction is still running escapes that look, and it has read the books lock already. So in a company
   with a cut-off date every other entry dated before it is held against the books lock once more when its transaction ends
-  (constraint trigger `journal_entry_opening_lock`, V891). Either the first balance finds the entry, or the entry finds the
+  (constraint trigger `journal_entry_opening_lock`, V878). Either the first balance finds the entry, or the entry finds the
   books locked. The work of the day goes on while the first balance is being posted.
 - It can change only while no opening entry stands; `fixedBecause` says why it cannot. An entry that was saved for another
   date has to be saved again. Opening stock cannot be reversed (neither a submitted count nor an import), so once it is
@@ -222,7 +222,8 @@ refusals. The recordings were made on the code before this ADR and are not edite
 | 5b | Balances found late, reopening, checks at month-end and year-end | Planned |
 | 6 | The same for suppliers, bank and cash, stock, fixed assets and other accounts | Planned |
 
-Steps 1 to 3 are merged and deployed together, and so are 5a and 5b.
+Step 1 may be merged before steps 2 and 3, because it does nothing while the switch is off. The switch stays off until
+step 3 is live. Steps 5a and 5b are merged and deployed together.
 
 ## Consequences
 

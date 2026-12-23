@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * SF-13: the sales role templates use known permissions, and V791 / V854 created exactly the templates new orgs get.
- * ADR-S108: V892 added the permissions of the move from the old books to roles that exist, the same as in the
+ * ADR-S108: V879 added the permissions of the move from the old books to roles that exist, the same as in the
  * templates.
  */
 class RoleTemplatesTest {
@@ -67,10 +67,10 @@ class RoleTemplatesTest {
         return List.of(array.replaceAll("[\\s']", "").split(","));
     }
 
-    /** What V892 added to the templates of companies that existed, by role name. */
+    /** What V879 added to the templates of companies that existed, by role name. */
     private static Map<String, List<String>> grantedLater() throws Exception {
         Map<String, List<String>> out = new HashMap<>();
-        Matcher m = TEMPLATE.matcher(sql("V892__opening_balance_permissions.sql"));
+        Matcher m = TEMPLATE.matcher(sql("V879__opening_balance_permissions.sql"));
         while (m.find()) {
             out.put(m.group(1), permissions(m.group(3)));
         }

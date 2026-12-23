@@ -2568,12 +2568,12 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Web till without a connection: an unknown debt is shown as unknown, not as "No limit, owing 0"
 - Tests: `PosCreditLimitIT` (7)
 
-## Opening balances and the move from the old books (ADR-S108, V890–V899 reserved; no Nest counterpart)
+## Opening balances and the move from the old books (ADR-S108; no Nest counterpart)
 
-[ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request; steps 1 to 3 are merged and deployed
-together. Off on an installation until `OPENING_BALANCE_MIGRATION_ENABLED`.
+[ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request. Off on an installation until
+`OPENING_BALANCE_MIGRATION_ENABLED`, which stays off until step 3 is live.
 - [x] Step 1: balance date on opening entries, cut-off date, Opening Balance Equity (3900), entries for old customer debts
-  and advances with preview, approval, correction and reversal, duplicate check, integrity check I30 (V890–V892). Permissions
+  and advances with preview, approval, correction and reversal, duplicate check, integrity check I30 (V877–V879). Permissions
   `opening_balance:create`, `:approve`, `:close`; pair `opening_balance` (off by default); event `opening_balance.posted`
   - [x] GET and PUT /api/v1/opening-balances/migration — OpeningBalanceEntriesController
   - [x] POST /api/v1/opening-balances/preview

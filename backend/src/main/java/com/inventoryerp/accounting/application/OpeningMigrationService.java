@@ -190,7 +190,7 @@ public class OpeningMigrationService {
 
     /**
      * The boundary is 00:00 in the company's time zone, and the database holds the entries before it against the books
-     * lock (V891), so it has to know that zone. {@link TimeZoneLock} sees to it that it stays so.
+     * lock (V878), so it has to know that zone. {@link TimeZoneLock} sees to it that it stays so.
      */
     private void assertZoneKnown() {
         String zone = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(org()).query(String.class)

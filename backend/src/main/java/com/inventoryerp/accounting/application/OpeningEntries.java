@@ -144,7 +144,7 @@ public class OpeningEntries {
      * <p>Before the first balance it looks that nothing ordinary lies before the cut-off date. Something may have come
      * in after the date was set, also when somebody locked the books by hand since. The company's row is held to change
      * it, so two first balances wait for each other, and so does an ordinary entry of the old time at the end of its
-     * transaction (V891, {@code journal_entry_opening_lock}). As long as a balance stands the books stay locked, see
+     * transaction (V878, {@code journal_entry_opening_lock}). As long as a balance stands the books stay locked, see
      * {@link PeriodControlsService#update}, so no later look is needed. Changes nothing itself.
      */
     public void reserve(OpeningMigration m) {
