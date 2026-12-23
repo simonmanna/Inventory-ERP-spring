@@ -247,7 +247,7 @@ purchase and stock views, gives `journal_lines` the account category's report se
    `SUPERSET_SECRETS_FILE`), re-reading them when they change, so dashboards appear without an API restart.
 
 For anything but localhost, set `SUPERSET_PUBLIC_URL` (the address browsers load Superset from) and
-`SUPERSET_FRAME_ANCESTORS` (the ERP web origin). Superset needs about 1.5 GB of RAM. To run without it, set
+`SUPERSET_FRAME_ANCESTORS` (the ERP web origins, separated by spaces). Superset needs about 1.5 GB of RAM. To run without it, set
 `SUPERSET_URL=` (empty) in `.env` and start `docker compose up -d db api web`. The admin password is
 `SUPERSET_ADMIN_PASSWORD` in `.env`, or in the generated file: `docker compose exec superset cat /bi/secrets.env`.
 
