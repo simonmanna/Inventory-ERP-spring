@@ -126,7 +126,10 @@ The credit module is the only credit authority for every channel.
 - **Check points**: `quote_submit`, `order_confirm`, `amendment`, `trip_dispatch`, `pos_credit_sale`,
   `delivery_order`, `invoice_post` (`CreditPolicy.checkpoints`); overdue rule on `overdueCheckpoints`. An invoice that
   bills a sales order is not re-checked at posting.
+- **Till**: a sale on account asks `CreditService.standing` (exposure, limit with grants, blocked) and keeps the till's
+  own refusals and its rule that a customer without a limit may not buy on account; no `CreditDecision` is recorded. See
+  [pos.md](pos.md), "Sales on account: one limit for the till and the office".
 - **Reservation**: `check` locks the customer row until the caller's transaction commits its document.
 - **Overrides**: per document (`credit:override`) and per customer grant (`PartnerCreditOverride`, SoD, audited).
 - **Routes added**: `GET /credit/reconciliation` (`credit:read`).
-- **Tests**: `CentralCreditIT`, `CreditIT`, `CreditControlIT`.
+- **Tests**: `CentralCreditIT`, `CreditIT`, `CreditControlIT`, `PosCreditLimitIT` (the till).

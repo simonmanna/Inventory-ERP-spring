@@ -2,6 +2,7 @@ package com.inventoryerp.pos.application;
 
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.credit.application.CreditService;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -27,9 +28,11 @@ import org.springframework.stereotype.Service;
 public class PosCustomerStatementService {
 
     private final JdbcClient jdbc;
+    private final CreditService credit;
 
-    public PosCustomerStatementService(PosDb db) {
+    public PosCustomerStatementService(PosDb db, CreditService credit) {
         this.jdbc = db.jdbc();
+        this.credit = credit;
     }
 
     private static Instant instant(Object v) {
@@ -137,7 +140,7 @@ public class PosCustomerStatementService {
 
     /** Credit limit / outstanding / headroom / hold for one customer. */
     public Map<String, Object> creditStatus(String partnerId) {
-        Map<String, Object> out = CreditStatus.resolve(jdbc, org(), partnerId, false).toMap();
+        Map<String, Object> out = CreditStatus.resolve(jdbc, credit, org(), partnerId, null, null, false).toMap();
         out.put("allowUnlimited", CreditStatus.unlimitedAllowed(jdbc, org()));
         return out;
     }
