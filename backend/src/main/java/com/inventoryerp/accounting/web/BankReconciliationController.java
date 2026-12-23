@@ -47,16 +47,20 @@ public class BankReconciliationController {
     /** {@code MatchDto}. */
     public record MatchRequest(Double dateToleranceDays, String notes, Boolean signed) {}
 
-    /** Manual match of one statement line. */
-    public record MatchLineRequest(@NotNull(message = "must be a string") String paymentId) {}
+    /** Manual match of one statement line: to a payment, or to a ledger line that has none (exactly one of them). */
+    public record MatchLineRequest(String paymentId, String journalLineId) {}
 
     /** Why a line has no payment behind it. */
     public record ExcludeLineRequest(@NotEmpty(message = "should not be empty") String note) {}
 
     private final BankReconciliationService svc;
 
-    public BankReconciliationController(BankReconciliationService svc) {
+    private final com.inventoryerp.accounting.application.BankReconciliationReopenService reopening;
+
+    public BankReconciliationController(BankReconciliationService svc,
+            com.inventoryerp.accounting.application.BankReconciliationReopenService reopening) {
         this.svc = svc;
+        this.reopening = reopening;
     }
 
     @PostMapping("/import")
@@ -115,7 +119,30 @@ public class BankReconciliationController {
     @Idempotent
     @RequirePermissions(Permissions.BANK_ACCOUNT__UPDATE)
     public Map<String, Object> matchLine(@PathVariable String lineId, @Valid @RequestBody MatchLineRequest dto) {
-        return svc.matchLine(lineId, dto.paymentId());
+        if ((dto.paymentId() == null) == (dto.journalLineId() == null)) {
+            throw com.inventoryerp.shared.web.ApiException.badRequest("State either paymentId or journalLineId");
+        }
+        return dto.paymentId() != null ? svc.matchLine(lineId, dto.paymentId())
+                : svc.matchLedgerLine(lineId, dto.journalLineId());
+    }
+
+    /** Unreconciled ledger lines (no payment behind them) that fit the statement line. */
+    @GetMapping("/lines/{lineId}/ledger-candidates")
+    @RequirePermissions(Permissions.BANK_ACCOUNT__READ)
+    public List<Map<String, Object>> ledgerCandidates(@PathVariable String lineId) {
+        return svc.ledgerCandidates(lineId);
+    }
+
+    /** Unreconciled ledger lines up to a day, to state which are on their way to the bank. */
+    @GetMapping("/ledger-items")
+    @RequirePermissions(Permissions.BANK_ACCOUNT__READ)
+    public Map<String, Object> ledgerItems(@RequestParam String bankAccountId,
+            @RequestParam(required = false) String asOf) {
+        return svc.ledgerItems(bankAccountId, statementDay(asOf));
+    }
+
+    private static java.time.Instant statementDay(String asOf) {
+        return FxRevaluationController.endOfDay(asOf == null || asOf.isEmpty() ? BusinessZone.today().toString() : asOf);
     }
 
     @PostMapping("/lines/{lineId}/exclude")
@@ -137,15 +164,17 @@ public class BankReconciliationController {
             @NotNull(message = "must be a valid ISO 8601 date string")
             @Pattern(regexp = AccountingDtos.ISO_DATE, message = "must be a valid ISO 8601 date string") String asOf,
             @NotNull(message = "must be a number conforming to the specified constraints") BigDecimal closingBalance,
-            String notes) {}
+            String notes,
+            List<String> inTransitLineIds) {}
 
     /** ACC-6 extension: reconciliation statement (closing + outstanding book items vs ledger + unrecorded lines). */
     @GetMapping("/statement")
     @RequirePermissions(Permissions.BANK_ACCOUNT__READ)
     public Map<String, Object> statement(@RequestParam(required = false) String bankAccountId,
-            @RequestParam(required = false) String asOf, @RequestParam(required = false) BigDecimal closingBalance) {
-        return svc.statement(bankAccountId, FxRevaluationController.endOfDay(asOf == null || asOf.isEmpty()
-                ? BusinessZone.today().toString() : asOf), closingBalance);
+            @RequestParam(required = false) String asOf, @RequestParam(required = false) BigDecimal closingBalance,
+            @RequestParam(required = false) List<String> inTransitLineIds) {
+        return svc.statement(bankAccountId, statementDay(asOf), closingBalance,
+                inTransitLineIds == null ? List.of() : inTransitLineIds);
     }
 
     /** ACC-6 extension: lock a reconciled statement; lines on or before {@code asOf} are frozen. */
@@ -154,6 +183,27 @@ public class BankReconciliationController {
     @RequirePermissions(Permissions.BANK_RECONCILIATION__APPROVE)
     public Map<String, Object> lockStatement(@Valid @RequestBody LockStatementRequest dto) {
         return svc.lockStatement(dto.bankAccountId(), FxRevaluationController.endOfDay(dto.asOf()),
-                dto.closingBalance(), dto.notes());
+                dto.closingBalance(), dto.notes(), dto.inTransitLineIds() == null ? List.of() : dto.inTransitLineIds());
+    }
+
+    /** Why a locked reconciliation is reopened. */
+    public record ReopenRequest(@NotNull(message = "must be a string") String reason) {}
+
+    /** The account's locks, newest first, with who locked and who reopened them. */
+    @GetMapping("/statements")
+    @RequirePermissions(Permissions.BANK_ACCOUNT__READ)
+    public List<Map<String, Object>> statements(@RequestParam String bankAccountId) {
+        return reopening.history(bankAccountId);
+    }
+
+    /**
+     * Reopen the latest lock. The service itself requires {@code bank_reconciliation:reopen}: anyone who may see the
+     * reconciliation gets that far, so that a refused attempt is on record.
+     */
+    @PostMapping("/statements/{id}/reopen")
+    @Idempotent
+    @RequirePermissions(value = {Permissions.BANK_RECONCILIATION__REOPEN, Permissions.BANK_ACCOUNT__READ}, anyOf = true)
+    public Map<String, Object> reopen(@PathVariable String id, @Valid @RequestBody ReopenRequest dto) {
+        return reopening.reopen(id, dto.reason());
     }
 }

@@ -1,6 +1,7 @@
-import { useState, type ChangeEvent } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router';
 import { AllocateLineDialog, BankRulesPanel } from './bank-rules-panel';
-import { Landmark, Lock, Upload, Wand2 } from 'lucide-react';
+import { Landmark, Lock, LockOpen, Upload, Wand2 } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,19 +29,22 @@ import {
 } from '@/components/list';
 import { useCashAccounts, useCurrencyDecimalsOf } from '@/features/accounting/api';
 import {
-  parseStatementCsv,
   useAutoMatch,
   useBankReconciliationSummary,
   useExcludeLine,
-  useImportStatement,
+  useLedgerCandidates,
+  useLedgerItems,
   useLockStatement,
   useMatchLine,
   usePaymentCandidates,
   useReconciliationRuns,
   useReconciliationStatement,
+  useReopenStatement,
+  useStatementLocks,
   useStatementLines,
   useUnmatchLine,
   type StatementLineRow,
+  type StatementLock,
 } from '@/features/accounting/bank-reconciliation';
 import { date, dateTime, money } from '@/lib/format';
 import { apiMessage, notify } from '@/lib/notify';
@@ -85,20 +89,24 @@ function StatementSignOff({
   const [asOf, setAsOf] = useState(localDay());
   const [closing, setClosing] = useState('');
   const [notes, setNotes] = useState('');
+  // Ledger lines the person states are on their way; they belong to one statement date only.
+  const [inTransit, setInTransit] = useState<string[]>([]);
   const debouncedClosing = useDebouncedValue(closing, 400);
-  const statement = useReconciliationStatement({ bankAccountId, asOf, closingBalance: debouncedClosing });
+  const statement = useReconciliationStatement({ bankAccountId, asOf, closingBalance: debouncedClosing, inTransitLineIds: inTransit });
   // Lock only what is on screen: the proof must be for the closing balance as typed.
   const proofCurrent = debouncedClosing === closing && !statement.isFetching;
   const lock = useLockStatement();
   const s = statement.data;
+  const items = useLedgerItems(bankAccountId, asOf, inTransit.length > 0 || (!!s && !s.reconciled));
 
   const submitLock = async () => {
     if (!s?.reconciled || !proofCurrent) return;
     if (!confirm(tx('Lock this reconciliation through {{date}}? Statement lines on or before it are frozen.', { date: asOf }))) return;
     try {
-      await lock.mutateAsync({ bankAccountId, asOf, closingBalance: Number(closing), notes: notes || undefined });
+      await lock.mutateAsync({ bankAccountId, asOf, closingBalance: Number(closing), notes: notes || undefined, inTransitLineIds: inTransit });
       notify.success(tx('Reconciliation locked through {{date}}', { date: asOf }));
       setNotes('');
+      setInTransit([]);
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response?.status;
       // 403 / 5xx are already toasted by the HTTP client.
@@ -121,7 +129,7 @@ function StatementSignOff({
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
             <Label>{tx('Statement date')}</Label>
-            <Input type="date" className="h-9" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+            <Input type="date" className="h-9" max={localDay()} value={asOf} onChange={(e) => { setAsOf(e.target.value); setInTransit([]); }} />
           </div>
           <div className="space-y-1">
             <Label>{tx('Closing balance')}</Label>
@@ -171,7 +179,133 @@ function StatementSignOff({
             </div>
           </div>
         )}
+        {(items.data?.data.length ?? 0) > 0 && (
+          <fieldset className="space-y-1">
+            <legend className="text-sm font-medium">{tx('Ledger entries the statement does not show yet')}</legend>
+            <p className="text-xs text-muted-foreground">
+              {tx('Tick a transfer or expense that was on its way to the bank on this date. Match the others to a statement line.')}
+            </p>
+            <div className="max-h-64 divide-y overflow-y-auto rounded border">
+              {items.data?.data.map((i) => (
+                <label key={i.id} className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-muted/40">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0"
+                    checked={inTransit.includes(i.id)}
+                    onChange={(e) => setInTransit((cur) => (e.target.checked ? [...cur, i.id] : cur.filter((x) => x !== i.id)))}
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {date(i.postingDate)} · {i.entryNumber}{i.description ? ` · ${i.description}` : ''}
+                  </span>
+                  <span className="whitespace-nowrap tabular-nums">{money(i.amount, undefined, decimals)}</span>
+                </label>
+              ))}
+            </div>
+            {items.data?.truncated && (
+              <p className="text-xs text-muted-foreground">{tx('Only the newest 200 entries are listed.')}</p>
+            )}
+          </fieldset>
+        )}
       </CardContent>
+    </Card>
+  );
+}
+
+const MIN_REOPEN_REASON = 10;
+
+/** Reopening is recorded with its reason; the lock itself stays in the history. */
+function ReopenDialog({ lock, onClose }: { lock: StatementLock; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const reopen = useReopenStatement();
+  const ready = reason.trim().length >= MIN_REOPEN_REASON;
+
+  const submit = async () => {
+    if (!ready || reopen.isPending) return;
+    try {
+      const r = await reopen.mutateAsync({ id: lock.id, reason: reason.trim() });
+      notify.success(
+        r.lockedThrough
+          ? tx('Reconciliation reopened. The account is now locked through {{date}}.', { date: date(r.lockedThrough) })
+          : tx('Reconciliation reopened. No earlier lock is in force.'),
+      );
+      onClose();
+    } catch (error) {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      // 403 / 5xx are already toasted by the HTTP client.
+      if (status !== 403 && !(status && status >= 500)) {
+        notify.error(apiMessage(error, tx('Could not reopen the reconciliation')));
+      }
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{tx('Reopen the reconciliation of {{date}}', { date: date(lock.statementDate) })}</DialogTitle>
+          <DialogDescription>
+            {tx('Entries and statement lines after the previous lock can be corrected again. The original lock, your name and the reason stay on record. Lock the account again when the correction is done.')}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-1">
+          <Label htmlFor="reopen-reason">{tx('Reason')}</Label>
+          <Textarea id="reopen-reason" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <p className="text-xs text-muted-foreground">{tx('Say what is wrong and what will be corrected (at least 10 characters).')}</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
+          <Button onClick={() => void submit()} disabled={!ready || reopen.isPending}>
+            {reopen.isPending ? tx('Reopening…') : tx('Reopen')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Every lock of the account, reopened ones included; only the latest can be reopened. */
+function LockHistory({ bankAccountId, canReopen, decimals }: { bankAccountId: string; canReopen: boolean; decimals: number }) {
+  const locks = useStatementLocks(bankAccountId);
+  const [reopening, setReopening] = useState<StatementLock | null>(null);
+  if (locks.isError) {
+    return <p className="text-sm text-destructive">{tx('Could not load the locked reconciliations.')}</p>;
+  }
+  if (!locks.data?.length) return null;
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{tx('Locked reconciliations')}</CardTitle>
+        <CardDescription>{tx('Only the latest lock can be reopened. Reopened locks stay listed.')}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="max-h-80 divide-y overflow-y-auto rounded border text-sm">
+          {locks.data.map((l) => (
+            <li key={l.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-3 py-2">
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{date(l.statementDate)}</span>
+                  <Badge variant={l.reopenedAt ? 'outline' : 'default'}>{l.reopenedAt ? tx('Reopened') : tx('Locked')}</Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {tx('Locked by {{name}} on {{date}}', { name: l.lockedByName ?? '—', date: dateTime(l.lockedAt) })}
+                </p>
+                {l.reopenedAt && (
+                  <p className="break-words text-xs text-muted-foreground">
+                    {tx('Reopened by {{name}} on {{date}}', { name: l.reopenedByName ?? '—', date: dateTime(l.reopenedAt) })}: {l.reopenReason}
+                  </p>
+                )}
+              </div>
+              <span className="whitespace-nowrap tabular-nums">{money(l.closingBalance, undefined, decimals)}</span>
+              {canReopen && l.latest && (
+                <Button variant="outline" size="sm" onClick={() => setReopening(l)}>
+                  <LockOpen className="mr-2 h-4 w-4" />{tx('Reopen')}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+      {reopening && <ReopenDialog lock={reopening} onClose={() => setReopening(null)} />}
     </Card>
   );
 }
@@ -198,51 +332,18 @@ export function BankReconciliationPage() {
     pageSize: list.pageSize,
   });
 
-  const importStatement = useImportStatement();
   const autoMatch = useAutoMatch();
   const matchLine = useMatchLine();
   const excludeLine = useExcludeLine();
   const unmatchLine = useUnmatchLine();
 
-  const [importOpen, setImportOpen] = useState(false);
-  const [csv, setCsv] = useState('');
   const [tolerance, setTolerance] = useState('3');
   const [matching, setMatching] = useState<StatementLineRow | null>(null);
   const [excluding, setExcluding] = useState<StatementLineRow | null>(null);
   const [excludeNote, setExcludeNote] = useState('');
   const [allocating, setAllocating] = useState<StatementLineRow | null>(null);
   const candidates = usePaymentCandidates(matching?.id);
-  const parsed = parseStatementCsv(csv);
-
-  const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) setCsv(await file.text());
-  };
-
-  const submitImport = async () => {
-    // Wave D8: no fixed fallback currency — lines labelled with a currency the account is not held in would
-    // never match.
-    const currencyCode = account?.currencyCode ?? account?.baseCurrency ?? org?.currencyCode;
-    if (!currencyCode) {
-      notify.error(tx('The currency of this account is not known yet. Reload the page and try again.'));
-      return;
-    }
-    try {
-      const result = await importStatement.mutateAsync({
-        bankAccountId: accountId,
-        currencyCode,
-        lines: parsed.lines,
-      });
-      notify.success(tx('{{imported}} imported, {{skipped}} already there', {
-        imported: result.imported,
-        skipped: result.skipped,
-      }));
-      setImportOpen(false);
-      setCsv('');
-    } catch (error) {
-      notify.error(apiMessage(error, tx('Could not import the statement')));
-    }
-  };
+  const ledgerCandidates = useLedgerCandidates(matching?.id);
 
   const runAutoMatch = async () => {
     try {
@@ -259,10 +360,10 @@ export function BankReconciliationPage() {
     }
   };
 
-  const pickPayment = async (paymentId: string) => {
+  const pickMatch = async (target: { paymentId?: string; journalLineId?: string }) => {
     if (!matching) return;
     try {
-      await matchLine.mutateAsync({ lineId: matching.id, paymentId });
+      await matchLine.mutateAsync({ lineId: matching.id, ...target });
       setMatching(null);
     } catch (error) {
       notify.error(apiMessage(error, tx('Could not match this line')));
@@ -301,8 +402,8 @@ export function BankReconciliationPage() {
           <Badge variant={STATUS_VARIANT[l.status]}>
             {l.status === 'matched' ? tx('Matched') : l.status === 'excluded' ? tx('Excluded') : l.status === 'partial' ? tx('Partly matched') : tx('Unmatched')}
           </Badge>
-          {(l.matchedPaymentNumber || l.note) && (
-            <p className="text-xs text-muted-foreground">{l.matchedPaymentNumber ?? l.note}</p>
+          {(l.matchedPaymentNumber || l.matchedEntryNumber || l.note) && (
+            <p className="text-xs text-muted-foreground">{l.matchedPaymentNumber ?? l.matchedEntryNumber ?? l.note}</p>
           )}
         </div>
       ),
@@ -342,13 +443,15 @@ export function BankReconciliationPage() {
     <div className="space-y-4">
       <ListPageHeader
         title={tx('Bank Reconciliation')}
-        description={tx('Import a bank statement and match each line to a posted payment.')}
+        description={tx('Import a bank statement and match each line to a posted payment or ledger entry.')}
         icon={Landmark}
         actions={
           canUpdate && accountId ? (
             <>
-              <Button variant="outline" onClick={() => setImportOpen(true)}>
-                <Upload className="mr-2 h-4 w-4" />{tx('Import statement')}
+              <Button variant="outline" asChild>
+                <Link to={`/accounts/bank-import?account=${accountId}`}>
+                  <Upload className="mr-2 h-4 w-4" />{tx('Import statement')}
+                </Link>
               </Button>
               <Input
                 type="number"
@@ -422,6 +525,13 @@ export function BankReconciliationPage() {
             decimals={decimals}
           />
 
+          <LockHistory
+            key={accountId}
+            bankAccountId={accountId}
+            canReopen={has(PERMISSIONS.bankReconciliation.reopen)}
+            decimals={decimals}
+          />
+
           {lines.isError && <p className="text-sm text-destructive">{tx('Could not load the statement lines.')}</p>}
 
           <ListCard>
@@ -469,41 +579,6 @@ export function BankReconciliationPage() {
 
       <AllocateLineDialog line={allocating} onClose={() => setAllocating(null)} decimals={decimals} />
 
-      <Dialog open={importOpen} onOpenChange={setImportOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{tx('Import statement')}</DialogTitle>
-            <DialogDescription>
-              {tx('CSV columns: date (YYYY-MM-DD), reference, description, amount. Money out is negative.')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-2">
-              <Label htmlFor="statementFile">{tx('File')}</Label>
-              <Input id="statementFile" type="file" accept=".csv,text/csv" onChange={(e) => void onFile(e)} />
-            </div>
-            <Textarea rows={8} value={csv} onChange={(e) => setCsv(e.target.value)} />
-            <p className="text-sm text-muted-foreground">
-              {tx('{{count}} line(s) ready', { count: parsed.lines.length })}
-            </p>
-            {parsed.errors.length > 0 && (
-              <p className="text-sm text-destructive">
-                {tx('Rows skipped, check them: {{rows}}', { rows: parsed.errors.join(', ') })}
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setImportOpen(false)}>{tx('Cancel')}</Button>
-            <Button
-              onClick={() => void submitImport()}
-              disabled={parsed.lines.length === 0 || importStatement.isPending}
-            >
-              {tx('Import')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <Dialog open={!!matching} onOpenChange={(open) => !open && setMatching(null)}>
         <DialogContent>
           <DialogHeader>
@@ -513,9 +588,9 @@ export function BankReconciliationPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            {candidates.isLoading && <p className="text-sm text-muted-foreground">{tx('Loading...')}</p>}
-            {candidates.data?.length === 0 && (
-              <p className="text-sm text-muted-foreground">{tx('No unmatched payment of this amount on this account.')}</p>
+            {(candidates.isLoading || ledgerCandidates.isLoading) && <p className="text-sm text-muted-foreground">{tx('Loading...')}</p>}
+            {candidates.data?.length === 0 && ledgerCandidates.data?.length === 0 && (
+              <p className="text-sm text-muted-foreground">{tx('No unmatched payment or ledger entry of this amount on this account.')}</p>
             )}
             {candidates.data?.map((c) => (
               <div key={c.id} className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">
@@ -525,7 +600,20 @@ export function BankReconciliationPage() {
                     {date(c.paymentDate)} · {c.partnerName ?? '-'}{c.reference ? ` · ${c.reference}` : ''}
                   </p>
                 </div>
-                <Button size="sm" onClick={() => void pickPayment(c.id)} disabled={matchLine.isPending}>
+                <Button size="sm" onClick={() => void pickMatch({ paymentId: c.id })} disabled={matchLine.isPending}>
+                  {tx('Match')}
+                </Button>
+              </div>
+            ))}
+            {ledgerCandidates.data?.map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium">{c.entryNumber}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {date(c.postingDate)} · {tx('Ledger entry')}{c.description ? ` · ${c.description}` : ''}
+                  </p>
+                </div>
+                <Button size="sm" onClick={() => void pickMatch({ journalLineId: c.id })} disabled={matchLine.isPending}>
                   {tx('Match')}
                 </Button>
               </div>
@@ -539,7 +627,7 @@ export function BankReconciliationPage() {
           <DialogHeader>
             <DialogTitle>{tx('Exclude line')}</DialogTitle>
             <DialogDescription>
-              {tx('Use this for bank charges or transfers already in the books through a journal.')}
+              {tx('Use this only for a line that must never reach the books, such as a bank error it corrected itself. Match transfers and charges already in the books instead.')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">

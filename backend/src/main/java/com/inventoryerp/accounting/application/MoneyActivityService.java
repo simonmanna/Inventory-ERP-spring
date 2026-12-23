@@ -138,7 +138,7 @@ public class MoneyActivityService {
                 + " COALESCE(SUM(CASE WHEN NOT x.voided THEN GREATEST(x.d - x.c, 0) END), 0) AS external_in,"
                 + " COALESCE(SUM(CASE WHEN NOT x.voided THEN GREATEST(x.c - x.d, 0) END), 0) AS external_out,"
                 + " COALESCE(SUM(CASE WHEN NOT x.voided THEN LEAST(x.d, x.c) END), 0) AS internal_moved" + base);
-        var idSpec = jdbc.sql("SELECT x.id, x.eff" + base + " ORDER BY x.\"postingDate\" DESC, x.\"createdAt\" DESC, x.id DESC"
+        var idSpec = jdbc.sql("SELECT x.id, x.eff, x.voided" + base + " ORDER BY x.\"postingDate\" DESC, x.\"createdAt\" DESC, x.id DESC"
                 + " LIMIT :lim OFFSET :off");
         for (Map.Entry<String, Object> p : params.entrySet()) {
             countSpec = countSpec.param(p.getKey(), p.getValue());
@@ -179,7 +179,8 @@ public class MoneyActivityService {
                     "status", "reversed".equals(entry.get("status")) ? "reversed" : "posted", "register", null);
             String eff = r.get("eff") != null ? (String) r.get("eff") : (String) entry.get("sourceType");
             row.putAll(MoneyActivityTaxonomy.classify(eff, lines));
-            if (!"reversed".equals(row.get("status"))) {
+            // as the totals: neither a reversed entry nor its reversal moved money
+            if (!Boolean.TRUE.equals(r.get("voided"))) {
                 pin += Double.parseDouble((String) row.get("externalIn"));
                 pout += Double.parseDouble((String) row.get("externalOut"));
                 pint += Double.parseDouble((String) row.get("internalMoved"));

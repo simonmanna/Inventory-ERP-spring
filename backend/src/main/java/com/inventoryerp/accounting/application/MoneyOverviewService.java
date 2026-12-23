@@ -120,7 +120,8 @@ public class MoneyOverviewService {
             Object currencyId = a.get("currencyId");
             boolean inBase = currencyId == null || baseCurrency == null || currencyId.equals(baseCurrency);
             if (!inBase) {
-                foreign.add(body("id", a.get("id"), "name", a.get("name"), "currencyId", currencyId));
+                foreign.add(body("id", a.get("id"), "name", a.get("name"), "currencyId", currencyId,
+                        "foreignBalance", a.get("foreignBalance")));
                 continue;
             }
             String[] g = drawerIds.contains(a.get("id")) ? GROUPS.get("drawer")
@@ -205,7 +206,11 @@ public class MoneyOverviewService {
             attention.add(attention("config_incomplete", "warning", "No cash register is set up, so the POS cannot take cash",
                     null, "/settings/registers", "Add register"));
         }
-        attention.addAll(settlementReminders(orgId, methods, balanceOf));
+        // a method paid straight into a bank account has nothing for a provider to settle
+        Set<Object> banks = new HashSet<>();
+        accounts.stream().filter(a -> "bank".equals(a.get("accountType"))).forEach(a -> banks.add(a.get("id")));
+        attention.addAll(settlementReminders(orgId, methods.stream().filter(m -> !banks.contains(m.get("accountId")))
+                .toList(), balanceOf));
 
         Map<String, Object> recent = activity.list(new MoneyActivityService.Filters(null, null, null, null, null, null, null, 1, 10));
         List<Map<String, Object>> types = new ArrayList<>(byType.values());
@@ -217,6 +222,7 @@ public class MoneyOverviewService {
                 "today", today, "attention", attention, "recent", ((Map<String, Object>) recent).get("data"));
     }
 
+    /** Today's flow without reversed entries and their reversals, as on the Money Activity page the figures open. */
     private Map<String, Object> todayTotals(String orgId, List<String> accountIds, Instant[] range) {
         if (accountIds.isEmpty()) {
             return body("externalIn", "0.00", "externalOut", "0.00", "internalMoved", "0.00", "posReceipts", "0.00",
@@ -228,7 +234,7 @@ public class MoneyOverviewService {
                         + MoneyActivityTaxonomy.sqlList(MoneyActivityTaxonomy.POS_SALE_SOURCE_TYPES) + "), false) AS pos,"
                         + " SUM(jl.\"baseDebit\") AS d, SUM(jl.\"baseCredit\") AS c FROM \"JournalLine\" jl"
                         + " JOIN \"JournalEntry\" je ON je.id = jl.\"journalEntryId\" WHERE jl.\"organizationId\" = :org"
-                        + " AND jl.\"accountId\" IN (:ids) AND je.status::text IN ('posted', 'reversed')"
+                        + " AND jl.\"accountId\" IN (:ids) AND je.status::text = 'posted' AND je.\"reversalOfId\" IS NULL"
                         + " AND je.\"postingDate\" >= :start AND je.\"postingDate\" < :end GROUP BY je.id) x GROUP BY x.pos")
                 .param("org", orgId).param("ids", accountIds).param("start", FiscalPeriodControl.ts(range[0]))
                 .param("end", FiscalPeriodControl.ts(range[1])));

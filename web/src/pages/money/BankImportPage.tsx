@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { FileUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,24 +9,34 @@ import { date, money } from '@/lib/format';
 import { apiMessage, notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { Field, OptionalSelect } from '@/pages/fleet/fleet-ui';
-import { useBankAccountOptions, useBankFileImport, type BankFileResult } from '@/features/invoicing/interchange-api';
+import { useCashAccounts } from '@/features/accounting/api';
+import { useBankFileImport, type BankFileResult } from '@/features/invoicing/interchange-api';
 
 const FORMATS = [
   { value: 'auto', label: tx('Detect from the file') },
   { value: 'csv', label: 'CSV' },
+  { value: 'excel', label: 'Excel' },
   { value: 'mt940', label: 'MT940' },
   { value: 'camt053', label: 'camt.053' },
 ];
 
 /** Upload a bank statement (INT-3): preview first, then import; importing the same file twice adds nothing. */
 export function BankImportPage() {
-  const accounts = useBankAccountOptions();
+  const [params, setParams] = useSearchParams();
+  // The accounts the reconciliation screen works on: banks and wallets, which are the ones that send statements.
+  const { data: accounts = [], isLoading, isError } = useCashAccounts();
+  const options = accounts.filter((a) => a.accountType === 'bank' || a.accountType === 'mobile_money');
   const run = useBankFileImport();
-  const [bankAccountId, setBankAccountId] = useState('');
+  const bankAccountId = params.get('account') ?? '';
   const [format, setFormat] = useState('auto');
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<BankFileResult | null>(null);
   const ready = !!bankAccountId && !!file && !run.isPending;
+
+  const chooseAccount = (id: string) => {
+    setParams(id ? { account: id } : {}, { replace: true });
+    setResult(null);
+  };
 
   const go = async (dryRun: boolean) => {
     if (!file) return;
@@ -40,22 +51,37 @@ export function BankImportPage() {
 
   return (
     <div className="space-y-4">
-      <ListPageHeader icon={FileUp} title={tx('Import Bank Statement')} description={tx('CSV, MT940 or camt.053 files from your bank, ready for reconciliation.')} />
+      <ListPageHeader icon={FileUp} title={tx('Import Bank Statement')} description={tx('Excel, CSV, MT940 or camt.053 files from your bank, ready for reconciliation.')} />
       <Card>
         <CardContent className="grid gap-3 pt-4 md:grid-cols-3">
           <Field label={tx('Bank account *')}>
-            <OptionalSelect value={bankAccountId} onChange={setBankAccountId} placeholder={tx('Choose an account')}
-              options={(accounts.data ?? []).map((a) => ({ value: a.id, label: a.bankName ? `${a.name} · ${a.bankName}` : a.name }))} />
+            <OptionalSelect value={bankAccountId} onChange={chooseAccount} placeholder={tx('Choose an account')}
+              options={options.map((a) => ({ value: a.id, label: [`${a.code} ${a.name}`, a.bankName, a.currencyCode].filter(Boolean).join(' · ') }))} />
           </Field>
           <Field label={tx('Format')}>
             <OptionalSelect value={format} onChange={(v) => setFormat(v || 'auto')} placeholder={tx('Detect from the file')} options={FORMATS} />
           </Field>
           <Field label={tx('Statement file *')}>
-            <Input type="file" accept=".csv,.txt,.sta,.mt940,.xml" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setResult(null); }} />
+            <Input type="file" accept=".csv,.txt,.xlsx,.xls,.sta,.940,.mt940,.xml" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setResult(null); }} />
           </Field>
-          <div className="flex gap-2 md:col-span-3">
+          {isError && <p className="text-sm text-destructive md:col-span-3">{tx('Accounts could not be loaded.')}</p>}
+          {!isLoading && !isError && options.length === 0 && (
+            <p className="text-sm text-muted-foreground md:col-span-3">
+              {tx('No bank or mobile money account exists yet.')}{' '}
+              <Link to="/accounts/cash-accounts/accounts?new=bank" className="text-primary hover:underline">{tx('Add bank account')}</Link>
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground md:col-span-3">
+            {tx('An Excel or CSV file needs a heading row with a date and an amount column, or separate debit and credit columns. PDF statements cannot be read.')}
+          </p>
+          <div className="flex flex-wrap gap-2 md:col-span-3">
             <Button variant="outline" disabled={!ready} onClick={() => go(true)}>{tx('Preview')}</Button>
             <Button disabled={!ready} onClick={() => go(false)}>{tx('Import')}</Button>
+            {bankAccountId && (
+              <Button variant={result && !result.dryRun ? 'default' : 'ghost'} asChild>
+                <Link to={`/bank-reconciliation?account=${bankAccountId}`}>{tx('Reconcile this account')}</Link>
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

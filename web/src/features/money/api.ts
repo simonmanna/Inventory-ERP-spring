@@ -97,7 +97,7 @@ export interface MoneyOverview {
   todayDate?: string;
   totalAvailableBookBalance: string;
   byType: { key: string; label: string; balance: string; accountCount: number }[];
-  foreignCurrencyAccounts: { id: string; name: string; currencyId: string }[];
+  foreignCurrencyAccounts: { id: string; name: string; currencyId: string; foreignBalance?: string | null }[];
   openRegisters: {
     registerId: string;
     registerName: string;

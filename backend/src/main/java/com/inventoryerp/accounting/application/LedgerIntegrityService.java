@@ -334,7 +334,7 @@ public class LedgerIntegrityService {
                 SELECT DISTINCT ON (s."bankAccountId") s.id, s."bankAccountId", s."statementDate", s."ledgerBalance",
                        a.code
                   FROM "BankReconciliationStatement" s JOIN "Account" a ON a.id = s."bankAccountId"
-                 WHERE s."organizationId" = ?
+                 WHERE s."organizationId" = ? AND s."reopenedAt" IS NULL
                  ORDER BY s."bankAccountId", s."statementDate" DESC""").param(org()))) {
             String accountId = (String) st.get("bankAccountId");
             ForeignCash.Denomination fx = ForeignCash.of(jdbc, org(), accountId);

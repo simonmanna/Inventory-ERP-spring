@@ -34,7 +34,8 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
     }
 
     void importLines(String account, List<Map<String, Object>> lines) {
-        ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", account, "currencyCode", "UGX",
+        ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", account, "currencyCode",
+                baseCurrency(demoOrg),
                 "lines", lines));
     }
 
@@ -54,7 +55,7 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
     @Test
     @DisplayName("[B5][owner:accounting][ACC-6] API auto-match pairs an outgoing statement line with its payment")
     void outgoingLineMatches() {
-        String account = UUID.randomUUID().toString();
+        String account = freshBankAccount();
         String out = payment(account, "outbound", 500);
         importLines(account, List.of(line("OUT-1", -500)));
         JsonNode run = unsignedMatch(account);
@@ -65,7 +66,7 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
     @Test
     @DisplayName("[B5][owner:accounting][ACC-6] a payment matched in an earlier run is never matched again")
     void noCrossRunDuplicate() {
-        String account = UUID.randomUUID().toString();
+        String account = freshBankAccount();
         payment(account, "inbound", 90);
         importLines(account, List.of(line("IN-1", 90)));
         assertThat(unsignedMatch(account).get("matched").asInt()).isEqualTo(1);
@@ -78,7 +79,7 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
     @Test
     @DisplayName("[B5][owner:accounting][ACC-6] signed mode (the web screen) handles both cases correctly")
     void signedModeIsCorrect() {
-        String account = UUID.randomUUID().toString();
+        String account = freshBankAccount();
         payment(account, "outbound", 500);
         payment(account, "inbound", 90);
         importLines(account, List.of(line("S-OUT", -500), line("S-IN", 90), line("S-IN2", 90)));
@@ -108,7 +109,8 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
                             .substring(0, 6), partner, day + " 10:00:00", bank, amount).update();
         }
         // The bank shows the 300 receipt and a 15 charge not yet in the books; the 200 receipt is not on the statement.
-        okAs(b, 200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank, "currencyCode", "UGX",
+        okAs(b, 200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank, "currencyCode",
+                baseCurrency(b.org()),
                 "lines", List.of(Map.of("postedAt", day, "externalRef", "R300", "description", "Receipt", "amount", 300),
                         Map.of("postedAt", day, "externalRef", "FEE", "description", "Charge", "amount", -15))));
         okAs(b, 200, "POST", "/bank-reconciliation/match?bankAccountId=" + bank, Map.of());
@@ -128,7 +130,8 @@ class Acc0BankReconciliationIT extends AccountingFixtures {
                 + " status = 'matched'").param(b.org()).query(String.class).single();
         assertThat(as(b, "POST", "/bank-reconciliation/unmatch/" + matchedLine, null).status()).as("unmatch locked")
                 .isEqualTo(400);
-        Res late = as(b, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank, "currencyCode", "UGX",
+        Res late = as(b, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank, "currencyCode",
+                baseCurrency(b.org()),
                 "lines", List.of(Map.of("postedAt", day, "externalRef", "LATE", "description", "Late", "amount", 1))));
         assertThat(late.status()).as("import into a locked statement").isEqualTo(400);
     }
