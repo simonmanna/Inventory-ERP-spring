@@ -100,8 +100,17 @@ current liabilities, capital expenditure, borrowings, equity; reconciles opening
 ## Deviations and limits
 
 - Ledger reports read posted lines; subledger reports read documents, payments, stock and asset tables read-only.
-- AR / AP aging before today rebuilds residuals from payment allocations and deposit applications by date;
-  receipt-voucher payables are always current.
+- **Open amounts at a past day (2026-12-23).** AR / AP aging, open documents, statements of the tie-out and the
+  month-end checklist take the stored open amount and undo what changed it after the day (`OpenAmountChanges`):
+  payments, credit applied to invoices, credit paid out, supplier bill write-offs, debit notes, settled supplier claims,
+  and at the till goods of a credit sale brought back and write-offs. A void, reversal or cancellation counts from the
+  date of its reversing entry, so nothing done after a month was closed changes what a customer or supplier owed at its
+  end, and the list equals the ledger of that day. An allocation counts from the later of the payment's (or credit
+  note's) and the document's date, whenever it was made; before that date the payment shows as not yet used. Applying an
+  advance of last month to an invoice of last month today therefore takes both off last month's list, and the balance of
+  the customer stays. Before, refunds of credit notes and credit applied to invoices were missing, an invoice paid from
+  a deposit was reduced twice, and a voided payment or a document cancelled later was forgotten. Receipt-voucher
+  payables are always current. Test: `OpenItemsAtPastDayIT`.
 - EFRIS reconciliation reads the fiscal fields of POS invoices; sales documents outside the POS are matched against the
   EFRIS portal export (no import yet).
 - Not built (no data in the system): IFRS 16 leases (owner to decide), contingent liabilities, subsequent events,
