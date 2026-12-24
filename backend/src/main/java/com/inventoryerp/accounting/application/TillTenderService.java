@@ -1,6 +1,6 @@
 package com.inventoryerp.accounting.application;
 
-import com.inventoryerp.kernel.common.OfflineReplay;
+import com.inventoryerp.kernel.common.KeptPayment;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -175,15 +175,17 @@ public class TillTenderService {
      * <p>Rules (ADR-S106 4 and 6): a tender in a till currency is worth {@code round(tenderAmount × buy rate)}; the till
      * names the rate row it showed and is refused when that is no longer the rate in force; only one tender may be worth
      * more than it pays, and it must be cash; the legs of the change (other currencies at the sell rate) add up exactly
-     * to the change due; a leg cannot be more than its drawer holds. An offline replay keeps the till's rates, marks a
-     * tender whose rate was not the one in force for review, completes a change short of the amount due in the
-     * functional currency and is not refused for a drawer balance: the money has already changed hands.
+     * to the change due; a leg cannot be more than its drawer holds. A sale made without a connection
+     * ({@link KeptPayment#moneyMoved}) keeps the till's rates, marks a tender whose rate was not the one in force for
+     * review, completes a change short of the amount due in the functional currency and is not refused for a drawer
+     * balance or a currency the tills no longer take: the money has already changed hands.
      *
      * <p>What is given back in the functional currency is given in {@code steps}: 10,375 due is 10,400 where cash is
      * rounded to 100, and 40 is nothing. A till that names the exact amount told the cashier so, and is believed.
      *
      * @param cashTip a cash tip taken out of the cash handed over (functional currency), or zero
-     * @param at      when the payment happened
+     * @param at      when the payment happened, by the till's clock: read for money that has changed hands already. Any
+     *                other payment is made now, at the rate in force now, however wrong that clock is
      * @param lock    lock the drawer accounts the change leaves (inside the payment's transaction)
      */
     public Plan plan(List<TenderIn> tenders, List<LegIn> changeIn, String cashSessionId, BigDecimal cashTip,
@@ -204,9 +206,9 @@ public class TillTenderService {
         for (LegIn l : change) {
             anyForeign |= isForeign(l.currency(), base);
         }
-        boolean offline = OfflineReplay.active();
+        boolean offline = KeptPayment.moneyMoved();
         int baseScale = scale(base);
-        Instant when = at == null ? Instant.now() : at;
+        Instant when = offline && at != null ? at : Instant.now();
         if (anyForeign) {
             gate.requireOn();
         }
@@ -352,13 +354,16 @@ public class TillTenderService {
             throw ApiException.badRequest(code + " amounts take at most " + ccy.decimals() + " decimals");
         }
         TillRateService.InForce buy = rate(org, base, ccy, t.rateId(), true, when, offline);
-        boolean review = false;
-        if (offline) {
-            TillRateService.Pair now = rates.inForce(code, when, ccy.single());
-            review = now == null || !now.buy().rateId().equals(buy.rateId());
-        }
+        // not the rate in force when the money was taken, nor now: the till's clock may be behind a new rate
+        boolean review = offline && !inForce(ccy, buy.rateId(), when) && !inForce(ccy, buy.rateId(), Instant.now());
         return new Tender(code, amount, buy.rate(), buy.rateId(),
                 amount.multiply(buy.rate()).setScale(baseScale, RoundingMode.HALF_UP), review);
+    }
+
+    /** Whether {@code rateId} is the rate {@code ccy} is taken at, at {@code at}. */
+    private boolean inForce(TillCurrency ccy, String rateId, Instant at) {
+        TillRateService.Pair pair = rates.inForce(ccy.code(), at, ccy.single());
+        return pair != null && pair.buy().rateId().equals(rateId);
     }
 
     /**

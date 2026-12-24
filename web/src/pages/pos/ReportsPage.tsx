@@ -998,7 +998,12 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
     { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
     { key: 'currency', header: tx('Currency'), sort: (r) => r.currency, cell: (r) => <span className="font-semibold">{r.currency}</span>, text: (r) => r.currency },
     amount('opening', tx('At the start'), (r) => r.opening),
-    { ...amount('taken', tx('Taken'), (r) => r.taken, (r) => r.takenValue), footer: totalOf((r: CurrencyTakingsRow) => r.takenValue) },
+    {
+      ...amount('taken', tx('Taken'), (r) => r.taken, (r) => r.takenValue),
+      // A total that leaves out what is hidden would read as if nothing was taken.
+      footer: rows.some((r) => r.takenValue == null) ? () => <span className="text-xs text-slate-400">{hiddenText}</span>
+        : totalOf((r: CurrencyTakingsRow) => r.takenValue),
+    },
     worth('takenValue', tx('Taken, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.takenValue),
     amount('changeGiven', tx('Given as change'), (r) => r.changeGiven),
     ...(some((r) => r.refunded) ? [amount('refunded', tx('Refunded'), (r) => r.refunded)] : []),

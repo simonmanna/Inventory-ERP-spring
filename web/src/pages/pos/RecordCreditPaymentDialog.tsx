@@ -1,5 +1,5 @@
 import { usePaymentAccounts, accountsForMethod } from '@/features/pos/payment-accounts';
-import { pendingEntityOperationKey, recoverEntitySaleOperation } from '@/features/pos/offline-queue';
+import { forgetFinishedOperation, pendingEntityOperationKey, recoverEntitySaleOperation } from '@/features/pos/offline-queue';
 /**
  * Collect against an open credit (house-account) invoice.
  *
@@ -13,7 +13,7 @@ import { pendingEntityOperationKey, recoverEntitySaleOperation } from '@/feature
  * pays what it is worth, and what it is worth more than the bill is given back
  * as the cashier picks. Cash closes the bill in the company's rounding steps.
  */
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -67,6 +67,10 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
   const { data: accounts = [] } = usePaymentAccounts();
   const [accountId, setAccountId] = useState('');
   const [recovering, setRecovering] = useState(false);
+  const route = `/pos/invoices/${target.invoiceId}/payments`;
+  /** An earlier payment on this bill may still wait for its answer; one that was sent meanwhile does not. */
+  const [checked, setChecked] = useState(false);
+  useEffect(() => { void forgetFinishedOperation(route).catch(() => undefined).then(() => setChecked(true)); }, [route]);
   /** The amount as the cashier typed it; null: the box shows what closes the bill. */
   const [typed, setTyped] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>('cash');
@@ -178,10 +182,10 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
         </DialogHeader>
 
         <form onSubmit={submit} className="space-y-4">
-          {pendingEntityOperationKey(`/pos/invoices/${target.invoiceId}/payments`) && <Button type="button" disabled={recovering} onClick={async () => {
+          {checked && pendingEntityOperationKey(route) && <Button type="button" disabled={recovering} onClick={async () => {
             setRecovering(true);
             try {
-              const result = await recoverEntitySaleOperation(`/pos/invoices/${target.invoiceId}/payments`);
+              const result = await recoverEntitySaleOperation(route);
               refreshAfterPayment(qc);
               toast.success(tx('Original collection confirmed'), changeToast(result));
               onPaid?.(result.settlementStatus === 'settled'); onClose();

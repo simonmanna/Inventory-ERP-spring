@@ -193,6 +193,12 @@ The till keeps the rate rows it last received. A sale made offline carries the i
 keeps that rate: the money was really taken at it. When the rate in force at that moment was another one, the sale is
 still accepted and is listed for review.
 
+That holds however the sale is sent. A registered device sends an operation of the sync protocol. A web till without
+one sends the payment again over the route it was made on, with the time it was made (`X-Offline-Recorded-At`,
+2026-12-24): the customer has left with the change, so the rate, a currency that was switched off since and what the
+drawers gave are not a reason to refuse it. Its first attempt, with the customer still at the till, is refused when the
+rate has changed. The price, the stock and the approvals of such a sale are checked like those of any other request.
+
 ### 13. The unchanged path
 
 A sale with tenders and change in the functional currency only runs the present code and posts the present journals,
@@ -250,8 +256,12 @@ A shift says what one drawer holds and the ledger what an account holds. Nobody 
 in dollars. POS Reports has a tab for it, "Other Currencies", with one row per day, till and currency: at the start, taken,
 given as change, refunded, cash in and out, banked, found by a count, at the end.
 
-- **A row ends with what the books hold.** Its last figure is the ledger balance of the drawer's account when that day of
-  the company was over, in the currency and in value, and each row starts where the one before it ended.
+- **A row ends with what the books hold.** Its last figure is the balance of the drawer's account in the ledger after
+  everything up to that day, in the currency and in value, and each row starts where the one before it ended.
+- **A day is the day of the shift,** as on its X and Z report: what a shift sells, counts and banks after midnight is on the
+  row of the evening it was opened on. What has no shift counts on the day that starts at 06:00, like the other reports of
+  the POS. The journal dates a sale after midnight on the new day and the count and the deposits of the same shift on the
+  old one; rows by the date of the entry would show a drawer below zero every such night.
 - **A row says whether it matches the books:** the drawer movements the tills wrote are what their entries put on the
   account. A difference, an entry no till made and a balance below zero are named on the row. The page also shows the
   result of the reconciliation (every drawer, shift, payment and refund).
@@ -396,7 +406,8 @@ How MC-2 was built, where the rules above left a choice:
   tip is taken in SSP. Take it from SSP cash, or record the tip on its own".
 - **Offline.** A replayed sale keeps the rate row its till named and is never refused for a drawer balance; when that
   row was not the rate in force at the time, the payment carries `tenderRateReview` and the invoice an audit entry
-  `offline_till_rate_variance`. Change the till did not state is completed in the functional currency.
+  `offline_till_rate_variance`. Change the till did not state is completed in the functional currency. The clock of a
+  till counts only here: any other payment is made at the rate in force when the server gets it.
 - **Receipts** print the company's own currency code where the Nest receipt printed `UGX` for every company, one line
   per tender in another currency (`USD 100 @ 4,500:`), and the change per currency when any of it left in another one.
 

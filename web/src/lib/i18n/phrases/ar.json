@@ -18480,6 +18480,7 @@
   "The part leaves stock now and its cost goes to this vehicle.": "",
   "the payment": "",
   "The payment and its journal are kept and reversed. Settled documents return to unpaid.": "",
+  "The payment before this one has been saved in the meantime. Look at what is still owed, then take the next one.": "تم حفظ الدفعة السابقة في هذه الأثناء. راجع المبلغ المتبقي، ثم استلم الدفعة التالية.",
   "The PDF could not be made": "تعذر إنشاء ملف PDF",
   "The people below could not be loaded.": "تعذر تحميل قائمة المستوى الأدنى.",
   "The period before the previous one could not be loaded, so the comparison slides show two periods.": "تعذّر تحميل الفترة التي تسبق الفترة السابقة، لذلك تعرض شرائح المقارنة فترتين.",

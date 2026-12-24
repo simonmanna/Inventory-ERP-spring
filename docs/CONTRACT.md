@@ -235,7 +235,9 @@ New surface with no Nest equivalent, so nothing in sections 1–13 changes. Full
   (`POST /pos/shifts/{id}/close`, `/pos/sessions/{id}/reconcile`, `/pos/orders/{id}/pay|void|close`).
 - `X-Offline-Recorded-At: <ISO instant>` on a web POS queue replay (`/pos/checkout`,
   `/pos/operation-approval`, `/pos/cash-operations`, `/pos/sessions`) lets a sale taken *before*
-  writes stopped reach the books instead of answering 402.
+  writes stopped reach the books instead of answering 402. On every payment route of the till it says that the money
+  changed hands then: the exchange rates of the till are kept (ADR-S106, rule 12) instead of answering 409
+  `TILL_RATE_CHANGED`.
 
 ## 15. Health
 

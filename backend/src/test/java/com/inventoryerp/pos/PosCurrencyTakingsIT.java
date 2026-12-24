@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,12 +31,22 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
 
     static final LocalDate TODAY = LocalDate.now(ZoneOffset.UTC);
 
+    /** It is noon at these companies, whatever the clock says while the test runs: the day of a till starts at 06:00. */
+    @Override
+    protected Books freshBooks() {
+        Books b = super.freshBooks();
+        int ahead = 12 - LocalTime.now(ZoneOffset.UTC).getHour();
+        jdbc.sql("UPDATE \"Organization\" SET timezone = ? WHERE id = ?").params(ahead == 0 ? "UTC"
+                : "Etc/GMT" + (ahead > 0 ? "-" : "+") + Math.abs(ahead), b.org()).update();
+        return b;
+    }
+
     JsonNode takings(Till t, LocalDate from, LocalDate to, String registerId) {
         return okAs(t.b(), 200, "GET", "/pos/reports/currency-takings?fromDate=" + from + "&toDate=" + to
                 + (registerId == null ? "" : "&registerId=" + registerId), null);
     }
 
-    /** All of the last two days, whatever the clock says while the test runs. */
+    /** All of the last two days. */
     JsonNode takings(Till t) {
         return takings(t, TODAY.minusDays(1), TODAY.plusDays(1), null);
     }
@@ -110,6 +121,11 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
     JsonNode ok(Res r) {
         assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
         return r.body();
+    }
+
+    /** A till whose shift was opened yesterday at 20:00 and is open still. */
+    Till sinceYesterday() {
+        return till(Instant.now().minus(16, ChronoUnit.HOURS));
     }
 
     Map<String, Object> offline(Till t, Map<String, Object> body) {
@@ -205,12 +221,15 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
     @Test
     @DisplayName("each day starts with what the day before left; a sale made offline at an old rate is listed")
     void dayAfterDay() {
-        Till t = till();
+        Till t = sinceYesterday();
         Map<String, Object> usd = tender(t, t.usd(), 45000, 10);
         Map<String, Object> yesterday = sale(t, List.of(usd, tender("cash", 55000)), null);
         yesterday.put("occurredAt", TODAY.minusDays(1).atTime(LocalTime.NOON).toInstant(ZoneOffset.UTC).toString());
         offline(t, yesterday);
-        checkout(t, List.of(tender(t, t.usd(), 90000, 20), tender("cash", 10000)), null);
+        String second = nextShift(t, 55000, 10);
+        Map<String, Object> today = sale(t, List.of(tender(t, t.usd(), 90000, 20), tender("cash", 10000)), null);
+        today.put("cashSessionId", second);
+        ok(moneyAs(t.b(), "POST", "/pos/checkout", today));
 
         List<JsonNode> both = rows(takings(t), t.usd());
         assertThat(both).hasSize(2);
@@ -228,7 +247,9 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
 
         // the rate moves to 4,700; a till that did not know it yet sold 10 USD at 4,500
         tillRate(t.b(), t.usd(), "4700", "4800");
-        Map<String, Object> old = offline(t, sale(t, List.of(usd, tender("cash", 55000)), null));
+        Map<String, Object> late = sale(t, List.of(usd, tender("cash", 55000)), null);
+        late.put("cashSessionId", second);
+        Map<String, Object> old = offline(t, late);
         JsonNode listed = null;
         for (JsonNode o : takings(t, TODAY, TODAY.plusDays(1), null).get("oldRates")) {
             if (old.get("invoiceId").equals(o.get("invoiceId").asString())) {
@@ -259,22 +280,69 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
     }
 
     @Test
-    @DisplayName("a day is the company's own: 22:30 UTC is the next day in Kampala")
-    void theDayIsTheCompanys() {
-        Till t = till();
-        jdbc.sql("UPDATE \"Organization\" SET timezone = 'Africa/Kampala' WHERE id = ?").param(t.b().org()).update();
-        LocalDate day = LocalDate.now(ZoneId.of("Africa/Kampala")).minusDays(2);
-        for (String[] at : new String[][] {{day + "T20:30:00Z", "1"}, {day + "T22:30:00Z", "2"}}) {
-            int notes = Integer.parseInt(at[1]);
-            Map<String, Object> body = sale(t, List.of(tender(t, t.usd(), notes * 4500, notes), tender("cash",
-                    100000 - notes * 4500)), null);
-            body.put("occurredAt", Instant.parse(at[0]).toString());
-            offline(t, body);
-        }
-        List<JsonNode> rows = rows(takings(t, day, day.plusDays(1), null), t.usd());
+    @DisplayName("a shift that runs past midnight is one day, whatever day its entries are dated")
+    void aShiftPastMidnightIsOneDay() {
+        Till t = sinceYesterday();
+        LocalDate evening = TODAY.minusDays(1);
+        // the journal dates these sales today, and the deposit and the count of the same shift yesterday
+        checkout(t, List.of(tender(t, t.usd(), 45000, 10), tender("cash", 55000)), null);
+        checkout(t, List.of(tender(t, t.usd(), 90000, 20), tender("cash", 10000)), null);
+        String safe = cashAccount(t.b(), "bank", t.usd());
+        bank(t, t.sessionId(), 25, safe, null);
+        ok(moneyAs(t.b(), "POST", "/cash-sessions/close", Map.of("sessionId", t.sessionId(), "closingCounted", 65000,
+                "closingCurrencies", List.of(Map.of("currency", t.usd(), "counted", 4)), "varianceReason",
+                "One note short")));
+        assertThat(jdbc.sql("SELECT count(DISTINCT company_day(e.\"postingDate\", o.timezone)) FROM \"JournalLine\" l"
+                        + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"Organization\" o ON o.id ="
+                        + " e.\"organizationId\" WHERE l.\"accountId\" = ?").param(t.usdDrawer()).query(Integer.class)
+                .single()).as("days in the ledger").isEqualTo(2);
+        JsonNode row = only(takings(t), t.usd());
+        figures(row, "date", evening.toString(), "opening", "0", "taken", "30", "banked", "25", "countDifference",
+                "-1", "closing", "4", "matches", "true");
+        assertThat(row.get("problems")).as(row.toString()).isEmpty();
+        addsUp(row);
+        assertThat(takings(t, TODAY, TODAY, null).get("rows")).as("nothing of it is of today").isEmpty();
+
+        // what is brought to the bank after the close is a matter of the day it is brought
+        bank(t, t.sessionId(), 4, safe, null);
+        List<JsonNode> rows = rows(takings(t), t.usd());
         assertThat(rows).hasSize(2);
-        figures(rows.get(0), "date", day.plusDays(1).toString(), "opening", "1", "taken", "2", "closing", "3");
-        figures(rows.get(1), "date", day.toString(), "opening", "0", "taken", "1", "closing", "1");
+        figures(rows.get(0), "date", TODAY.toString(), "opening", "4", "banked", "4", "closing", "0");
+        figures(rows.get(1), "date", evening.toString(), "closing", "4");
+    }
+
+    @Test
+    @DisplayName("what has no shift counts on the day that starts at 06:00 on the company's clock")
+    void withoutAShiftTheDayStartsAtSix() {
+        Till t = till();
+        ZoneId zone = ZoneId.of("Africa/Kampala");
+        jdbc.sql("UPDATE \"Organization\" SET timezone = ? WHERE id = ?").params(zone.getId(), t.b().org()).update();
+        LocalDate day = LocalDate.now(zone).minusDays(1);
+        for (int[] at : new int[][] {{5, 59, 1}, {6, 1, 2}}) {
+            byHand(t, day.atTime(at[0], at[1]).atZone(zone).toInstant(), at[2]);
+        }
+        List<JsonNode> rows = rows(takings(t, day.minusDays(1), day, null), t.usd());
+        assertThat(rows).hasSize(2);
+        figures(rows.get(0), "date", day.toString(), "opening", "1", "other", "2", "closing", "3");
+        figures(rows.get(1), "date", day.minusDays(1).toString(), "opening", "0", "other", "1", "closing", "1");
+    }
+
+    /** Somebody books {@code amount} of the currency into the drawer's account by hand. */
+    void byHand(Till t, Instant at, int amount) {
+        inTenant(t.b().org(), t.b().ownerId(), () -> posting.post(PostingRequest.of("GEN", at, "By hand", "test",
+                UUID.randomUUID().toString(), "test:" + UUID.randomUUID(), List.of(
+                        PostingRequest.Line.debit(t.usdDrawer(), String.valueOf(amount * 4500), null)
+                                .inCurrency(t.usd(), String.valueOf(amount)),
+                        PostingRequest.Line.credit(account(t.b().org(), "3100"), String.valueOf(amount * 4500),
+                                null)))));
+    }
+
+    /** The till's shift is counted without a difference and the next one opens today; its id. */
+    String nextShift(Till t, int base, int usd) {
+        ok(moneyAs(t.b(), "POST", "/cash-sessions/close", Map.of("sessionId", t.sessionId(), "closingCounted", base,
+                "closingCurrencies", List.of(Map.of("currency", t.usd(), "counted", usd)))));
+        return ok(moneyAs(t.b(), "POST", "/cash-sessions/open", Map.of("cashRegisterId", t.registerId(),
+                "openingFloat", base))).get("id").asString();
     }
 
     // ------------------------------------------------------------------ who may see it
@@ -300,15 +368,10 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
     @Test
     @DisplayName("a blind count stays blind: neither the takings of the open shift nor what its drawer holds")
     void aBlindCountStaysBlind() {
-        Till t = till();
+        Till t = sinceYesterday();
         // yesterday's shift took 10 USD and was counted; today's opened with them and took 20 more
-        Map<String, Object> yesterday = sale(t, List.of(tender(t, t.usd(), 45000, 10), tender("cash", 55000)), null);
-        yesterday.put("occurredAt", TODAY.minusDays(1).atTime(LocalTime.NOON).toInstant(ZoneOffset.UTC).toString());
-        offline(t, yesterday);
-        ok(moneyAs(t.b(), "POST", "/cash-sessions/close", Map.of("sessionId", t.sessionId(), "closingCounted", 55000,
-                "closingCurrencies", List.of(Map.of("currency", t.usd(), "counted", 10)))));
-        String second = ok(moneyAs(t.b(), "POST", "/cash-sessions/open", Map.of("cashRegisterId", t.registerId(),
-                "openingFloat", 55000))).get("id").asString();
+        checkout(t, List.of(tender(t, t.usd(), 45000, 10), tender("cash", 55000)), null);
+        String second = nextShift(t, 55000, 10);
         Map<String, Object> later = sale(t, List.of(tender(t, t.usd(), 90000, 20), tender("cash", 10000)), null);
         later.put("cashSessionId", second);
         ok(moneyAs(t.b(), "POST", "/pos/checkout", later));

@@ -22,11 +22,14 @@ import org.springframework.transaction.annotation.Transactional;
  * currency: what was taken, given as change, refunded, put in, taken out and banked, what a count found missing or
  * over, and what the drawer held when the day ended. Read only.
  *
- * <p>A day is the calendar day of the company the journal entry is dated, so the last figure of a row is what the
- * ledger says of the drawer's account on that day, and the rows of a till follow from each other: what it held before,
- * plus and minus the row, is what it holds after. {@code matches} compares the two records of the same money, the
- * drawer movements the till wrote and the journal lines on the drawer's account. The checks behind it, shift by shift
- * and payment by payment, are in {@link TillCurrencyReconciliation}.
+ * <p>A day is the one of the shift, as on its X and Z report: what it sells, counts and banks after midnight belongs to
+ * the evening it was opened on. What has no shift counts on the trading day, which starts at 06:00, as in the other
+ * reports of the POS. (The journal dates a sale after midnight on the new day and the count and the deposits of the same
+ * shift on the old one, so rows by the date of the entry would show a drawer below zero every such night.) The figures
+ * are those of the ledger all the same, and the rows of a till follow from each other: what it held before, plus and
+ * minus the row, is what it holds after, and the last one is the balance of the drawer's account. {@code matches}
+ * compares the two records of the same money, the drawer movements the till wrote and the journal lines on the drawer's
+ * account. The checks behind it, shift by shift and payment by payment, are in {@link TillCurrencyReconciliation}.
  *
  * <p>A caller who closes blind ({@link CashSessionService#blindRegisters}) gets neither the takings of an open shift
  * nor what its drawer holds: {@code null}, and {@code blind: true} on the row.
@@ -184,15 +187,27 @@ public class TillCurrencyTakings {
         return out;
     }
 
-    /** What the ledger moved on the drawers' accounts, per day and by what it says of the reason. */
+    /**
+     * SQL for the day something belongs to: the one of its shift ({@code shift}, the alias of a {@code CashSession} that
+     * may be missing), else the trading day of the moment {@code at} ({@link OrgDates#tradingDate}). Exactly midnight is
+     * a date that was typed without a time and stays that date ({@code company_day}).
+     */
+    private static String day(String shift, String at) {
+        return "coalesce(" + shift + ".\"businessDate\", company_day(CASE WHEN " + at + " = date_trunc('day', " + at
+                + ") THEN " + at + " ELSE " + at + " - interval '" + OrgDates.TRADING_DAY_START_HOUR + " hours' END))";
+    }
+
+    /**
+     * What the ledger moved on the drawers' accounts, per day and by what it says of the reason. The shift of an entry is
+     * that of the drawer movement it belongs to, or the one it opens or counts; a deposit after the close is a matter of
+     * the day it was made.
+     */
     private void ledger(String org, LocalDate from, LocalDate to, Map<String, Key> accounts,
             Map<Key, Drawer> drawers) {
         List<String> ids = accounts.keySet().stream().map(k -> k.substring(0, k.indexOf('|'))).distinct().toList();
-        jdbc.sql("SELECT l.\"accountId\", upper(l.\"currencyId\"), CASE WHEN company_day(e.\"postingDate\") < :from"
-                        + " THEN '" + BEFORE + "' WHEN company_day(e.\"postingDate\") > :to THEN '" + AFTER + "' ELSE"
-                        + " company_day(e.\"postingDate\")::text END AS day, CASE WHEN e.id IN (SELECT"
-                        + " m.\"journalEntryId\" FROM \"CashCurrencyMovement\" m WHERE m.\"organizationId\" = :org AND"
-                        + " m.\"journalEntryId\" IS NOT NULL) THEN 'movements' WHEN e.\"sourceType\" ="
+        jdbc.sql("SELECT l.\"accountId\", upper(l.\"currencyId\"), CASE WHEN e.day < :from THEN '" + BEFORE
+                        + "' WHEN e.day > :to THEN '" + AFTER + "' ELSE e.day::text END AS day, CASE WHEN"
+                        + " e.recorded THEN 'movements' WHEN e.\"sourceType\" ="
                         // A float brought from a safe is put in: its entry has a second line in the currency. A drawer
                         // that opens with more or less than the ledger has is a difference found by a count.
                         + " 'cash_session_opening' AND EXISTS (SELECT 1 FROM \"JournalLine\" o WHERE"
@@ -200,9 +215,16 @@ public class TillCurrencyTakings {
                         + " upper(l.\"currencyId\")) THEN 'float' WHEN e.\"sourceType\" IN ('cash_session_opening',"
                         + " 'cash_session_variance') THEN 'difference' WHEN e.\"sourceType\" ="
                         + " 'cash_session_banking' THEN 'banked' ELSE 'other' END AS source, sum(l.debit - l.credit),"
-                        + " sum(l.\"baseDebit\" - l.\"baseCredit\") FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON"
-                        + " e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = :org AND l.\"accountId\" IN"
-                        + " (:accounts) AND e.status::text IN ('posted', 'reversed') GROUP BY 1, 2, 3, 4")
+                        + " sum(l.\"baseDebit\" - l.\"baseCredit\") FROM \"JournalLine\" l JOIN (SELECT j.id,"
+                        + " j.\"sourceType\", m.shift IS NOT NULL AS recorded, " + day("s", "j.\"postingDate\"")
+                        + " AS day FROM \"JournalEntry\" j LEFT JOIN (SELECT \"journalEntryId\","
+                        + " min(\"cashSessionId\") AS shift FROM \"CashCurrencyMovement\" WHERE \"organizationId\" ="
+                        + " :org AND \"journalEntryId\" IS NOT NULL GROUP BY 1) m ON m.\"journalEntryId\" = j.id LEFT"
+                        + " JOIN \"CashSession\" s ON s.id = coalesce(m.shift, CASE WHEN j.\"sourceType\" IN"
+                        + " ('cash_session_opening', 'cash_session_variance') THEN j.\"sourceId\" END) WHERE"
+                        + " j.\"organizationId\" = :org AND j.status::text IN ('posted', 'reversed')) e ON e.id ="
+                        + " l.\"journalEntryId\" WHERE l.\"organizationId\" = :org AND l.\"accountId\" IN (:accounts)"
+                        + " GROUP BY 1, 2, 3, 4")
                 .param("org", org).param("from", from).param("to", to)
                 .param("accounts", ids)
                 .query(rs -> {
@@ -242,19 +264,16 @@ public class TillCurrencyTakings {
                 });
     }
 
-    /**
-     * What the tills wrote down, on the day of the journal entry it belongs to ({@code company_between} stops before
-     * its second day).
-     */
+    /** What the tills wrote down, on the day of the shift. */
     private void movements(String org, LocalDate from, LocalDate to, Map<String, Key> accounts,
             Map<Key, Drawer> drawers) {
-        jdbc.sql("SELECT m.\"accountId\", upper(m.\"currencyCode\"), company_day(coalesce(e.\"postingDate\","
-                        + " m.\"createdAt\")), m.\"movementType\", coalesce(j.code = 'BANK', false), sum(m.amount),"
-                        + " sum(m.\"baseAmount\") FROM \"CashCurrencyMovement\" m LEFT JOIN \"JournalEntry\" e ON"
+        String day = day("s", "coalesce(e.\"postingDate\", m.\"createdAt\")");
+        jdbc.sql("SELECT m.\"accountId\", upper(m.\"currencyCode\"), " + day + ", m.\"movementType\", coalesce(j.code ="
+                        + " 'BANK', false), sum(m.amount), sum(m.\"baseAmount\") FROM \"CashCurrencyMovement\" m LEFT"
+                        + " JOIN \"CashSession\" s ON s.id = m.\"cashSessionId\" LEFT JOIN \"JournalEntry\" e ON"
                         + " e.id = m.\"journalEntryId\" LEFT JOIN \"Journal\" j ON j.id = e.\"journalId\" WHERE"
-                        + " m.\"organizationId\" = :org AND company_between(coalesce(e.\"postingDate\","
-                        + " m.\"createdAt\"), :from, :until) GROUP BY 1, 2, 3, 4, 5")
-                .param("org", org).param("from", from).param("until", to.plusDays(1))
+                        + " m.\"organizationId\" = :org AND " + day + " BETWEEN :from AND :to GROUP BY 1, 2, 3, 4, 5")
+                .param("org", org).param("from", from).param("to", to)
                 .query(rs -> {
                     Key key = accounts.get(rs.getString(1) + "|" + rs.getString(2));
                     if (key == null) {
@@ -289,9 +308,10 @@ public class TillCurrencyTakings {
 
     /** What went to a bank, card or mobile-money account in another currency, less what was refunded from it. */
     private void otherwise(String org, String register, LocalDate from, LocalDate to, Map<Key, Drawer> drawers) {
-        jdbc.sql("SELECT s.\"cashRegisterId\", r.code || ' - ' || r.name, p.\"tenderCurrencyId\", c.\"decimalPlaces\","
-                        + " company_day(coalesce(e.\"postingDate\", p.\"paymentDate\")), sum(CASE WHEN"
-                        + " p.direction::text = 'inbound' THEN p.\"tenderAmount\" ELSE -p.\"tenderAmount\" END),"
+        String day = day("s", "coalesce(e.\"postingDate\", p.\"paymentDate\")");
+        jdbc.sql("SELECT s.\"cashRegisterId\", r.code || ' - ' || r.name, p.\"tenderCurrencyId\", c.\"decimalPlaces\", "
+                        + day + ", sum(CASE WHEN p.direction::text = 'inbound' THEN p.\"tenderAmount\" ELSE"
+                        + " -p.\"tenderAmount\" END),"
                         + " sum((CASE WHEN p.direction::text = 'inbound' THEN 1 ELSE -1 END) *"
                         + " round(p.\"tenderAmount\" * p.\"tenderRate\", :scale))"
                         + " FROM \"Payment\" p JOIN \"Currency\" c ON c.code = p.\"tenderCurrencyId\" LEFT JOIN"
@@ -299,10 +319,9 @@ public class TillCurrencyTakings {
                         + " p.\"cashSessionId\" LEFT JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE"
                         + " p.\"organizationId\" = :org AND p.\"tenderCurrencyId\" IS NOT NULL AND"
                         + " p.\"paymentMethod\"::text <> 'cash' AND p.status::text <> 'cancelled' AND"
-                        + " (:register::text IS NULL OR s.\"cashRegisterId\" = :register) AND"
-                        + " company_between(coalesce(e.\"postingDate\", p.\"paymentDate\"), :from, :until)"
-                        + " GROUP BY 1, 2, 3, 4, 5")
-                .param("org", org).param("register", register).param("from", from).param("until", to.plusDays(1))
+                        + " (:register::text IS NULL OR s.\"cashRegisterId\" = :register) AND " + day
+                        + " BETWEEN :from AND :to GROUP BY 1, 2, 3, 4, 5")
+                .param("org", org).param("register", register).param("from", from).param("to", to)
                 .param("scale", baseScale())
                 .query(rs -> {
                     Key key = new Key(rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4));
@@ -378,9 +397,9 @@ public class TillCurrencyTakings {
                         + " v.\"invoiceNumber\" FROM \"PaymentAllocation\" a JOIN \"Invoice\" v ON v.id ="
                         + " a.\"invoiceId\" WHERE a.\"paymentId\" = p.id LIMIT 1) i ON true WHERE p.\"organizationId\""
                         + " = :org AND p.\"tenderRateReview\" AND p.status::text <> 'cancelled' AND (:register::text"
-                        + " IS NULL OR s.\"cashRegisterId\" = :register) AND company_between(p.\"paymentDate\", :from,"
-                        + " :until) ORDER BY p.\"paymentDate\" DESC, p.id")
-                .param("org", org).param("register", register).param("from", from).param("until", to.plusDays(1))
+                        + " IS NULL OR s.\"cashRegisterId\" = :register) AND " + day("s", "p.\"paymentDate\"")
+                        + " BETWEEN :from AND :to ORDER BY p.\"paymentDate\" DESC, p.id")
+                .param("org", org).param("register", register).param("from", from).param("to", to)
                 .query((rs, n) -> new Row(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getTimestamp(5).toInstant(), rs.getString(6), rs.getInt(7), rs.getBigDecimal(8),
                         rs.getBigDecimal(9), rs.getBoolean(10))).list();

@@ -1450,7 +1450,11 @@ What the server does:
   original rate, whatever the policy.
 - Offline replay: the rate row the till named is kept; `Payment.tenderRateReview` is set and the invoice gets the audit
   entry `offline_till_rate_variance` when it was not the rate in force at that time. Drawer balances do not refuse a
-  replay; change the till did not state is completed in the company's currency.
+  replay; change the till did not state is completed in the company's currency. The same holds for a payment a web till
+  sends again over its own route (`X-Offline-Recorded-At`, `KeptPayment.moneyMoved`): checkout, table, order and split
+  bill, credit bill. Only the first attempt is refused with 409 `TILL_RATE_CHANGED`. `occurredAt` decides which rate was
+  in force for these payments only; it did for every payment, so a till whose clock was behind a new rate had its sale
+  refused after the bill was written.
 - Receipts name the company's currency code (the Nest receipt printed `UGX` for every company), add a line per tender
   in another currency (`USD 100 @ 4,500:` and its value) and the change per currency.
 
@@ -1735,8 +1739,11 @@ Answer (amounts are text, in the row's currency; keys that end in `Value` are in
 | `oldRates[]` | Payments a till took without a connection at a rate that was no longer in force: `paymentId`, `invoiceId`, `invoiceNumber`, `registerName`, `paidAt`, `currency`, `decimals`, `amount`, `rate`, `rateInForce`, `difference` (what the money was worth more, or less, at that rate) |
 
 - `opening` + `taken` − `changeGiven` − `refunded` + `cashIn` − `cashOut` − `banked` + `countDifference` + `other` =
-  `closing`, and `closing` is the balance of the drawer's account in the ledger when the day was over. The day is the one
-  of the journal entry, on the company's clock.
+  `closing`, and `closing` is the balance of the drawer's account in the ledger after everything up to that day.
+- The day is the one of the shift (`CashSession.businessDate`), whatever day its entries are dated: a sale after midnight
+  is dated on the new day, the count and the deposits of the same shift on the old one. A deposit after the close counts on
+  the day it is made. What has no shift counts on the day that starts at 06:00 on the company's clock
+  (`OrgDates.tradingDate`), like the other reports of the POS.
 - `matches` is false with a reason in `problems`: `movements_differ` (the drawer movements are not what their entries put
   on the account), `entry_without_till` (an entry no till made; its amount is in `other`), `below_zero`.
 - `otherwise` is what a mobile-money or bank account held in the currency received, less refunds. It never was in the
@@ -1744,8 +1751,8 @@ Answer (amounts are text, in the row's currency; keys that end in `Value` are in
 - A shift that puts the float in from a safe shows it as `cashIn`; a drawer that opens with more or less than the ledger
   has shows it as `countDifference`, as the close does.
 - **A blind count stays blind.** For a till with an open shift, a caller who closes blind (`CashSessionService.blindFor`)
-  gets `blind: true` and `null` for `taken`, `changeGiven`, `refunded`, `closing` and their values from the day the shift
-  was opened (and for `opening` of the days after it), and for `holds` and `value`. The rest of a row (cash in and out,
+  gets `blind: true` and `null` for `taken`, `changeGiven`, `refunded`, `closing` and their values from the day of that
+  shift on (and for `opening` of the days after it), and for `holds` and `value`. The rest of a row (cash in and out,
   banking, a count difference) stays. `GET /pos/reports/currency-reconciliation` does the same.
 
 **A bill sold on credit** (`POST /pos/invoices/{id}/payments`, `PosInvoiceService.collect`):
@@ -1774,11 +1781,13 @@ made at an old rate; CSV and PDF like the other tabs. The window for an
 old credit bill (receivables, customer, partner) offers the currencies of the open shift's till, fills in what closes the
 bill (rounded in the company's cash), says what stays open, and gives change as the payment window does.
 
-Tests: `PosCurrencyTakingsIT` (every kind of movement, day after day, money that is not in the drawer, the company's day,
+Tests: `PosCurrencyTakingsIT` (every kind of movement, day after day, a shift past midnight, money that is not in the drawer,
 what does not match, a blind cashier, 401 and 403), `PosCreditBillCurrencyIT` (odd bills in cash, in parts, dollars in part, next to
 shillings and with change, a rest no coin can pay, a changed rate, the receipt, a return; each ends with the drawer, the
-shift and the ledger in agreement); web: `credit-payment.test.ts` (every old bill of a sweep over rates and notes can be
-closed).
+shift and the ledger in agreement), `PosKeptPaymentIT` (a payment the till sends again: the rate changed, the drawers hold
+less, the currency is off, on every payment route; a till whose clock is behind); web: `credit-payment.test.ts` (every old
+bill of a sweep over rates and notes can be closed), `kept-payments.test.ts` (what is sent again and when, what comes to
+the review, what the close names, the parts of a credit bill).
 
 #### MC-5: the check in the browser
 

@@ -276,6 +276,15 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
   }
 }
 
+/**
+ * Sends a payment again. When the money changed hands goes along, not when we got round to sending it: the server takes it
+ * at the rate the till showed then (ADR-S106 rule 12), and lets a sale of before the licence lapsed reach the books
+ * rather than refusing it with a 402. A day's takings must never be lost to billing.
+ */
+const sendAgain = (sale: QueuedSale) => api.post(sale.endpoint ?? '/pos/checkout', sale.payload, {
+  headers: { 'Idempotency-Key': sale.idempotencyKey, 'X-Offline-Recorded-At': new Date(sale.createdAt).toISOString() },
+});
+
 const paying = new Set<string>();
 /** Whether somebody in this window waits for the answer to this payment, and finishes the sale with it. */
 export const isBeingPaid = (key: string): boolean => paying.has(key);
@@ -312,7 +321,7 @@ async function keepAndSend(endpoint: string, input: any, key: string) {
     if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId || sale.endpoint !== endpoint || JSON.stringify(sale.payload) !== JSON.stringify(payload)) throw new Error(tx('A concurrent payment already preserved a different request. Recover the original operation.'));
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: true });
     try {
-      const result = await api.post(endpoint, sale.payload, { headers: { 'Idempotency-Key': key } });
+      const result = await (prior ? sendAgain(sale) : api.post(endpoint, sale.payload, { headers: { 'Idempotency-Key': key } }));
       await tryPut({ ...sale, response: result.data }, COMPLETED_STORE); // booked, whatever the device can still write down
       await removePending(key);
       void pruneCompleted().catch(() => undefined);
@@ -333,13 +342,30 @@ async function keepAndSend(endpoint: string, input: any, key: string) {
   });
 }
 
-function entityOperationSlot(endpoint: string) {
-  const identity = operationIdentity();
-  return `pos-entity-operation:${identity.organizationId}:${identity.operatorId}:${endpoint}`;
+/** Where the till notes the payment on a document (a credit bill, a part of a split bill) that it has no answer to yet. */
+function entityOperationSlot(endpoint: string, { organizationId, operatorId } = operationIdentity()) {
+  return `pos-entity-operation:${organizationId}:${operatorId}:${endpoint}`;
 }
 export function pendingEntityOperationKey(endpoint: string) { return localStorage.getItem(entityOperationSlot(endpoint)); }
+
+/**
+ * Before a new payment on a document: an earlier one that was sent in the background, or discarded, is over. Sent under
+ * its key the new payment would get the answer to the old one: "received", and never booked.
+ */
+export async function forgetFinishedOperation(endpoint: string): Promise<void> {
+  const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
+  if (!key) return;
+  const recorded = await offlineOp(key);
+  if (recorded ? recorded.status === 'applied' : !(await idbGet(key) ?? await idbGet(key, FAILED_STORE))) localStorage.removeItem(slot);
+}
+
 export async function submitEntitySaleOperation(endpoint: string, body: any) {
   const slot = entityOperationSlot(endpoint), earlier = localStorage.getItem(slot), key = earlier ?? newKey();
+  const sent = earlier ? await idbGet<QueuedSale>(earlier, COMPLETED_STORE) : undefined;
+  if (sent && Object.keys(body).some((k) => JSON.stringify(sent.payload[k]) !== JSON.stringify(body[k]))) {
+    localStorage.removeItem(slot);
+    throw refusedHere(tx('The payment before this one has been saved in the meantime. Look at what is still owed, then take the next one.'));
+  }
   localStorage.setItem(slot, key);
   try { const result = await submitSaleOperation(endpoint, body, key); localStorage.removeItem(slot); return result; }
   catch (e: any) { if (nothingBooked(e, !earlier)) localStorage.removeItem(slot); throw e; }
@@ -487,6 +513,12 @@ export async function retryFailed(idempotencyKey: string): Promise<QueuedSale | 
     refused.delete(idempotencyKey);
   };
   await written(write);
+  const { idempotencyKey: key, endpoint } = (moved ?? {}) as Partial<QueuedSale>;
+  if (moved && endpoint && key && key !== idempotencyKey) {
+    // the window of its document asks for this payment by its key
+    const slot = entityOperationSlot(endpoint, moved);
+    if (localStorage.getItem(slot) === idempotencyKey) localStorage.setItem(slot, key);
+  }
   return moved;
 }
 
@@ -540,15 +572,7 @@ export async function replaySale(sale: QueuedSale, wait = true): Promise<ReplayO
 
 async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
   try {
-    const result = await api.post(sale.endpoint ?? '/pos/checkout', sale.payload, {
-      headers: {
-        'Idempotency-Key': sale.idempotencyKey,
-        // When the money changed hands, not when we got round to sending it. If the licence
-        // lapsed in between, the server uses this to let an already-taken sale reach the books
-        // rather than refusing it with a 402 — a day's takings must never be lost to billing.
-        'X-Offline-Recorded-At': new Date(sale.createdAt).toISOString(),
-      },
-    });
+    const result = await sendAgain(sale);
     await tryPut({ ...sale, response: result.data }, COMPLETED_STORE);
     await removePending(sale.idempotencyKey);
     return { status: 'ok' };
@@ -563,9 +587,11 @@ async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
       attempts: sale.attempts + 1,
       lastError: e?.response?.data?.message || e?.message || 'unknown',
     };
+    // The server keeps a refusal it answers with `safeToRetry`, and repeats it under this key for good.
+    const refusedForGood = !!e?.response?.data?.safeToRetry;
     // A manager's approval holds for ten minutes: a sale that waited longer is refused each time, whoever sends it.
     const approvalOver = status === 403 && !!sale.payload?.approvalToken && /approval expired/i.test(next.lastError ?? '');
-    if (approvalOver || (status && status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 409 && status !== 408 && status !== 429)) {
+    if (refusedForGood || approvalOver || (status && status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 409 && status !== 408 && status !== 429)) {
       // 4xx other than 408 (timeout) / 429 (rate-limit) — park for review.
       const failed: FailedSale = { ...next, failedAt: Date.now(), httpStatus: status, rejection: e?.response?.data };
       if (await tryPut(failed, FAILED_STORE)) {
@@ -587,16 +613,16 @@ export async function retryAndSyncFailed(sale: FailedSale): Promise<ReplayOutcom
 }
 
 /** Unresolved ops on this device that must be dealt with before a shift can
- *  close: unsynced sales bound to the session, plus rejected sales whose
- *  rejection was not marked safeToRetry (a rejection may be money). Without a
+ *  close: sales bound to the session that are not sent yet, or that the server
+ *  refused. A refused one was finished at the till, so its money is in the
+ *  drawer, also when the server says that it may be sent again. Without a
  *  session id, only ops that name no session count. */
 export async function blockingOperationsForSession(
   sessionId?: string,
 ): Promise<Array<QueuedSale | FailedSale>> {
   const [pending, failed] = await Promise.all([listPending(), listFailed()]);
   return [...pending, ...failed].filter(
-    (op) => (sessionId ? op.payload?.cashSessionId === sessionId : op.payload?.cashSessionId == null)
-      && !(op as FailedSale).rejection?.safeToRetry,
+    (op) => (sessionId ? op.payload?.cashSessionId === sessionId : op.payload?.cashSessionId == null),
   );
 }
 

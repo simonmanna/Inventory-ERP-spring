@@ -1806,14 +1806,14 @@ public class CashSessionService {
 
     /**
      * The registers with an open shift whose cash the caller must not be told ({@link #blindFor}), each with the day of
-     * the company its shift was opened on; for a report that covers several of them. Empty for a caller who may see it.
+     * its shift; for a report that covers several of them. Empty for a caller who may see it.
      */
     public Map<String, LocalDate> blindRegisters() {
         return inTx(() -> {
             Map<String, LocalDate> out = new HashMap<>();
             if (blindFor(Map.of("status", "open"))) {
-                jdbc.sql("SELECT \"cashRegisterId\", min(company_day(\"openedAt\")) FROM \"CashSession\" WHERE"
-                                + " \"organizationId\" = ? AND status = 'open' GROUP BY 1").param(org())
+                jdbc.sql("SELECT \"cashRegisterId\", min(coalesce(\"businessDate\", company_day(\"openedAt\"))) FROM"
+                                + " \"CashSession\" WHERE \"organizationId\" = ? AND status = 'open' GROUP BY 1").param(org())
                         .query((rs, n) -> out.put(rs.getString(1), rs.getObject(2, LocalDate.class))).list();
             }
             return out;

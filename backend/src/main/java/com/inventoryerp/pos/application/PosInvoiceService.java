@@ -1399,7 +1399,7 @@ public class PosInvoiceService {
             // is then the sum of what each tender is worth, and the single "cash handed over" figure is not read.
             com.inventoryerp.accounting.application.TillTenderService.Plan plan = !namesTillCurrency(tenders, dto) ? null
                     : till.plan(tenderInputs(tenders), changeInputs(dto.get("change")), (String) cashSessionId, cashTip,
-                            cashSteps(), occurredAt != null ? occurredAt : Instant.now(), true);
+                            cashSteps(), occurredAt, true);
             Object amountTendered = plan != null ? PosSql.js(plan.handed()) : dto.get("amountTendered");
             if (amountTendered == null && rounded.signum() != 0) {
                 // the payment is booked for what was open; the receipt says what was handed over for it
