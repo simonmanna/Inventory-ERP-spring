@@ -1070,7 +1070,7 @@ const NAV_SECTIONS: NavSection[] = [
   // ── Insights ──
   {
     // Decision Center (ADR-S107): business intelligence, simulation and predictive planning. Later phases add pages here.
-    zone: 'Insights',
+    zone: 'BI Intelligence and Reporting',
     title: 'Decision Center',
     icon: Compass,
     items: [
