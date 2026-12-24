@@ -148,7 +148,9 @@ public class CrmConfigService {
     public Map<String, Object> lookups() {
         ensureDefaults();
         return Obj.of("stages", stages(), "teams", teams(), "tags", tags(), "sources", sources(true),
-                "lostReasons", lostReasons(true), "competitors", competitors(), "users", users(), "settings", settings());
+                "lostReasons", lostReasons(true), "competitors", competitors(), "users", users(), "settings", settings(),
+                "campaigns", db.rows("SELECT id, name, code, status FROM \"CrmCampaign\" WHERE \"organizationId\" = ? AND"
+                        + " \"deletedAt\" IS NULL ORDER BY lower(name), id LIMIT 1000", org()));
     }
 
     /** Active users of the organization (salespeople pickers). */

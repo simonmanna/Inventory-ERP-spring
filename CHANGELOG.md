@@ -60,7 +60,8 @@ The wire contract (paths, JSON, status codes, error messages) is the NestJS POS-
   credentials in logs (`SecurityChecklistIT`).
 
 ### Changed
-- Patched dependencies over the Spring Boot BOM: Tomcat 11.0.29 (CVE-2026-118028), Jackson 3.1.7 / 2.21.7, jose4j 0.9.6; the unused
+- Spring Boot 4.1.4 with the PostgreSQL driver 42.7.15, Tomcat 11.0.30 and Jackson 3.1.9 / 2.21.9; the last two are no longer pinned
+  by hand. jose4j 0.9.6 stays patched over the Spring Boot BOM; the unused
   AsyncHttpClient (via web-push) is excluded.
 - Web: React Router 6.30.6 → 7.18.6 (`react-router`; `react-router-dom` dropped, imports moved) for
   CVE-2026-139998 (route-matching ReDoS, no 6.x fix). No route or URL changes.

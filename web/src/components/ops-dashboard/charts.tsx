@@ -85,6 +85,8 @@ interface TrendProps {
   onHero?: boolean;
   /** Shorter form for the axis, where the full figure would not fit. */
   axisFormat?: (n: number) => string;
+  /** The values are numbers of things: no 0.5 on the axis. */
+  whole?: boolean;
   /** Lines only: leave a missing value open instead of joining its neighbours. */
   gaps?: boolean;
   /** Lines only: a fixed level to compare with, such as 100 %. */
@@ -92,7 +94,7 @@ interface TrendProps {
 }
 
 /** Bars, stacked bars, an area or lines over time: always one y-scale. */
-export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format = compactNumber, height = 240, onHero, axisFormat, gaps, reference }: TrendProps) {
+export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format = compactNumber, height = 240, onHero, axisFormat, whole, gaps, reference }: TrendProps) {
   const palette = useSeries();
   const color = (s: TrendSeries, i: number) => s.color ?? palette[i % palette.length];
   const ink = onHero ? 'var(--sb-text)' : 'hsl(var(--muted-foreground))';
@@ -110,7 +112,7 @@ export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format
     <>
       <CartesianGrid vertical={false} {...grid} />
       <XAxis dataKey={xKey} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} minTickGap={18} />
-      <YAxis tickFormatter={(v: number) => (axisFormat ?? format)(v)} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} width={52} tickCount={4} />
+      <YAxis tickFormatter={(v: number) => (axisFormat ?? format)(v)} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} width={52} tickCount={4} allowDecimals={!whole} />
       <Tooltip contentStyle={TIP} wrapperStyle={{ direction: pageDirection() }} cursor={kind === 'bars' || kind === 'stacked' ? { fill: ink, fillOpacity: 0.08 } : { stroke: ink, strokeOpacity: 0.4 }} formatter={(v: number, name: string) => [format(Number(v)), name]} />
     </>
   );

@@ -15,6 +15,9 @@ import { useAuthStore } from '@/stores/auth.store';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** The rate a document in a foreign currency was entered with, or 0: one that only names its currency is saved with 1. */
+const rateOf = (d: Invoice) => (Number(d.exchangeRate ?? 0) === 1 ? 0 : Number(d.exchangeRate ?? 0));
+
 /**
  * FX-2 F: allocate a posted payment's unallocated remainder (an advance) to open documents of the same partner and
  * currency: sales invoices for a receipt, vendor bills for a supplier payment. For a foreign payment each row shows an
@@ -61,7 +64,7 @@ export function AllocateAdvanceDialog({ payment, onClose }: { payment: PaymentDe
   /** Estimated realised FX for a row (positive = gain), or null when a rate is unknown. */
   const fxFor = (d: Invoice, amount: number): number | null => {
     if (!foreign || !(amount > 0)) return null;
-    const docRate = Number(d.exchangeRate ?? 0);
+    const docRate = rateOf(d);
     if (!(payRate > 0) || !(docRate > 0)) return null;
     const diff = (payRate - docRate) * amount;
     return inbound ? diff : -diff;
@@ -69,7 +72,8 @@ export function AllocateAdvanceDialog({ payment, onClose }: { payment: PaymentDe
 
   const rows = open.map((d) => ({ d, amount: Number(amounts[d.id]) > 0 ? Number(amounts[d.id]) : 0 }));
   const invalid = rows.some((r) => r.amount > Number(r.d.amountResidual) + 1e-9) || total > unallocated + 1e-9;
-  const fxTotal = rows.reduce((s, r) => s + (fxFor(r.d, r.amount) ?? 0), 0);
+  const estimates = rows.filter((r) => r.amount > 0).map((r) => fxFor(r.d, r.amount));
+  const fxTotal = estimates.reduce<number>((s, v) => s + (v ?? 0), 0);
 
   const autoFill = () => {
     let left = unallocated;
@@ -137,7 +141,7 @@ export function AllocateAdvanceDialog({ payment, onClose }: { payment: PaymentDe
                       <TableCell className="font-medium">{d.documentNumber}</TableCell>
                       <TableCell className="text-xs">{date(d.issueDate)}</TableCell>
                       <TableCell className="text-right tabular-nums">{money(d.amountResidual)}</TableCell>
-                      {foreign && <TableCell className="text-right text-xs tabular-nums">{d.exchangeRate ? String(d.exchangeRate) : '—'}</TableCell>}
+                      {foreign && <TableCell className="text-right text-xs tabular-nums">{rateOf(d) ? String(d.exchangeRate) : '—'}</TableCell>}
                       <TableCell className="text-right">
                         <Input
                           type="number"
@@ -168,7 +172,7 @@ export function AllocateAdvanceDialog({ payment, onClose }: { payment: PaymentDe
           <div className="space-x-3">
             <span>{tx('Allocating')} <b>{money(total)}</b></span>
             <span className={remaining < 0 ? 'text-destructive' : 'text-muted-foreground'}>{tx('Left')} {money(remaining)}</span>
-            {foreign && total > 0 && (
+            {estimates.length > 0 && estimates.every((v) => v != null) && (
               <span className={fxTotal > 0 ? 'text-emerald-700' : fxTotal < 0 ? 'text-red-700' : ''}>
                 {tx('Estimated FX')} {money(fxTotal)} {base}
               </span>
@@ -177,7 +181,9 @@ export function AllocateAdvanceDialog({ payment, onClose }: { payment: PaymentDe
         </div>
         {foreign && (
           <p className="text-xs text-muted-foreground">
-            {tx('Estimated: (payment rate − document rate) × amount; positive is a gain. The posted figure uses each document\'s carrying rate.')}
+            {inbound
+              ? tx('Estimated: (payment rate − document rate) × amount; positive is a gain. The posted figure uses each document\'s carrying rate.')
+              : tx('Estimated: (document rate − payment rate) × amount; positive is a gain. The posted figure uses each document\'s carrying rate.')}
           </p>
         )}
 

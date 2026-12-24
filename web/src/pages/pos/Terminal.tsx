@@ -1,10 +1,11 @@
 import { PendingSaleRecovery } from './PendingSaleRecovery';
 import { PrintHealthBanner } from './PrintHealthBanner';
-import { describeKotResult } from './print-jobs-api';
+import { describeKotResult, kitchenPrinterHas } from './print-jobs-api';
 import DeviceSyncBadge from './DeviceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
 import { useSaleQuote } from '@/features/pos/use-sale-quote';
+import { approvalAsked, approvalsNeeded, belowCostRow, givenReason, namedIn } from '@/features/pos/sale-approval';
 import { cartLinePayload, cartSignature, draftPricing, draftRestore, serverLineToCart } from '@/features/pos/cart-payload';
 import { useAuthStore } from '@/stores/auth.store';
 /**
@@ -48,13 +49,15 @@ import type { TipInput } from '@/features/pos/tips';
 import { DiscountDialog } from './DiscountDialog';
 import { LineDiscountDialog } from './LineDiscountDialog';
 import { CustomerDialog } from './CustomerDialog';
-import { OverrideDialog } from './OverrideDialog';
+import { OverrideDialog, type OverrideKind, type OverrideResult } from './OverrideDialog';
 import { PinConfirmDialog } from './PinConfirmDialog';
 import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
 import { JoinOpenTill } from './JoinOpenTill';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
+import { billPaid, offlineReceiptInfo, type BillPaid } from './bill-text';
+import { usePricedCart } from '@/features/pos/use-priced-cart';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import { TableSelectorDialog } from './TableSelectorDialog';
 import { MoveItemsDialog } from './MoveItemsDialog';
@@ -74,8 +77,8 @@ import {
   minutesBetween,
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
-import { resolveCapabilities, terminalShell, isStaleOrderError } from '@/features/pos/capabilities';
-import { cashTotalFor, dueFor } from '@/features/pos/retail-money';
+import { resolveCapabilities, terminalShell, isClosedOrderError, isPriceMovedError, isStaleOrderError } from '@/features/pos/capabilities';
+import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
 import {
@@ -87,6 +90,7 @@ import {
   useFireKitchen,
 
   usePrintBill,
+  useReprintBill,
   usePrintKot,
   usePrintAdditionalBill,
   useReprintReceipt,
@@ -107,8 +111,10 @@ import { useMenuItemBundle, useCombos } from './pos-features-api';
 import { useTillCashActions } from './cash/TillCashDialogs';
 import { tillUserCan, useTillStockLevels } from './api';
 import { menuStockIndex } from '@/features/pos/stock-badge';
-import { api, resolveAssetUrl, serverUnreachable, noteServerReachable } from '@/lib/api';
+import { api, resolveAssetUrl, serverUnreachable, noteServerReachable, wasNotified } from '@/lib/api';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
+import { keptOnDevice, stillConfirming } from '@/features/pos/refusal';
+import { useFreshTillRates } from '@/features/pos/till-currency-api';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import type { CartLine, DiscountType, PaymentTender } from '@/features/pos/types';
 import { cartReadyToCommit, keepCartOnLogin } from '@/features/pos/cart-guard';
@@ -117,6 +123,7 @@ import { changeText } from '@/features/pos/till-currency';
 
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { usePosSettings } from '@/features/pos/api';
+import { finishPrint, isAlreadyPrinted, printedByServer } from '@/features/pos/print-ticket';
 import { checkServerOnline, replayAll } from '@/features/pos/offline-queue';
 import { WedgeBuffer, createScanQueue, pickLookupRow, lookupRowToHit, scanTargetBlocked, errorBeep } from '@/features/pos/retail-scan';
 import { loadScannerSettings } from '@/features/pos/hw-scanner';
@@ -126,8 +133,12 @@ import RentalTerminal from './RentalTerminal';
 
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
+import { PageLoading } from '@/components/page-loading';
 
 const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
+
+/** What the approval window says besides the kind of approval. */
+type OverrideMore = Pick<React.ComponentProps<typeof OverrideDialog>, 'title' | 'details' | 'alsoKinds' | 'initialReason'>;
 
 /** Stable signature of an order's line-set — used to detect cart⇄server drift
  * so auto-save only fires on a real change (and never loops with the loader). */
@@ -141,7 +152,8 @@ function cartToReceiptLines(ls: CartLine[]): ReceiptLine[] {
     name: l.name,
     quantity: l.quantity,
     unitPrice: l.unitPrice,
-    discountPercent: l.discountPercent,
+    discountPercent: l.discountType === 'fixed_amount' ? 0 : l.discountPercent,
+    discountAmount: l.discountType === 'fixed_amount' ? l.discountAmount : undefined,
     note: l.note,
     modifiers: l.modifiers?.map((m) => (m as any).kitchenPrintName ?? m.name).filter(Boolean),
     variantName: l.variantName,
@@ -226,6 +238,7 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  useFreshTillRates(session?.cashRegisterId, session?.id);
   // W3: safe drop, bank deposit and the drawer actions in the More dialog; stock badges on the tiles.
   const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, basics: true, offline: serverUnreachable() });
   const stockLevels = useTillStockLevels(session?.id, !!session);
@@ -241,7 +254,7 @@ const TerminalPage: React.FC = () => {
    * store_credit tender tile in PaymentDialog). */
   const { data: storeCredit } = useStoreCredit(customer?.id);
   /* House-account standing — drives the Charge dialog's credit panel. */
-  const { data: creditInfo } = useCreditInfo(customer?.id);
+  const { data: creditInfo } = useCreditInfo(customer?.id, useCartStore((s) => s.orderId));
 
   /* ============== Discounts ============== */
   const [showDiscount, setShowDiscount] = useState(false);
@@ -274,8 +287,9 @@ const TerminalPage: React.FC = () => {
   const [showPayment, setShowPayment] = useState(false);
 
   /* ============== Manager override ============== */
-  const [overrideKind, setOverrideKind] = useState<'discount' | 'void' | 'manual_refund' | null>(null);
-  const [overrideResolver, setOverrideResolver] = useState<((result: {managerId: string; pin: string} | null) => void) | null>(null);
+  const [overrideKind, setOverrideKind] = useState<OverrideKind | null>(null);
+  const [overrideMore, setOverrideMore] = useState<OverrideMore>({});
+  const [overrideResolver, setOverrideResolver] = useState<((result: OverrideResult | null) => void) | null>(null);
 
   /* ============== PIN confirm (item delete) ============== */
   const [showPinConfirm, setShowPinConfirm] = useState(false);
@@ -289,8 +303,11 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Receipt preview (Sprint P3) ============== */
   const [showBillPreview, setShowBillPreview] = useState(false);
+  /** What became of the bill as its window opened: on paper already, left to this computer, printed before, or no answer. */
+  const [billPrint, setBillPrint] = useState<'server' | 'here' | 'before' | 'unknown'>('unknown');
   const [showKotPreview, setShowKotPreview] = useState(false);
   const [kotLines, setKotLines] = useState<CartLine[]>([]);
+  const [kotTaken, setKotTaken] = useState<ReturnType<typeof kitchenPrinterHas>>(null);
   const [kotCopy, setKotCopy] = useState(1);
   const [showAdditionalBillPreview, setShowAdditionalBillPreview] = useState(false);
   const [additionalBillLines, setAdditionalBillLines] = useState<CartLine[]>([]);
@@ -301,6 +318,8 @@ const TerminalPage: React.FC = () => {
     lines: ReceiptLine[]; total: number; discountPercent: number; discountAmount: number;
     orderTypeLabel?: string; tableLabel?: string; customerName?: string;
     invoiceNumber?: string; invoiceId?: string; receiptHtml?: string;
+    /** A sale made without the server: what the receipt the till prints itself says on top of its lines. */
+    info?: string[]; paid?: BillPaid; rounding?: number;
   } | null>(null);
   // W3: a finished sale changes what is left on the shelf; refresh the tile badges.
   const refetchStockLevels = stockLevels.refetch;
@@ -454,14 +473,17 @@ const TerminalPage: React.FC = () => {
   const transactionDiscountAmount = useCartStore((s) => s.transactionDiscountAmount);
   const transactionDiscountReason = useCartStore((s) => s.transactionDiscountReason);
   const estimatedTotal = useCartStore(selectTotal);
-  const saleQuote = useSaleQuote();
+  const saleQuote = useSaleQuote(session?.id);
   const total = saleQuote.data?.total ?? estimatedTotal;
   /* W2b: cash rounding on the cafe / restaurant till too — the server's cashTotal, or offline the same rounding. */
   const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, (posSettings as any)?.retail?.cashRounding, serverUnreachable());
+  const cashRule = cashRuleFor(saleQuote.data?.rounding, (posSettings as any)?.retail?.cashRounding, serverUnreachable());
   /* ADR-S099: the service charge the server quote carries (restaurant table bills), shown as its own line. */
   const serviceChargeRow = saleQuote.data?.serviceCharge
     ? { label: saleQuote.data.serviceCharge.label, amount: Number(saleQuote.data.serviceCharge.amount) }
     : undefined;
+  /** The cart at the prices charged, for the bill printed before payment. */
+  const billPriced = usePricedCart(saleQuote.data, serviceChargeRow?.amount ?? 0);
   const tableId = useCartStore((s) => s.tableId);
   const addLine = useCartStore((s) => s.addLine);
   const setQuantity = useCartStore((s) => s.setQuantity);
@@ -537,6 +559,7 @@ const TerminalPage: React.FC = () => {
   const saveTab = useSaveTab();
   const fireKitchen = useFireKitchen();
   const printBill = usePrintBill();
+  const reprintBill = useReprintBill();
   const printKot = usePrintKot();
   const queryClient = useQueryClient();
   const printAdditionalBill = usePrintAdditionalBill();
@@ -655,14 +678,30 @@ const TerminalPage: React.FC = () => {
         // card can't keep showing a total that no longer exists.
         tableCartsRef.current.delete(scope.tableId);
         tableCartsRef.current.delete('walk-in');
+        setShowPayment(false);
+        setIsTabSettle(false);
         setSelectedTableId(null);
         setTableView('grid');
         toast.warning(tx('That bill was settled or cancelled on another terminal. This cart was cleared.'));
         return true;
       }
-      // Settled, cancelled or billed elsewhere. Unbind so the next save opens a
-      // fresh order rather than retrying against one that no longer accepts
-      // edits — a sale is never blocked.
+      // Billed elsewhere: its items are sold, and in a new order they would be sold twice. Only what this terminal had
+      // not saved yet is left of the cart.
+      if (view?.id && view.status !== 'cancelled') {
+        st.clear();
+        st.setOrderType(before.orderType);
+        if (localOnly.length) st.load(localOnly);
+        tabSyncSig.current = orderSig([]);
+        orderSaveSig.current = '';
+        setShowPayment(false);
+        toast.warning(localOnly.length
+          ? tx('That order was settled on another terminal. Only the items it did not have yet are left.')
+          : tx('That order was settled on another terminal. This cart was cleared.'));
+        return true;
+      }
+      // Cancelled elsewhere. Unbind so the next save opens a fresh order rather
+      // than retrying against one that no longer accepts edits — a sale is
+      // never blocked.
       st.setOrderId(undefined);
       st.setTabVersion(undefined);
       st.setServerLineIds({});
@@ -716,7 +755,9 @@ const TerminalPage: React.FC = () => {
     const onConflict = async (e: any, scope: { tableId?: string | null; orderId?: string | null }) => {
       if (e?.response?.status !== 409) throw e;
       await reconcileOrderConflict(scope);
-      throw new Error('This order changed elsewhere and has been merged. Review it, then try again.');
+      const now = useCartStore.getState();
+      if (scope.tableId ? now.tableId !== scope.tableId : now.orderId !== scope.orderId) throw new Error(tx('This order is no longer open.'));
+      throw new Error(tx('This order changed elsewhere and has been merged. Review it, then try again.'));
     };
     if (st.tableId && sig !== tabSyncSig.current) {
       // F-RESURRECT: an unbound cart saving into a table with no open order is a
@@ -729,9 +770,9 @@ const TerminalPage: React.FC = () => {
         adoptServerLines(saved.lines ?? [], st.lines);
         tabSyncSig.current = sig;
       }
-    } else if (st.orderId && sig !== orderSaveSig.current) {
+    } else if (st.orderId && sig !== orderSaveSig.current) { // a table's order too: saved once more, it is priced as of now
       const saved: any = await saveOrderItems.mutateAsync({ orderId: st.orderId, lines: st.lines.map(cartLineToPayload) as OrderLineBody[], expectedVersion: st.tabVersion })
-        .catch((e: any) => onConflict(e, { orderId: st.orderId }));
+        .catch((e: any) => onConflict(e, st.tableId ? { tableId: st.tableId } : { orderId: st.orderId }));
       if (useCartStore.getState().orderId === st.orderId) {
         useCartStore.getState().setTabVersion(saved.version);
         adoptServerLines(saved.items ?? saved.lines ?? [], st.lines);
@@ -742,13 +783,15 @@ const TerminalPage: React.FC = () => {
   }, [saveTab, saveOrderItems, customer?.id, reconcileOrderConflict]);
 
   /* Imperatively fetch THIS table's open order fresh from the server and load it
-   * into the cart. Deterministic — no react-query cache races on switch/return. */
-  const loadTableOrder = useCallback(async (id: string) => {
+   * into the cart. Deterministic — no react-query cache races on switch/return.
+   * `shown`: the cart as it was when asked; what the cashier has added to it since stays. */
+  const loadTableOrder = useCallback(async (id: string, shown?: string) => {
     try {
       const doc = (await api.get(`/pos/tabs/${id}`)).data as any;
       const serverLines = (((doc?.lines) ?? []) as any[]).map(serverLineToCart);
+      const now = useCartStore.getState();
       // Only apply if the cashier is still on this table (didn't switch again).
-      if (useCartStore.getState().tableId === id) {
+      if (now.tableId === id && (shown === undefined || orderSig(now.lines) === shown)) {
         useCartStore.getState().load(serverLines, draftRestore(doc));
         // H2 — remember the server version so saves carry the optimistic-lock token.
         useCartStore.getState().setTabVersion(doc?.version);
@@ -767,7 +810,16 @@ const TerminalPage: React.FC = () => {
 
   const handleTableClick = useCallback(async (t: PosTable) => {
     const previous = useCartStore.getState();
-    if (previous.tableId === t.id) { setSelectedTableId(t.id); setTableView('ordering'); return; }
+    if (previous.tableId === t.id) {
+      setSelectedTableId(t.id); setTableView('ordering');
+      // A colleague may have changed or paid this order since the till showed it last. What is not saved here yet stays.
+      const shown = orderSig(previous.lines);
+      if (shown === tabSyncSig.current && !previous.operationPending && !serverUnreachable()) {
+        setPendingTableLoad(t.id);
+        await loadTableOrder(t.id, shown).catch(() => undefined);
+      }
+      return;
+    }
     try {
       // Switching reads the other table's order off the server and replaces the
       // cart, so an unsaved offline cart must not be dropped into that gap.
@@ -787,7 +839,7 @@ const TerminalPage: React.FC = () => {
       setSelectedTableId(t.id); setTableView('ordering'); enterFullscreen();
     } catch (e: any) { toast.error(e?.response?.data?.message || e?.message || tx('Could not switch tables; current cart preserved')); }
     finally { setPendingTableLoad(null); }
-  }, [flushCurrentOrder, enterFullscreen]);
+  }, [flushCurrentOrder, enterFullscreen, loadTableOrder]);
 
   const handleNewOrder = handleTableClick;
   const handleContinueDraft = handleTableClick;
@@ -1292,18 +1344,36 @@ const TerminalPage: React.FC = () => {
   const onInc = (line: CartLine) => setQuantity(line.lineId, line.quantity + 1);
   const onDec = (line: CartLine) => setQuantity(line.lineId, line.quantity - 1);
   /* ============== Manager override helper ============== */
-  const requestOverride = useCallback((kind: 'discount' | 'void' | 'manual_refund'): Promise<{managerId: string; pin: string} | null> => {
-    return new Promise<{managerId: string; pin: string} | null>((resolve) => {
+  const requestOverride = useCallback((kind: OverrideKind, more: OverrideMore = {}): Promise<OverrideResult | null> => {
+    return new Promise<OverrideResult | null>((resolve) => {
       setOverrideKind(kind);
+      setOverrideMore(more);
       setOverrideResolver(() => resolve);
     });
   }, []);
 
-  const onOverrideVerified = (result: {managerId: string; pin: string} | null) => {
+  const onOverrideVerified = (result: OverrideResult | null) => {
     if (overrideResolver) overrideResolver(result);
     setOverrideKind(null);
+    setOverrideMore({});
     setOverrideResolver(null);
   };
+
+  /**
+   * A manager's approval, with the reason, to sell what the server says is below cost. The same answer covers a discount
+   * over the limit, so nobody types a PIN twice. `named`: the items the server named, when the quote did not.
+   */
+  const askBelowCost = useCallback((named = '') => {
+    const authority = saleQuote.data?.authority;
+    const below = authority?.belowCostLines ?? [];
+    const rows = lines.filter((_, i) => below.includes(i)).map((l) => belowCostRow(l, billPriced, fmt));
+    return requestOverride('below_cost', {
+      title: tx('Manager approval: selling below cost'),
+      details: rows.length ? rows : named ? [named] : undefined,
+      alsoKinds: approvalsNeeded({ lines, authority, mayChangePrice: true }).filter((k) => k !== 'below_cost'),
+      initialReason: givenReason(lines, below, transactionDiscountReason),
+    });
+  }, [saleQuote.data, lines, billPriced, transactionDiscountReason, requestOverride]);
 
   /* ============== Taking a line off the order ==============
    * Delete and Void are the same act with different words on the button, so
@@ -1628,17 +1698,12 @@ const TerminalPage: React.FC = () => {
       toast.warning(tx('Recorded offline as {{n}} — it posts as soon as the connection returns. Do not ring it again.', { n: e.op.provisionalNumber }));
       return;
     }
-    if (!e?.response) {
+    if (keptOnDevice(e)) {
       toast.warning(tx('Saved — this sale posts as soon as the connection returns. Do not ring it again.'));
       return;
     }
-    const status = Number(e.response.status);
-    if (status >= 500 || status === 408) {
-      toast.warning(tx('Payment not confirmed. Recover the original attempt before starting another sale.'));
-      return;
-    }
-    // A genuine 4xx: nothing committed and the cart is intact, so the message
-    // the server sent is the whole story — the caller surfaces it.
+    // Everything else keeps the payment window open, which shows why: still being
+    // confirmed, or a refusal that committed nothing and left the cart intact.
   }, []);
 
   /* F-02/F-03 — the server rejects a discount for exactly two fixable reasons:
@@ -1656,25 +1721,30 @@ const TerminalPage: React.FC = () => {
       await retry(input);
       return true;
     }
-    if (/manager (override|approval)/i.test(msg) && !input.overrideById) {
-      const result = await requestOverride('discount');
+    const asked = approvalAsked(msg);
+    const belowCost = asked === 'below_cost' || (!!asked && !!saleQuote.data?.authority?.belowCostLines?.length);
+    // An approval given for the discount says nothing about a line below cost: that one needs its reason too.
+    if (asked && (!input.overrideById || (belowCost && !input.belowCostReason))) {
+      const result = belowCost ? await askBelowCost(asked === 'below_cost' ? namedIn(msg) : '') : await requestOverride(asked);
       if (!result) return false;
-      await retry({ ...input, overrideById: result.managerId, overridePin: result.pin });
+      await retry({ ...input, overrideById: result.managerId, overridePin: result.pin, belowCostReason: result.reason });
       return true;
     }
     return false;
-  }, [requestDiscountReason, requestOverride]);
+  }, [requestDiscountReason, requestOverride, askBelowCost, saleQuote.data]);
 
-  /* A settle whose request never reached the server (no response at all) is
-   * already safe: `submitSaleOperation` wrote the operation envelope to IndexedDB
-   * BEFORE the first attempt, so it replays under its own idempotency key the
-   * moment the API answers. What used to happen next was the problem — the error
+  /* A settle that was sent and got no answer (`keptOnDevice`) is already safe:
+   * `submitSaleOperation` wrote the operation envelope to IndexedDB BEFORE the
+   * first attempt, so it replays under its own idempotency key the moment the API
+   * answers. An order that could not be saved before its payment is NOT that: the
+   * payment was never made, and finishing the sale here lost it.
+   * What used to happen next to a safe one was the problem — the error
    * was rethrown with `operationPending` still raised, which locks the cart
    * store, so a single offline sale took the till out of service for the rest of
    * the outage. Finish the sale here instead: release the drawer, show the
    * receipt marked as sync-pending, and serve the next customer. */
   const finishUnreachableSale = (finish: () => void, receipt: {
-    total: number; discountPercent: number; discountAmount?: number;
+    total: number; rounding: number; discountPercent: number; discountAmount?: number; paid?: BillPaid;
   }, error?: unknown) => {
     // ADR-S083 O2: a sale recorded as a sync op prints its provisional number (swapped for the final one on sync).
     const provisional = isRecordedOffline(error) ? error.op.provisionalNumber : undefined;
@@ -1684,23 +1754,30 @@ const TerminalPage: React.FC = () => {
     setLastCompleted({
       lines: cartToReceiptLines(useCartStore.getState().lines),
       total: receipt.total,
+      rounding: receipt.rounding,
       discountPercent: receipt.discountPercent,
       discountAmount: receipt.discountAmount ?? 0,
       orderTypeLabel: orderTypeLabel ?? undefined,
       tableLabel: activeTableLabel ?? undefined,
       customerName: customer?.name,
       invoiceNumber: provisional,
+      info: offlineReceiptInfo(provisional, posUser?.firstName),
+      paid: receipt.paid,
     });
     finish();
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; overrideById?: string; overridePin?: string; settleMode?: SettleMode; tip?: TipInput }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode; tip?: TipInput }) => {
     // Offline the quote cannot be had; the cart total stands in and the queued
     // sale is re-priced by the server on replay (see onCharge).
     if (!serverUnreachable() && (!saleQuote.data || saleQuote.isError || saleQuote.isFetching)) throw new Error('A current server price quote is required before payment');
     const isCredit = input.settleMode === 'credit';
     /* W2b: a bill paid (partly) in cash is invoiced at its cash-rounded total, as on the retail till. */
-    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal);
+    const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal, cashRule);
+    /** For the receipt this till prints itself when the server cannot be reached. */
+    const offlineReceipt = (discountPercent: number) => ({
+      total: billed, rounding: billed - total, discountPercent, paid: isCredit ? undefined : billPaid(input, billed),
+    });
     /* Credit collects nothing, so there is no change to announce — say who now
      * owes what instead. */
     const settledToast = (invoiceNumber?: string) => {
@@ -1715,6 +1792,9 @@ const TerminalPage: React.FC = () => {
      * (online retries + offline replay) so a lost response never double-charges.
      * clear()/load() mint a fresh key once this sale is done. */
     const idemKey = useCartStore.getState().idempotencyKey;
+    /* The order as it stands on the screen goes to the server first. When the connection is lost at this very moment there
+     * is nothing to save to, just as when it was gone before: the payment then waits on this device. */
+    const saveFirst = () => flushCurrentOrder().catch((e: any) => { if (e?.response || !serverUnreachable()) throw e; });
     /* M4: settle the accumulated server tab instead of cart-checkout */
     if (isTabSettle && tableId) {
       const finishSettle = () => {
@@ -1733,10 +1813,10 @@ const TerminalPage: React.FC = () => {
         tableCartsRef.current.delete('walk-in');
       };
       try {
-        await flushCurrentOrder();
+        await saveFirst();
         const res = await settleTabMut.mutateAsync({
           tableId,
-          overrideById: input.overrideById, overridePin: input.overridePin,
+          overrideById: input.overrideById, overridePin: input.overridePin, belowCostReason: input.belowCostReason,
           tenders: input.tenders,
           amountTendered: input.amountTendered,
           change: input.change,
@@ -1772,10 +1852,11 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-        if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
+        if (isStaleOrderError(e) || isClosedOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
-        if (!e?.response) { finishUnreachableSale(finishSettle, { total, discountPercent: effectiveTxPct }, e); return; }
-        if (Number(e.response.status) < 500) toast.error(msg);
+        if (keptOnDevice(e)) { finishUnreachableSale(finishSettle, offlineReceipt(effectiveTxPct), e); return; }
+        if (useCartStore.getState().operationPending) throw stillConfirming();
+        if (!wasNotified(e)) toast.error(msg);
         throw e;
       }
       return;
@@ -1787,7 +1868,7 @@ const TerminalPage: React.FC = () => {
     const activeOrderId = useCartStore.getState().orderId;
     if (activeOrderId && !tableId) {
       try {
-        await flushCurrentOrder();
+        await saveFirst();
         const res: any = await settleOrderMut.mutateAsync({
           orderId: activeOrderId,
           tenders: input.tenders,
@@ -1800,6 +1881,7 @@ const TerminalPage: React.FC = () => {
           discountReason: transactionDiscountReason,
           overrideById: input.overrideById,
           overridePin: input.overridePin,
+          belowCostReason: input.belowCostReason,
           cashSessionId: session?.id,
           settleMode: input.settleMode,
           partnerId: customer?.id,
@@ -1825,13 +1907,14 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-        if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
+        if (isStaleOrderError(e) || isClosedOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
-        if (!e?.response) {
-          finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, { total, discountPercent: effectiveTxPct }, e);
+        if (keptOnDevice(e)) {
+          finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, offlineReceipt(effectiveTxPct), e);
           return;
         }
-        if (Number(e.response.status) < 500) toast.error(msg);
+        if (useCartStore.getState().operationPending) throw stillConfirming();
+        if (!wasNotified(e)) toast.error(msg);
         throw e;
       }
       return;
@@ -1875,6 +1958,7 @@ const TerminalPage: React.FC = () => {
       discountReason: transactionDiscountReason,
       overrideById: input.overrideById,
       overridePin: input.overridePin,
+      belowCostReason: input.belowCostReason,
       cashSessionId: session?.id,
       branchId: undefined,
       reference: undefined,
@@ -1908,16 +1992,17 @@ const TerminalPage: React.FC = () => {
     } catch (e: any) {
       const msg = e?.response?.data?.message || e?.message || tx('Checkout failed');
       if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-      if (isStaleOrderError(e)) { await recoverStaleSettle(); return; }
+      if (isStaleOrderError(e) || isClosedOrderError(e)) { await recoverStaleSettle(e); return; }
       notifySettleFailure(e);
-      if (!e?.response) {
+      if (keptOnDevice(e)) {
         finishUnreachableSale(() => {
           clearCart(); setCustomer(null); setShowPayment(false);
           if (tableId) { tabSyncSig.current = ''; tableCartsRef.current.delete(tableId); setSelectedTableId(null); setTableView('grid'); }
-        }, { total, discountPercent: effectiveTxPct }, e);
+        }, offlineReceipt(effectiveTxPct), e);
         return;
       }
-      if (Number(e.response.status) < 500) toast.error(msg);
+      if (useCartStore.getState().operationPending) throw stillConfirming();
+      if (!wasNotified(e)) toast.error(msg);
       throw e;
     }
   };
@@ -1982,17 +2067,50 @@ const TerminalPage: React.FC = () => {
     toast.success(tx('Order parked — find it under Orders'));
   };
 
+  /** The sale on the screen is over, however it ended: its cart is empty, and a table goes back to the list of tables. */
+  const leaveSale = () => {
+    setShowPayment(false); setIsTabSettle(false); setCustomer(null);
+    tabSyncSig.current = orderSig([]); orderSaveSig.current = '';
+    if (selectedTableId) { setSelectedTableId(null); setTableView('grid'); tableCartsRef.current.delete(selectedTableId); }
+    refetchSession();
+  };
+
+  /** How an order ended on another terminal. One whose payment is just being booked there has its bill, so it counts as paid. */
+  const endedElsewhere = async (id: string): Promise<'paid' | 'cancelled' | null> => {
+    try {
+      const order: any = (await api.get(`/pos/orders/${id}`)).data;
+      return order?.invoiceId || order?.status === 'closed' ? 'paid' : order?.status === 'cancelled' ? 'cancelled' : null;
+    } catch { return null; }
+  };
+
   /* ADR-S098 — a settle refused because the order or its price moved: reload, close the payment, let the cashier
-   * check the new total and charge again (nothing was committed). */
-  const recoverStaleSettle = async () => {
-    toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
+   * check the new total and charge again (nothing was committed). When the price moved, the saved order still has the
+   * old one: it is saved once more, which prices it as of now; else every further attempt is refused the same way.
+   * An order that was paid on another terminal is over: the cart is cleared and the till goes back to its tables. The
+   * items of a cancelled walk-in order are kept, as the retail till does. */
+  const recoverStaleSettle = async (e: unknown) => {
+    const saveAgain = (sig: { current: string }) => { if (isPriceMovedError(e)) { sig.current = ''; setSaveTick((n) => n + 1); } };
+    const orderId = useCartStore.getState().orderId;
     setShowPayment(false);
     setIsTabSettle(false);
+    const ended = orderId ? await endedElsewhere(orderId) : null;
+    if (ended && useCartStore.getState().orderId !== orderId) return;
+    if (ended === 'paid') {
+      clearCart(); leaveSale();
+      toast.warning(tx('That order was settled on another terminal. This cart was cleared.'));
+      return;
+    }
+    if (ended === 'cancelled' && !tableId) {
+      const st = useCartStore.getState();
+      st.setOrderId(undefined); st.setTabVersion(undefined); st.setServerLineIds({}); orderSaveSig.current = '';
+      toast.warning(tx('That order was cancelled elsewhere. Your items are kept and will start a new order.'));
+      return;
+    }
+    toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
     queryClient.invalidateQueries({ queryKey: ['pos-sale-quote'] });
-    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); return; }
-    const orderId = useCartStore.getState().orderId;
+    if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); saveAgain(tabSyncSig); return; }
     if (orderId) {
-      try { await reloadWalkIn(orderId); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
+      try { await reloadWalkIn(orderId); saveAgain(orderSaveSig); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
     }
   };
 
@@ -2020,9 +2138,11 @@ const TerminalPage: React.FC = () => {
       await flushCurrentOrder({ requireServer: true });
       const saved = (await api.get(`/pos/tabs/${selectedTableId!}`)).data as any;
       if (!saved?.id) { toast.error(tx('No open order on this table')); return; }
+      let print: typeof billPrint = 'unknown';
       try {
-        await printBill.mutateAsync({ invoiceId: saved.id });
-      } catch { /* non-fatal — print failure shouldn't block preview */ }
+        print = printedByServer(await printBill.mutateAsync({ invoiceId: saved.id })) ? 'server' : 'here';
+      } catch (e) { if (isAlreadyPrinted(e)) print = 'before'; /* non-fatal — print failure shouldn't block preview */ }
+      setBillPrint(print);
       setShowBillPreview(true);
     } catch (e: any) {
       toast.error(e?.response?.data?.message || tx('Failed to save order'));
@@ -2144,12 +2264,9 @@ const TerminalPage: React.FC = () => {
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
       <PendingSaleRecovery onRecovered={(sale) => {
         // W2b: a payment confirmed after a reload opens its receipt instead of only a toast.
-        setShowPayment(false);
-        setIsTabSettle(false);
-        setCustomer(null);
+        leaveSale();
         setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
-        refetchSession();
-      }} />
+      }} onSetAside={leaveSale} />
       <PrintHealthBanner />
       {tillCash.dialogs}
       {/* POS PIN Login screen — shown until a cashier authenticates */}
@@ -2200,6 +2317,7 @@ const TerminalPage: React.FC = () => {
         staffRole={(user as any)?.roles?.[0]}
         user={user}
         session={session ?? null}
+        shiftPending={sessionLoading || sessionFetching}
         fullscreen={fullscreen}
         onToggleFullscreen={onToggleFullscreen}
         onLogout={logout}
@@ -2256,6 +2374,7 @@ const TerminalPage: React.FC = () => {
               activeOrderId={orderId ?? undefined}
               onOpenOrder={openOrder}
               onNewOrder={newOrderSelectTable}
+              onDeletedActive={() => { clearCart(); orderSaveSig.current = ''; tabSyncSig.current = orderSig([]); setCustomer(null); setSelectedTableId(null); }}
               onClose={() => setShowOrders(false)}
             />
           </div>
@@ -2458,7 +2577,7 @@ const TerminalPage: React.FC = () => {
             onNote={onLineNote}
             onLineDiscount={onLineDiscount}
             onPrintBill={onPrintBill}
-            quotedTotal={saleQuote.data?.total}
+            quote={saleQuote.data}
             serviceCharge={serviceChargeRow}
             canOverridePrice={false}
             onCharge={onCharge}
@@ -2503,6 +2622,7 @@ const TerminalPage: React.FC = () => {
                 // Put anything not yet on the KDS board there too; its own paper
                 // step finds nothing left to print.
                 try { await fireKitchen.mutateAsync({ tableId }); } catch { /* the KDS never blocks a KOT */ }
+                setKotTaken(kitchenPrinterHas(result));
                 setKotLines(unprinted);
                 setKotCopy(Number(result?.kotNumber ?? (Number(saved?.kotPrintCount ?? 0) + 1)) || 1);
                 setShowKotPreview(true);
@@ -2537,12 +2657,13 @@ const TerminalPage: React.FC = () => {
         onClose={() => setShowCloseShift(false)}
         onClosed={() => {
           refetchSession();
-          setTimeout(() => navigate('/pos/reports'), 600);
+          if (tillUserCan('pos:reports')) setTimeout(() => navigate('/pos/reports'), 600);
         }}
       />
       <CustomerDialog
         open={showCustomer}
         onClose={() => setShowCustomer(false)}
+        current={customer} onClear={() => setCustomer(null)}
         onPick={(c) => { setCustomer(c); toast.success(tx('Customer: {{name}}', { name: c.name })); }}
       />
       <DiscountDialog
@@ -2579,7 +2700,7 @@ const TerminalPage: React.FC = () => {
         total={total}
         effectiveDiscountPercent={Math.max(transactionDiscountPercent, ...lines.map((l) => l.discountPercent))}
         storeCreditBalance={storeCredit?.balance ?? 0}
-        onRequestOverride={requestOverride}
+        onRequestOverride={(kind) => (saleQuote.data?.authority?.belowCostLines?.length ? askBelowCost() : requestOverride(kind))}
         onClose={() => { setShowPayment(false); setIsTabSettle(false); }}
         onSettle={onSettle}
         creditEnabled={!!customer?.id}
@@ -2588,7 +2709,7 @@ const TerminalPage: React.FC = () => {
         creditInfo={creditInfo ?? null}
         onPickCustomer={() => setShowCustomer(true)}
         tipsEnabled={caps.tips}
-        cashTotal={cashTotal !== total ? cashTotal : undefined}
+        cashTotal={cashTotal !== total ? cashTotal : undefined} cashRule={cashRule}
         giftCardsEnabled
         offline={serverUnreachable()}
         overrideThresholdPercent={discountTier1}
@@ -2598,6 +2719,7 @@ const TerminalPage: React.FC = () => {
       <OverrideDialog
         open={!!overrideKind}
         kind={overrideKind ?? 'discount'}
+        {...overrideMore}
         onClose={() => onOverrideVerified(null)}
         onVerified={onOverrideVerified}
       />
@@ -2695,18 +2817,30 @@ const TerminalPage: React.FC = () => {
         onClose={() => setShowBillPreview(false)}
         type="bill"
         title={tx('Bill Receipt')}
-        lines={cartToReceiptLines(lines)}
+        lines={cartToReceiptLines(lines.map((l) => ({ ...l, unitPrice: billPriced.lines[l.lineId]?.unitPrice ?? l.unitPrice })))}
         total={total}
         serviceCharge={serviceChargeRow}
-        discountPercent={transactionDiscountPercent || undefined}
-        discountAmount={total - (saleQuote.data?.serviceCharge?.total ?? 0) - lines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
+        discountPercent={(transactionDiscountType !== 'fixed_amount' && transactionDiscountPercent) || undefined}
+        discountAmount={billPriced.discount}
+        tax={billPriced.tax}
         orderTypeLabel={orderTypeLabel ?? undefined}
         tableLabel={activeTableLabel ?? undefined}
         customerName={customer?.name}
+        copy={billPrint === 'before'}
+        blocked={billPrint === 'before' && !tillUserCan('pos:override')
+          ? tx('This bill was printed before. A manager can print it again.') : undefined}
+        // The server registered the bill as this window opened: asked a second time, it refused every bill.
         onPrint={async () => {
+          if (billPrint === 'server' || billPrint === 'here') return billPrint === 'server';
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
-          if (docId) {
-            try { await printBill.mutateAsync({ invoiceId: docId }); } catch { /* non-fatal */ }
+          if (!docId) return false;
+          try {
+            return printedByServer(billPrint === 'before'
+              ? await reprintBill.mutateAsync({ invoiceId: docId, reason: 'Reprint from bill preview' })
+              : await printBill.mutateAsync({ invoiceId: docId }));
+          } catch (e: any) {
+            // With no answer the first time, "already printed" means that request did arrive: the paper is still to come.
+            return billPrint === 'before' && e?.response?.status === 403 ? 'refused' : false;
           }
         }}
       />
@@ -2717,6 +2851,8 @@ const TerminalPage: React.FC = () => {
         type="kot"
         title={kotCopy > 1 ? tx('Additional KOT #{{kotCopy}}', { kotCopy }) : tx('Kitchen Order Ticket')}
         subtitle={kotCopy > 1 ? tx('ADDITIONAL KOT — NEW ITEMS ONLY') : tx('KITCHEN ORDER TICKET')}
+        blocked={kotTaken === 'printed' ? tx('This ticket went to the kitchen printer.')
+          : kotTaken === 'waiting' ? tx('The kitchen printer has not printed this ticket yet. It stays in its queue.') : undefined}
         lines={cartToReceiptLines(kotLines)}
         total={kotLines.reduce((s, l) => s + l.unitPrice * l.quantity * (1 - l.discountPercent / 100), 0)}
         orderTypeLabel={orderTypeLabel ?? undefined}
@@ -2739,9 +2875,8 @@ const TerminalPage: React.FC = () => {
         grandTotal={additionalBillGrandTotal}
         onPrint={async () => {
           const docId = selectedTable?.orders?.find((o) => !o.closedAt)?.orderId;
-          if (docId) {
-            try { await printAdditionalBill.mutateAsync({ invoiceId: docId }); } catch { /* non-fatal */ }
-          }
+          if (!docId) return false;
+          try { return printedByServer(await printAdditionalBill.mutateAsync({ invoiceId: docId })); } catch { return false; }
         }}
       />
 
@@ -2769,7 +2904,7 @@ const TerminalPage: React.FC = () => {
           onClose={() => setLastCompleted(null)}
           type="bill"
           title={tx('Receipt {{v1}}', { v1: lastCompleted.invoiceNumber ?? '' })}
-          subtitle={tx('Offline — sync pending')}
+          subtitle={tx('Offline receipt. The final number follows.')}
           lines={lastCompleted.lines}
           total={lastCompleted.total}
           discountPercent={lastCompleted.discountPercent}
@@ -2777,6 +2912,9 @@ const TerminalPage: React.FC = () => {
           orderTypeLabel={lastCompleted.orderTypeLabel}
           tableLabel={lastCompleted.tableLabel}
           customerName={lastCompleted.customerName}
+          info={lastCompleted.info}
+          rounding={lastCompleted.rounding}
+          paid={lastCompleted.paid}
         />
       ) : null}
       {canReprint && (
@@ -2796,8 +2934,9 @@ const TerminalPage: React.FC = () => {
             onClose={() => setShowReprint(null)}
             onConfirm={(reason) => {
               if (!showReprint) return;
-              reprintReceipt.mutateAsync({ invoiceId: showReprint.invoiceId, reason });
-              toast.success(tx('Reprint queued: {{reason}}', { reason }));
+              reprintReceipt.mutateAsync({ invoiceId: showReprint.invoiceId, reason })
+                .then(async (r) => { if (await finishPrint(r)) toast.success(tx('Receipt reprinted')); })
+                .catch((e: any) => toast.error(e?.response?.data?.message || tx('Reprint failed')));
             }}
           />
         </>
@@ -2978,7 +3117,9 @@ const TableDetailView: React.FC<TableDetailViewProps> = ({ table, onBack, onStar
 
 /** POS mode router — renders CafeTerminal, RetailTerminal or RentalTerminal based on org config. */
 function TerminalPageRouter() {
-  const { data: settings } = usePosSettings();
+  const { data: settings, isLoading } = usePosSettings();
+  // The kind of till is not known yet: a shop's till started as the cafe one, and asked for tables, for that moment.
+  if (isLoading) return <PageLoading />;
   // ADR-S098: restaurant / takeaway / bar use the cafe shell; their differences are capabilities, not screens.
   const shell = terminalShell((settings as any)?.posMode);
   if (shell === 'retail') return <RetailTerminal />;

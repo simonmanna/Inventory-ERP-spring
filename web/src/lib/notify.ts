@@ -25,3 +25,14 @@ export function apiMessage(err: unknown, fallback: string): string {
   if (typeof message === 'string' && message.trim()) return message;
   return fallback;
 }
+
+/** The reason why a file was refused: the server answers in JSON then, and the browser hands it over as the file asked for. */
+export async function blobErrorMessage(err: unknown, fallback: string): Promise<string> {
+  const data = (err as { response?: { data?: unknown } })?.response?.data;
+  if (!(data instanceof Blob)) return apiMessage(err, fallback);
+  try {
+    return apiMessage({ response: { data: JSON.parse(await data.text()) } }, fallback);
+  } catch {
+    return fallback;
+  }
+}

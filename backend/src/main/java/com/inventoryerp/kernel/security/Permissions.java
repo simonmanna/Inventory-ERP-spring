@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (758 permissions). Constant name = GROUP__ACTION.
+ * exactly (766 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -72,6 +72,8 @@ public final class Permissions {
     public static final String FISCAL_PERIOD__SIGN_OFF = "fiscal_period:sign_off";
     public static final String FISCAL_YEAR__CLOSE = "fiscal_year:close";
     public static final String BANK_RECONCILIATION__APPROVE = "bank_reconciliation:approve";
+    public static final String BANK_RECONCILIATION__REOPEN = "bank_reconciliation:reopen";
+    public static final String BANK_RECONCILIATION__REOPEN_APPROVE = "bank_reconciliation:reopen_approve";
     public static final String SETTING__READ = "setting:read";
     public static final String SETTING__UPDATE = "setting:update";
     public static final String AUDIT_LOG__READ = "audit_log:read";
@@ -133,6 +135,9 @@ public final class Permissions {
     public static final String BUDGET__APPROVE = "budget:approve";
     public static final String OPENING_BALANCE__READ = "opening_balance:read";
     public static final String OPENING_BALANCE__POST = "opening_balance:post";
+    public static final String OPENING_BALANCE__CREATE = "opening_balance:create";
+    public static final String OPENING_BALANCE__APPROVE = "opening_balance:approve";
+    public static final String OPENING_BALANCE__CLOSE = "opening_balance:close";
     public static final String ACCOUNT__CREATE = "account:create";
     public static final String ACCOUNT__READ = "account:read";
     public static final String ACCOUNT__UPDATE = "account:update";
@@ -473,6 +478,9 @@ public final class Permissions {
     public static final String CRM__CONFIGURE = "crm:configure";
     public static final String CRM__CASE_READ = "crm:case:read";
     public static final String CRM__CASE_WRITE = "crm:case:write";
+    public static final String CRM__MARKETING_READ = "crm:marketing:read";
+    public static final String CRM__MARKETING_WRITE = "crm:marketing:write";
+    public static final String CRM__MARKETING_SEND = "crm:marketing:send";
     public static final String SALES__QUOTATION_READ = "sales:quotation:read";
     public static final String SALES__QUOTATION_WRITE = "sales:quotation:write";
     public static final String SALES__QUOTATION_APPROVE = "sales:quotation:approve";
@@ -833,6 +841,8 @@ public final class Permissions {
             "fiscal_period:sign_off",
             "fiscal_year:close",
             "bank_reconciliation:approve",
+            "bank_reconciliation:reopen",
+            "bank_reconciliation:reopen_approve",
             "setting:read",
             "setting:update",
             "audit_log:read",
@@ -894,6 +904,9 @@ public final class Permissions {
             "budget:approve",
             "opening_balance:read",
             "opening_balance:post",
+            "opening_balance:create",
+            "opening_balance:approve",
+            "opening_balance:close",
             "account:create",
             "account:read",
             "account:update",
@@ -1234,6 +1247,9 @@ public final class Permissions {
             "crm:configure",
             "crm:case:read",
             "crm:case:write",
+            "crm:marketing:read",
+            "crm:marketing:write",
+            "crm:marketing:send",
             "sales:quotation:read",
             "sales:quotation:write",
             "sales:quotation:approve",

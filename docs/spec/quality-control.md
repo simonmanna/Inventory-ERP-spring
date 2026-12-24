@@ -149,7 +149,7 @@ takes `failureClassId` (required when the point sets `failureClassRequired`) and
 
 ## Web
 
-Nav group "Quality Control" (Manufacturing & Operations): Overview (`/quality-control`), Quality Checks, and under
+Nav group "Quality Control" (Manufacturing & Production): Overview (`/quality-control`), Quality Checks, and under
 Configuration: Control Points, Worksheet Templates, Quality Teams, Failure Classes. QC2 adds Quarantine Exceptions
 (`/quality-control/quarantine-exceptions`, retry for managers), a "Quality checks" panel on the production order, goods
 receipt and delivery detail views, and the check list on the shop-floor terminal's Finish dialog (Finish stays disabled

@@ -2,6 +2,7 @@ package com.inventoryerp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.kernel.auth.PasswordService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.Public;
@@ -95,6 +96,16 @@ public abstract class ApiTestSupport {
      */
     protected static java.time.LocalDate demoToday() {
         return java.time.LocalDate.now(java.time.ZoneId.of("Africa/Kampala"));
+    }
+
+    /**
+     * The first day of a report that is to show what the tills of the demo company did in the last hour; its last day is
+     * {@link #demoToday()}. The day of a till starts at 06:00 ({@link OrgDates#tradingDate}): until then a sale belongs
+     * to the day before, and a report on the calendar day alone does not show it.
+     */
+    protected static java.time.LocalDate demoSalesFrom() {
+        return OrgDates.tradingDate(java.time.Instant.now().minus(java.time.Duration.ofHours(1)),
+                java.time.ZoneId.of("Africa/Kampala")).atOffset(java.time.ZoneOffset.UTC).toLocalDate();
     }
 
     /**
@@ -660,5 +671,12 @@ public abstract class ApiTestSupport {
             Res r = call("PUT", "/approval-controls/sod-rules/" + pair, Map.of("isActive", false), token);
             assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
         }
+    }
+
+    /** A fresh bank account of the demo company with no history, so a test sees only its own rows on it. */
+    protected String freshBankAccount() {
+        String code = "TB" + java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        return ok(201, "POST", "/accounts/cash-flow", java.util.Map.of("code", code, "name", "Test bank " + code,
+                "accountType", "bank")).get("id").asString();
     }
 }

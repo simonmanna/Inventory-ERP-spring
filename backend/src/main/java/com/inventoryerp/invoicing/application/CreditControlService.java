@@ -35,11 +35,12 @@ public class CreditControlService {
 
     /**
      * One customer's position. {@code overrideAmount} and {@code holdOverridden} apply to the current user;
-     * {@code total} is the central exposure (all buckets, credits and deposits included).
+     * {@code total} is the central exposure (all buckets, credits and deposits included). {@code oldDebts}, from before
+     * the company moved to this ERP, are in no other figure until that move is finished.
      */
     public record Exposure(String partnerId, BigDecimal creditLimit, boolean creditHold, BigDecimal openReceivables,
             BigDecimal overdueReceivables, BigDecimal unbilledOrders, BigDecimal uninvoicedDeliveries,
-            BigDecimal overrideAmount, boolean holdOverridden, BigDecimal total) {
+            BigDecimal overrideAmount, boolean holdOverridden, BigDecimal total, BigDecimal oldDebts) {
 
         /** 0 = unlimited, whatever the overrides say. */
         public BigDecimal effectiveLimit() {
@@ -121,16 +122,20 @@ public class CreditControlService {
         return new Exposure(partnerId, Money.dec(e.get("limit")), Boolean.TRUE.equals(e.get("creditHold")),
                 Money.dec(c.get("receivables")), Money.dec(((Map<String, Object>) e.get("overdue")).get("amount")),
                 Money.dec(c.get("undelivered")), Money.dec(c.get("deliveredUninvoiced")), Money.dec(g.get("amount")),
-                Boolean.TRUE.equals(g.get("coversHold")), Money.dec(e.get("exposure")));
+                Boolean.TRUE.equals(g.get("coversHold")), Money.dec(e.get("exposure")), CreditService.oldDebts(e));
     }
 
     private static Map<String, Object> json(Exposure e) {
-        return Obj.of("partnerId", e.partnerId(), "creditLimit", JsNumbers.js(e.creditLimit()), "creditHold",
+        Map<String, Object> out = Obj.of("partnerId", e.partnerId(), "creditLimit", JsNumbers.js(e.creditLimit()), "creditHold",
                 e.creditHold(), "openReceivables", JsNumbers.js(e.openReceivables()), "overdueReceivables",
                 JsNumbers.js(e.overdueReceivables()), "unbilledOrders", JsNumbers.js(e.unbilledOrders()),
                 "uninvoicedDeliveries", JsNumbers.js(e.uninvoicedDeliveries()), "exposure", JsNumbers.js(e.total()),
                 "overrideAmount", JsNumbers.js(e.overrideAmount()), "headroom",
                 e.headroom() == null ? null : JsNumbers.js(e.headroom()), "exceeded", e.exceeded());
+        if (e.oldDebts().signum() > 0) {
+            out.put("oldDebts", JsNumbers.js(e.oldDebts()));
+        }
+        return out;
     }
 
     /** Customers with a limit or a hold (with {@code search}: any customer), by name; {@code status}: hold, exceeded. */

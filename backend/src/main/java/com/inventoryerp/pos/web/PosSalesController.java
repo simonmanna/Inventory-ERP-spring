@@ -80,6 +80,8 @@ public class PosSalesController {
             String discountReason,
             String overrideById,
             String overridePin,
+            // R-series: why a line of this sale goes for less than it costs (retail.belowCostRequiresApproval)
+            String belowCostReason,
             @Valid List<TenderRequest> tenders,
             String paymentMethod,
             Double amountTendered,
@@ -166,6 +168,8 @@ public class PosSalesController {
             String discountReason,
             String overrideById,
             String overridePin,
+            // R-series: as on the checkout
+            String belowCostReason,
             String cashSessionId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
             @OneOf({"tender", "credit"}) String settleMode,

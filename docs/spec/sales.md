@@ -315,6 +315,19 @@ branch scope.
   targets, commissions, agreements, quotation expiry and "overdue" use the company's day; an invoice is overdue from
   the day after its due date.
 
+### INV-prod — direct sales, warehouses and branch access (2026-12-19)
+
+Spring-only. No route, path or JSON field changes.
+
+- A direct sale whose lines name different source warehouses makes one delivery per warehouse; services go with the
+  first one. Before, every line left the header warehouse.
+  Deliveries hold three decimals, so a quantity typed with more leaves that rest open on the sale, as before.
+- The warehouse of an order header or line must be inside the user's data access: 403 "This warehouse is outside your
+  data access". A warehouse already used on the order, or the default one, is not refused. Change requests and the
+  warehouse of a delivery follow the same rule. A duplicated order and the replacement order of a return leave a
+  warehouse outside the user's access empty instead of failing. An order sent by a field device with such a warehouse
+  is refused like any other and shows among the device's failed records.
+
 ### IIP J2 — sales returns and stock (2026-11-30, inventory integration program)
 
 Spring-only (the sales module has no Nest counterpart); no route, path or JSON field changes.
@@ -494,7 +507,8 @@ reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays 
   - Per sale line, A = max(D − R − W − N, 0) as of the end of the period-end day, valued at the net unit price and
     the sale's rate. Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end; the
     mirror entry is dated the next day. One posted accrual per organization and day; cancelling reverses both.
-  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice.
+  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice; and, since
+    2026-12-22, what can never be invoiced (damaged, missing or refused on delivery, or decided not to be billed).
     Refused while the revenue policy is `at_ownership_transfer` (cannot be switched on today).
   - No automatic month-end job: the accountant posts it from Sales → Reporting → Unbilled Revenue Accruals.
 - **Revenue invoiced before the goods leave is deferred** (ADR-S094 C2b, V734; AD-2 = contract liability, AD-16 =
@@ -526,7 +540,8 @@ reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays 
   - **M-27.** `POST /sales/orders/:id/reserve` runs in one transaction. It locks the sales order first, then each
     line's cell, so two concurrent reserves cannot both take the same free stock.
   - **LK-3.** The fulfilment rebuild, `recomputeInvoiced` and return receive/close lock the `SalesOrder` row before
-    its `SalesOrderLine` rows, the order every other sales path uses.
+    its `SalesOrderLine` rows, the order every other sales path uses. Posting or cancelling an invoice of the order, and
+    posting a credit note on it, lock the `SalesOrder` row before the document, its number and the ledger (2026-12-23).
   - **F5.** A cash-sale confirm, an invoice auto-issue or collection, and a fleet delivery that is not the sales
     order's own are refused when they would take stock reserved for sales orders ("Only X of P is free in L; Y is
     reserved for sales orders. Release or deliver those reservations first."). POS, stock documents, transfers,
@@ -666,7 +681,7 @@ Decisions and behaviour changes: [ADR-S059](../adr/ADR-S059-sales-gap-closure.md
 | SG-8 credit | `overLimitPolicy`, `cashBypassesCredit`; `/sales/credit-requests`; `/sales/customers/{id}/credit-by-branch`; policy `enforcePeriodAndReview` | `SalesCreditPolicyIT` |
 | SG-10 statements | `/sales/statements/{id}`, `/outstanding`, `/send-bulk`, `/log/{id}/confirm`, `/disputes` | `SalesStatementIT` |
 | SG-11 commissions | rule tiers, splits, product and customer scope; statement adjustments, disputes, paid, carry-forward, PDF | `SalesCommissionTargetIT` |
-| SG-12 targets | target `metric`, `periodType`, alerts job; `/sales/analytics/kpis` | `SalesCommissionTargetIT` |
+| SG-12 targets | target `metric`, `periodType`, alerts job; `/sales/analytics/kpis`; since 2026-12-22 each target carries `dueAmount` (its part to date) and `status` (`achieved`, `on_track`, `behind`, `missed`, `no_target`) | `SalesCommissionTargetIT` |
 
 Known limits:
 
@@ -1412,6 +1427,8 @@ the same rule as `ProductVariantService.resolve`.
   customer". The screen switches Payment to Cash and disables "On credit" while the walk-in is selected.
 - **Label.** The sidebar, list title and breadcrumb say "Sales Orders", and one order is a "Sales Order" (owner
   2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
+- **Menu order.** Under Sales the sub-headings are Selling, Billing & Receipts, Delivery & Returns, Reporting,
+  Configuration (owner 2026-12-24; billing used to follow delivery).
 
 **Tests:** `SalesWalkInCustomerIT`.
 

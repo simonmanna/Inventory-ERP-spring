@@ -4,8 +4,8 @@ vi.mock('@/stores/auth.store', () => ({
   useAuthStore: { getState: () => ({ organization: { currencyCode: 'UGX' } }) },
 }));
 
-import { LOW_STOCK_AT, badgeQty, menuStockIndex, productStockIndex, stockBadge } from '../stock-badge';
-import { cashAmountProblem, dropReason } from '../till-cash';
+import { LOW_STOCK_AT, badgeQty, menuStockIndex, productStockIndex, shortLines, stockBadge } from '../stock-badge';
+import { cashAmountProblem, cashCounterparts, counterpartGroups, dropReason } from '../till-cash';
 
 describe('W3 stock badge', () => {
   it('adds the variants of a product up and ignores unreadable figures', () => {
@@ -21,6 +21,26 @@ describe('W3 stock badge', () => {
     expect(index.get('b')).toBe(0);
     expect(index.has('c')).toBe(false);
     expect(productStockIndex(undefined).size).toBe(0);
+  });
+
+  it('names the cart lines that ask for more than there is, all lines of one size together', () => {
+    const levels = {
+      products: [
+        { productId: 'gin', variantId: 'small', available: '2' },
+        { productId: 'gin', variantId: 'large', available: '9' },
+        { productId: 'cola', variantId: null, available: '-1' },
+      ],
+    };
+    const lines = [
+      { lineId: '1', productId: 'gin', variantId: 'small', quantity: 1 },
+      { lineId: '2', productId: 'gin', variantId: 'small', quantity: 2 },
+      { lineId: '3', productId: 'gin', variantId: 'large', quantity: 9 },
+      { lineId: '4', productId: 'cola', quantity: 1 },
+      { lineId: '5', productId: 'not-tracked', quantity: 100 },
+      { lineId: '6', quantity: 1 },
+    ];
+    expect([...shortLines(lines, levels)]).toEqual([['1', 2], ['2', 2], ['4', 0]]);
+    expect(shortLines(lines, undefined).size).toBe(0);
   });
 
   it('indexes the servings of menu items', () => {
@@ -59,5 +79,20 @@ describe('W3 till cash dialogs', () => {
   it('always sends a reason for a safe drop and appends the note', () => {
     expect(dropReason('')).toBe('Safe drop');
     expect(dropReason('  bag 14 ')).toBe('Safe drop: bag 14');
+  });
+});
+
+describe('the other side of a cash in / cash out', () => {
+  it('is the server\'s lists in shop words: only cash, bank and mobile money hold money themselves', () => {
+    const one = (id: string) => [{ id, code: id, name: id }];
+    const all = cashCounterparts({ safes: one('s'), banks: one('b'), wallets: one('w'), expenses: one('e'), owner: one('o'), owed: one('l') });
+    expect(all.map((a) => `${a.id}:${a.kind}:${a.cash}`)).toEqual(['e:expense:false', 's:safe:true', 'b:bank:true', 'w:bank:true', 'o:owner:false', 'l:owed:false']);
+    expect(cashCounterparts(undefined)).toEqual([]);
+  });
+
+  it('lists expenses first for money out, and none for money in', () => {
+    const rows = [{ id: 'b', kind: 'bank' as const }, { id: 'e', kind: 'expense' as const }, { id: 's', kind: 'safe' as const }];
+    expect(counterpartGroups(rows, 'pay_out').map((g) => g.kind)).toEqual(['expense', 'safe', 'bank']);
+    expect(counterpartGroups(rows, 'pay_in').map((g) => g.kind)).toEqual(['safe', 'bank']);
   });
 });

@@ -27,9 +27,16 @@ export function useStockLocations(opts: { type?: string; enabled?: boolean } = {
   return {
     locations,
     isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
     /** Footer for a location picker when the organisation has more locations than one page holds. */
     footer: capped ? tx('Only the first {{n}} locations are listed.', { n: LIMIT.toLocaleString() }) : undefined,
   };
 }
+
+/** Where a page starts when the user has not chosen a location: the first one that is not goods in transit. */
+export const defaultLocation = (locations?: StockLocation[]) =>
+  locations?.find((l) => l.type !== 'transit') ?? locations?.[0];
 
 export const locationOption = (l: StockLocation): SearchableSelectOption => ({ value: l.id, label: l.name, code: l.code });

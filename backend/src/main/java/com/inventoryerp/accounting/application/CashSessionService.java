@@ -11,6 +11,7 @@ import com.inventoryerp.kernel.auth.CredentialGuard;
 import com.inventoryerp.kernel.auth.PasswordService;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.OccurredAt;
+import com.inventoryerp.kernel.common.OfflineReplay;
 import com.inventoryerp.kernel.crud.AfterCommit;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
@@ -21,8 +22,10 @@ import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -745,6 +748,39 @@ public class CashSessionService {
         return name.isEmpty() ? (String) u.get("email") : name;
     }
 
+    /** The reconciliation a refused close answers with: without the drawer's cash when the caller closes blind. */
+    private Map<String, Object> refusalView(Map<String, Object> session, Map<String, Object> reconciliation) {
+        return blindFor(session) ? blind(reconciliation, session) : reconciliation;
+    }
+
+    /** The reason a shift closed offline carries when its till saw no difference and so asked for none. */
+    static final String UNSEEN_AT_THE_TILL = "Not seen at the till: its own figures matched the count when it closed offline";
+    /** Follows the cashier's reason when the difference they explained is not the one in the books. */
+    static final String NOT_ALL_SEEN = " (the books expected another amount than the till)";
+
+    /** What the till of a replayed close expected by its own records ({@link OfflineReplay#TILL_EXPECTED}). */
+    private record TillExpected(Map<?, ?> said) {
+
+        static TillExpected stated() {
+            return new TillExpected(OfflineReplay.stated(OfflineReplay.TILL_EXPECTED) instanceof Map<?, ?> m ? m : Map.of());
+        }
+
+        boolean otherCash(BigDecimal books) {
+            return other(said.get("cash"), books);
+        }
+
+        /** The same for one of its {@code currencies} or {@code accounts}. */
+        boolean other(String part, String key, BigDecimal books) {
+            return said.get(part) instanceof Map<?, ?> m && other(m.get(key), books);
+        }
+
+        /** Whether the till expected something else than the {@code books}; no when it did not say. */
+        private static boolean other(Object till, BigDecimal books) {
+            return till instanceof Number n && new BigDecimal(n.toString()).subtract(books).abs()
+                    .compareTo(new BigDecimal("0.005")) > 0;
+        }
+    }
+
     /** The single closing rule set (close, force-close, handover). */
     @SuppressWarnings("unchecked")
     private Closing validateClosing(Map<String, Object> session, BigDecimal counted, Map<String, Object> observedInput,
@@ -760,17 +796,31 @@ public class CashSessionService {
         if (openOrderCount > 0 && !carryOpenOrders) {
             throw bad(body("code", "OPEN_ORDERS", "message", openOrderCount + " open order(s) must be settled or voided before"
                     + " closing — resolve unsettled orders first", "openOrderCount", openOrderCount,
-                    "openOrders", reconciliation.get("openOrders"), "reconciliation", reconciliation));
+                    "openOrders", reconciliation.get("openOrders"), "reconciliation", refusalView(session, reconciliation)));
         }
         if (((Number) reconciliation.get("pendingPayments")).longValue() > 0
                 || !((List<String>) reconciliation.get("issues")).isEmpty()) {
             throw bad(body("code", "RECONCILIATION_ISSUES", "message",
-                    "Resolve unsettled orders, payments and posting differences before closing", "reconciliation", reconciliation));
+                    "Resolve unsettled orders, payments and posting differences before closing", "reconciliation",
+                    refusalView(session, reconciliation)));
         }
+        // ADR-S106 rule 12: a close from a till's own queue was counted and left hours ago. For every difference the till
+        // saw it asked a reason and a manager. What it could not see (a price the office had changed, a payment method it
+        // did not know yet) comes without them; there is nobody left to ask, and sent again it would say the same. The
+        // shift is closed and listed for review: refused, it stayed open and stopped every later sale of that till. So
+        // is one with both: who approved 30,000 short at the till has not approved the 70,000 over in the books.
+        boolean offline = OfflineReplay.active();
+        TillExpected till = TillExpected.stated();
+        boolean otherFigures = false;
+        boolean[] review = {false};
         Map<String, Object>[] manager = new Map[1];
         java.util.function.Function<String, Map<String, Object>> approve = actionLabel -> {
             if (manager[0] != null) {
                 return manager[0];
+            }
+            if (offline && blank(approval.approverId()) && blank(approval.approverEmail())) {
+                review[0] = true;
+                return Map.of();
             }
             if (approval.verifiedManagerId() != null) {
                 Map<String, Object> m = SqlRows.one(jdbc.sql("SELECT id FROM \"User\" WHERE id = ? AND \"organizationId\" = ?"
@@ -799,8 +849,12 @@ public class CashSessionService {
                 + " WHERE \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL AND \"trackInShift\" = true"
                 + " AND \"accountId\" IS NOT NULL").param(organizationId));
         Map<String, Object> observed = observedInput == null ? Map.of() : observedInput;
-        Map<String, Object> uncounted = uncountedInput == null ? Map.of() : uncountedInput;
+        Map<String, Object> uncounted = uncountedInput == null ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(uncountedInput);
         Set<String> trackedIds = new HashSet<>(recon.trackedTenderAccountIds());
+        if (offline) {
+            uncounted.keySet().retainAll(trackedIds); // the till still knew an account that is not counted any more
+        }
         for (String id : uncounted.keySet()) {
             if (!trackedIds.contains(id)) {
                 throw bad(body("code", "TENDER_NOT_COUNTED", "message", "Only tracked tender accounts can be marked as not counted"));
@@ -814,12 +868,18 @@ public class CashSessionService {
             }
         }
         List<String> missing = new ArrayList<>();
+        boolean unseen = false;
         for (Map<String, Object> m : tracked) {
             if (!trackedIds.contains(m.get("accountId"))) {
                 continue; // ADR-S106: an account held in another currency is not counted at the close of a shift
             }
             if (!observed.containsKey(m.get("accountId")) && !uncounted.containsKey(m.get("accountId"))) {
-                missing.add((String) m.get("label"));
+                if (offline) {
+                    uncounted.put((String) m.get("accountId"), "The till did not know this account when it was closed");
+                    unseen = true;
+                } else {
+                    missing.add((String) m.get("label"));
+                }
             }
         }
         if (!missing.isEmpty()) {
@@ -833,7 +893,10 @@ public class CashSessionService {
             Map<String, Object> x = expectations.get(e.getKey());
             Map<String, Object> row = e.getValue();
             row.putAll(x);
-            row.put("difference", plain(new BigDecimal((String) row.get("observed")).subtract(new BigDecimal((String) x.get("expected")))));
+            BigDecimal books = new BigDecimal((String) x.get("expected"));
+            BigDecimal off = new BigDecimal((String) row.get("observed")).subtract(books);
+            row.put("difference", plain(off));
+            otherFigures |= off.signum() != 0 && till.other("accounts", e.getKey(), books);
         }
         if (!uncounted.isEmpty()) {
             Map<String, Object> m = approve.apply("uncounted tender balances");
@@ -849,14 +912,20 @@ public class CashSessionService {
                 .filter(r -> !Boolean.TRUE.equals(r.get("notCounted")) && new BigDecimal((String) r.get("difference")).signum() != 0)
                 .toList();
         if (!providerDifferences.isEmpty()) {
-            if (reason == null) {
+            if (reason == null && offline) {
+                unseen = true;
+            } else if (reason == null) {
+                // a cashier who closes blind learns which account is off, not what it should hold
+                boolean blind = blindFor(session);
                 throw bad(body("code", "PROVIDER_BALANCE_VARIANCE", "message",
                         "Explain card, bank or mobile-money balance differences before closing", "requiresReason", true,
                         "requiresManagerApproval", true, "accounts", providerDifferences.stream().map(r -> body(
-                                "accountId", r.get("accountId"), "name", r.get("name"), "expected", r.get("expected"),
-                                "observed", r.get("observed"), "difference", r.get("difference"))).toList()));
+                                "accountId", r.get("accountId"), "name", r.get("name"),
+                                "expected", blind ? null : r.get("expected"), "observed", r.get("observed"),
+                                "difference", blind ? null : r.get("difference"))).toList()));
+            } else {
+                approve.apply("electronic tender balance differences");
             }
-            approve.apply("electronic tender balance differences");
         }
         BigDecimal expected = computeExpected(session);
         BigDecimal difference = counted.subtract(expected);
@@ -875,10 +944,13 @@ public class CashSessionService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         boolean otherDifference = currencies.stream().anyMatch(c -> c.difference().signum() != 0);
         if (difference.signum() != 0 || otherDifference) {
-            if (reason == null) {
+            if (reason == null && !offline) {
                 throw bad(body("code", "CASH_VARIANCE_REASON_REQUIRED", "message",
                         "A variance reason is required when counted cash differs from expected"));
             }
+            unseen |= reason == null;
+            otherFigures |= difference.signum() != 0 && till.otherCash(expected) || currencies.stream().anyMatch(
+                    c -> c.difference().signum() != 0 && till.other("currencies", c.currency(), c.expected()));
             boolean managerPresent = approval.verifiedManagerId() != null;
             if (managerPresent || difference.abs().add(otherDifferences)
                     .compareTo(varianceApprovalThreshold(organizationId)) >= 0) {
@@ -891,6 +963,10 @@ public class CashSessionService {
                 autoDirection = difference.signum() > 0 ? "pay_in" : "pay_out";
                 autoAmount = difference.abs();
             }
+        }
+        if (unseen || otherFigures || review[0]) {
+            varianceStatus = "pending_review";
+            reason = reason == null ? UNSEEN_AT_THE_TILL : otherFigures ? reason + NOT_ALL_SEEN : reason;
         }
         return new Closing(reconciliation, closingAccounts, expected, difference, reason, varianceStatus, approvedById,
                 autoDirection, autoAmount, currencies);
@@ -1120,6 +1196,7 @@ public class CashSessionService {
     // ------------------------------------------------------------------ reads
 
     /** The open session on a register (or the caller's own), with register and movements; {@code null} when none. */
+    @SuppressWarnings("unchecked")
     public Map<String, Object> findOpen(String cashRegisterId) {
         return inTx(() -> {
             Map<String, Object> s = cashRegisterId != null
@@ -1133,6 +1210,9 @@ public class CashSessionService {
             s.put("cashRegister", SqlRows.one(jdbc.sql("SELECT * FROM \"CashRegister\" WHERE id = ?").param(s.get("cashRegisterId"))));
             s.put("movements", SqlRows.list(jdbc.sql("SELECT * FROM \"CashMovement\" WHERE \"cashSessionId\" = ?"
                     + " ORDER BY \"createdAt\" ASC").param(s.get("id"))));
+            if (blindFor(s)) {
+                CashSessionCurrencies.blindMovements((List<Map<String, Object>>) s.get("movements"));
+            }
             return s;
         });
     }
@@ -1235,6 +1315,10 @@ public class CashSessionService {
             if (!other.isEmpty()) {
                 out.put("currencyMovements", other);
             }
+            if (blindFor(s)) {
+                CashSessionCurrencies.blindMovements(rows);
+                CashSessionCurrencies.blindMovements(other);
+            }
             return out;
         });
     }
@@ -1302,10 +1386,12 @@ public class CashSessionService {
     }
 
     /**
-     * POS readiness W3: where the cashier of an open shift may send drawer cash from the till. {@code safes} are the
-     * cash and petty-cash accounts that are no register's drawer (a safe drop is a pay-out to one of them);
-     * {@code banks} are the bank accounts (a deposit through {@link #recordBankDeposit}). The cashier holds no
-     * {@code account:read}, so the till cannot list accounts itself. No balance is returned.
+     * POS readiness W3: the other side of the cash movements of an open shift. {@code safes} are the cash and petty-cash
+     * accounts that are no register's drawer (a safe drop is a pay-out to one of them); {@code banks} are the bank
+     * accounts (a deposit through {@link #recordBankDeposit}) and {@code wallets} the mobile-money ones;
+     * {@code expenses} are what a cash-out may be spent on, cost of goods left out (goods are bought through
+     * purchasing). Whoever may read accounts also gets the {@code owner}'s and the loans and other money {@code owed}.
+     * The cashier holds no {@code account:read}, so the till cannot list accounts itself. No balance is returned.
      */
     public Map<String, Object> dropTargets(String sessionId) {
         String organizationId = org();
@@ -1321,9 +1407,10 @@ public class CashSessionService {
                 .query(String.class).optional().orElse(null);
         List<Map<String, Object>> safes = new ArrayList<>();
         List<Map<String, Object>> banks = new ArrayList<>();
+        List<Map<String, Object>> wallets = new ArrayList<>();
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, a.\"bankName\", a.\"currencyId\","
                 + " c.key AS cat_key FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
-                + " WHERE a.\"organizationId\" = ? AND c.key IN ('cash', 'petty_cash', 'bank') AND a.\"isActive\" = true"
+                + " WHERE a.\"organizationId\" = ? AND c.\"isCashEquivalent\" = true AND a.\"isActive\" = true"
                 + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.id <> ?"
                 + " AND NOT EXISTS (SELECT 1 FROM \"CashRegister\" r WHERE r.\"organizationId\" = a.\"organizationId\""
                 + " AND r.\"defaultAccountId\" = a.id AND r.\"deletedAt\" IS NULL)"
@@ -1332,12 +1419,11 @@ public class CashSessionService {
                 + " AND NOT EXISTS (SELECT 1 FROM \"CashSession\" o WHERE o.\"organizationId\" = a.\"organizationId\""
                 + " AND o.status = 'open' AND o.\"drawerAccountId\" = a.id)"
                 + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, drawer == null ? "" : drawer))) {
-            boolean bank = "bank".equals(a.get("cat_key"));
             Map<String, Object> row = body("id", a.get("id"), "code", a.get("code"), "name", a.get("name"));
-            if (bank) {
+            if (!List.of("cash", "petty_cash").contains(String.valueOf(a.get("cat_key")))) {
                 row.put("bankName", a.get("bankName"));
                 row.put("currencyId", a.get("currencyId"));
-                banks.add(row);
+                ("bank".equals(a.get("cat_key")) ? banks : wallets).add(row);
             } else {
                 // ADR-S106: a safe held in another currency says so; a safe in the company's own answers as before.
                 Object held = a.get("currencyId");
@@ -1347,12 +1433,35 @@ public class CashSessionService {
                 safes.add(row);
             }
         }
-        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks);
+        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks,
+                "wallets", wallets, "expenses", movementAccounts(organizationId, "expense"));
+        if (TenantContext.has("account:read")) {
+            out.put("owner", movementAccounts(organizationId, "equity"));
+            out.put("owed", movementAccounts(organizationId, "liability"));
+        }
         List<Map<String, Object>> currencies = sessionCurrencies.shiftCurrencies(sessionId);
         if (!currencies.isEmpty()) {
             out.put("currencies", currencies);
         }
         return out;
+    }
+
+    /**
+     * The accounts of a kind that a person may name for drawer cash. Those the books post to by themselves (they are
+     * mapped: exchange loss, price variance, cash over and short, goods received not invoiced) are left out, except the
+     * general expense and the wages; so are the cost of goods and the customer and supplier control accounts.
+     */
+    private List<Map<String, Object>> movementAccounts(String organizationId, String classification) {
+        String mapped = " (SELECT 1 FROM \"AccountMapping\" m WHERE m.\"organizationId\" = a.\"organizationId\""
+                + " AND m.\"accountId\" = a.id AND m.\"deletedAt\" IS NULL";
+        return SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name FROM \"Account\" a"
+                + " JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
+                + " AND c.classification::text = ? AND c.key <> 'cost_of_goods_sold' AND a.\"isActive\" = true"
+                + " AND a.\"isPostable\" = true AND a.\"deletedAt\" IS NULL AND a.\"deprecatedAt\" IS NULL"
+                + " AND COALESCE(a.\"controlAccountType\"::text, '') NOT IN ('ar', 'ap')"
+                + " AND (NOT EXISTS" + mapped + ")"
+                + " OR EXISTS" + mapped + " AND m.key IN ('default_expense', 'salary_expense')))"
+                + " ORDER BY a.\"sortOrder\" ASC, a.code ASC").params(organizationId, classification));
     }
 
     // ------------------------------------------------------------------ banking / variance / reconcile
@@ -1404,7 +1513,7 @@ public class CashSessionService {
                         .params(organizationId, s.get("cashRegisterId")).query(Long.class).single() > 0) {
                     throw ApiException.badRequest("A shift is open on this register; bank the cash from that shift");
                 }
-                Map<String, Object> outcome = sessionCurrencies.bank(s, open, dto.currency(), amt, destination.id(),
+                Map<String, Object> outcome = sessionCurrencies.bank(s, open, blindFor(s), dto.currency(), amt, destination.id(),
                         dto.receivedAmount(), reason, shiftPostingDate(s));
                 audit.recordInTx(AuditInput.of("CashSession", (String) s.get("id"), "update", null, body("kind",
                         open ? "banking" : "banking_after_close", "currency", outcome.get("currency"), "amount",
@@ -1419,7 +1528,8 @@ public class CashSessionService {
             if ("open".equals(status)) {
                 BigDecimal onHand = computeExpected(s);
                 if (amt.compareTo(onHand) > 0) {
-                    throw ApiException.badRequest("Deposit " + plain(amt) + " exceeds cash on hand " + plain(onHand));
+                    throw ApiException.badRequest("Deposit " + plain(amt) + " exceeds cash on hand"
+                            + (blindFor(s) ? "" : " " + plain(onHand)));
                 }
                 String movementId = UUID.randomUUID().toString();
                 jdbc.sql("INSERT INTO \"CashMovement\" (id, \"organizationId\", \"cashSessionId\", \"movementType\", amount, reason,"
@@ -1465,6 +1575,19 @@ public class CashSessionService {
         });
     }
 
+    /**
+     * A difference nobody has approved yet. One in another currency or on a wallet alone (ADR-S106) leaves the count of
+     * the shillings right, but was listed for review just the same.
+     */
+    private static boolean unresolvedVariance(Map<String, Object> s) {
+        return !"approved".equals(s.get("varianceStatus"))
+                && (SqlRows.dec(s, "closingDifference").signum() != 0 || s.get("varianceStatus") != null);
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
+    }
+
     /** Manager review of a closed shift's variance (never the session cashier). */
     public Map<String, Object> updateVariance(String sessionId, String reasonInput, String status) {
         String organizationId = org();
@@ -1481,7 +1604,7 @@ public class CashSessionService {
             if (reasonInput == null || reasonInput.trim().isEmpty()) {
                 throw ApiException.badRequest("A variance review reason is required");
             }
-            if (SqlRows.dec(s, "closingDifference").signum() == 0) {
+            if (SqlRows.dec(s, "closingDifference").signum() == 0 && s.get("varianceStatus") == null) {
                 throw ApiException.badRequest("This shift has no variance to review");
             }
             Map<String, Object> manager = assertManagerApproval(TenantContext.userId(), null, null, (String) s.get("userId"),
@@ -1547,7 +1670,7 @@ public class CashSessionService {
                         List.of(userId));
                 throw ApiException.forbidden("The session cashier cannot reconcile their own session");
             }
-            if (SqlRows.dec(s, "closingDifference").signum() != 0 && !"approved".equals(s.get("varianceStatus"))) {
+            if (unresolvedVariance(s)) {
                 throw ApiException.badRequest("Session has an unresolved variance. Approve or explain the variance before reconciling.");
             }
             long snapshot = jdbc.sql("SELECT count(*) FROM \"PosReportSnapshot\" WHERE \"cashSessionId\" = ? AND kind = 'z'")
@@ -1618,7 +1741,7 @@ public class CashSessionService {
                     continue;
                 }
             }
-            if (SqlRows.dec(s, "closingDifference").signum() != 0 && !"approved".equals(s.get("varianceStatus"))) {
+            if (unresolvedVariance(s)) {
                 skipped.add(body("sessionId", sid, "reason", "Unresolved variance — must be approved before daily reset"));
                 continue;
             }
@@ -1653,7 +1776,10 @@ public class CashSessionService {
             BigDecimal gRefunds = BigDecimal.ZERO;
             BigDecimal gBanked = BigDecimal.ZERO;
             BigDecimal gAdjust = BigDecimal.ZERO;
+            boolean anyBlind = false;
             for (Map<String, Object> s : sessions) {
+                boolean blind = blindFor(s);
+                anyBlind |= blind;
                 BigDecimal sales = BigDecimal.ZERO;
                 BigDecimal payIns = BigDecimal.ZERO;
                 BigDecimal payOuts = BigDecimal.ZERO;
@@ -1698,17 +1824,20 @@ public class CashSessionService {
                         .query(String.class).optional().orElse(null);
                 rows.add(body("sessionId", s.get("id"), "cashRegisterName", s.get("register_name"),
                         "cashierName", cashier == null ? "(unknown)" : cashier, "openedAt", s.get("openedAt"),
-                        "closedAt", s.get("closedAt"), "openingFloat", plain(opening), "salesTotal", plain(sales),
-                        "payInsTotal", plain(payIns), "payOutsTotal", plain(payOuts), "refundsTotal", plain(refunds),
-                        "expectedCash", plain(expected), "actualCash", actual == null ? null : plain(actual),
+                        "closedAt", s.get("closedAt"), "openingFloat", plain(opening),
+                        "salesTotal", blind ? null : plain(sales),
+                        "payInsTotal", plain(payIns), "payOutsTotal", plain(payOuts), "refundsTotal", blind ? null : plain(refunds),
+                        "expectedCash", blind ? null : plain(expected), "actualCash", actual == null ? null : plain(actual),
                         "variance", variance == null ? null : plain(variance), "varianceReason", s.get("varianceReason"),
                         "bankedAmount", plain(banked)));
             }
             BigDecimal gExpected = gOpening.add(gSales).add(gPayIns).add(gAdjust).subtract(gPayOuts).subtract(gRefunds);
             return body("date", dateStr.trim().substring(0, Math.min(10, dateStr.trim().length())), "sessionCount", sessions.size(),
-                    "sessions", rows, "totals", body("openingFloat", plain(gOpening), "salesTotal", plain(gSales),
-                            "payInsTotal", plain(gPayIns), "payOutsTotal", plain(gPayOuts), "refundsTotal", plain(gRefunds),
-                            "bankedAmount", plain(gBanked), "adjustmentsTotal", plain(gAdjust), "expectedCash", plain(gExpected)));
+                    "sessions", rows, "totals", body("openingFloat", plain(gOpening),
+                            "salesTotal", anyBlind ? null : plain(gSales), "payInsTotal", plain(gPayIns), "payOutsTotal",
+                            plain(gPayOuts), "refundsTotal", anyBlind ? null : plain(gRefunds), "bankedAmount",
+                            plain(gBanked), "adjustmentsTotal", plain(gAdjust), "expectedCash",
+                            anyBlind ? null : plain(gExpected)));
         });
     }
 
@@ -1721,7 +1850,7 @@ public class CashSessionService {
                 throw ApiException.notFound("Session not found");
             }
             Map<String, Object> evidence = recon.reconcileSession(org(), s);
-            return blindFor(s) ? SessionReconciliation.blind(evidence, s.get("drawerAccountId")) : evidence;
+            return blindFor(s) ? blind(evidence, s) : evidence;
         });
     }
 
@@ -1739,6 +1868,34 @@ public class CashSessionService {
         }
         CashSessionHooks h = hooks.getIfAvailable();
         return h != null && h.blindClose();
+    }
+
+    /** The evidence of an open shift as a caller who closes blind ({@link #blindFor}) may see it. */
+    public Map<String, Object> blind(Map<String, Object> evidence, Map<String, Object> session) {
+        CashSessionHooks h = hooks.getIfAvailable();
+        return SessionReconciliation.blind(evidence, session.get("drawerAccountId"), h == null || h.blindSales());
+    }
+
+    /** Whether the register has an open shift whose cash the caller must not be told ({@link #blindFor}). */
+    public boolean blindOnRegister(String registerId) {
+        return inTx(() -> blindFor(SqlRows.one(jdbc.sql("SELECT * FROM \"CashSession\" WHERE \"organizationId\" = ?"
+                + " AND \"cashRegisterId\" = ? AND status = 'open' LIMIT 1").params(org(), registerId))));
+    }
+
+    /**
+     * The registers with an open shift whose cash the caller must not be told ({@link #blindFor}), each with the day of
+     * its shift; for a report that covers several of them. Empty for a caller who may see it.
+     */
+    public Map<String, LocalDate> blindRegisters() {
+        return inTx(() -> {
+            Map<String, LocalDate> out = new HashMap<>();
+            if (blindFor(Map.of("status", "open"))) {
+                jdbc.sql("SELECT \"cashRegisterId\", min(coalesce(\"businessDate\", company_day(\"openedAt\"))) FROM"
+                                + " \"CashSession\" WHERE \"organizationId\" = ? AND status = 'open' GROUP BY 1").param(org())
+                        .query((rs, n) -> out.put(rs.getString(1), rs.getObject(2, LocalDate.class))).list();
+            }
+            return out;
+        });
     }
 
     /** {@link #expectedCash} for the caller: {@code null} when the caller closes blind ({@link #blindFor}). */

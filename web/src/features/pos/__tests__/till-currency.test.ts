@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   amountCovering, amountWithin, canGiveChangeIn, changeFromAmounts, changePayload, faces, largestPayable,
-  quickTenderAmounts, suggestChange, tillCurrenciesOn, valueAt, type TillCurrencies,
+  quickTenderAmounts, suggestChange, takesCurrency, tillCurrenciesOn, valueAt, type TillCurrencies,
 } from '../till-currency';
 
 /** The till of ADR-S106's examples: company currency SSP; USD bought at 4,500 and sold at 4,600; UGX 1.2 / 1.25. */
@@ -42,6 +42,21 @@ describe('valueAt: the sum the server makes', () => {
   it('is zero for nothing and for text that is not a number', () => {
     expect(valueAt(0, 4500, 2, 0)).toBe(0);
     expect(valueAt('abc', 4500, 2, 0)).toBe(0);
+  });
+});
+
+describe('what the till still takes', () => {
+  it('cash of another currency needs its drawer, any other payment its rate', () => {
+    expect(takesCurrency(till(), 'cash', 'USD')).toBe(true);
+    expect(takesCurrency(till({}, { hasDrawer: false }), 'cash', 'USD')).toBe(false);
+    expect(takesCurrency(till({}, { hasDrawer: false }), 'mobile_money', 'USD')).toBe(true);
+    expect(takesCurrency(till({}, { buy: undefined }), 'bank', 'USD')).toBe(false);
+  });
+
+  it('a currency switched off, or all of them, is not taken', () => {
+    expect(takesCurrency(till({ currencies: till().currencies.slice(1) }), 'cash', 'USD')).toBe(false);
+    expect(takesCurrency(till({ enabled: false }), 'cash', 'USD')).toBe(false);
+    expect(takesCurrency(undefined, 'cash', 'USD')).toBe(false);
   });
 });
 

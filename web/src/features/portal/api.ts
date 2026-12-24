@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PaginatedResult } from '@erp/shared';
+import type { OldBalanceLine, OldDocument } from '@/features/finance/api';
 import { api } from '@/lib/api';
 
 // ---- Customer portal (PORTAL-1, ADR-S050): the server scopes every call to the signed-in customer ----
@@ -60,7 +61,7 @@ export interface PortalDeliveryDetail extends PortalDelivery {
   position: { recordedAt: string; latitude: string; longitude: string; speedKmh: string | null } | null;
 }
 
-export interface PortalInvoice {
+export interface PortalInvoice extends OldDocument {
   id: string;
   number: string;
   issueDate: string;
@@ -82,6 +83,8 @@ export interface PortalStatement {
   from: string | null;
   to: string | null;
   openingBalance: string;
+  /** Old balances entered in the period, part of `openingBalance` (ADR-S108); absent when there are none. */
+  oldBalances?: { total: string; lines: OldBalanceLine[] };
   totalDebit: string;
   totalCredit: string;
   closingBalance: string;

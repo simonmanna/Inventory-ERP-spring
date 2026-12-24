@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { apiMessage } from '@/lib/notify';
 import type { Filters, LedgerEvent, Paged } from './api';
 
 /**
@@ -661,18 +660,4 @@ export function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** The server's message for a failed binary request: the error body is a Blob, so read it as JSON first. */
-export async function blobErrorMessage(e: unknown, fallback: string): Promise<string> {
-  const data = (e as { response?: { data?: unknown } })?.response?.data;
-  if (typeof Blob !== 'undefined' && data instanceof Blob) {
-    try {
-      const body = JSON.parse(await data.text()) as { message?: unknown };
-      if (Array.isArray(body.message)) return body.message.map(String).join('; ') || fallback;
-      if (typeof body.message === 'string' && body.message.trim()) return body.message;
-    } catch {
-      // Not JSON: keep the fallback.
-    }
-    return fallback;
-  }
-  return apiMessage(e, fallback);
-}
+export { blobErrorMessage } from '@/lib/notify';

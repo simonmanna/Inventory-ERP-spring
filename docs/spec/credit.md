@@ -120,13 +120,22 @@ The credit module is the only credit authority for every channel.
 
 - **Profile**: `Partner.creditLimit`, `creditHold`, `creditRiskCategory`. Branch / currency `CreditLimit` rows are
   sub-limits that only lower it; the org-wide row mirrors the profile (V211).
-- **Exposure contributors**: sales (undelivered, delivered-not-invoiced), orders (unbilled credit `Order`s), fleet
+- **Exposure contributors**: sales (undelivered, delivered-not-invoiced), orders (unbilled credit `Order`s; not the
+  open cart of a till, which is checked when it is charged), fleet
   (manual delivery orders not invoiced), invoicing (receivables, drafts, credits, deposits), pos (credit invoices). The
   document being checked is left out (`CreditExposureContributor.contribute(partnerId, excludeDocumentId)`).
 - **Check points**: `quote_submit`, `order_confirm`, `amendment`, `trip_dispatch`, `pos_credit_sale`,
   `delivery_order`, `invoice_post` (`CreditPolicy.checkpoints`); overdue rule on `overdueCheckpoints`. An invoice that
   bills a sales order is not re-checked at posting.
+- **Till**: a sale on account asks `CreditService.standing` (exposure, limit with grants, blocked) and keeps the till's
+  own refusals and its rule that a customer without a limit may not buy on account; no `CreditDecision` is recorded. See
+  [pos.md](pos.md), "Sales on account: one limit for the till and the office".
+- **Old debts that wait** ([ADR-S108](../adr/ADR-S108-opening-balances-and-migration.md), section 12): while a company
+  is still moving from its old books, a debt entered for that move is in no bucket, in no check, not in the daily hold
+  and not in the review queue. The exposure, `/credit-control`, the till and the quotation show it beside the other
+  figures as `oldDebts`, only when there is any; reports on the use of the limit leave it out.
+  `GET /credit/reconciliation` adds it before it compares with the retired formula, which counted every open invoice.
 - **Reservation**: `check` locks the customer row until the caller's transaction commits its document.
 - **Overrides**: per document (`credit:override`) and per customer grant (`PartnerCreditOverride`, SoD, audited).
 - **Routes added**: `GET /credit/reconciliation` (`credit:read`).
-- **Tests**: `CentralCreditIT`, `CreditIT`, `CreditControlIT`.
+- **Tests**: `CentralCreditIT`, `CreditIT`, `CreditControlIT`, `PosCreditLimitIT` (the till), `OldDebtsWaitIT`.

@@ -95,6 +95,31 @@ class SecurityChecklistIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("a picture keeps its address and may stay in the browser that loaded it; any other file is not stored")
+    void picturesMayBeKept() throws Exception {
+        JsonNode picture = mapper.readTree(upload("tile.png", "image/png", "not really a picture").body());
+        String sign = "/files/" + picture.get("id").asString() + "/signed-url";
+        String first = ok(201, "POST", sign, null).get("url").asString();
+        String second = ok(201, "POST", sign, null).get("url").asString();
+        // signed on both sides of a quarter hour, two links differ; the next two do not
+        assertThat(second.equals(first) || ok(201, "POST", sign, null).get("url").asString().equals(second)).isTrue();
+        HttpResponse<String> down = anonymousGet(first + "&inline=true");
+        assertThat(down.statusCode()).isEqualTo(200);
+        assertThat(down.headers().firstValue("Cache-Control").orElse("")).contains("private").containsPattern("max-age=\\d{4}")
+                .doesNotContain("no-store");
+
+        JsonNode note = mapper.readTree(upload("note.txt", "text/plain", "for one person").body());
+        HttpResponse<String> text = anonymousGet(note.get("url").asString());
+        assertThat(text.statusCode()).isEqualTo(200);
+        assertThat(text.headers().firstValue("Cache-Control").orElse("")).doesNotContainPattern("max-age=[1-9]");
+    }
+
+    HttpResponse<String> anonymousGet(String path) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
     @DisplayName("no passwords, PINs, refresh tokens or device tokens reach the logs")
     void noSecretsInLogs() {
         Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);

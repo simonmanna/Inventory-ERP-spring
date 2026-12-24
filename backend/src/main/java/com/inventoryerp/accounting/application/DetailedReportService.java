@@ -27,6 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
  * per account the opening balance carried in from before {@code from}, every balance-affecting line in the window
  * with a running balance, and the closing balance. Balances are debit-positive; the client flips credit-normal
  * accounts using {@code normalBalance}.
+ *
+ * <p>Old balances entered in the window (ADR-S108) are part of the opening balance, not lines of the window;
+ * {@code oldBalances} says how much of it, only when there are any. A named journal lists all that is in it.
  */
 @Service
 public class DetailedReportService {
@@ -106,6 +109,17 @@ public class DetailedReportService {
             period.append(" AND e.\"postingDate\" <= :to");
             periodParams.put("to", FiscalPeriodControl.ts(to));
         }
+        Map<String, BigDecimal> old = new HashMap<>();
+        if (!has(query.journalId())) {
+            for (Map<String, Object> r : SqlRows.list(spec("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d,"
+                    + " sum(l.\"baseCredit\") AS c" + period + LedgerQueries.OLD_BALANCES
+                    + " GROUP BY l.\"accountId\" HAVING sum(l.\"baseDebit\") <> sum(l.\"baseCredit\")",
+                    periodParams))) {
+                old.put((String) r.get("accountId"), SqlRows.dec(r, "d").subtract(SqlRows.dec(r, "c")));
+            }
+            old.forEach((id, v) -> opening.merge(id, v, BigDecimal::add));
+            period.append(LedgerQueries.MOVEMENTS);
+        }
         Map<String, BigDecimal[]> movement = new HashMap<>();
         Map<String, Long> counts = new HashMap<>();
         for (Map<String, Object> r : SqlRows.list(spec("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d,"
@@ -143,6 +157,7 @@ public class DetailedReportService {
 
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal totalOpening = BigDecimal.ZERO;
+        BigDecimal totalOld = BigDecimal.ZERO;
         BigDecimal totalDebit = BigDecimal.ZERO;
         BigDecimal totalCredit = BigDecimal.ZERO;
         for (String accountId : accountIds) {
@@ -154,7 +169,7 @@ public class DetailedReportService {
             BigDecimal[] move = movement.getOrDefault(accountId, new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO});
             long count = counts.getOrDefault(accountId, 0L);
             BigDecimal net = move[0].subtract(move[1]);
-            if (!query.includeZero() && open.signum() == 0 && count == 0) {
+            if (!query.includeZero() && open.signum() == 0 && count == 0 && !old.containsKey(accountId)) {
                 continue;
             }
             BigDecimal running = open;
@@ -178,26 +193,35 @@ public class DetailedReportService {
             totalOpening = totalOpening.add(open);
             totalDebit = totalDebit.add(move[0]);
             totalCredit = totalCredit.add(move[1]);
-            rows.add(body("accountId", accountId, "code", meta.code(), "name", meta.name(),
+            Map<String, Object> row = body("accountId", accountId, "code", meta.code(), "name", meta.name(),
                     "classification", meta.classification(), "categoryKey", meta.categoryKey(),
                     "normalBalance", meta.normalBalance(), "opening", plain(open), "debit", plain(move[0]),
                     "credit", plain(move[1]), "movement", plain(net), "closing", plain(open.add(net)),
-                    "lineCount", count, "lines", lines));
+                    "lineCount", count, "lines", lines);
+            if (old.containsKey(accountId)) {
+                row.put("oldBalances", plain(old.get(accountId)));
+                totalOld = totalOld.add(old.get(accountId));
+            }
+            rows.add(row);
         }
         rows.sort(Comparator.<Map<String, Object>>comparingInt(r -> allMeta.get((String) r.get("accountId")).sortOrder())
                 .thenComparing(r -> (String) r.get("code")));
 
         boolean filtered = scoped != null || has(query.branchId()) || has(query.costCenterId()) || has(query.journalId())
                 || has(query.partnerId());
+        Map<String, Object> totals = body("opening", plain(totalOpening), "debit", plain(totalDebit), "credit",
+                plain(totalCredit), "movement", plain(totalDebit.subtract(totalCredit)),
+                "closing", plain(totalOpening.add(totalDebit).subtract(totalCredit)), "lineCount", totalLines);
+        if (!old.isEmpty()) {
+            totals.put("oldBalances", plain(totalOld));
+        }
         return body("period", body("from", from, "to", to),
                 "filters", body("accountIds", accountFilter, "classification", query.classification(),
                         "branchId", query.branchId(), "costCenterId", query.costCenterId(),
                         "journalId", query.journalId(), "partnerId", query.partnerId(),
                         "includeZero", query.includeZero(), "summaryOnly", query.summaryOnly()),
                 "accounts", rows,
-                "totals", body("opening", plain(totalOpening), "debit", plain(totalDebit), "credit", plain(totalCredit),
-                        "movement", plain(totalDebit.subtract(totalCredit)),
-                        "closing", plain(totalOpening.add(totalDebit).subtract(totalCredit)), "lineCount", totalLines),
+                "totals", totals,
                 "balanced", totalDebit.subtract(totalCredit).abs().compareTo(EPSILON) <= 0,
                 "filtered", filtered,
                 "truncated", truncated,

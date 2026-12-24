@@ -4,15 +4,18 @@
 import React from 'react';
 import { Store } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
-import { joinTill, useOpenTills } from './api';
+import { joinTill, useOpenTills, type OpenTill } from './api';
 
 interface Props {
   /** Shown above the list: differs for staff who may open a shift of their own and staff who may not. */
   label: string;
+  /** Leaves out the tills this person could not work on. */
+  usable?: (till: OpenTill) => boolean;
 }
 
-export const JoinOpenTill: React.FC<Props> = ({ label }) => {
-  const { data: tills = [] } = useOpenTills();
+export const JoinOpenTill: React.FC<Props> = ({ label, usable }) => {
+  const { data: open = [] } = useOpenTills();
+  const tills = usable ? open.filter(usable) : open;
   if (tills.length === 0) return null;
   return (
     <div className="mt-4 w-full max-w-md" data-testid="join-open-till">

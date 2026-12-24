@@ -69,6 +69,7 @@ public class PosNoReceiptReturnService {
     private final StockService stock;
     private final PosStockLocation locations;
     private final DocumentBuilderService builder;
+    private final PosRounding rounding;
     private final SequenceService sequence;
     private final AuditService audit;
     private final TransactionTemplate tx;
@@ -76,8 +77,8 @@ public class PosNoReceiptReturnService {
     public PosNoReceiptReturnService(JdbcClient jdbc, PosOrdersService orders, PosOverridesService overrides,
             PosSettingsService settings, PosLoyaltyService loyalty, AccountResolverService accounts,
             AccountDeterminationService determination, PostingService posting, CashSessionService sessions,
-            StockService stock, PosStockLocation locations, DocumentBuilderService builder, SequenceService sequence,
-            AuditService audit, PlatformTransactionManager txm) {
+            StockService stock, PosStockLocation locations, DocumentBuilderService builder, PosRounding rounding,
+            SequenceService sequence, AuditService audit, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
         this.orders = orders;
         this.overrides = overrides;
@@ -90,6 +91,7 @@ public class PosNoReceiptReturnService {
         this.stock = stock;
         this.locations = locations;
         this.builder = builder;
+        this.rounding = rounding;
         this.sequence = sequence;
         this.audit = audit;
         this.tx = new TransactionTemplate(txm);
@@ -206,10 +208,12 @@ public class PosNoReceiptReturnService {
                         "unitPrice", PosSql.js(unit), "taxRate", PosSql.js(rate), "net", PosSql.js(net), "tax",
                         PosSql.js(lineTax), "uomId", product.get("salesUomId")));
             }
-            BigDecimal amount = subtotal.add(taxTotal);
-            if (amount.signum() <= 0) {
+            BigDecimal value = subtotal.add(taxTotal);
+            if (value.signum() <= 0) {
                 throw ApiException.badRequest("Nothing to refund: the returned items are priced at zero");
             }
+            // R-series: what leaves the drawer in cash is rounded like a sale paid in cash (retail.cashRounding)
+            BigDecimal amount = "cash".equals(refundTo) ? rounding.cash(value) : value;
             String id = UUID.randomUUID().toString();
             String number = sequence.next("pos_no_receipt_return", "NRR-", 6);
             String reason = in.reason().trim();
@@ -222,6 +226,12 @@ public class PosNoReceiptReturnService {
                 }
             });
             taxes.forEach((acct, v) -> gl.add(PostingRequest.Line.debit(acct, v.toPlainString(), "Output tax reversed")));
+            BigDecimal rounded = amount.subtract(value);
+            if (rounded.signum() != 0) {
+                gl.add(rounded.signum() > 0
+                        ? PostingRequest.Line.debit(rounding.account(), rounded.toPlainString(), PosRounding.LABEL)
+                        : PostingRequest.Line.credit(rounding.account(), rounded.negate().toPlainString(), PosRounding.LABEL));
+            }
             gl.add(PostingRequest.Line.credit(clearing, amount.toPlainString(), description));
             Map<String, Object> entry = posting.post(new PostingRequest("GEN",
                     sessions.businessPostingDate(in.cashSessionId()), description, null, null,

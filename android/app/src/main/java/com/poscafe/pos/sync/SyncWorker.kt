@@ -19,6 +19,7 @@ import com.poscafe.pos.data.repo.UpgradeRequiredException
 import com.poscafe.pos.data.repo.SyncRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,6 +44,12 @@ class SyncWorker @AssistedInject constructor(
         if (!config.isEnrolled) return Result.success()
         return try {
             sync.pushAll()
+            // The server was still at some of it: ask again within this run, the next one may be 15 minutes away.
+            var rounds = 0
+            while (sync.serverBusy() && rounds++ < BUSY_ROUNDS) {
+                delay(BUSY_PAUSE_MS)
+                sync.pushAll()
+            }
             sync.pull()
             status.lastError.value = null
             Result.success()
@@ -70,6 +77,8 @@ class SyncWorker @AssistedInject constructor(
     companion object {
         const val PERIODIC = "pos-sync-periodic"
         const val ONESHOT = "pos-sync-now"
+        private const val BUSY_PAUSE_MS = 5_000L
+        private const val BUSY_ROUNDS = 60
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
