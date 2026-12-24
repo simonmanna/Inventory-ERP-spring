@@ -326,7 +326,7 @@ cost centre on the expense line and dimensions `vehicleId, driverId, claimId`; a
 
 ## Web
 
-Sidebar section **Fleet and Transport**, one parent per job (sub-headings in brackets):
+Sidebar section **Fleet and Transportation**, one parent per job (sub-headings in brackets):
 
 | Parent | Pages |
 |---|---|
@@ -339,7 +339,7 @@ Sidebar section **Fleet and Transport**, one parent per job (sub-headings in bra
 | Compliance & Safety | Compliance & Renewals, Fleet Reminders, Incidents & Claims, Traffic Fines |
 
 The driver's own pages, My Trips and Driver App, are under **My Work** at the top of the menu. The `fleet` switch
-(Developer Settings: Fleet and Transport) and the licence hide the section and those two links.
+(Developer Settings: Fleet and Transportation) and the licence hide the section and those two links.
 `web/src/lib/__tests__/menu-guard.test.ts` guards the grouping.
 
 1.1 screens: Fleet Overview `/fleet`, Vehicles & Equipment `/fleet/vehicles` (+ `/new`, `/:id`, `/:id/edit`),
