@@ -110,7 +110,8 @@ public class ReportsDashboardService {
         }
         for (Map<String, Object> p : SqlRows.list(jdbc.sql("SELECT pm.id, pm.\"paymentNumber\", pm.amount, pm.\"createdAt\","
                 + " pt.name AS partner FROM \"Payment\" pm LEFT JOIN \"Partner\" pt ON pt.id = pm.\"partnerId\""
-                + " WHERE pm.\"organizationId\" = :org ORDER BY pm.\"createdAt\" DESC LIMIT :lim").param("org", org).param("lim", limit))) {
+                + " WHERE pm.\"organizationId\" = :org AND " + OpeningDocument.paid("pm")
+                + " ORDER BY pm.\"createdAt\" DESC LIMIT :lim").param("org", org).param("lim", limit))) {
             items.add(body("id", p.get("id"), "type", "payment",
                     "description", p.get("paymentNumber") + " · " + (p.get("partner") != null ? p.get("partner") : ""),
                     "amount", js(SqlRows.dec(p, "amount").doubleValue()), "at", JsonConfig.toJsIso((Instant) p.get("createdAt")),

@@ -491,8 +491,8 @@ public class ReceivablesPayablesReports implements ReportProvider {
                 + " LEFT JOIN \"Partner\" pt ON pt.id = p.\"partnerId\" LEFT JOIN \"Branch\" b ON b.id = p.\"branchId\""
                 + " LEFT JOIN \"Account\" a ON a.id = p.\"accountId\" LEFT JOIN \"User\" u ON u.id = p.\"createdBy\""
                 + " WHERE p.\"organizationId\" = ? AND p.direction::text = ? AND p.\"paymentDate\" >= ? AND"
-                + " p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND p.\"voidedAt\" IS NULL" + f
-                + " ORDER BY p.\"paymentDate\", p.\"paymentNumber\"").params(p));
+                + " p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND p.\"voidedAt\" IS NULL AND "
+                + OpeningDocument.paid("p") + f + " ORDER BY p.\"paymentDate\", p.\"paymentNumber\"").params(p));
     }
 
     ReportBody payments(ReportContext ctx, String direction, String groupBy) {

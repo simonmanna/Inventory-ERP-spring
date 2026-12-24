@@ -143,7 +143,7 @@ public class ProcurementDashboardService {
                         + " \"Organization\" org ON org.id = p.\"organizationId\" JOIN \"Partner\" s ON s.id = p.\"partnerId\""
                         + " WHERE p.\"organizationId\" = ? AND p.direction::text = 'outbound' AND p.status::text = 'posted'"
                         + " AND p.\"refundOfId\" IS NULL AND s.\"isSupplier\" AND (?::text IS NULL OR p.\"branchId\" = ?)"
-                        + " AND company_between(p.\"paymentDate\", ?, ?)")
+                        + " AND company_between(p.\"paymentDate\", ?, ?) AND " + OpeningDocument.paid("p"))
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)).query(BigDecimal.class).single();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("spend", Money.dec(po.get("spend")));

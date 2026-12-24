@@ -271,9 +271,11 @@ public class OpeningBalanceService {
             }
         }
         String org = org();
-        jdbc.sql("SELECT number FROM \"OpeningBalanceBatch\" WHERE id = ? AND \"organizationId\" = ?")
-                .params(batchId, org).query(String.class).optional().ifPresent(number -> {
-                    // ADR-S108: it has lines, permissions and an approval of its own.
+        jdbc.sql("SELECT b.number FROM \"OpeningBalanceBatch\" b WHERE b.\"organizationId\" = :org AND (b.id = :id OR"
+                        + " EXISTS (SELECT 1 FROM \"OpeningBalanceLine\" l WHERE l.\"batchId\" = b.id AND l.id = :id))")
+                .param("org", org).param("id", batchId).query(String.class).optional().ifPresent(number -> {
+                    // ADR-S108: it has lines, permissions and an approval of its own. The journal of an account
+                    // names its line, not the entry.
                     throw ApiException.conflict("Opening balance " + number + " is reversed in its own entry");
                 });
         // row locks: a second reversal of the same batch waits here, then finds nothing left to reverse

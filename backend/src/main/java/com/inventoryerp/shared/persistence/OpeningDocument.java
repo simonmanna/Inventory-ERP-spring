@@ -10,8 +10,28 @@ public final class OpeningDocument {
 
     private OpeningDocument() {}
 
-    /** {@code "Document"."sourceType"} of these documents. The {@code "sourceKind"} of a supplier bill is empty. */
+    /** {@code "Document"."sourceType"} of these documents. */
     public static final String SOURCE = "opening_balance";
+
+    /**
+     * {@code "Payment"."paymentMethod"} of an advance to a supplier that was paid before this system. It is open money
+     * like any advance, but nothing was paid with it here: what says how much was paid leaves it out ({@link #paid}).
+     */
+    public static final String PAYMENT_METHOD = "opening_balance";
+
+    /** Payment {@code p} is money that came in or went out here, not an advance taken over from other books. */
+    public static String paid(String p) {
+        return p + ".\"paymentMethod\" IS DISTINCT FROM '" + PAYMENT_METHOD + "'";
+    }
+
+    /**
+     * Supplier bill {@code d} is one of them that came through an opening balance entry. It carries the day it was
+     * entered as its date, so that date says nothing about the bill. A bill from the older Opening Balances page has no
+     * {@code "sourceKind"} and carries the date typed there. True or false, never null.
+     */
+    public static String enteredBill(String d) {
+        return d + ".\"sourceKind\" IS NOT DISTINCT FROM '" + SOURCE + "'";
+    }
 
     /** Document {@code d} is not one of them. */
     public static String not(String d) {

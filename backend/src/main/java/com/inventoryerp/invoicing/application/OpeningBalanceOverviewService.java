@@ -1,6 +1,7 @@
 package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.accounting.application.ForeignCash;
 import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.OpeningMigration;
 import com.inventoryerp.accounting.application.PostingService;
@@ -29,14 +30,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * ADR-S108, step 3: old balances at a glance, for the whole company and for one customer. Reads only.
+ * ADR-S108, steps 3 and 6a: old balances at a glance, for the whole company and for one customer or supplier. Reads
+ * only.
  *
  * <p>What became of an old balance is read from where it is recorded anyway: the open amount of its document with the
- * payments and credit notes on it, and the uses of its advance. Nothing is kept twice. Totals are in the company's
- * currency at the rate of the old balance, so what was owed less what was settled is always what is left; a line keeps
- * its own currency.
+ * payments and credit or debit notes on it, and the uses of its advance. Nothing is kept twice. Totals are in the
+ * company's currency at the rate of the old balance, so what was owed less what was settled is always what is left; a
+ * line keeps its own currency.
  *
- * <p>A user who is limited to branches sees the old balances of those branches, as in the list of entries.
+ * <p>A user who is limited to branches sees the old balances of those branches, and nobody sees figures of an area that
+ * is not open to them ({@link OpeningArea#openTo}), as in the list of entries.
  */
 @Service
 public class OpeningBalanceOverviewService {
@@ -50,13 +53,15 @@ public class OpeningBalanceOverviewService {
     private final OpeningEntries openings;
     private final PostingService posting;
     private final BranchScopeService scopes;
+    private final OpeningAccounts accounts;
 
     public OpeningBalanceOverviewService(JdbcClient jdbc, OpeningEntries openings, PostingService posting,
-            BranchScopeService scopes) {
+            BranchScopeService scopes, OpeningAccounts accounts) {
         this.jdbc = jdbc;
         this.openings = openings;
         this.posting = posting;
         this.scopes = scopes;
+        this.accounts = accounts;
     }
 
     private static String org() {
@@ -66,42 +71,107 @@ public class OpeningBalanceOverviewService {
     // ------------------------------------------------------------------ the whole company
 
     /**
-     * Customers with a posted old balance, what they owed and had paid in advance, and what waits for somebody:
-     * entries to approve or to correct, and advances nobody has decided the VAT of.
+     * Customers with a posted old balance, what they owed and had paid in advance; the same for suppliers; what was in
+     * the bank and in cash; what stands on the other accounts, by side; and what waits for somebody: entries to approve
+     * or to correct, and advances nobody has decided the VAT of. The figures of suppliers and of accounts are only there
+     * for a user who may see them.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> summary() {
         DataScope scope = scopes.scope();
+        List<String> permissions = TenantContext.permissions();
         Map<String, Object> s = SqlRows.one(jdbc.sql("""
                 WITH RECURSIVE posted AS (
-                    SELECT l."partnerId" FROM "OpeningBalanceLine" l JOIN "OpeningBalanceBatch" b ON b.id = l."batchId"
-                     WHERE l."organizationId" = :org AND l.status = 'posted'
+                    SELECT l."partnerId", l.area IN ('supplier_debt', 'supplier_advance') AS supplier
+                      FROM "OpeningBalanceLine" l JOIN "OpeningBalanceBatch" b ON b.id = l."batchId"
+                     WHERE l."organizationId" = :org AND l.status = 'posted' AND l."partnerId" IS NOT NULL
                        AND (NOT :limited OR b."branchId" = ANY(:branches::text[]))),
-                -- a record that was merged counts as the customer it belongs to now, however often that happened
-                kept (id, "mergedIntoPartnerId") AS (
-                    SELECT p.id, p."mergedIntoPartnerId" FROM "Partner" p JOIN posted ON posted."partnerId" = p.id
+                -- a record that was merged counts as the one it belongs to now, however often that happened
+                kept (id, "mergedIntoPartnerId", supplier) AS (
+                    SELECT p.id, p."mergedIntoPartnerId", posted.supplier
+                      FROM "Partner" p JOIN posted ON posted."partnerId" = p.id
                      WHERE p."organizationId" = :org
                      UNION
-                    SELECT p.id, p."mergedIntoPartnerId" FROM kept k JOIN "Partner" p ON p.id = k."mergedIntoPartnerId"
-                     WHERE p."organizationId" = :org)
-                SELECT (SELECT count(*) FROM kept WHERE "mergedIntoPartnerId" IS NULL) AS customers,
+                    SELECT p.id, p."mergedIntoPartnerId", k.supplier
+                      FROM kept k JOIN "Partner" p ON p.id = k."mergedIntoPartnerId"
+                     WHERE p."organizationId" = :org),
+                -- the entries that are not in the user's list either
+                hidden AS (
+                    SELECT DISTINCT "batchId" FROM "OpeningBalanceLine"
+                     WHERE "organizationId" = :org AND area = ANY(:hidden::text[]))
+                SELECT (SELECT count(*) FROM kept WHERE "mergedIntoPartnerId" IS NULL AND NOT supplier) AS customers,
                        coalesce(sum(l."baseAmount") FILTER (WHERE l.status = 'posted' AND l.area = 'customer_debt'), 0)
                            AS receivables,
                        coalesce(sum(l."baseAmount") FILTER (WHERE l.status = 'posted' AND l.area = 'customer_advance'),
                            0) AS advances,
-                       count(DISTINCT b.id) FILTER (WHERE b.status = 'waiting_approval') AS waiting,
-                       coalesce(sum(l."baseAmount") FILTER (WHERE b.status = 'waiting_approval'), 0)
-                           AS "waitingAmount",
-                       count(DISTINCT b.id) FILTER (WHERE b.status = 'returned') AS returned,
-                       count(*) FILTER (WHERE l.status = 'posted' AND l."vatStatus" = 'unknown') AS "vatToDecide"
+                       (SELECT count(*) FROM kept WHERE "mergedIntoPartnerId" IS NULL AND supplier) AS suppliers,
+                       coalesce(sum(l."baseAmount") FILTER (WHERE l.status = 'posted' AND l.area = 'supplier_debt'), 0)
+                           AS payables,
+                       coalesce(sum(l."baseAmount") FILTER (WHERE l.status = 'posted' AND l.area = 'supplier_advance'),
+                           0) AS "supplierAdvances",
+                       count(DISTINCT l."accountId") FILTER (WHERE l.status = 'posted') AS accounts,
+                       coalesce(sum(CASE l.side WHEN 'debit' THEN l."baseAmount" ELSE -l."baseAmount" END)
+                           FILTER (WHERE l.status = 'posted' AND l.area IN ('bank', 'cash')), 0) AS money,
+                       coalesce(sum(l."baseAmount") FILTER (WHERE l.status = 'posted' AND l.area IN ('tax', 'account')
+                           AND l.side = 'debit'), 0) AS "otherAssets",
+                       coalesce(sum(l."baseAmount") FILTER (WHERE l.status = 'posted' AND l.area IN ('tax', 'account')
+                           AND l.side = 'credit'), 0) AS "otherLiabilities",
+                       count(DISTINCT b.id) FILTER (WHERE b.status = 'waiting_approval' AND h."batchId" IS NULL)
+                           AS waiting,
+                       coalesce(sum(l."baseAmount") FILTER (WHERE b.status = 'waiting_approval' AND h."batchId" IS NULL),
+                           0) AS "waitingAmount",
+                       count(DISTINCT b.id) FILTER (WHERE b.status = 'returned' AND h."batchId" IS NULL) AS returned,
+                       count(*) FILTER (WHERE l.status = 'posted' AND l."vatStatus" = 'unknown'
+                           AND h."batchId" IS NULL) AS "vatToDecide"
                   FROM "OpeningBalanceLine" l JOIN "OpeningBalanceBatch" b ON b.id = l."batchId"
+                  LEFT JOIN hidden h ON h."batchId" = b.id
                  WHERE l."organizationId" = :org AND (NOT :limited OR b."branchId" = ANY(:branches::text[]))""")
-                .param("org", org()).param("limited", scope.restricted()).param("branches", scope.branchArray()));
+                .param("org", org()).param("limited", scope.restricted()).param("branches", scope.branchArray())
+                .param("hidden", OpeningArea.hiddenFrom(permissions)));
+        if (!OpeningArea.SUPPLIER_DEBT.openTo(permissions)) {
+            List.of("suppliers", "payables", "supplierAdvances").forEach(s::remove);
+        }
+        if (!OpeningArea.ACCOUNT.openTo(permissions)) {
+            List.of("accounts", "money", "otherAssets", "otherLiabilities").forEach(s::remove);
+        }
         s.put("currencyCode", posting.baseCurrency());
         return s;
     }
 
-    // ------------------------------------------------------------------ one customer
+    /**
+     * The accounts that take an old balance of their own: what each is entered as, the side it usually stands on, and
+     * for money the one currency it is kept in.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> accounts() {
+        String base = posting.baseCurrency();
+        OpeningAccounts.Uses uses = accounts.uses();
+        return accounts.open(uses).stream().map(a -> {
+            ForeignCash.Denomination held = accounts.heldIn(a);
+            return Obj.of("id", a.id(), "code", a.code(), "name", a.name(), "area", OpeningAccounts.area(a, uses)
+                    .value(), "side", OpeningArea.CREDIT.equals(a.normalBalance()) ? OpeningArea.CREDIT
+                            : OpeningArea.DEBIT, "currencyCode", held != null ? held.currency()
+                                    : a.isCashEquivalent() ? base : null);
+        }).toList();
+    }
+
+    // ------------------------------------------------------------------ one customer or supplier
+
+    /** Whose old balances are asked for. */
+    private enum Of {
+        CUSTOMER("sales_invoice", OpeningArea.CUSTOMER_DEBT, OpeningArea.CUSTOMER_ADVANCE),
+        SUPPLIER("vendor_bill", OpeningArea.SUPPLIER_DEBT, OpeningArea.SUPPLIER_ADVANCE);
+
+        private final String documentType;
+        private final OpeningArea debt;
+        private final OpeningArea advance;
+
+        Of(String documentType, OpeningArea debt, OpeningArea advance) {
+            this.documentType = documentType;
+            this.debt = debt;
+            this.advance = advance;
+        }
+    }
 
     /**
      * What a customer brought along from the old books, what became of it, and the steps in between in the order they
@@ -110,25 +180,35 @@ public class OpeningBalanceOverviewService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> customer(String partnerId) {
+        return partner(partnerId, Of.CUSTOMER, "Customer not found");
+    }
+
+    /** As {@link #customer} for what the company owed a supplier and had paid them in advance. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> supplier(String partnerId) {
+        return partner(partnerId, Of.SUPPLIER, "Supplier not found");
+    }
+
+    private Map<String, Object> partner(String partnerId, Of of, String unknown) {
         if (jdbc.sql("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?").params(partnerId,
                 org()).query(Long.class).single() == 0) {
-            throw ApiException.notFound("Customer not found");
+            throw ApiException.notFound(unknown);
         }
         OpeningMigration m = openings.migration().orElse(null);
         ZoneId zone = AccountingDay.zone(jdbc);
-        List<Map<String, Object>> rows = new ArrayList<>(entered(partnerId));
-        rows.addAll(direct(partnerId));
+        List<Map<String, Object>> rows = new ArrayList<>(entered(partnerId, of));
+        rows.addAll(direct(partnerId, of));
         Side debt = new Side();
         Side advance = new Side();
         List<Event> events = new ArrayList<>();
-        Map<String, List<Map<String, Object>>> settled = settlements(ids(rows, "documentId"));
-        Map<String, List<Map<String, Object>>> used = uses(ids(rows, "depositId"));
+        Map<String, List<Map<String, Object>>> settled = settlements(ids(rows, "documentId"), of);
+        Map<String, List<Map<String, Object>>> used = uses(ids(rows, "advanceId"), of);
         LocalDate today = AccountingDay.of(Instant.now(), zone);
         List<Map<String, Object>> lines = new ArrayList<>();
         for (Map<String, Object> r : rows) {
-            boolean owed = OpeningBalanceChecks.CUSTOMER_DEBT.equals(r.get("area"));
+            boolean owed = of.debt.value().equals(r.get("area"));
             lines.add(owed ? debt(r, settled.getOrDefault((String) r.get("documentId"), List.of()), debt, events, today)
-                    : advance(r, used.getOrDefault((String) r.get("depositId"), List.of()), advance, events));
+                    : advance(r, used.getOrDefault((String) r.get("advanceId"), List.of()), advance, events));
         }
         events.sort(Comparator.comparing(Event::place).thenComparing(e -> !OPENED.equals(e.kind())));
         return Obj.of("partnerId", partnerId, "cutOffDate", m == null ? null : m.cutOffDate().toString(), "status",
@@ -140,8 +220,9 @@ public class OpeningBalanceOverviewService {
     /**
      * The totals of the posted balances of one side.
      *
-     * <p>{@code first} and {@code second} are the two ways they went down: paid or credited, used or refunded. A debit
-     * note adds to a debt. What none of them explains is {@code other}, so the figures always add up.
+     * <p>{@code first} and {@code second} are the two ways they went down: paid or credited, used or refunded. A bill
+     * that was written off is credited too. A debit note to a customer, or from a supplier, adds to a debt. What none
+     * of them explains is {@code other}, so the figures always add up.
      */
     private static final class Side {
         private int count;
@@ -308,6 +389,9 @@ public class OpeningBalanceOverviewService {
                 r.get("amount"), "currencyCode", r.get("currencyCode"));
         out.put("documentId", r.get("documentId"));
         out.put("depositId", r.get("depositId"));
+        if (r.get("paymentId") != null) {
+            out.put("paymentId", r.get("paymentId"));
+        }
         if (r.get("reversalReason") != null) {
             out.put("reversalReason", r.get("reversalReason"));
         }
@@ -343,37 +427,40 @@ public class OpeningBalanceOverviewService {
 
     // ------------------------------------------------------------------ reading
 
-    /** The customer's lines in opening balance entries, except cancelled ones. */
-    private List<Map<String, Object>> entered(String partnerId) {
+    /** Their lines in opening balance entries, except cancelled ones. */
+    private List<Map<String, Object>> entered(String partnerId, Of of) {
         DataScope scope = scopes.scope();
         return SqlRows.list(jdbc.sql(OpeningBalanceChecks.RECORDS + "SELECT l.id, l.area, l.status, l.\"partnerId\","
                         + " l.amount, l.\"currencyCode\", l.\"exchangeRate\", l.\"baseAmount\", l.reference,"
                         + " l.\"oldDate\", l.\"dueDate\", l.description, l.\"vatStatus\", l.\"reversedAt\","
-                        + " l.\"reversalReason\", l.\"documentId\", l.\"depositId\", b.number || '-' ||"
+                        + " l.\"reversalReason\", l.\"documentId\", l.\"depositId\", l.\"paymentId\","
+                        + " coalesce(l.\"depositId\", l.\"paymentId\") AS \"advanceId\", b.number || '-' ||"
                         + " l.\"lineNumber\" AS number, b.id AS \"entryId\", b.number AS \"entryNumber\", b.status AS"
                         + " \"entryStatus\", b.\"createdAt\", b.\"approvedAt\", "
                         + OpeningBalanceEntryService.person("createdById") + " AS \"createdByName\", "
                         + OpeningBalanceEntryService.person("approvedById") + " AS \"approvedByName\","
-                        + " e.\"balanceDate\" AS since, coalesce(d.\"totalAmount\", c.amount) AS \"postedAmount\","
-                        + " coalesce(d.\"amountResidual\", c.amount - c.\"appliedAmount\" - c.\"refundedAmount\")"
-                        + " AS \"openAmount\""
+                        + " e.\"balanceDate\" AS since, coalesce(d.\"totalAmount\", c.amount, y.amount) AS"
+                        + " \"postedAmount\", coalesce(d.\"amountResidual\", c.amount - c.\"appliedAmount\" -"
+                        + " c.\"refundedAmount\", y.\"unallocatedAmount\") AS \"openAmount\""
                         + " FROM records r JOIN \"OpeningBalanceLine\" l ON l.\"partnerId\" = r.record"
                         + " JOIN \"OpeningBalanceBatch\" b ON b.id = l.\"batchId\""
                         + " LEFT JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
                         + " LEFT JOIN \"Document\" d ON d.id = l.\"documentId\""
                         + " LEFT JOIN \"CustomerDeposit\" c ON c.id = l.\"depositId\""
+                        + " LEFT JOIN \"Payment\" y ON y.id = l.\"paymentId\""
                         + " WHERE l.\"organizationId\" = :org AND l.status <> 'cancelled'"
-                        + " AND l.area IN ('customer_debt', 'customer_advance')"
+                        + " AND l.area IN (:debt, :advance)"
                         + " AND (NOT :limited OR b.\"branchId\" = ANY(:branches::text[]))"
                         + " ORDER BY b.\"createdAt\", b.number, l.\"lineNumber\"")
                 .param("org", org()).param("ids", new String[] {partnerId}).param("limited", scope.restricted())
+                .param("debt", of.debt.value()).param("advance", of.advance.value())
                 .param("branches", scope.branchArray()));
     }
 
-    /** Old invoices that were entered directly (`POST /opening-balances`), before the cut-off date was set. */
-    private List<Map<String, Object>> direct(String partnerId) {
+    /** Old invoices or bills that were entered directly (`POST /opening-balances`), before the cut-off date was set. */
+    private List<Map<String, Object>> direct(String partnerId, Of of) {
         DataScope scope = scopes.scope();
-        return SqlRows.list(jdbc.sql(OpeningBalanceChecks.RECORDS + "SELECT d.id, 'customer_debt' AS area, 'posted' AS"
+        return SqlRows.list(jdbc.sql(OpeningBalanceChecks.RECORDS + "SELECT d.id, :area AS area, 'posted' AS"
                         + " status, d.\"partnerId\", d.\"totalAmount\" AS amount, coalesce(d.\"currencyId\", :base) AS"
                         + " \"currencyCode\", d.\"exchangeRate\", round(d.\"totalAmount\" * d.\"exchangeRate\", 6) AS"
                         + " \"baseAmount\", " + OpeningDocument.oldNumber("d") + " AS reference,"
@@ -381,45 +468,76 @@ public class OpeningBalanceOverviewService {
                         + " d.\"documentNumber\" AS number, d.\"issueDate\" AS since, d.\"totalAmount\" AS"
                         + " \"postedAmount\", d.\"amountResidual\" AS \"openAmount\" FROM records r JOIN"
                         + " \"Document\" d ON d.\"partnerId\" = r.record WHERE d.\"organizationId\" = :org AND "
-                        + OpeningDocument.is("d") + " AND d.\"documentType\"::text = 'sales_invoice'"
+                        + OpeningDocument.is("d") + " AND d.\"documentType\"::text = :type"
                         + " AND d.status::text IN ('posted', 'paid')"
                         + " AND NOT EXISTS (SELECT 1 FROM \"OpeningBalanceLine\" l WHERE l.\"documentId\" = d.id)"
                         + " AND (NOT :limited OR d.\"branchId\" = ANY(:branches::text[]))"
                         + " ORDER BY d.\"issueDate\", d.\"documentNumber\"")
                 .param("org", org()).param("ids", new String[] {partnerId}).param("base", posting.baseCurrency())
+                .param("area", of.debt.value()).param("type", of.documentType)
                 .param("limited", scope.restricted()).param("branches", scope.branchArray()));
     }
 
     /**
-     * What changed these documents: money that came in, advances that were used on them, credit notes, and debit notes
+     * What changed these invoices: money that came in, advances that were used on them, credit notes, and debit notes
      * to the customer, which add to a debt.
      */
-    private Map<String, List<Map<String, Object>>> settlements(String[] documents) {
-        return grouped(documents, "documentId", """
-                SELECT a."documentId", CASE WHEN p."paymentMethod"::text = 'customer_deposit' THEN 'advance'
-                           ELSE 'payment' END AS kind, p."paymentDate" AS at, p."paymentNumber" AS number,
-                       a.amount - a."refundedAmount" AS amount
-                  FROM "PaymentAllocation" a JOIN "Payment" p ON p.id = a."paymentId"
-                 WHERE a."organizationId" = :org AND a."documentId" = ANY(:ids::text[])
-                   AND a.amount <> a."refundedAmount"
-                 UNION ALL
-                SELECT c."documentId", 'credit_note', n."issueDate", n."documentNumber", c.amount
-                  FROM "CreditAllocation" c JOIN "Document" n ON n.id = c."creditDocumentId"
-                 WHERE c."organizationId" = :org AND c."documentId" = ANY(:ids::text[])
-                 UNION ALL
-                SELECT n."documentId", 'debit_note', n."issueDate", n."noteNumber", -n."documentAdjustment"
-                  FROM "DebitNote" n
-                 WHERE n."organizationId" = :org AND n."documentId" = ANY(:ids::text[]) AND n.status = 'posted'
-                   AND n."documentAdjustment" <> 0
-                 ORDER BY 3, 4""");
+    private static final String INVOICES_SETTLED = """
+            SELECT a."documentId", CASE WHEN p."paymentMethod"::text = 'customer_deposit' THEN 'advance'
+                       ELSE 'payment' END AS kind, p."paymentDate" AS at, p."paymentNumber" AS number,
+                   a.amount - a."refundedAmount" AS amount
+              FROM "PaymentAllocation" a JOIN "Payment" p ON p.id = a."paymentId"
+             WHERE a."organizationId" = :org AND a."documentId" = ANY(:ids::text[]) AND a.amount <> a."refundedAmount"
+             UNION ALL
+            SELECT c."documentId", 'credit_note', n."issueDate", n."documentNumber", c.amount
+              FROM "CreditAllocation" c JOIN "Document" n ON n.id = c."creditDocumentId"
+             WHERE c."organizationId" = :org AND c."documentId" = ANY(:ids::text[])
+             UNION ALL
+            SELECT n."documentId", 'debit_note', n."issueDate", n."noteNumber", -n."documentAdjustment"
+              FROM "DebitNote" n
+             WHERE n."organizationId" = :org AND n."documentId" = ANY(:ids::text[]) AND n.status = 'posted'
+               AND n."documentAdjustment" <> 0
+             ORDER BY 3, 4""";
+
+    /**
+     * The same for bills: here an advance is a payment that was made earlier, so what counts is when it was used. A
+     * debit note of the supplier adds to a debt, or takes from it for goods that were sent back. A bill can also be
+     * written off; that entry has the amount in the bill's currency.
+     */
+    private static final String BILLS_SETTLED = """
+            SELECT a."documentId", CASE WHEN %1$s THEN 'payment' ELSE 'advance' END AS kind,
+                   CASE WHEN %1$s THEN p."paymentDate" ELSE a."createdAt" END AS at, p."paymentNumber" AS number,
+                   a.amount - a."refundedAmount" AS amount
+              FROM "PaymentAllocation" a JOIN "Payment" p ON p.id = a."paymentId"
+             WHERE a."organizationId" = :org AND a."documentId" = ANY(:ids::text[]) AND a.amount <> a."refundedAmount"
+             UNION ALL
+            SELECT n."documentId", 'debit_note', n."issueDate", n."noteNumber", -n."documentAdjustment"
+              FROM "DebitNote" n
+             WHERE n."organizationId" = :org AND n."documentId" = ANY(:ids::text[]) AND n.status = 'posted'
+               AND n."documentAdjustment" <> 0
+             UNION ALL
+            SELECT e."sourceId", 'write_off', e."postingDate", e."entryNumber", l.debit
+              FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id AND l."partnerId" IS NOT NULL
+             WHERE e."organizationId" = :org AND e."sourceType" = 'vendor_bill_writeoff'
+               AND e."sourceId" = ANY(:ids::text[]) AND e.status::text = 'posted' AND l.debit > 0
+             ORDER BY 3, 4""".formatted(OpeningDocument.paid("p"));
+
+    private Map<String, List<Map<String, Object>>> settlements(String[] documents, Of of) {
+        return grouped(documents, "documentId", of == Of.CUSTOMER ? INVOICES_SETTLED : BILLS_SETTLED);
     }
 
-    /** What these advances were used for. */
-    private Map<String, List<Map<String, Object>>> uses(String[] deposits) {
-        return grouped(deposits, "depositId", """
-                SELECT a."depositId", a.kind, a.amount, a."createdAt", a."reversedAt", d."documentNumber"
+    /** What these advances were used for: a deposit keeps its uses itself, a payment is allocated to bills. */
+    private Map<String, List<Map<String, Object>>> uses(String[] advances, Of of) {
+        return grouped(advances, "advanceId", of == Of.CUSTOMER ? """
+                SELECT a."depositId" AS "advanceId", a.kind, a.amount, a."createdAt", a."reversedAt",
+                       d."documentNumber"
                   FROM "DepositApplication" a LEFT JOIN "Document" d ON d.id = a."documentId"
-                 WHERE a."organizationId" = :org AND a."depositId" = ANY(:ids::text[]) ORDER BY a."createdAt", a.id""");
+                 WHERE a."organizationId" = :org AND a."depositId" = ANY(:ids::text[]) ORDER BY a."createdAt", a.id"""
+                : """
+                SELECT a."paymentId" AS "advanceId", 'use' AS kind, a.amount, a."createdAt",
+                       NULL::timestamp AS "reversedAt", d."documentNumber"
+                  FROM "PaymentAllocation" a JOIN "Document" d ON d.id = a."documentId"
+                 WHERE a."organizationId" = :org AND a."paymentId" = ANY(:ids::text[]) ORDER BY a."createdAt", a.id""");
     }
 
     private Map<String, List<Map<String, Object>>> grouped(String[] ids, String key, String sql) {

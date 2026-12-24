@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.settings.TimeZoneLock;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -67,7 +68,8 @@ public class OpeningMigrationService {
 
     /**
      * The migration, and the ordinary entries dated before {@code candidate} (else before the cut-off date that is
-     * set): a cut-off date can only be set where there are none.
+     * set): a cut-off date can only be set where there are none. Everybody learns how many there are; which ones, only
+     * whoever sets the date or may read journal entries.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> view(LocalDate candidate) {
@@ -91,7 +93,10 @@ public class OpeningMigrationService {
         // whoever enters a balance may approve it too, unless the company has switched this rule on
         out.put("twoPersonRule", sod.enforced(SegregationOfDutiesService.OPENING_BALANCE));
         out.put("entriesBefore", asked == null ? 0 : countBefore(asked, zone));
-        out.put("firstEntriesBefore", asked == null ? List.of() : listBefore(asked, zone));
+        List<String> held = TenantContext.permissions();
+        boolean mayList = held.contains(Permissions.OPENING_BALANCE__CLOSE)
+                || held.contains(Permissions.JOURNAL_ENTRY__READ);
+        out.put("firstEntriesBefore", asked == null || !mayList ? List.of() : listBefore(asked, zone));
         return out;
     }
 
