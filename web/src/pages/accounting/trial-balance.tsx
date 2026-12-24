@@ -14,6 +14,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
+import { OldBalancesBlock } from '@/components/accounting/old-balances';
 import { exportCSV } from '@/lib/export-csv';
 import { useTrialBalance, useAccountingMoney } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
@@ -40,6 +41,13 @@ export function TrialBalancePage() {
       [
         ...data.rows.map((r) => [r.code, r.name, r.debit, r.credit, r.balance]),
         ['', tx('Total'), data.totals.debit, data.totals.credit, ''],
+        ...(data.oldBalances
+          ? [
+              ['', tx('Old balances entered in this period'), '', '', ''],
+              ...data.oldBalances.rows.map((r) => [r.code, r.name, r.debit, r.credit, r.balance]),
+              ['', tx('Total'), data.oldBalances.totals.debit, data.oldBalances.totals.credit, ''],
+            ]
+          : []),
       ],
     );
   };
@@ -147,6 +155,36 @@ export function TrialBalancePage() {
           </TableBody>
         </Table>
       </div>
+
+      {data?.oldBalances && (
+        <OldBalancesBlock>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{tx('Code')}</TableHead>
+                <TableHead>{tx('Account')}</TableHead>
+                <TableHead className="text-right">{tx('Debit')}</TableHead>
+                <TableHead className="text-right">{tx('Credit')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.oldBalances.rows.map((r) => (
+                <TableRow key={r.accountId}>
+                  <TableCell>{r.code}</TableCell>
+                  <TableCell>{r.name}</TableCell>
+                  <TableCell className="text-right">{money(r.debit)}</TableCell>
+                  <TableCell className="text-right">{money(r.credit)}</TableCell>
+                </TableRow>
+              ))}
+              <TableRow className="font-semibold">
+                <TableCell colSpan={2}>{tx('Total')}</TableCell>
+                <TableCell className="text-right">{money(data.oldBalances.totals.debit)}</TableCell>
+                <TableCell className="text-right">{money(data.oldBalances.totals.credit)}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </OldBalancesBlock>
+      )}
     </div>
   );
 }

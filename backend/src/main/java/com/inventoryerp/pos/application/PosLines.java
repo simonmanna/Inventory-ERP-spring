@@ -69,6 +69,9 @@ public final class PosLines {
             m.put("description", description);
             m.put("quantity", PosSql.js(quantity));
             m.put("unitPrice", PosSql.js(unitPrice));
+            if (extras.originalUnitPrice() != null) {
+                m.put("originalUnitPrice", PosSql.js(extras.originalUnitPrice())); // the price before the cashier's
+            }
             m.put("taxId", taxId);
             m.put("discountPercent", PosSql.js(discountPercent));
             if (discountType != null) {

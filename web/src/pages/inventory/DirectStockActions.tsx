@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Minus, Plus, XCircle } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
@@ -16,22 +16,26 @@ import {
 } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
 import { notifyApiError } from '@/lib/api-error';
-import { useIdempotencyKey } from '@/lib/idempotency';
+import { idempotentPost } from '@/lib/idempotent-request';
 import { formatMoney } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
 import { VariantSelect } from '@/features/products/variant-select';
+import { parseSerials } from '@/features/inventory/count-serials';
+import { SerialPicker } from '@/features/inventory/count-serials-field';
 
-type InLine = { uid: string; productId: string; variantId?: string | null; name: string; quantity: number; unitCost: string; zeroCostReason?: string; batchNumber: string; expiryDate: string };
-type OutLine = { uid: string; productId: string; variantId?: string | null; name: string; quantity: number; distStrategy: string; batchNumber: string };
+type InLine = { uid: string; productId: string; variantId?: string | null; name: string; quantity: number; unitCost: string; zeroCostReason?: string; batchNumber: string; expiryDate: string; serials: string };
+type OutLine = { uid: string; productId: string; variantId?: string | null; name: string; quantity: number; distStrategy: string; batchNumber: string; serials: string[] };
 
 let lineSeq = 0;
 const lineId = () => `line-${++lineSeq}`;
 /** A cost typed as 0 (not left blank): the backend needs a reason and the valuation-manage permission. */
 const isZeroCost = (v: string) => v.trim() !== '' && Number(v) === 0;
-const blankIn = (): InLine => ({ uid: lineId(), productId: '', name: '', quantity: 1, unitCost: '', batchNumber: '', expiryDate: '' });
-const blankOut = (): OutLine => ({ uid: lineId(), productId: '', name: '', quantity: 1, distStrategy: 'FEFO', batchNumber: '' });
+/** Some, but not all, of a line's units are named. */
+const serialsOff = (named: number, quantity: number) => named > 0 && named !== quantity;
+const blankIn = (): InLine => ({ uid: lineId(), productId: '', name: '', quantity: 1, unitCost: '', batchNumber: '', expiryDate: '', serials: '' });
+const blankOut = (): OutLine => ({ uid: lineId(), productId: '', name: '', quantity: 1, distStrategy: 'FEFO', batchNumber: '', serials: [] });
 
 interface DirectStockActionsProps {
   /** Extra query keys to invalidate after a successful post (page-specific lists). */
@@ -59,7 +63,8 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   const staffOptions = staffOptionsQuery.data ?? [];
 
   // Searched on the server: loading one page of products left the rest unpickable.
-  const products = useProductSearch<{ id: string; code: string; name: string }>({ enabled: canMove && dialogOpen });
+  const products = useProductSearch<{ id: string; code: string; name: string; serialTracking?: boolean }>({ enabled: canMove && dialogOpen });
+  const isSerial = (productId: string) => !!products.get(productId)?.serialTracking;
   const productPicker = {
     options: products.options,
     onQueryChange: products.onQueryChange,
@@ -84,12 +89,14 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
     staleTime: 60_000,
   });
   const settingOn = (key: string) => Boolean(invSettings.data?.find((s) => s.key === key)?.value);
+  // Reading the settings needs `setting:read`, which most stock roles lack: say so instead of "no approval needed".
+  const approvalUnknown = invSettings.isError;
   const inApprovalNeeded = settingOn('inventory.stockInApprovalNeeded');
   const outApprovalNeeded = settingOn('inventory.stockOutApprovalNeeded');
 
   /** Refresh every list a stock movement can change, plus the host page's own. */
   const invalidateAll = () => {
-    for (const key of ['inventory-product-stock-levels', 'inventory-stats', 'inventory-ledger', ...invalidateKeys]) {
+    for (const key of ['inventory-product-stock-levels', 'inventory-stats', 'inventory-ledger', 'inventory-serials', 'inventory-item-detail', ...invalidateKeys]) {
       qc.invalidateQueries({ queryKey: [key] });
     }
   };
@@ -102,10 +109,8 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   const [inApproverPin, setInApproverPin] = useState('');
   const [inLines, setInLines] = useState<InLine[]>(() => [blankIn()]);
 
-  // Direct stock moves stock without a document: the server requires an Idempotency-Key (one per action).
-  const inKey = useIdempotencyKey();
-  const outKey = useIdempotencyKey();
-
+  // Direct stock moves stock without a document: idempotentPost keeps one Idempotency-Key until the server gives a
+  // final answer, so a retry after a lost answer (also one refused offline in between) never posts twice.
   const directIn = useMutation({
     mutationFn: async () => {
       const items = inLines
@@ -119,19 +124,18 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
           ...(isZeroCost(l.unitCost) && l.zeroCostReason?.trim() ? { zeroCostReason: l.zeroCostReason.trim() } : {}),
           ...(l.batchNumber ? { batchNumber: l.batchNumber } : {}),
           ...(l.expiryDate ? { expiryDate: l.expiryDate } : {}),
+          ...(isSerial(l.productId) && l.serials.trim() ? { serialNumbers: parseSerials(l.serials) } : {}),
         }));
-      const res = await api.post('/inventory/direct-stock/in', {
+      return idempotentPost('/inventory/direct-stock/in', {
         locationId: inLocId,
         responsibleById: inResponsibleId,
         approvedById: inApprovedId || undefined,
         ...(inApprovedId && inApprovedId !== myId && inApproverPin ? { approverPin: inApproverPin } : {}),
         items,
         notes: inNotes || undefined,
-      }, inKey.config());
-      return res.data;
+      });
     },
     onSuccess: (data: any) => {
-      inKey.settle();
       notify.success(tx('Stock in {{code}} completed', { code: data.code }));
       setInOpen(false);
       setInLocId('');
@@ -142,7 +146,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
       setInLines([blankIn()]);
       invalidateAll();
     },
-    onError: (e: unknown) => { inKey.settle(e); notifyApiError(e, tx('Stock in failed')); },
+    onError: (e: unknown) => notifyApiError(e, tx('Stock in failed')),
   });
 
   // — Direct Stock Out state
@@ -163,19 +167,18 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
           quantity: l.quantity,
           distStrategy: l.distStrategy,
           ...(l.batchNumber ? { batchNumber: l.batchNumber } : {}),
+          ...(l.serials.length > 0 ? { serialNumbers: l.serials } : {}),
         }));
-      const res = await api.post('/inventory/direct-stock/out', {
+      return idempotentPost('/inventory/direct-stock/out', {
         locationId: outLocId,
         responsibleById: outResponsibleId,
         approvedById: outApprovedId || undefined,
         ...(outApprovedId && outApprovedId !== myId && outApproverPin ? { approverPin: outApproverPin } : {}),
         items,
         notes: outNotes || undefined,
-      }, outKey.config());
-      return res.data;
+      });
     },
     onSuccess: (data: any) => {
-      outKey.settle();
       notify.success(tx('Stock out {{code}} completed', { code: data.code }));
       setOutOpen(false);
       setOutLocId('');
@@ -186,7 +189,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
       setOutLines([blankOut()]);
       invalidateAll();
     },
-    onError: (e: unknown) => { outKey.settle(e); notifyApiError(e, tx('Stock out failed')); },
+    onError: (e: unknown) => notifyApiError(e, tx('Stock out failed')),
   });
 
   const updateIn = (uid: string, patch: Partial<InLine>) =>
@@ -196,12 +199,12 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
 
   const pickInProduct = (uid: string, productId: string) => {
     const p = products.get(productId);
-    if (p) updateIn(uid, { productId, variantId: null, name: p.name });
+    if (p) updateIn(uid, { productId, variantId: null, name: p.name, serials: '' });
   };
 
   const pickOutProduct = (uid: string, productId: string) => {
     const p = products.get(productId);
-    if (p) updateOut(uid, { productId, variantId: null, name: p.name });
+    if (p) updateOut(uid, { productId, variantId: null, name: p.name, serials: [] });
   };
 
   // Footer figures and the Manual-batch guard, so each dialog states what it is
@@ -215,6 +218,10 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   const outFilledCount = outFilled.length;
   const outTotalQty = outFilled.reduce((n, l) => n + l.quantity, 0);
   const outMissingBatch = outFilled.filter((l) => l.distStrategy === 'MANUAL' && !l.batchNumber.trim()).length;
+
+  // Naming no serial number is allowed unless the company requires them; naming some but not all is a mistake.
+  const inBadSerials = inFilled.some((l) => isSerial(l.productId) && serialsOff(parseSerials(l.serials).length, l.quantity));
+  const outBadSerials = outFilled.some((l) => isSerial(l.productId) && serialsOff(l.serials.length, l.quantity));
 
   if (!canMove) return null;
 
@@ -273,7 +280,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Approved By')} <span className="text-destructive">*</span>
+                {tx('Approved By')} {inApprovalNeeded && <span className="text-destructive">*</span>}
               </label>
               <SearchableSelect
                 value={inApprovedId}
@@ -285,6 +292,11 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
               />
               {inApprovedId && inApprovedId !== myId && (
                 <Input type="password" inputMode="numeric" autoComplete="off" placeholder={tx('Approver PIN')} value={inApproverPin} onChange={(e) => setInApproverPin(e.target.value)} />
+              )}
+              {approvalUnknown && (
+                <p className="text-xs text-muted-foreground">
+                  {tx('Your company may require an approver: name one and enter their PIN, or the server refuses the movement.')}
+                </p>
               )}
             </div>
             <div className="space-y-1.5 md:col-span-3">
@@ -319,7 +331,8 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
               </thead>
               <tbody>
                 {inLines.map((line) => (
-                  <tr key={line.uid} className="border-b align-middle last:border-0">
+                  <Fragment key={line.uid}>
+                  <tr className="border-b align-middle last:border-0">
                     <td className="px-2 py-2">
                       <SearchableSelect
                         {...productPicker}
@@ -334,7 +347,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input type="number" min={1} className="text-right tabular-nums" value={line.quantity}
+                      <Input type="number" min={0} step="any" className="text-right tabular-nums" value={line.quantity}
                         onChange={(e) => updateIn(line.uid, { quantity: Number(e.target.value) })} />
                     </td>
                     <td className="px-2 py-2">
@@ -363,6 +376,20 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       </Button>
                     </td>
                   </tr>
+                  {isSerial(line.productId) && (
+                    <tr className="border-b">
+                      <td colSpan={7} className="px-3 py-2">
+                        <label className="block text-xs">
+                          <span className={serialsOff(parseSerials(line.serials).length, line.quantity) ? 'text-destructive' : 'text-muted-foreground'}>
+                            {tx('Serial numbers: {{n}} of {{total}} (one per line)', { n: parseSerials(line.serials).length, total: line.quantity })}
+                          </span>
+                          <textarea className="mt-1 block h-20 w-full max-w-md rounded-md border bg-background p-2 font-mono text-xs"
+                            value={line.serials} onChange={(e) => updateIn(line.uid, { serials: e.target.value })} />
+                        </label>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -383,7 +410,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => setInOpen(false)}>{tx('Cancel')}</Button>
-            <Button className="bg-[#3c8dbc] hover:bg-[#367fa9]" disabled={!inLocId || !inResponsibleId || (inApprovalNeeded && !inApprovedId) || (inApprovalNeeded && inApprovedId !== myId && !inApproverPin) || inFilledCount === 0 || directIn.isPending} onClick={() => directIn.mutate()}>
+            <Button className="bg-[#3c8dbc] hover:bg-[#367fa9]" disabled={!inLocId || !inResponsibleId || (inApprovalNeeded && !inApprovedId) || (inApprovalNeeded && inApprovedId !== myId && !inApproverPin) || inFilledCount === 0 || inBadSerials || directIn.isPending} onClick={() => directIn.mutate()}>
               {directIn.isPending ? tx('Processing…') : tx('Complete Stock In')}
             </Button>
           </div>
@@ -413,7 +440,10 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
               </label>
               <SearchableSelect
                 value={outLocId}
-                onValueChange={setOutLocId}
+                onValueChange={(v) => {
+                  setOutLocId(v);
+                  setOutLines((cur) => cur.map((l) => ({ ...l, serials: [] }))); // units of the other location
+                }}
                 options={locationOptions}
                 footer={locations.footer}
                 placeholder={tx('Select location…')}
@@ -435,7 +465,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Approved By')} <span className="text-destructive">*</span>
+                {tx('Approved By')} {outApprovalNeeded && <span className="text-destructive">*</span>}
               </label>
               <SearchableSelect
                 value={outApprovedId}
@@ -447,6 +477,11 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
               />
               {outApprovedId && outApprovedId !== myId && (
                 <Input type="password" inputMode="numeric" autoComplete="off" placeholder={tx('Approver PIN')} value={outApproverPin} onChange={(e) => setOutApproverPin(e.target.value)} />
+              )}
+              {approvalUnknown && (
+                <p className="text-xs text-muted-foreground">
+                  {tx('Your company may require an approver: name one and enter their PIN, or the server refuses the movement.')}
+                </p>
               )}
             </div>
             <div className="space-y-1.5 md:col-span-3">
@@ -477,7 +512,8 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
               </thead>
               <tbody>
                 {outLines.map((line) => (
-                  <tr key={line.uid} className="border-b align-middle last:border-0">
+                  <Fragment key={line.uid}>
+                  <tr className="border-b align-middle last:border-0">
                     <td className="px-2 py-2">
                       <SearchableSelect
                         {...productPicker}
@@ -488,11 +524,11 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       <VariantSelect
                         productId={line.productId || null}
                         value={line.variantId}
-                        onChange={(v) => updateOut(line.uid, { variantId: v })}
+                        onChange={(v) => updateOut(line.uid, { variantId: v, serials: [] })}
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input type="number" min={1} className="text-right tabular-nums" value={line.quantity}
+                      <Input type="number" min={0} step="any" className="text-right tabular-nums" value={line.quantity}
                         onChange={(e) => updateOut(line.uid, { quantity: Number(e.target.value) })} />
                     </td>
                     <td className="px-2 py-2">
@@ -521,6 +557,17 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       </Button>
                     </td>
                   </tr>
+                  {isSerial(line.productId) && outLocId && (
+                    <tr className="border-b">
+                      <td colSpan={5} className="px-3 py-2">
+                        <SerialPicker productId={line.productId} variantId={line.variantId} locationId={outLocId} value={line.serials}
+                          wrong={serialsOff(line.serials.length, line.quantity)}
+                          legend={tx('Tick the serial numbers leaving: {{n}} of {{total}}', { n: line.serials.length, total: line.quantity })}
+                          onChange={(serials) => updateOut(line.uid, { serials })} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -544,7 +591,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => setOutOpen(false)}>{tx('Cancel')}</Button>
-            <Button className="bg-rose-600 hover:bg-rose-700" disabled={!outLocId || !outResponsibleId || (outApprovalNeeded && !outApprovedId) || (outApprovalNeeded && outApprovedId !== myId && !outApproverPin) || outFilledCount === 0 || outMissingBatch > 0 || directOut.isPending} onClick={() => directOut.mutate()}>
+            <Button className="bg-rose-600 hover:bg-rose-700" disabled={!outLocId || !outResponsibleId || (outApprovalNeeded && !outApprovedId) || (outApprovalNeeded && outApprovedId !== myId && !outApproverPin) || outFilledCount === 0 || outMissingBatch > 0 || outBadSerials || directOut.isPending} onClick={() => directOut.mutate()}>
               {directOut.isPending ? tx('Processing…') : tx('Complete Stock Out')}
             </Button>
           </div>

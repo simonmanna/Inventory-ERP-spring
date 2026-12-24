@@ -4,6 +4,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.org;
 
 import com.inventoryerp.accounting.application.ApOpenItemsSql;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -33,7 +34,7 @@ public class SupplierBalanceService {
      * days), unapplied (unapplied payments). Five organisation parameters.
      */
     private static final String AP_BY_PARTNER = "WITH items AS (SELECT b.\"partnerId\", b.base AS amt,"
-            + " coalesce(b.\"dueDate\", b.\"issueDate\") AS due FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
+            + " b.due FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
             + " SELECT v.\"partnerId\", round(v.\"amountResidual\" * v.rate, 2), v.\"dueDate\" FROM ("
             + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT x.\"partnerId\", x.base,"
             + " coalesce(x.\"dueDate\", x.\"issueDate\") FROM (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x), open AS"
@@ -71,7 +72,8 @@ public class SupplierBalanceService {
                 + " coalesce(ap.overdue, 0) AS overdue, coalesce(ap.\"dueSoon\", 0) AS \"dueSoon\","
                 + " coalesce(ap.unapplied, 0) AS unapplied, (SELECT max(d.\"issueDate\") FROM \"Document\" d WHERE"
                 + " d.\"organizationId\" = p.\"organizationId\" AND d.\"partnerId\" = p.id AND d.\"documentType\"::text ="
-                + " 'vendor_bill' AND d.status::text IN ('posted', 'paid')) AS \"lastBillDate\", (SELECT"
+                + " 'vendor_bill' AND d.status::text IN ('posted', 'paid') AND " + OpeningDocument.not("d")
+                + ") AS \"lastBillDate\", (SELECT"
                 + " max(po.\"orderDate\") FROM \"PurchaseOrder\" po WHERE po.\"organizationId\" = p.\"organizationId\" AND"
                 + " po.\"partnerId\" = p.id AND po.status::text <> 'cancelled') AS \"lastOrderDate\", (SELECT count(*)"
                 + " FROM \"PurchaseOrder\" po WHERE po.\"organizationId\" = p.\"organizationId\" AND po.\"partnerId\" ="

@@ -8,11 +8,14 @@ import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +35,9 @@ abstract class SaleTestBase extends ApiTestSupport {
 
     @Autowired
     AccountResolverService accounts;
+
+    @Autowired
+    Flyway flyway;
 
     final String sfx = UUID.randomUUID().toString().substring(0, 8);
     SalesLedgerAssertions ledger;
@@ -184,6 +190,19 @@ abstract class SaleTestBase extends ApiTestSupport {
     static String message(Res r) {
         JsonNode m = r.body() == null ? null : r.body().get("message");
         return m == null ? null : m.isArray() ? m.get(0).asString() : m.asString();
+    }
+
+    /** {@code sql} as the owner of the schema, with the evidence triggers of {@code table} off for this change only. */
+    void asOwner(String table, String sql) throws Exception {
+        try (Connection c = flyway.getConfiguration().getDataSource().getConnection()) {
+            c.setAutoCommit(false);
+            try (Statement st = c.createStatement()) {
+                st.execute("ALTER TABLE \"" + table + "\" DISABLE TRIGGER USER");
+                assertThat(st.executeUpdate(sql)).isEqualTo(1);
+                st.execute("ALTER TABLE \"" + table + "\" ENABLE TRIGGER USER");
+            }
+            c.commit();
+        }
     }
 
     long count(String sql, Object... params) {

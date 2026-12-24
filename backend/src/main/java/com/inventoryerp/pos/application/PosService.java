@@ -5,6 +5,7 @@ import static com.inventoryerp.pos.application.PosSql.num;
 import static com.inventoryerp.pos.application.PosSql.org;
 import static com.inventoryerp.pos.application.PosSql.user;
 
+import com.inventoryerp.credit.application.CreditService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.DetachedWrites;
@@ -52,17 +53,16 @@ public class PosService {
     private final PosTablesService tables;
     private final PosLoyaltyService loyalty;
     private final PosReceiptsService receipts;
-    private final PosOverridesService overrides;
     private final PosSettingsService settings;
     private final PricingPolicy pricing;
-    private final TransactionTemplate tx;
+    /** Only waits for the lock of the order or table a sale is about, so its commit is no sign of a booking. */
+    private final TransactionTemplate lock;
     private final DetachedWrites detached;
     private final AuditService audit;
 
     public PosService(PosDb db, EventBus events, PosOrdersService orders, PosInvoiceService billing,
-            PosTablesService tables, PosLoyaltyService loyalty, PosReceiptsService receipts, PosOverridesService overrides,
-            PosSettingsService settings, PricingPolicy pricing, PlatformTransactionManager txm, DetachedWrites detached,
-            AuditService audit) {
+            PosTablesService tables, PosLoyaltyService loyalty, PosReceiptsService receipts, PosSettingsService settings,
+            PricingPolicy pricing, PlatformTransactionManager txm, DetachedWrites detached, AuditService audit) {
         this.audit = audit;
         this.db = db;
         this.jdbc = db.jdbc();
@@ -72,10 +72,10 @@ public class PosService {
         this.tables = tables;
         this.loyalty = loyalty;
         this.receipts = receipts;
-        this.overrides = overrides;
         this.settings = settings;
         this.pricing = pricing;
-        this.tx = new TransactionTemplate(txm);
+        this.lock = new TransactionTemplate(txm);
+        this.lock.setName(BusinessOutcome.RETRY_SAFE_TX);
         this.detached = detached;
     }
 
@@ -120,6 +120,7 @@ public class PosService {
             throw ApiException.badRequest("Cart is empty");
         }
         String orgId = org();
+        assertNotSoldAlready(input.get("replacesOrderId"), orgId);
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         String cashSessionId = requireCashSession(input);
         input.put("cashSessionId", cashSessionId);
@@ -127,7 +128,7 @@ public class PosService {
         boolean isCredit = "credit".equals(input.get("settleMode"));
         preflightTip(input, isCredit);
         if (isCredit) {
-            assertCreditCustomer((String) input.get("partnerId"));
+            assertCreditCustomer((String) input.get("partnerId"), (String) input.get("branchId"), null);
         }
         PosOrdersService.Quote quote = orders.quoteRaw(input);
         // ADR-S086 §6, owner decision 2026-11-25: the PLM pos rule applies to counter checkouts, online and replayed
@@ -135,6 +136,7 @@ public class PosService {
         orders.requireSellableAtTill(quote.baseLines(), null);
         billing.assertTillCapture(quote.baseLines(), cashSessionId);
         double effectiveDiscount = pricing.assertAuthority(PosOrdersService.pricingLines(quote.baseLines()), input);
+        belowCost.check(PosBelowCost.cart(quote.baseLines()), quote.prepared(), cashSessionId, input);
         // Phase I6 (owner decision 1): an offline sale already happened; a total the device saw differently is kept
         // and flagged, never refused. Online checkout still refuses below.
         input.remove("allowPartial");
@@ -238,6 +240,26 @@ public class PosService {
     }
 
     /**
+     * The order this checkout replaces may have been paid after all: the answer to that payment was lost and the till
+     * sold the same cart again, or another till took the order over. Selling it here too would book one sale twice, so
+     * the checkout is refused before anything is written; from an offline till it lands with the sales somebody has to
+     * look at. Waits for a payment that is booking the order at this moment.
+     */
+    private void assertNotSoldAlready(Object replacesOrderId, String orgId) {
+        if (!(replacesOrderId instanceof String id) || id.isBlank()) {
+            return;
+        }
+        lock.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                .params(id, orgId).query().listOfRows());
+        jdbc.sql("SELECT i.\"invoiceNumber\" FROM \"Order\" o JOIN \"Invoice\" i ON i.id = o.\"invoiceId\""
+                + " AND i.\"organizationId\" = o.\"organizationId\" WHERE o.id = ? AND o.\"organizationId\" = ?")
+                .params(id, orgId).query(String.class).optional().ifPresent(invoice -> {
+                    throw ApiException.badRequest("This order is already billed as " + invoice
+                            + ". Check that sale before you take the payment again.");
+                });
+    }
+
+    /**
      * R-series (audit P0-4): a retail cart lives on an open server order; when the network dropped at payment the till
      * sold the same cart through the (offline-capable) checkout instead. That checkout names the order it replaces,
      * which is cancelled here so it neither stays open (blocking the shift close) nor gets billed a second time. An
@@ -273,13 +295,13 @@ public class PosService {
         }
     }
 
-    private static Map<String, Object> invoiceDto(Map<String, Object> input) {
+    private Map<String, Object> invoiceDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
-        // R-series: the invoice takes the cash-rounded total when this payment includes cash.
-        d.put("cashPayment", PosRounding.cashPayment(input));
+        // R-series: the invoice takes the total rounded for what of it is paid in cash.
+        d.put("paid", billing.paidBy(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
-                "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "expectedTotal",
-                "expectedVersion", "occurredAt")) {
+                "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "belowCostReason",
+                "expectedTotal", "expectedVersion", "occurredAt")) {
             if (input.get(k) != null) {
                 d.put(k, input.get(k));
             }
@@ -578,6 +600,17 @@ public class PosService {
             l.put("accompanimentNames", PosSql.strings(it.get("accompanimentNames")));
             l.put("accompanimentPriceImpact", PosSql.js(impact));
             l.put("modifiers", mods);
+            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before
+            if (it.get("originalUnitPrice") != null) {
+                l.put("overridePrice", PosSql.jsString(orders.typedPrice(it)));
+                l.put("priceOverrideReason", it.get("priceOverrideReason"));
+            }
+            if (!PosSql.strings(it.get("serialNumbers")).isEmpty()) {
+                l.put("serialNumbers", PosSql.strings(it.get("serialNumbers")));
+            }
+            if (it.get("lotId") != null) {
+                l.put("lotId", it.get("lotId"));
+            }
             lines.add(l);
         }
         view.put("lines", lines);
@@ -710,7 +743,7 @@ public class PosService {
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
         billing.preflightTill(input); // ADR-S106: before the first lock, so that a refusal can simply be sent again
-        tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+        lock.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(tableId, orgId).query().listOfRows());
         String recovery = recoveryOrderId();
         Map<String, Object> order = recovery != null ? orders.getOrder(recovery) : orders.getOpenOrderForTable(tableId);
@@ -734,7 +767,7 @@ public class PosService {
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
         billing.preflightTill(input); // ADR-S106: before the first lock, so that a refusal can simply be sent again
-        tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+        lock.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(orderId, orgId).query().listOfRows());
         Map<String, Object> order = orders.getOrder(orderId);
         if (order.get("invoiceId") != null && !orderId.equals(recoveryOrderId())) {
@@ -790,11 +823,9 @@ public class PosService {
                 lines.add(l);
             }
             pricing.assertAuthority(lines, input);
+            billing.preflightBelowCost(order, priced, input);
         }
-        if (PosSql.truthy(input.get("overrideById"))) {
-            overrides.verifyOperationApproval((String) input.get("overrideById"), (String) input.get("overridePin"),
-                    "discount");
-        }
+        pricing.verifyNamedApprover(input);
         Object partnerId = input.get("partnerId");
         if (PosSql.truthy(partnerId) && !partnerId.equals(order.get("partnerId"))) {
             // Post-parity: the customer attached at settle must belong to this organization (Nest wrote any id).
@@ -808,14 +839,16 @@ public class PosService {
         boolean isCredit = "credit".equals(input.get("settleMode"));
         preflightTip(input, isCredit);
         if (isCredit) {
-            assertCreditCustomer((String) order.get("partnerId"));
+            assertCreditCustomer((String) order.get("partnerId"), (String) order.get("branchId"), orderId);
         }
         if (order.get("invoiceId") == null) {
             billing.preflightOrderPayment(order, input);
         }
+        Map<String, Object> bill = invoiceDto(input);
+        bill.put(PosInvoiceService.NOT_BILLED_YET, order.get("invoiceId") == null);
         Map<String, Object> invoice;
         try {
-            invoice = billing.generatePosInvoice(orderId, invoiceDto(input), false);
+            invoice = billing.generatePosInvoice(orderId, bill, false);
         } catch (RuntimeException e) {
             log.error("[settle] invoice generation failed for order {}: {}", orderId, e.getMessage());
             throw e;
@@ -862,6 +895,14 @@ public class PosService {
         return out;
     }
 
+    private PosBelowCost belowCost;
+
+    /** R-series: selling below cost (setter: keeps this service's constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBelowCost(PosBelowCost belowCost) {
+        this.belowCost = belowCost;
+    }
+
     private PosTipsService tips;
 
     /** ADR-S100 (setter: keeps this service's constructor unchanged). */
@@ -882,8 +923,16 @@ public class PosService {
         tips.preflight(tip, input.get("cashSessionId"));
     }
 
-    /** Credit needs a real, named customer within their limit. */
-    private void assertCreditCustomer(String partnerId) {
+    private CreditService credit;
+
+    /** ADR-S022 (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCredit(CreditService credit) {
+        this.credit = credit;
+    }
+
+    /** Credit needs a real, named customer within their limit; {@code saleOrderId} is the order about to be charged. */
+    private void assertCreditCustomer(String partnerId, String branchId, String saleOrderId) {
         // Post-parity (owner-approved 2026-11-10): an on-account sale needs pos:credit on every route. Nest checked it
         // only on POST /pos/invoices/:id/credit, so settleMode=credit on checkout / settle needed just pos:checkout.
         if (!pricing.currentPermissions(PosSql.user()).contains("pos:credit")) {
@@ -901,13 +950,13 @@ public class PosService {
         if ("WALKIN".equals(partner.get("code"))) {
             throw ApiException.badRequest("The walk-in customer cannot buy on account — select a named customer");
         }
-        CreditStatus status = CreditStatus.resolve(jdbc, orgId, partnerId, false);
+        CreditStatus status = CreditStatus.resolve(jdbc, credit, orgId, partnerId, branchId, saleOrderId, false);
         if (status.creditHold()) {
             throw ApiException.badRequest("This customer is on credit hold — new credit sales are blocked");
         }
-        if (status.creditLimit() > 0 && status.outstanding() >= status.creditLimit() - 0.01) {
-            throw ApiException.badRequest("Credit limit reached: outstanding " + JsFormat.str(status.outstanding())
-                    + " of limit " + JsFormat.str(status.creditLimit()));
+        if (status.used()) {
+            throw ApiException.badRequest("Credit limit reached: outstanding " + PosSql.jsString(status.outstanding())
+                    + " of limit " + PosSql.jsString(status.creditLimit()));
         }
     }
 

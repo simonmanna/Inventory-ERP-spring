@@ -1,5 +1,5 @@
 import { api } from '@/lib/api';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   ChevronRight, Users, Building2, Save, FileText, MapPin, SlidersHorizontal, Landmark, Plus, Trash2,
@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
+import { describeApiError } from '@/lib/api-error';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
@@ -23,6 +24,7 @@ import {
   AccountingFields, ContactsTable, EMPTY_GENERAL, GeneralFields, KindToggle, SalesConfigFields, cleanProfile,
   generalPayload, selectCls, type GeneralValues,
 } from './profile-forms';
+import { OpeningBalanceRetry, useOpeningBalanceStep } from './opening-balance-step';
 
 interface AddressDraft {
   key: string;
@@ -142,6 +144,7 @@ export function PartnerCreatePage({ partnerType }: { partnerType: 'customer' | '
       </nav>
       <PartnerCreateForm
         partnerType={partnerType}
+        withOpeningBalance
         onCreated={(created) => navigate(`/${plural}/${created.id}`, { replace: true })}
         onCancel={() => navigate(`/${plural}`)}
       />
@@ -153,10 +156,12 @@ export function PartnerCreatePage({ partnerType }: { partnerType: 'customer' | '
  * The new customer / supplier form (header, overview, contacts, addresses, sales config, accounting). Used by the
  * full page and by {@link PartnerCreateDialog}, so both create partners the same way.
  */
-export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
+export function PartnerCreateForm({ partnerType, onCreated, onCancel, withOpeningBalance = false }: {
   partnerType: 'customer' | 'supplier';
   onCreated: (created: CreatedPartner) => void;
   onCancel: () => void;
+  /** Also ask what was open before the company started here (ADR-S108); not where somebody is only added on the way. */
+  withOpeningBalance?: boolean;
 }) {
   const create = useCreatePartner();
   const updateProfile = useUpdatePartnerProfile();
@@ -167,7 +172,20 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
   const [addresses, setAddresses] = useState<AddressDraft[]>([]);
   const [tab, setTab] = useState('overview');
   const [nameError, setNameError] = useState(false);
-  const saving = create.isPending || updateProfile.isPending;
+  // The customer or supplier is saved and the opening balance is not.
+  const [unfinished, setUnfinished] = useState<{ partner: CreatedPartner; error: string }>();
+  const opening = useOpeningBalanceStep(withOpeningBalance, {
+    whose: partnerType, id: unfinished?.partner.id, name: general.name, receivableAccountId: profile.receivableAccountId, payableAccountId: profile.payableAccountId,
+  });
+  // Busy from the click on, not only while a request runs: a second click would save the same customer again.
+  const working = useRef(false);
+  const [saving, setSaving] = useState(false);
+
+  const finish = async (partner: CreatedPartner) => {
+    const error = opening.wanted ? await opening.save(partner.id) : undefined;
+    if (error) setUnfinished({ partner, error });
+    else onCreated(partner);
+  };
 
   // Local contacts behave like the API: one primary at a time.
   const addContact = (c: ContactInput) => {
@@ -188,6 +206,18 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
   };
 
   const onSave = async () => {
+    if (working.current) return;
+    working.current = true;
+    setSaving(true);
+    try {
+      await save();
+    } finally {
+      working.current = false;
+      setSaving(false);
+    }
+  };
+
+  const save = async () => {
     if (!general.name.trim()) {
       setNameError(true);
       notify.error(tx('Name is required'));
@@ -218,6 +248,14 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
         if (dups.length && !confirm(`${tx('Possible duplicate')}: ${dups.map((d) => `${d.code} ${d.name}`).join(', ')}. ${tx('Create anyway?')}`)) return;
       } catch { /* advisory only */ }
     }
+    if (opening.wanted) {
+      const problem = await opening.check();
+      if (problem) {
+        setTab('overview');
+        notify.error(tx('Check the opening balance'), problem);
+        return;
+      }
+    }
     const clean = cleanProfile(profile);
     const body: Record<string, unknown> = {
       ...generalPayload(general),
@@ -245,27 +283,47 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
           (extra as Record<string, unknown>)[k] = clean[k];
         }
       });
+      let refused: string | undefined;
       if (Object.keys(extra).length) {
         try {
           await updateProfile.mutateAsync({ id: created.id, data: extra });
         } catch (e: any) {
+          refused = describeApiError(e, tx('Try again.'));
           notify.warning(tx('Partner created, but some settings were not saved'), e?.response?.data?.message ?? e?.message);
         }
       }
       notify.success(isCustomer ? tx('Customer created') : tx('Supplier created'));
       const primary = addr.find((a) => a.isPrimary) ?? addr[0];
-      onCreated({
+      const partner: CreatedPartner = {
         id: created.id,
         name: created.name ?? general.name.trim(),
         email: general.email.trim() || null,
         phone: general.phone.trim() || null,
         address: primary ? [primary.line1, primary.line2, primary.city, primary.state, primary.country]
           .map((x) => x.trim()).filter(Boolean).join(', ') : null,
-      });
+      };
+      // One of those settings is the account an old debt goes to, so the user looks at it before it is posted.
+      if (refused && opening.wanted) {
+        setUnfinished({ partner, error: `${tx('Some settings were not saved. Check below what would be posted.')} ${refused}` });
+      } else {
+        await finish(partner);
+      }
     } catch (e: any) {
       notify.error(tx('Could not create partner'), e?.response?.data?.message ?? e?.message);
     }
   };
+
+  if (unfinished) {
+    return (
+      <OpeningBalanceRetry
+        name={unfinished.partner.name}
+        error={unfinished.error}
+        step={opening}
+        onRetry={() => void finish(unfinished.partner)}
+        onLeave={() => onCreated(unfinished.partner)}
+      />
+    );
+  }
 
   const Icon = general.isCompany ? Building2 : Users;
   const tabs = [
@@ -336,6 +394,7 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel }: {
           <div className="rounded-xl border bg-card p-5">
             <GeneralFields value={general} onChange={(p) => setGeneral({ ...general, ...p })} isCustomer={isCustomer} />
           </div>
+          {opening.section && <div className="mt-4 rounded-xl border bg-card p-5">{opening.section}</div>}
         </TabsContent>
 
         <TabsContent value="contacts" className="mt-5">

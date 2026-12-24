@@ -2,7 +2,9 @@
 
 FROM eclipse-temurin:25-jdk-alpine AS build
 WORKDIR /src
-COPY backend/gradlew backend/settings.gradle.kts backend/build.gradle.kts ./
+# gradle.properties carries the build's heap (org.gradle.jvmargs, as in CI and dev). Without it Gradle gets 512 MiB
+# and compiling the backend thrashes the garbage collector until the build fails.
+COPY backend/gradlew backend/settings.gradle.kts backend/build.gradle.kts backend/gradle.properties ./
 COPY backend/gradle gradle
 RUN ./gradlew --no-daemon dependencies > /dev/null
 COPY backend/src src

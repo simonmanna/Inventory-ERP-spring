@@ -1,18 +1,25 @@
 package com.inventoryerp.pos.web;
 
 import static com.inventoryerp.pos.web.PosDtos.ARR;
+import static com.inventoryerp.pos.web.PosDtos.DATE_MSG;
+import static com.inventoryerp.pos.web.PosDtos.ISO_DATE;
 import static com.inventoryerp.pos.web.PosDtos.NUM;
 import static com.inventoryerp.pos.web.PosDtos.STR;
+import static com.inventoryerp.pos.web.PosOrderDtos.MIN0;
 
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.pos.application.PosSplitService;
-import com.inventoryerp.pos.web.PosOrderDtos.ReceivePaymentRequest;
+import com.inventoryerp.pos.web.PosOrderDtos.ChangeLegRequest;
+import com.inventoryerp.pos.web.PosOrderDtos.TenderRequest;
+import com.inventoryerp.pos.web.PosOrderDtos.TipRequest;
+import com.inventoryerp.shared.validation.OneOf;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -41,6 +48,25 @@ public class PosSplitController {
 
     /** {@code AssignItemsDto}. */
     public record AssignItemsRequest(@NotNull(message = ARR) @Valid List<SplitItemRequest> items) {}
+
+    /**
+     * {@code ReceivePaymentDto} of one split bill. R-series (additive): the bill is invoiced here, so what a sale needs
+     * a manager for (a discount over the limit, a line below cost with its reason) is approved here too.
+     */
+    public record SettleSplitBillRequest(
+            @DecimalMin(value = "0", message = MIN0) Double expectedTotal,
+            String approvalToken,
+            String overrideById,
+            String overridePin,
+            String belowCostReason,
+            @Valid List<TenderRequest> tenders,
+            @OneOf({"cash", "bank", "card", "mobile_money"}) String paymentMethod,
+            Double amountTendered,
+            String cashSessionId,
+            Boolean allowPartial,
+            @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
+            @Valid TipRequest tip,
+            @Valid List<ChangeLegRequest> change) {}
 
     private final PosSplitService svc;
 
@@ -120,7 +146,7 @@ public class PosSplitController {
     @PostMapping("/split-bills/{billId}/settle")
     @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
-    public Map<String, Object> settle(@PathVariable String billId, @Valid @RequestBody ReceivePaymentRequest dto) {
+    public Map<String, Object> settle(@PathVariable String billId, @Valid @RequestBody SettleSplitBillRequest dto) {
         return svc.settleBill(billId, PosDtos.data(dto));
     }
 }

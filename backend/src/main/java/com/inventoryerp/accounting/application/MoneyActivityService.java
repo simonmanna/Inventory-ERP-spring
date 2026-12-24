@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Money Activity (port of {@code money-activity.service.ts}): one row per journal entry touching a money
  * account, classified by the shared taxonomy with every money-account leg attached; classification, direction
- * and filters all run in SQL so counts and totals cover every matching entry.
+ * and filters all run in SQL so counts and totals cover every matching entry. Money that was there already at the
+ * cut-off date (ADR-S108) is no activity: only the account's own page lists it, with the balance after it.
  */
 @Service
 public class MoneyActivityService {
@@ -89,7 +90,8 @@ public class MoneyActivityService {
                     "categoryOptions", MoneyActivityTaxonomy.CATEGORY_OPTIONS);
         }
         List<String> where = new ArrayList<>(List.of("je.\"organizationId\" = :org",
-                "je.status::text IN ('posted', 'reversed')", "jl.\"accountId\" IN (:money)"));
+                "je.status::text IN ('posted', 'reversed')", "jl.\"accountId\" IN (:money)",
+                "je.\"balanceDate\" IS NULL"));
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("org", orgId);
         params.put("money", moneyIds);
@@ -138,7 +140,7 @@ public class MoneyActivityService {
                 + " COALESCE(SUM(CASE WHEN NOT x.voided THEN GREATEST(x.d - x.c, 0) END), 0) AS external_in,"
                 + " COALESCE(SUM(CASE WHEN NOT x.voided THEN GREATEST(x.c - x.d, 0) END), 0) AS external_out,"
                 + " COALESCE(SUM(CASE WHEN NOT x.voided THEN LEAST(x.d, x.c) END), 0) AS internal_moved" + base);
-        var idSpec = jdbc.sql("SELECT x.id, x.eff" + base + " ORDER BY x.\"postingDate\" DESC, x.\"createdAt\" DESC, x.id DESC"
+        var idSpec = jdbc.sql("SELECT x.id, x.eff, x.voided" + base + " ORDER BY x.\"postingDate\" DESC, x.\"createdAt\" DESC, x.id DESC"
                 + " LIMIT :lim OFFSET :off");
         for (Map.Entry<String, Object> p : params.entrySet()) {
             countSpec = countSpec.param(p.getKey(), p.getValue());
@@ -179,7 +181,8 @@ public class MoneyActivityService {
                     "status", "reversed".equals(entry.get("status")) ? "reversed" : "posted", "register", null);
             String eff = r.get("eff") != null ? (String) r.get("eff") : (String) entry.get("sourceType");
             row.putAll(MoneyActivityTaxonomy.classify(eff, lines));
-            if (!"reversed".equals(row.get("status"))) {
+            // as the totals: neither a reversed entry nor its reversal moved money
+            if (!Boolean.TRUE.equals(r.get("voided"))) {
                 pin += Double.parseDouble((String) row.get("externalIn"));
                 pout += Double.parseDouble((String) row.get("externalOut"));
                 pint += Double.parseDouble((String) row.get("internalMoved"));

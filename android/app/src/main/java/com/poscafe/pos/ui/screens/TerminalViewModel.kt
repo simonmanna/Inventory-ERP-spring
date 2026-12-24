@@ -117,6 +117,7 @@ class TerminalViewModel @Inject constructor(
     private val catalogRepo: CatalogRepository,
     val config: DeviceConfig,
     cashRefs: com.poscafe.pos.data.local.dao.CashInventoryDao,
+    blindClose: BlindClose,
 ) : ViewModel() {
 
     /** ADR-S083 C4: why new sales are refused right now (offline window lapsed, clock wound back), else null. */
@@ -889,8 +890,54 @@ class TerminalViewModel @Inject constructor(
     }
 
     /** Split tender: settle the whole cart with one or more payment legs. */
-    fun charge(tenders: List<SaleRepository.Tender>, onDone: () -> Unit, tip: SaleRepository.Tip? = null) {
-        settleLines(cart.map { it.lineId }.toSet(), tenders, onDone, tip)
+    fun charge(
+        tenders: List<SaleRepository.Tender>,
+        onDone: () -> Unit,
+        tip: SaleRepository.Tip? = null,
+        change: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
+    ) {
+        settleLines(cart.map { it.lineId }.toSet(), tenders, onDone, tip, change)
+    }
+
+    // ---- other currencies (ADR-S106) ----
+
+    private val deskTick = MutableStateFlow(0L)
+
+    /** What the payment sheet may offer now: rounding, other currencies with their rates, what the drawers hold. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val desk: StateFlow<PaymentDesk> = combine(
+        settingsDao.byKeyFlow(TillCurrencyEngine.CURRENCIES_KEY),
+        settingsDao.byKeyFlow(TillCurrencyEngine.ROUNDING_KEY),
+        session, blindClose.hidden, deskTick,
+    ) { currencies, rounding, open, hidden, _ -> Desk(currencies?.valueJson, rounding?.valueJson, open, hidden.cash) }
+        .mapLatest { d ->
+            val till = TillCurrencyEngine.parse(d.currencies)
+            // A cashier who closes blind is not told what a drawer holds, also not by an amount that is refused.
+            val x = if (till == null || d.open == null || d.blind) null else sessions.xReport()
+            PaymentDesk.of(
+                till = till,
+                terms = TillPayment.terms(d.rounding, config),
+                fallback = TillPayment.Terms(config.currencyCode, config.currencyDecimals, null),
+                cashRegisterId = d.open?.cashRegisterId,
+                opened = d.open?.let { CashSessionRepository.amountsOf(it.openingCurrenciesJson).keys },
+                holds = x?.let { r -> r.others.associate { it.currency to it.expected } + (config.currencyCode to java.math.BigDecimal.valueOf(r.expectedCash)) },
+                lastPullAt = config.lastPullAt,
+                now = System.currentTimeMillis(),
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, TillPayment.Terms(config.currencyCode, config.currencyDecimals, null).let {
+            PaymentDesk(it, TillCurrencyEngine.Currency(it.base, it.decimals))
+        })
+
+    private data class Desk(val currencies: String?, val rounding: String?, val open: LocalCashSessionEntity?, val blind: Boolean)
+
+    fun refreshDesk() { deskTick.value++ }
+
+    /** The till takes other currencies and has not synced for some minutes: ask for the rates of now, without waiting. */
+    fun ratesNeedSync(): Boolean {
+        val d = desk.value
+        val last = config.lastPullAt ?: 0L
+        return config.isEnrolled && (d.offered.isNotEmpty() || d.blocked != null) && System.currentTimeMillis() - last > RATES_FRESH_MS
     }
 
     /**
@@ -919,6 +966,7 @@ class TerminalViewModel @Inject constructor(
         tenders: List<SaleRepository.Tender>,
         onDone: () -> Unit,
         tip: SaleRepository.Tip? = null,
+        change: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
     ) {
         val user = auth.current ?: return
         if (charging || tenders.isEmpty()) return
@@ -962,6 +1010,7 @@ class TerminalViewModel @Inject constructor(
                     // Android review A1 (H1): every billed line is on a printed kitchen ticket already.
                     kitchenFired = table != null && billLines.all { it.lineId in firedLineIds },
                     tip = tip,
+                    change = change,
                 )
                 printSale(sale, billLines, tenders, user.displayName)
                 val remaining = cart.filterNot { it.lineId in lineIds }
@@ -1026,11 +1075,13 @@ class TerminalViewModel @Inject constructor(
     }
 
     companion object {
+        /** A payment sheet opened later than this after the last sync asks for the rates again. */
+        const val RATES_FRESH_MS = 5 * 60_000L
         const val SELECT_TABLE = "Select a table first, or choose Takeaway."
         /** Local-only settings row holding the counter cart between PIN locks (never sent to the server). */
         const val CART_DRAFT_KEY = "local.cartDraft"
         /** The resolved POS capabilities the server ships with the settings pull. */
-        const val CAPABILITIES_KEY = "pos.capabilities"
+        const val CAPABILITIES_KEY = com.poscafe.pos.data.repo.BlindClose.CAPABILITIES_KEY
     }
 
     // ---- cash session ----
@@ -1043,10 +1094,17 @@ class TerminalViewModel @Inject constructor(
         viewModelScope.launch { opening = sessions.openingOptions() }
     }
 
-    fun openSession(registerId: String, float: Double, sourceId: String?, notes: String?, onDone: () -> Unit) {
+    fun openSession(
+        registerId: String,
+        float: Double,
+        sourceId: String?,
+        notes: String?,
+        others: List<CashSessionRepository.OpeningCount>,
+        onDone: () -> Unit,
+    ) {
         val user = auth.current ?: return
         viewModelScope.launch {
-            runCatching { sessions.open(user.userId, registerId, float, sourceId, notes) }
+            runCatching { sessions.open(user.userId, registerId, float, sourceId, notes, others) }
                 .onFailure { openError = it.message }
                 .onSuccess { openError = null; onDone() }
         }

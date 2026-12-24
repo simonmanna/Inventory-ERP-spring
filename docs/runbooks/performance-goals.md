@@ -40,7 +40,7 @@ sets it up in a company afterwards. The release also makes the time zone of a co
    | Check | Expected |
    |---|---|
    | `GET /api/v1/health` | 200 |
-   | `SELECT max(version::int) FROM flyway_schema_history` | 868 |
+   | `SELECT max(version::numeric) FROM flyway_schema_history` | 868 |
    | `SELECT o.code, z.zone, z.today FROM bi.company_zones z JOIN "Organization" o ON o.id = z."organizationId"` | zone and date of every company |
    | Menu of an administrator | Performance & Goals, HR → Teams |
    | Menu of everybody else | unchanged, until a role gets a permission |

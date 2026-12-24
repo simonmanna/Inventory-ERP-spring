@@ -119,7 +119,7 @@ class SalesInsightsIT extends ApiTestSupport {
         postedInvoice(c, 4, 50_000_000, to.toString());
         postedInvoice(c, 2, 50_000_000, to.minusDays(7).toString());
         String from = to.minusDays(6).toString();
-        JsonNode deck = ok(200, "GET", "/sales/analytics/presentation?from=" + from + "&to=" + to, null);
+        JsonNode deck = ok(200, "GET", "/sales/analytics/presentation?from=" + from + "&to=" + to + "&span=days", null);
         assertThat(deck.at("/period/days").asInt()).isEqualTo(7);
         assertThat(deck.at("/previousPeriod/to").asString()).isEqualTo(to.minusDays(7).toString());
         assertThat(deck.at("/kpis/revenue/current").asDouble()).isGreaterThanOrEqualTo(200_000_000);

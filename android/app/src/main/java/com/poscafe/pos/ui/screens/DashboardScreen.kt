@@ -167,7 +167,7 @@ internal fun dashboardApps(permissions: Set<String>, standalone: Boolean, isReta
     app("expenses", "Expenses", Icons.Outlined.Description, MONEY, AppTarget.Route("expenses"), "expense:create", "expense:read"),
     app("shifts", "Shifts", Icons.AutoMirrored.Outlined.ReceiptLong, MONEY, AppTarget.Route("shift-history"), "cash_session:read", "pos:reports"),
     app("registers", "Registers", Icons.Outlined.PointOfSale, MONEY, AppTarget.Route("registers"), "cash_register:update", "cash_register:create"),
-    app("reports", "Reports", Icons.Outlined.BarChart, MONEY, AppTarget.Route("reports"), "pos:reports"),
+    app("reports", "Summary", Icons.Outlined.BarChart, MONEY, AppTarget.Route("reports"), "pos:reports"),
     app("pos-report", "POS Report", Icons.Outlined.Insights, MONEY, AppTarget.Route("pos-report"), "pos:reports"),
     if (standalone) null else app("inbox", "Inbox", Icons.Outlined.Forum, PEOPLE, AppTarget.Route("messaging")),
     app("staff", "Staff", Icons.Outlined.ManageAccounts, PEOPLE, AppTarget.Route("staff"), "user:update", "user:create"),
@@ -192,7 +192,11 @@ class DashboardViewModel @Inject constructor(
     sessions: CashSessionRepository,
     opQueue: OpQueueDao,
     settingsDao: SettingsDao,
+    blindClose: com.poscafe.pos.data.repo.BlindClose,
 ) : ViewModel() {
+    /** Blind closing: the day's sales are not shown to a cashier while the shift is open. */
+    val hidden = blindClose.hidden
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.poscafe.pos.data.repo.BlindClose.Hidden(cash = true, sales = true))
     val user: AuthRepository.LoggedIn? get() = auth.appUser
     val email: String? get() = account.account.value?.email
     val organizationName: String? get() = account.account.value?.organizationName
@@ -233,6 +237,7 @@ fun DashboardScreen(
 ) {
     val isRetail by vm.isRetail.collectAsStateWithLifecycle()
     val total by vm.todayTotal.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
     val count by vm.todayCount.collectAsStateWithLifecycle()
     val shiftOpen by vm.shiftOpen.collectAsStateWithLifecycle()
     val toSync by vm.toSync.collectAsStateWithLifecycle()
@@ -255,7 +260,7 @@ fun DashboardScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 DashboardHeader(
                     vm,
-                    salesTotal = Money.format(total),
+                    salesTotal = if (hidden.sales) "Hidden" else Money.format(total),
                     salesCaption = "$count sale${if (count == 1) "" else "s"} on this device",
                     onOpenSync = onOpenSync,
                     onSignOut = { confirmSignOut = true },

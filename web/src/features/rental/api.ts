@@ -402,8 +402,9 @@ export function useSwapUnit() {
 
 // ── Returns / inspect / settle ─────────────────────────────────────────────
 
-export function useRentalReturns(params: { agreementId?: string; page?: number; pageSize?: number } = {}) {
+export function useRentalReturns(params: { agreementId?: string; page?: number; pageSize?: number } = {}, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['rental', 'returns', params],
     queryFn: async () =>
       (await api.get<{ total: number; page: number; pageSize: number; items: RentalReturn[] }>('/rental/returns', { params })).data,

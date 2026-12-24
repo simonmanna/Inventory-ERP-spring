@@ -1,8 +1,10 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { usePosAuthStore } from './pos-auth.store';
-import { useCartStore } from './cart.store';
+import { releaseSavedCart, useCartStore } from './cart.store';
 import { RecordedOfflineError } from './pos-ops';
 import { offlineOp, routePosWrite } from './pos-sync';
+import { keptOnDevice, nothingBooked, refusedHere } from './refusal';
+import { tx } from '@/lib/i18n/tx';
 /**
  * POS P11 — Offline mode + retry queue.
  *
@@ -23,8 +25,10 @@ import { offlineOp, routePosWrite } from './pos-sync';
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { api } from '@/lib/api';
-import { getApiBaseUrl } from '@/lib/api';
+import { toast } from 'sonner';
+import { api, getApiBaseUrl } from '@/lib/api';
+import { useOnline } from '@/lib/offline/reachability';
+import { defaultLocks } from '@/lib/offline/lock';
 
 export interface QueuedSale {
   organizationId?: string;
@@ -45,7 +49,12 @@ export interface QueuedSale {
    *  a cash pay-out recorded after a sale must replay after it, and a drawer
    *  op replayed out of order lands on the wrong session balance. */
   seq?: number;
+  /** What the till calls this sale once it goes out under another key than its first one (`retryFailed`). */
+  ref?: string;
 }
+
+/** Short reference of a waiting or refused sale; it stays the same however often the sale is sent. */
+export const saleRef = (sale: QueuedSale): string => sale.ref ?? sale.idempotencyKey.slice(0, 8).toUpperCase();
 
 /** A sale the server actively rejected (4xx). Moved out of the pending queue
  *  so it can't poison replay, but kept for cashier/manager review — a rejected
@@ -70,7 +79,7 @@ function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB not available'));
+      reject(new DOMException('IndexedDB is not available', 'NotSupportedError'));
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -84,34 +93,40 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(COMPLETED_STORE)) db.createObjectStore(COMPLETED_STORE, { keyPath: 'idempotencyKey' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      req.result.onclose = () => { dbPromise = null; }; // closed by the browser: opened again when it is needed
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
+  // Not opened this time: the next payment tries again, not only the next start of the till.
+  dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
 }
 
+/** Done when the writes are on the device. A full device ends them with `abort`, which is not an `error`: without it the till waited for good. */
+const written = (write: IDBTransaction) => new Promise<void>((resolve, reject) => {
+  write.oncomplete = () => resolve();
+  write.onerror = write.onabort = () => reject(write.error ?? new DOMException('Not stored', 'AbortError'));
+});
+
 async function idbPut<T>(value: T, store: string = STORE): Promise<void> {
-  const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).put(value);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = (await openDb()).transaction(store, 'readwrite');
+  write.objectStore(store).put(value);
+  return written(write);
 }
 
+/** A note the till can do without when the device cannot take it. */
+const tryPut = <T,>(value: T, store?: string): Promise<boolean> => idbPut(value, store).then(() => true, () => false);
+
 async function insertEnvelope(value: QueuedSale): Promise<QueuedSale> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    const store = tx.objectStore(STORE);
-    const request = store.get(value.idempotencyKey);
-    let saved = value;
-    request.onsuccess = () => { if (request.result) saved = request.result; else store.add(value); };
-    tx.oncomplete = () => resolve(saved);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error('Could not preserve payment'));
-  });
+  const write = (await openDb()).transaction(STORE, 'readwrite');
+  const store = write.objectStore(STORE);
+  const request = store.get(value.idempotencyKey);
+  let saved = value;
+  request.onsuccess = () => { if (request.result) saved = request.result; else store.add(value); };
+  await written(write);
+  return saved;
 }
 
 async function idbAll<T>(store: string = STORE): Promise<T[]> {
@@ -124,24 +139,47 @@ async function idbAll<T>(store: string = STORE): Promise<T[]> {
   });
 }
 
-async function idbDel(key: string, store: string = STORE): Promise<void> {
+async function idbGet<T>(key: string, store: string = STORE): Promise<T | undefined> {
   const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  return new Promise<T | undefined>((resolve, reject) => {
+    const req = db.transaction(store, 'readonly').objectStore(store).get(key);
+    req.onsuccess = () => resolve(req.result as T | undefined);
+    req.onerror = () => reject(req.error);
   });
 }
 
+/** Finished sales are kept to answer a payment that is asked for again, say after a restart: a week is plenty. */
+const KEEP_COMPLETED_MS = 7 * 24 * 3_600_000;
+let prunedAt = 0;
+
+/**
+ * Once a day, the finished sales of more than a week ago leave the device. They stayed for good, and every payment read
+ * them all: the till became slower with every sale.
+ */
+async function pruneCompleted(now = Date.now()): Promise<void> {
+  if (now - prunedAt < 24 * 3_600_000) return;
+  prunedAt = now;
+  const write = (await openDb()).transaction(COMPLETED_STORE, 'readwrite');
+  const req = write.objectStore(COMPLETED_STORE).openCursor();
+  req.onsuccess = () => {
+    const at = req.result;
+    if (!at) return;
+    if (!((at.value as QueuedSale).createdAt >= now - KEEP_COMPLETED_MS)) at.delete();
+    at.continue();
+  };
+  return written(write);
+}
+
+async function idbDel(key: string, store: string = STORE): Promise<void> {
+  const write = (await openDb()).transaction(store, 'readwrite');
+  write.objectStore(store).delete(key);
+  return written(write);
+}
+
 async function idbClear(store: string = STORE): Promise<void> {
-  const db = await openDb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite');
-    tx.objectStore(store).clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = (await openDb()).transaction(store, 'readwrite');
+  write.objectStore(store).clear();
+  return written(write);
 }
 
 /**
@@ -186,7 +224,7 @@ async function nextSeq(): Promise<number> {
 export function operationIdentity() {
   const organizationId = useAuthStore.getState().organization?.id;
   const operatorId = usePosAuthStore.getState().user?.userId ?? useAuthStore.getState().user?.id;
-  if (!organizationId || !operatorId) throw new Error('Sign in before recording a payment');
+  if (!organizationId || !operatorId) throw new Error(tx('Sign in before recording a payment'));
   let terminalId = localStorage.getItem('pos-terminal-id');
   if (!terminalId) { terminalId = crypto.randomUUID(); localStorage.setItem('pos-terminal-id', terminalId); }
   return { organizationId, operatorId, terminalId };
@@ -195,28 +233,99 @@ export function operationIdentity() {
 export async function enqueueSale(payload: any, opts?: { endpoint?: string; idempotencyKey?: string }): Promise<QueuedSale> {
   const idempotencyKey = opts?.idempotencyKey ?? newKey();
   const identity = operationIdentity();
-  const existing = (await idbAll<QueuedSale>()).find((sale) => sale.idempotencyKey === idempotencyKey);
+  const existing = await idbGet<QueuedSale>(idempotencyKey);
   if (existing) {
-    if (existing.organizationId !== identity.organizationId || existing.operatorId !== identity.operatorId) throw new Error('This pending sale belongs to another operator or organization');
+    if (existing.organizationId !== identity.organizationId || existing.operatorId !== identity.operatorId) throw new Error(tx('This pending sale belongs to another operator or organization'));
     return existing; // immutable: a fallback can never replace an earlier body
   }
   const sale: QueuedSale = { ...identity, idempotencyKey, createdAt: Date.now(), attempts: 0, endpoint: opts?.endpoint ?? '/pos/checkout', seq: await nextSeq(), payload: JSON.parse(JSON.stringify(payload)) };
   return insertEnvelope(sale);
 }
 
-/** Write-ahead operation envelope: persist before the FIRST network attempt. */
-export async function submitSaleOperation(endpoint: string, input: any, key: string) {
-  const completed = (await idbAll<QueuedSale & { response: any }>(COMPLETED_STORE)).find((s) => s.idempotencyKey === key);
+/**
+ * One sender per sale, in this window and in the browser's others. A sale waits on the device from before its first
+ * attempt, so the background sender could send the one being paid at that moment a second time: the server refuses the
+ * twin ("needs recovery"), and that could be the answer the cashier got. `wait`: until the other is done, or not at all.
+ */
+const oneSender = <T,>(key: string, wait: boolean, send: (mine: boolean) => Promise<T>): Promise<T> =>
+  defaultLocks().request(`pos-sale:${key}`, { ifAvailable: !wait }, (lock) => send(!!lock));
+
+/** The server's answer to an operation of this operator that is already done. */
+async function completedOperation(key: string, endpoint: string): Promise<{ response: any } | null> {
+  const completed = await idbGet<QueuedSale & { response: any }>(key, COMPLETED_STORE);
+  if (!completed) return null;
   const identity = operationIdentity();
-  if (completed) {
-    if (completed.organizationId !== identity.organizationId || completed.operatorId !== identity.operatorId || completed.endpoint !== endpoint) throw new Error('The completed operation belongs to another operator or endpoint');
-    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
-    return completed.response;
+  if (completed.organizationId !== identity.organizationId || completed.operatorId !== identity.operatorId || completed.endpoint !== endpoint) throw new Error(tx('The completed operation belongs to another operator or endpoint'));
+  if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
+  return completed;
+}
+
+/**
+ * Write-ahead operation envelope: persist before the FIRST network attempt. When it fails, the error says what became of
+ * the payment: an answer (`response`), of the server or of this device, that took nothing; or `keptOnDevice`.
+ */
+export async function submitSaleOperation(endpoint: string, input: any, key: string) {
+  paying.add(key);
+  try {
+    return await keepAndSend(endpoint, input, key);
+  } catch (e: any) {
+    if (e?.response || keptOnDevice(e)) throw e;
+    throw refusedHere(e instanceof DOMException
+      ? tx('This device could not keep the payment, so it was not sent. Free some space on it and try again.') : e.message);
+  } finally {
+    paying.delete(key);
   }
+}
+
+/**
+ * Sends a payment again. When the money changed hands goes along, not when we got round to sending it: the server takes it
+ * at the rate the till showed then (ADR-S106 rule 12), and lets a sale of before the licence lapsed reach the books
+ * rather than refusing it with a 402. A day's takings must never be lost to billing.
+ */
+const sendAgain = (sale: QueuedSale) => api.post(sale.endpoint ?? '/pos/checkout', sale.payload, {
+  headers: { 'Idempotency-Key': sale.idempotencyKey, 'X-Offline-Recorded-At': new Date(sale.createdAt).toISOString() },
+});
+
+/** The server turned a payment down and does so again however often it is asked: a person has to look at it. */
+function refusedForGood(error: any, sale: QueuedSale): boolean {
+  const { status, data } = error?.response ?? {};
+  // The server keeps a refusal it answers with `safeToRetry`, and repeats it under this key for good.
+  if (data?.safeToRetry) return true;
+  // A manager's approval holds for ten minutes: a sale that waited longer is refused each time, whoever sends it.
+  if (status === 403) return !!sale.payload?.approvalToken && /approval expired/i.test(data?.message ?? '');
+  return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);
+}
+
+/** Moves a refused payment to the review. False when the device cannot note it there: then it stays in the queue. */
+async function toReview(sale: QueuedSale, error: any): Promise<boolean> {
+  const refused: FailedSale = {
+    ...sale, attempts: sale.attempts + 1, lastError: error.response.data?.message || error.message || 'unknown',
+    failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data,
+  };
+  if (!(await tryPut(refused, FAILED_STORE))) return false;
+  await removePending(sale.idempotencyKey);
+  return true;
+}
+
+/** The payment this cart waits for is in the review, where a person decides about it: the till is free for the next sale. */
+function setAside(error: any) {
+  useCartStore.setState({ operationPending: false });
+  useCartStore.getState().clear();
+  return Object.assign(error, { inReview: true });
+}
+
+const paying = new Set<string>();
+/** Whether somebody in this window waits for the answer to this payment, and finishes the sale with it. */
+export const isBeingPaid = (key: string): boolean => paying.has(key);
+
+async function keepAndSend(endpoint: string, input: any, key: string) {
+  const completed = await completedOperation(key, endpoint);
+  if (completed) return completed.response;
+  const identity = operationIdentity();
   // ADR-S083 O2: a write already recorded as a sync op under this key is finished by the sync engine, never REST.
   const recorded = await offlineOp(key);
   if (recorded) return offlineOpOutcome(recorded, key);
-  const prior = (await idbAll<QueuedSale>()).find((s) => s.idempotencyKey === key);
+  const prior = await idbGet<QueuedSale>(key);
   const isSale = /\/checkout$|\/settle$/.test(endpoint);
   let payload = JSON.parse(JSON.stringify({ ...input, ...(isSale ? { occurredAt: prior?.payload?.occurredAt ?? input.occurredAt ?? new Date().toISOString() } : {}) }));
   // ADR-S083 O2: on a registered device, known offline → recorded as a sync op (throws RecordedOfflineError);
@@ -226,47 +335,100 @@ export async function submitSaleOperation(endpoint: string, input: any, key: str
   if (!prior && payload.overrideById && payload.overridePin) {
     // The grant is bound to WHAT it authorises; the server rejects it on any
     // other kind of operation, so a refund approval can never settle a discount.
-    const overrideKind = /\/refund$/.test(endpoint) ? 'manual_refund' : /\/write-off$/.test(endpoint) ? 'write_off' : 'discount';
-    const approved = await api.post('/pos/operation-approval', { managerId: payload.overrideById, pin: payload.overridePin, operationKey: key, endpoint, payload, overrideKind });
+    const overrideKind = /\/refund$/.test(endpoint) ? 'manual_refund' : /\/write-off$/.test(endpoint) ? 'write_off'
+      : payload.belowCostReason ? 'below_cost' : 'discount';
+    const approved = await api.post('/pos/operation-approval', { managerId: payload.overrideById, pin: payload.overridePin, operationKey: key, endpoint, payload, overrideKind })
+      .catch((e) => { throw e?.response ? e : refusedHere(tx('This needs a connection: a manager PIN cannot be checked offline.')); });
     payload.approvalToken = approved.data.approvalToken;
     delete payload.overridePin;
   }
-  if (prior && (prior.endpoint !== endpoint || JSON.stringify(prior.payload) !== JSON.stringify(payload))) throw new Error('This sale has a pending payment. Resolve its original attempt before changing the payment or cart.');
-  const sale = await enqueueSale(payload, { endpoint, idempotencyKey: key });
-  if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId || sale.endpoint !== endpoint || JSON.stringify(sale.payload) !== JSON.stringify(payload)) throw new Error('A concurrent payment already preserved a different request. Recover the original operation.');
-  if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: true });
-  try {
-    const result = await api.post(endpoint, sale.payload, { headers: { 'Idempotency-Key': key } });
-    await idbPut({ ...sale, response: result.data }, COMPLETED_STORE);
-    await removePending(key);
-    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
-    return result.data;
-  } catch (error: any) {
-    if (error?.response?.data?.safeToRetry) {
-      await idbPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
+  if (prior && (prior.endpoint !== endpoint || JSON.stringify(prior.payload) !== JSON.stringify(payload))) throw new Error(tx('This sale has a pending payment. Resolve its original attempt before changing the payment or cart.'));
+  return oneSender(key, true, async () => {
+    const sent = await completedOperation(key, endpoint); // by another sender, while this one waited its turn
+    if (sent) return sent.response;
+    const sale = await enqueueSale(payload, { endpoint, idempotencyKey: key });
+    if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId || sale.endpoint !== endpoint || JSON.stringify(sale.payload) !== JSON.stringify(payload)) throw new Error(tx('A concurrent payment already preserved a different request. Recover the original operation.'));
+    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: true });
+    try {
+      const result = await (prior ? sendAgain(sale) : api.post(endpoint, sale.payload, { headers: { 'Idempotency-Key': key } }));
+      await tryPut({ ...sale, response: result.data }, COMPLETED_STORE); // booked, whatever the device can still write down
       await removePending(key);
-      if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+      void pruneCompleted().catch(() => undefined);
+      if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
+      return result.data;
+    } catch (error: any) {
+      const ofCart = useCartStore.getState().idempotencyKey === key;
+      if (nothingBooked(error, !prior)) {
+        const noted = await tryPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
+        if (noted || !prior) await removePending(key);
+        if (ofCart) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+        else if (releaseSavedCart(identity, key)) {
+          toast.warning(tx('You were signed out before this payment was saved. Sign in again: the sale is still in your cart and not paid yet.'), { duration: 15_000 });
+        }
+        // Refused while the cashier waited, or its cart has it back: they have the reason, and in the review as well it
+        // could be sold twice. Only a sale sent later is kept there.
+        if (!prior || ofCart) await discardFailed(key);
+      } else if (!error?.response) {
+        error.keptOnDevice = true;
+      } else if (prior && ofCart && refusedForGood(error, sale) && await toReview(sale, error)) {
+        // Asked for again and refused, but not said that nothing was booked. The cart waited for good, and the till with it.
+        setAside(error);
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
-function entityOperationSlot(endpoint: string) {
-  const identity = operationIdentity();
-  return `pos-entity-operation:${identity.organizationId}:${identity.operatorId}:${endpoint}`;
+/** Where the till notes the payment on a document (a credit bill, a part of a split bill) that it has no answer to yet. */
+function entityOperationSlot(endpoint: string, { organizationId, operatorId } = operationIdentity()) {
+  return `pos-entity-operation:${organizationId}:${operatorId}:${endpoint}`;
 }
 export function pendingEntityOperationKey(endpoint: string) { return localStorage.getItem(entityOperationSlot(endpoint)); }
-export async function submitEntitySaleOperation(endpoint: string, body: any) {
-  const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot) ?? newKey();
+
+/** The payment on a document that has no answer yet. One that was sent in the background, or discarded, is over: forgotten here. */
+export async function unansweredEntityOperation(endpoint: string): Promise<{ payload: any; createdAt: number } | null> {
+  const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
+  if (!key) return null;
+  const recorded = await offlineOp(key);
+  const waits = recorded ? (recorded.status === 'applied' ? undefined : recorded)
+    : await idbGet<QueuedSale>(key) ?? await idbGet<FailedSale>(key, FAILED_STORE);
+  if (!waits) localStorage.removeItem(slot);
+  return waits ? { payload: waits.payload, createdAt: waits.createdAt } : null;
+}
+
+/**
+ * A payment on a document. Tried again after a lost answer it goes out under its first key, so it is booked once. A
+ * document that takes several payments says which one it sends: `own` is the key of the one its window has tried before
+ * (`operationKey` of the error), null for a new one. A new payment sent under the key of an earlier one would get the
+ * answer to that: "received", and never booked.
+ */
+export async function submitEntitySaleOperation(endpoint: string, body: any, own?: string | null) {
+  const slot = entityOperationSlot(endpoint);
+  if (own !== undefined && own !== localStorage.getItem(slot) && await unansweredEntityOperation(endpoint)) throw refusedHere(earlierPaymentWaits());
+  const earlier = own ?? localStorage.getItem(slot), key = earlier ?? newKey();
+  const sent = earlier ? await idbGet<QueuedSale>(earlier, COMPLETED_STORE) : undefined;
+  if (sent && Object.keys(body).some((k) => JSON.stringify(sent.payload[k]) !== JSON.stringify(body[k]))) {
+    localStorage.removeItem(slot);
+    throw refusedHere(tx('The payment before this one has been saved in the meantime. Look at what is still owed, then take the next one.'));
+  }
   localStorage.setItem(slot, key);
   try { const result = await submitSaleOperation(endpoint, body, key); localStorage.removeItem(slot); return result; }
-  catch (e: any) { if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot); throw e; }
+  catch (e: any) {
+    if (nothingBooked(e, !earlier)) { localStorage.removeItem(slot); await discardFailed(key); } // its window has the reason, and does it again
+    else e.operationKey = key;
+    throw e;
+  }
 }
+export const earlierPaymentWaits = () =>
+  tx('An earlier payment on this bill has no answer yet, so it may already be saved. Ask for it first, then take the next one.');
 export async function recoverEntitySaleOperation(endpoint: string) {
   const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
-  if (!key) throw new Error('No pending operation for this invoice');
+  if (!key) throw new Error(tx('No pending operation for this invoice'));
   try { const result = await recoverSaleOperation(key); localStorage.removeItem(slot); return result; }
-  catch (e: any) { if (e?.response?.data?.safeToRetry) localStorage.removeItem(slot); throw e; }
+  catch (e: any) {
+    if (e?.response?.data?.safeToRetry) { localStorage.removeItem(slot); await discardFailed(key); } // whoever asked has the reason, and does it again
+    throw e;
+  }
 }
 
 /**
@@ -288,7 +450,8 @@ function offlineOpOutcome(op: import('@/lib/offline/types').SyncOp, key: string)
   }
   if (op.status === 'rejected' || op.status === 'held') {
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
-    throw new Error(`Offline sale ${provisional ?? ''} was not accepted by the server (${op.lastError ?? op.code ?? 'rejected'}). A supervisor reviews it under Sync dead letters.`);
+    throw new Error(tx('Offline sale {{number}} was not accepted by the server ({{reason}}). A supervisor reviews it under Sync dead letters.',
+      { number: provisional ?? '', reason: op.lastError ?? op.code ?? 'rejected' }));
   }
   throw new RecordedOfflineError({ opId: op.opId, clientId: key, type: op.type, provisionalNumber: provisional });
 }
@@ -296,15 +459,25 @@ function offlineOpOutcome(op: import('@/lib/offline/types').SyncOp, key: string)
 export async function recoverSaleOperation(key: string) {
   const recorded = await offlineOp(key);
   if (recorded) return offlineOpOutcome(recorded, key);
-  const sale = [...await idbAll<QueuedSale>(), ...await idbAll<QueuedSale>(COMPLETED_STORE), ...await idbAll<FailedSale>(FAILED_STORE)].find((s) => s.idempotencyKey === key);
-  if (!sale) throw new Error('The original operation is missing. Ask a manager to review the payment before starting another sale.');
+  const sale = await idbGet<QueuedSale>(key) ?? await idbGet<QueuedSale>(key, COMPLETED_STORE) ?? await idbGet<FailedSale>(key, FAILED_STORE);
+  if (!sale) {
+    // The cart is free again under the same key: should the server have booked the payment, it answers with that sale.
+    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false });
+    throw refusedHere(tx('The original operation is missing. Ask a manager to review the payment before starting another sale.'));
+  }
   const identity = operationIdentity();
-  if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId) throw new Error('Recover this operation as its original operator');
-  const rejection = (sale as FailedSale).rejection;
+  if (sale.organizationId !== identity.organizationId || sale.operatorId !== identity.operatorId) throw new Error(tx('Recover this operation as its original operator'));
+  const { rejection, failedAt, httpStatus, lastError } = sale as FailedSale;
+  const ofCart = useCartStore.getState().idempotencyKey === key;
   if (rejection?.safeToRetry) {
-    if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+    if (ofCart) {
+      useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+      await discardFailed(key); // the cart has it back: kept for review as well, it could be sold twice
+    }
     throw Object.assign(new Error(rejection.message || 'Payment was rejected before any sale committed. Your cart is preserved; correct the payment and try again.'), { response: { data: rejection } });
   }
+  // The background sender asked first and was refused: it is in the review already.
+  if (failedAt && ofCart) throw setAside(Object.assign(new Error(lastError), { response: { status: httpStatus, data: rejection } }));
   return submitSaleOperation(sale.endpoint ?? '/pos/checkout', sale.payload, key);
 }
 
@@ -322,7 +495,7 @@ export async function enqueueCashMovement(_payload: {
   approverEmail?: string;
   managerPin?: string;
 }): Promise<QueuedSale> {
-  throw new Error('Cash movements require an online connection and verified approval. No manager credential is saved offline.');
+  throw new Error(tx('Cash movements require an online connection and verified approval. No manager credential is saved offline.'));
 }
 
 /**
@@ -369,15 +542,38 @@ export async function listFailed(): Promise<FailedSale[]> {
   }
 }
 
-/** Move a rejected sale back into the pending queue for another attempt
- *  (e.g. after the server-side cause was fixed). Same idempotency key. */
-export async function retryFailed(idempotencyKey: string): Promise<void> {
-  const failed = await listFailed();
-  const sale = failed.find((s) => s.idempotencyKey === idempotencyKey);
-  if (!sale) return;
-  const { failedAt: _f, httpStatus: _s, ...pending } = sale;
-  await idbPut({ ...pending, attempts: 0, lastError: undefined });
-  await idbDel(idempotencyKey, FAILED_STORE);
+/**
+ * Move a refused sale back into the pending queue, after its cause was fixed. The server keeps a refusal under the key of
+ * the sale and repeats it for good, so a sale of which it said that nothing was booked (`safeToRetry`) goes out under a
+ * new key. Without that word the key stays: then the sale could be booked already. One step on the device, so pressed
+ * twice or in two windows it moves once. Returns the sale as it waits now, null when it was not there any more.
+ */
+export async function retryFailed(idempotencyKey: string): Promise<QueuedSale | null> {
+  const write = (await openDb()).transaction([STORE, FAILED_STORE], 'readwrite');
+  const refused = write.objectStore(FAILED_STORE);
+  const read = refused.get(idempotencyKey);
+  let moved: QueuedSale | null = null;
+  read.onsuccess = () => {
+    const sale = read.result as FailedSale | undefined;
+    if (!sale) return;
+    const { failedAt: _f, httpStatus: _s, lastError: _l, rejection, ...rest } = sale;
+    moved = { ...rest, attempts: 0 };
+    if (rejection?.safeToRetry) {
+      // A manager's approval counts for the old key only: without it the server says that one is needed.
+      const { approvalToken: _a, ...payload } = sale.payload;
+      moved = { ...moved, idempotencyKey: newKey(), ref: saleRef(sale), payload };
+    }
+    write.objectStore(STORE).put(moved);
+    refused.delete(idempotencyKey);
+  };
+  await written(write);
+  const { idempotencyKey: key, endpoint } = (moved ?? {}) as Partial<QueuedSale>;
+  if (moved && endpoint && key && key !== idempotencyKey) {
+    // the window of its document asks for this payment by its key
+    const slot = entityOperationSlot(endpoint, moved);
+    if (localStorage.getItem(slot) === idempotencyKey) localStorage.setItem(slot, key);
+  }
+  return moved;
 }
 
 /** Permanently discard a rejected sale. Caller must confirm with the user —
@@ -395,6 +591,7 @@ export async function discardFailed(idempotencyKey: string): Promise<void> {
  *   - rejected  → the server refused (4xx); parked in the failed store for review
  *   - identity  → queued under a different organization; not attempted
  *   - stuck     → network / 5xx / 408 / 429; still queued, attempt count bumped
+ *   - busy      → being sent right now by the payment itself or another window (only without `wait`)
  *
  * Any signed-in user of the queueing organization may sync (the admin, a
  * supervisor taking over, another cashier on the same terminal): the replay
@@ -409,46 +606,38 @@ export type ReplayOutcome =
   | { status: 'ok' }
   | { status: 'rejected' }
   | { status: 'identity' }
+  | { status: 'busy' }
   | { status: 'stuck'; sale: QueuedSale };
 
-export async function replaySale(sale: QueuedSale): Promise<ReplayOutcome> {
+export async function replaySale(sale: QueuedSale, wait = true): Promise<ReplayOutcome> {
   const identity = operationIdentity();
   if (sale.organizationId !== identity.organizationId) {
     return { status: 'identity' };
   }
+  return oneSender(sale.idempotencyKey, wait, async (mine) => {
+    if (!mine) return { status: 'busy' };
+    // Dealt with since the list was read: sending it again would put it back into the queue when the answer is lost.
+    if (!(await idbGet(sale.idempotencyKey))) {
+      return { status: (await idbGet(sale.idempotencyKey, FAILED_STORE)) ? 'rejected' : 'ok' };
+    }
+    return sendQueued(sale);
+  });
+}
+
+async function sendQueued(sale: QueuedSale): Promise<ReplayOutcome> {
   try {
-    const result = await api.post(sale.endpoint ?? '/pos/checkout', sale.payload, {
-      headers: {
-        'Idempotency-Key': sale.idempotencyKey,
-        // When the money changed hands, not when we got round to sending it. If the licence
-        // lapsed in between, the server uses this to let an already-taken sale reach the books
-        // rather than refusing it with a 402 — a day's takings must never be lost to billing.
-        'X-Offline-Recorded-At': new Date(sale.createdAt).toISOString(),
-      },
-    });
-    await idbPut({ ...sale, response: result.data }, COMPLETED_STORE);
+    const result = await sendAgain(sale);
+    await tryPut({ ...sale, response: result.data }, COMPLETED_STORE);
     await removePending(sale.idempotencyKey);
     return { status: 'ok' };
   } catch (e: any) {
-    // Mark the attempt + the last error. If we're still offline (no
-    // response at all), keep it queued. If the server actively rejected
-    // it (4xx), park it in the failed-sales store: it must not poison the
-    // queue, but a rejected sale is money and must stay visible for review.
-    const status = e?.response?.status;
-    const next: QueuedSale = {
-      ...sale,
-      attempts: sale.attempts + 1,
-      lastError: e?.response?.data?.message || e?.message || 'unknown',
-    };
-    if (status && status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 409 && status !== 408 && status !== 429) {
-      // 4xx other than 408 (timeout) / 429 (rate-limit) — park for review.
-      const failed: FailedSale = { ...next, failedAt: Date.now(), httpStatus: status, rejection: e?.response?.data };
-      await idbPut(failed, FAILED_STORE);
-      await removePending(sale.idempotencyKey);
-      return { status: 'rejected' };
-    }
-    // Network / 5xx / 408 / 429 — keep queued, update attempt count.
-    await idbPut(next);
+    // If the server actively rejected it, park it in the failed-sales store:
+    // it must not poison the queue, but a rejected sale is money and must stay
+    // visible for review.
+    if (refusedForGood(e, sale) && await toReview(sale, e)) return { status: 'rejected' };
+    // Still offline (no response at all) / 5xx / 408 / 429 — keep queued, update attempt count.
+    const next: QueuedSale = { ...sale, attempts: sale.attempts + 1, lastError: e?.response?.data?.message || e?.message || 'unknown' };
+    await tryPut(next);
     return { status: 'stuck', sale: next };
   }
 }
@@ -456,23 +645,21 @@ export async function replaySale(sale: QueuedSale): Promise<ReplayOutcome> {
 /** Retry one rejected sale in place: moves it back to the pending queue and
  *  syncs it immediately, returning the same outcome as a pending replay. */
 export async function retryAndSyncFailed(sale: FailedSale): Promise<ReplayOutcome> {
-  await retryFailed(sale.idempotencyKey);
-  const pending = (await listPending()).find((s) => s.idempotencyKey === sale.idempotencyKey);
-  if (!pending) return { status: 'rejected' };
-  return replaySale(pending);
+  const pending = await retryFailed(sale.idempotencyKey);
+  return pending ? replaySale(pending) : { status: 'busy' }; // another window has it, or it was discarded there
 }
 
 /** Unresolved ops on this device that must be dealt with before a shift can
- *  close: unsynced sales bound to the session, plus rejected sales whose
- *  rejection was not marked safeToRetry (a rejection may be money). Without a
+ *  close: sales bound to the session that are not sent yet, or that the server
+ *  refused. A refused one was finished at the till, so its money is in the
+ *  drawer, also when the server says that it may be sent again. Without a
  *  session id, only ops that name no session count. */
 export async function blockingOperationsForSession(
   sessionId?: string,
 ): Promise<Array<QueuedSale | FailedSale>> {
   const [pending, failed] = await Promise.all([listPending(), listFailed()]);
   return [...pending, ...failed].filter(
-    (op) => (sessionId ? op.payload?.cashSessionId === sessionId : op.payload?.cashSessionId == null)
-      && !(op as FailedSale).rejection?.safeToRetry,
+    (op) => (sessionId ? op.payload?.cashSessionId === sessionId : op.payload?.cashSessionId == null),
   );
 }
 
@@ -498,8 +685,10 @@ export async function replayAll(onResult?: (sale: QueuedSale, result: 'ok' | 'er
   pending.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.createdAt - b.createdAt);
   const unresolved: QueuedSale[] = [];
   for (const sale of pending) {
-    const outcome = await replaySale(sale);
+    const outcome = await replaySale(sale, false);
     switch (outcome.status) {
+      case 'busy':
+        break; // the cashier is paying it: that window says how it went
       case 'ok':
         onResult?.(sale, 'ok');
         break;
@@ -519,6 +708,16 @@ export async function replayAll(onResult?: (sale: QueuedSale, result: 'ok' | 'er
   return unresolved;
 }
 
+/**
+ * Whether the server runs on the till's own PC: then there is no connection to watch. Reached by any other address, over
+ * the internet or the shop's network, it can be out of reach while the till is not.
+ */
+export function serverOnThisPc(apiBase: string = getApiBaseUrl(), page: string = window.location.href): boolean {
+  let host: string;
+  try { host = new URL(apiBase || '/', page).hostname; } catch { return false; }
+  return host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+}
+
 /* ====================== React hook ====================== */
 
 export interface OfflineQueueState {
@@ -536,18 +735,24 @@ export interface OfflineQueueState {
  *   4. Auto-replay on a 15s timer whenever online && pending.length > 0 (previously replay fired only on
  *      the browser online event — which never fires without internet, so queued sales were stuck in IndexedDB forever).
  *
- * With `monitor: false` (connection mode "offline" — a local-only install
- * where the API and database run on this PC) none of the connectivity work
- * runs: no health polling, no online/offline listeners, no auto-replay timers.
- * `online` is always true and only the cheap pending-count poll remains, so a
- * payment interrupted by a stopped service can still be retried by hand.
+ * With `monitor: false` (a local-only install, the API and database on this PC) none of the connectivity work runs: no
+ * health polling, no online/offline listeners. `online` is always true.
+ *
+ * In both modes the sales are sent as soon as a request that got no answer is followed by one that did (the app-wide
+ * reachability of `lib/offline/reachability.ts`), and what still waits then every 15 seconds: nobody has to press
+ * anything after an outage.
+ *
+ * `onSent` runs after sales were sent, to read again what they changed.
  *
  * Returns the live state for the badge + indicator.
  */
 export function useOfflineQueue(
-  { monitor = true }: { monitor?: boolean } = {},
+  { monitor = true, onSent }: { monitor?: boolean; onSent?: () => void } = {},
 ): Omit<OfflineQueueState, 'failed'> & { replay: () => Promise<void> } {
-  const [online, setOnline] = useState<boolean>(true); // start optimistic; health check will correct
+  const [healthy, setOnline] = useState<boolean>(true); // start optimistic; health check will correct
+  /** What the last requests of the till say, sooner than the next health check. */
+  const answered = useOnline();
+  const online = !monitor || (healthy && answered);
   const [pending, setPending] = useState<QueuedSale[]>([]);
   const [replaying, setReplaying] = useState(false);
   const healthCheckRef = useRef<number | null>(null);
@@ -562,16 +767,23 @@ export function useOfflineQueue(
   }, []);
 
   // Replay function - defined early so it can be used in useEffects
+  const running = useRef(false);
+  const onSentRef = useRef(onSent);
+  onSentRef.current = onSent;
   const replay = useCallback(async () => {
-    if (replaying) return;
+    if (running.current) return; // the timers, the focus event and the button may ask at the same time
+    running.current = true;
     setReplaying(true);
     try {
-      await replayAll();
+      let sent = false;
+      await replayAll((_sale, result) => { if (result === 'ok') sent = true; });
       setPending(await listPending());
+      if (sent) onSentRef.current?.();
     } finally {
+      running.current = false;
       setReplaying(false);
     }
-  }, [replaying]);
+  }, []);
 
   // Store replay in ref for use in other useEffects
   useEffect(() => {
@@ -582,6 +794,13 @@ export function useOfflineQueue(
   useEffect(() => {
     if (!monitor) setOnline(true);
   }, [monitor]);
+
+  // The server answers again: send what was sold meanwhile.
+  const wasAnswered = useRef(true);
+  useEffect(() => {
+    if (answered && !wasAnswered.current) void replayRef.current?.();
+    wasAnswered.current = answered;
+  }, [answered]);
 
   // Wire up online/offline listeners as fast-path hints only
   useEffect(() => {
@@ -626,9 +845,9 @@ export function useOfflineQueue(
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  // Auto-replay timer: every 15s when online and pending > 0
+  // Auto-replay timer: every 15s while the server answers and something waits
   useEffect(() => {
-    if (monitor && online && pending.length > 0) {
+    if (online && answered && pending.length > 0) {
       replayTimerRef.current = window.setInterval(() => {
         if (online) replayRef.current?.(); // online captured in closure; re-check inside replay()
       }, 15_000);
@@ -636,7 +855,7 @@ export function useOfflineQueue(
     return () => {
       if (replayTimerRef.current) clearInterval(replayTimerRef.current);
     };
-  }, [online, pending.length, monitor]);
+  }, [online, answered, pending.length]);
 
   // Replay the moment the till window comes back into focus / becomes
   // visible — a queued payment should not sit behind the next timer tick
@@ -668,7 +887,7 @@ export function useOfflineQueue(
  */
 export function useFailedSales(): {
   failed: FailedSale[];
-  retry: (idempotencyKey: string) => Promise<void>;
+  retry: (sale: FailedSale) => Promise<ReplayOutcome>;
   discard: (idempotencyKey: string) => Promise<void>;
   refresh: () => Promise<void>;
 } {
@@ -687,9 +906,8 @@ export function useFailedSales(): {
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
-  const retry = async (key: string) => {
-    await retryFailed(key);
-    await refresh();
+  const retry = async (sale: FailedSale) => {
+    try { return await retryAndSyncFailed(sale); } finally { await refresh(); }
   };
   const discard = async (key: string) => {
     await discardFailed(key);

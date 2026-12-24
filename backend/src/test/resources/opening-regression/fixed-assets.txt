@@ -1,0 +1,298 @@
+# Journal entries
+
+GEN/{Y-1}/00001  journal GEN  {Y-1}-06-30 00:00:00.000  posted
+    description: Fixed asset opening balances (1 assets)
+    sourceType: asset_import
+    sourceId: fa-<hash 1>
+    postingType: primary
+    postingKey: asset_import:fa-<hash 1>
+    postedBy: <owner>
+    controlAdjustment: false
+  1600 Fixed Assets  Dr 10000000  Cr 0  description=Fixed asset opening balances as at {Y-1}-06-30  exchangeRate=1  baseDebit=10000000  baseCredit=0  lineNumber=1
+  1490 Accumulated Depreciation  Dr 0  Cr 6000000  description=Fixed asset opening balances as at {Y-1}-06-30  exchangeRate=1  baseDebit=0  baseCredit=6000000  lineNumber=2
+  3100 Retained Earnings  Dr 0  Cr 4000000  description=Fixed asset opening balances as at {Y-1}-06-30 · opening equity  exchangeRate=1  baseDebit=0  baseCredit=4000000  lineNumber=3
+
+GEN/{Y-1}/00002  journal GEN  {Y-1}-07-31 00:00:00.000  posted
+    description: Depreciation {Y-1}-07 · AST-00001
+    sourceType: asset_depreciation
+    sourceId: <id 1>
+    postingType: primary
+    postingKey: asset_depreciation:<id 1>
+    postedBy: <owner>
+    controlAdjustment: false
+  5600 Depreciation Expense  Dr 111111  Cr 0  description=Depreciation expense  exchangeRate=1  baseDebit=111111  baseCredit=0  lineNumber=1  dimensions={"assetId": "<id 2>"}
+  1490 Accumulated Depreciation  Dr 0  Cr 111111  description=Accumulated depreciation  exchangeRate=1  baseDebit=0  baseCredit=111111  lineNumber=2  dimensions={"assetId": "<id 2>"}
+
+GEN/{Y-1}/00003  journal GEN  {Y-1}-08-20 00:00:00.000  posted
+    description: Revaluation AST-00001
+    sourceType: asset_revaluation
+    sourceId: <id 2>
+    postingType: primary
+    postingKey: asset_revaluation:<id 3>
+    postedBy: <owner>
+    controlAdjustment: false
+  1490 Accumulated Depreciation  Dr 6111111  Cr 0  description=Accumulated depreciation eliminated  exchangeRate=1  baseDebit=6111111  baseCredit=0  lineNumber=1  dimensions={"assetId": "<id 2>"}
+  1600 Fixed Assets  Dr 0  Cr 5000000  description=Revaluation increase  exchangeRate=1  baseDebit=0  baseCredit=5000000  lineNumber=2  dimensions={"assetId": "<id 2>"}
+  3200 Revaluation surplus  Dr 0  Cr 1111111  description=Revaluation surplus  exchangeRate=1  baseDebit=0  baseCredit=1111111  lineNumber=3
+
+GEN/{Y-1}/00004  journal GEN  {Y-1}-08-31 00:00:00.000  posted
+    description: Depreciation {Y-1}-08 · AST-00001
+    sourceType: asset_depreciation
+    sourceId: <id 4>
+    postingType: primary
+    postingKey: asset_depreciation:<id 4>
+    postedBy: <owner>
+    controlAdjustment: false
+  5600 Depreciation Expense  Dr 142857  Cr 0  description=Depreciation expense  exchangeRate=1  baseDebit=142857  baseCredit=0  lineNumber=1  dimensions={"assetId": "<id 2>"}
+  1490 Accumulated Depreciation  Dr 0  Cr 142857  description=Accumulated depreciation  exchangeRate=1  baseDebit=0  baseCredit=142857  lineNumber=2  dimensions={"assetId": "<id 2>"}
+
+GEN/{Y-1}/00005  journal GEN  {Y-1}-09-30 00:00:00.000  posted
+    description: Depreciation {Y-1}-09 · AST-00001
+    sourceType: asset_depreciation
+    sourceId: <id 5>
+    postingType: primary
+    postingKey: asset_depreciation:<id 5>
+    postedBy: <owner>
+    controlAdjustment: false
+  5600 Depreciation Expense  Dr 142857  Cr 0  description=Depreciation expense  exchangeRate=1  baseDebit=142857  baseCredit=0  lineNumber=1  dimensions={"assetId": "<id 2>"}
+  1490 Accumulated Depreciation  Dr 0  Cr 142857  description=Accumulated depreciation  exchangeRate=1  baseDebit=0  baseCredit=142857  lineNumber=2  dimensions={"assetId": "<id 2>"}
+
+GEN/{Y-1}/00006  journal GEN  {Y-1}-10-15 00:00:00.000  posted
+    description: Disposal AST-00001
+    sourceType: asset_disposal
+    sourceId: <id 2>
+    postingType: primary
+    postingKey: asset_disposal:<id 6>
+    postedBy: <owner>
+    controlAdjustment: false
+  1600 Fixed Assets  Dr 0  Cr 5000000  description=Asset cost removed  exchangeRate=1  baseDebit=0  baseCredit=5000000  lineNumber=1  dimensions={"assetId": "<id 2>"}
+  1490 Accumulated Depreciation  Dr 285714  Cr 0  description=Accumulated depreciation removed  exchangeRate=1  baseDebit=285714  baseCredit=0  lineNumber=2  dimensions={"assetId": "<id 2>"}
+  3200 Revaluation surplus  Dr 1111111  Cr 0  description=Revaluation surplus realised  exchangeRate=1  baseDebit=1111111  baseCredit=0  lineNumber=3
+  3100 Retained Earnings  Dr 0  Cr 1111111  description=Revaluation surplus realised  exchangeRate=1  baseDebit=0  baseCredit=1111111  lineNumber=4
+  1100 Cash  Dr 4500000  Cr 0  description=Disposal proceeds  exchangeRate=1  baseDebit=4500000  baseCredit=0  lineNumber=5
+  7300 Asset Disposal Gain/Loss  Dr 214286  Cr 0  description=Loss on disposal  exchangeRate=1  baseDebit=214286  baseCredit=0  lineNumber=6
+
+GEN/{Y-1}/00007  journal GEN  {Y-1}-06-30 00:00:00.000  reversed
+    description: Fixed asset opening balances (1 assets)
+    sourceType: asset_import
+    sourceId: fa-<hash 2>
+    postingType: primary
+    postingKey: asset_import:fa-<hash 2>:rev:<id 7>
+    reversedEntryId: <id 7>
+    postedBy: <owner>
+    controlAdjustment: false
+  1600 Fixed Assets  Dr 800000  Cr 0  description=Fixed asset opening balances as at {Y-1}-06-30  exchangeRate=1  baseDebit=800000  baseCredit=0  lineNumber=1
+  1490 Accumulated Depreciation  Dr 0  Cr 200000  description=Fixed asset opening balances as at {Y-1}-06-30  exchangeRate=1  baseDebit=0  baseCredit=200000  lineNumber=2
+  3100 Retained Earnings  Dr 0  Cr 600000  description=Fixed asset opening balances as at {Y-1}-06-30 · opening equity  exchangeRate=1  baseDebit=0  baseCredit=600000  lineNumber=3
+
+GEN/{Y-1}/00008  journal GEN  {Y-1}-06-30 00:00:00.000  posted
+    description: Reversal of fixed asset opening balances
+    sourceType: reversal
+    sourceId: <id 8>
+    postingType: reversal
+    reversalOfId: <id 8>
+    postedBy: <owner>
+    controlAdjustment: false
+  1600 Fixed Assets  Dr 0  Cr 800000  description=Reversal: Fixed asset opening balances as at {Y-1}-06-30  exchangeRate=1  baseDebit=0  baseCredit=800000  lineNumber=1
+  1490 Accumulated Depreciation  Dr 200000  Cr 0  description=Reversal: Fixed asset opening balances as at {Y-1}-06-30  exchangeRate=1  baseDebit=200000  baseCredit=0  lineNumber=2
+  3100 Retained Earnings  Dr 600000  Cr 0  description=Reversal: Fixed asset opening balances as at {Y-1}-06-30 · opening equity  exchangeRate=1  baseDebit=600000  baseCredit=0  lineNumber=3
+
+# Documents
+
+# Payments
+
+# Customer deposits
+
+# Stock ledger
+
+# Asset ledger
+asset=truck  kind=opening  entryDate={Y-1}-06-30  period={Y-1}-06  gross=10000000  depreciation=6000000  surplus=0  sourceType=asset_import
+asset=truck  kind=depreciation  entryDate={Y-1}-07-31  period={Y-1}-07  gross=0  depreciation=111111  surplus=0  sourceType=asset_depreciation
+asset=truck  kind=revaluation  entryDate={Y-1}-08-20  gross=0  depreciation=-6111111  surplus=0  sourceType=asset_revaluation
+asset=truck  kind=revaluation  entryDate={Y-1}-08-20  period={Y-1}-07  gross=-5000000  depreciation=0  surplus=1111111  sourceType=asset_revaluation
+asset=truck  kind=depreciation  entryDate={Y-1}-08-31  period={Y-1}-08  gross=0  depreciation=142857  surplus=0  sourceType=asset_depreciation
+asset=truck  kind=depreciation  entryDate={Y-1}-09-30  period={Y-1}-09  gross=0  depreciation=142857  surplus=0  sourceType=asset_depreciation
+asset=truck  kind=disposal  entryDate={Y-1}-10-15  gross=-5000000  depreciation=0  surplus=0  sourceType=asset_disposal
+asset=truck  kind=disposal  entryDate={Y-1}-10-15  gross=0  depreciation=-285714  surplus=0  sourceType=asset_disposal
+asset=truck  kind=disposal  entryDate={Y-1}-10-15  gross=0  depreciation=0  surplus=-1111111  sourceType=asset_disposal
+asset=desk  kind=opening  entryDate={Y-1}-06-30  period={Y-1}-06  gross=800000  depreciation=200000  surplus=0  sourceType=asset_import
+asset=desk  kind=reversal  entryDate={Y-1}-06-30  period={Y-1}-06  gross=-800000  depreciation=-200000  surplus=0  sourceType=asset_import
+
+# Events
+event=fixed_asset.created  times=2
+event=fixed_asset.deleted  times=1
+event=fixed_asset.depreciation_run  times=2
+event=fixed_asset.disposed  times=1
+event=journal.posted  times=7
+event=journal.reversed  times=1
+event=user.logged_in  times=2
+
+# Audit
+entity=AssetImport  action=cancel  times=1
+entity=AssetImport  action=create  times=2
+entity=User  action=login  times=2
+
+# Added to the set-up
+
+# Removed from the set-up
+
+# Answers
+
+## Preview the import of the truck
+status 200
+{
+  "valid" : true,
+  "errors" : [ ],
+  "openingDate" : "{Y-1}-06-30",
+  "depreciatedThrough" : "{Y-1}-06",
+  "costAlreadyPosted" : false,
+  "rows" : [ {
+    "line" : 1,
+    "assetCode" : null,
+    "name" : "truck",
+    "categoryId" : "<category>",
+    "categoryName" : "Vehicles",
+    "cost" : "10000000",
+    "accumulatedDepreciation" : "6000000",
+    "bookValue" : "4000000",
+    "inServiceDate" : "{Y-3}-07-01",
+    "usefulLife" : 60,
+    "monthsUsed" : 24,
+    "salvageValue" : "0",
+    "errors" : [ ]
+  } ],
+  "totals" : {
+    "assets" : 1,
+    "cost" : "10000000",
+    "accumulatedDepreciation" : "6000000",
+    "bookValue" : "4000000"
+  },
+  "journal" : [ {
+    "accountId" : "<id 9>",
+    "accountCode" : "1600",
+    "accountName" : "Fixed Assets",
+    "branchId" : null,
+    "debit" : "10000000",
+    "credit" : null
+  }, {
+    "accountId" : "<id 10>",
+    "accountCode" : "1490",
+    "accountName" : "Accumulated Depreciation",
+    "branchId" : null,
+    "debit" : null,
+    "credit" : "6000000"
+  }, {
+    "accountId" : "<id 11>",
+    "accountCode" : "3100",
+    "accountName" : "Retained Earnings",
+    "branchId" : null,
+    "debit" : null,
+    "credit" : "4000000"
+  } ],
+  "previewToken" : "fa-<hash 1>"
+}
+
+## Import the truck
+status 201
+{
+  "id" : "fa-<hash 1>",
+  "openingDate" : "{Y-1}-06-30",
+  "depreciatedThrough" : "{Y-1}-06",
+  "journalEntryId" : "<id 12>",
+  "entryNumber" : "GEN/{Y-1}/00001",
+  "assets" : [ {
+    "id" : "<id 2>",
+    "assetCode" : "AST-00001",
+    "name" : "truck"
+  } ],
+  "totals" : {
+    "assets" : 1,
+    "cost" : "10000000",
+    "accumulatedDepreciation" : "6000000",
+    "bookValue" : "4000000"
+  }
+}
+
+## Preview the import of the desk
+status 200
+{
+  "valid" : true,
+  "errors" : [ ],
+  "openingDate" : "{Y-1}-06-30",
+  "depreciatedThrough" : "{Y-1}-06",
+  "costAlreadyPosted" : false,
+  "rows" : [ {
+    "line" : 1,
+    "assetCode" : null,
+    "name" : "desk",
+    "categoryId" : "<category>",
+    "categoryName" : "Vehicles",
+    "cost" : "800000",
+    "accumulatedDepreciation" : "200000",
+    "bookValue" : "600000",
+    "inServiceDate" : "{Y-3}-07-01",
+    "usefulLife" : 60,
+    "monthsUsed" : 24,
+    "salvageValue" : "0",
+    "errors" : [ ]
+  } ],
+  "totals" : {
+    "assets" : 1,
+    "cost" : "800000",
+    "accumulatedDepreciation" : "200000",
+    "bookValue" : "600000"
+  },
+  "journal" : [ {
+    "accountId" : "<id 9>",
+    "accountCode" : "1600",
+    "accountName" : "Fixed Assets",
+    "branchId" : null,
+    "debit" : "800000",
+    "credit" : null
+  }, {
+    "accountId" : "<id 10>",
+    "accountCode" : "1490",
+    "accountName" : "Accumulated Depreciation",
+    "branchId" : null,
+    "debit" : null,
+    "credit" : "200000"
+  }, {
+    "accountId" : "<id 11>",
+    "accountCode" : "3100",
+    "accountName" : "Retained Earnings",
+    "branchId" : null,
+    "debit" : null,
+    "credit" : "600000"
+  } ],
+  "previewToken" : "fa-<hash 2>"
+}
+
+## Import the desk
+status 201
+{
+  "id" : "fa-<hash 2>",
+  "openingDate" : "{Y-1}-06-30",
+  "depreciatedThrough" : "{Y-1}-06",
+  "journalEntryId" : "<id 8>",
+  "entryNumber" : "GEN/{Y-1}/00007",
+  "assets" : [ {
+    "id" : "<id 13>",
+    "assetCode" : "AST-00002",
+    "name" : "desk"
+  } ],
+  "totals" : {
+    "assets" : 1,
+    "cost" : "800000",
+    "accumulatedDepreciation" : "200000",
+    "bookValue" : "600000"
+  }
+}
+
+## Reverse the import of the desk
+status 201
+{
+  "id" : "fa-<hash 2>",
+  "reversed" : true,
+  "assets" : 1,
+  "reversalEntryId" : "<id 7>"
+}

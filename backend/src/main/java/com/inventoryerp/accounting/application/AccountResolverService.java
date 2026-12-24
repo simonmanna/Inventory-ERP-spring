@@ -205,6 +205,23 @@ public class AccountResolverService {
         return account.getId();
     }
 
+    /** ADR-S108: the account {@link #ensureByCode} would use now, or null when it would create it. Writes nothing. */
+    public String existingByCode(String code, String name, String categoryKey, String mappingKey) {
+        String mapped = byMappingOptional(mappingKey);
+        if (mapped != null) {
+            return mapped;
+        }
+        Account account = em.createQuery("select a from Account a where a.code = :code and a.organizationId = :org"
+                        + " and a.deletedAt is null", Account.class)
+                .setParameter("code", code).setParameter("org", TenantContext.organizationId())
+                .setMaxResults(1).getResultList().stream().findFirst().orElse(null);
+        if (account == null) {
+            return null;
+        }
+        assertAdoptable(account, code, name, categoryKey, mappingKey);
+        return account.getId();
+    }
+
     /**
      * Wave C (audit 2026-12-03): an account found by its literal code is adopted (and mapped for good) only when it is of
      * the classification the caller needs. A custom chart that uses 2190 for an expense would otherwise receive tips

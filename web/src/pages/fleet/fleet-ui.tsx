@@ -50,17 +50,19 @@ export function Field({ label, error, children, className }: {
 /** Radix Select forbids an empty-string item value, so "none" uses a sentinel. */
 const NONE = '__none__';
 
-export function OptionalSelect({ value, onChange, options, placeholder, noneLabel, disabled }: {
+export function OptionalSelect({ value, onChange, options, placeholder, noneLabel, disabled, id }: {
   value: string;
   onChange: (v: string) => void;
   options: Array<{ value: string; label: string }>;
   placeholder: string;
   noneLabel?: string;
   disabled?: boolean;
+  /** Of the button, for its label. */
+  id?: string;
 }) {
   return (
     <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? '' : v)} disabled={disabled}>
-      <SelectTrigger><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectTrigger id={id}><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent>
         {noneLabel !== undefined && <SelectItem value={NONE}>{noneLabel}</SelectItem>}
         {options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}

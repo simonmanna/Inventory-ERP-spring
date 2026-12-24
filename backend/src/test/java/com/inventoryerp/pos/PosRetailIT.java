@@ -157,6 +157,32 @@ class PosRetailIT extends ApiTestSupport {
     }
 
     @Test
+    @Order(11)
+    @DisplayName("an order that was paid after all is not sold a second time by the checkout that replaces it")
+    void paidOrderIsNotReplaced() {
+        String orderId = ok(201, "POST", "/pos/orders", Map.of("orderType", "takeaway", "cashSessionId", sessionId,
+                "guestCount", 1, "lines", List.of(line(productId, 10000)))).get("id").asString();
+        Map<String, Object> cash = Map.of("cashSessionId", sessionId, "expectedTotal", 10000, "tenders",
+                List.of(Map.of("method", "cash", "amount", 10000)));
+        String invoice = money(200, "POST", "/pos/orders/" + orderId + "/settle", cash).get("invoiceNumber").asString();
+        long sales = salesOf(sessionId);
+        assertThat(sales).isPositive();
+
+        // the till never got that answer and sells the same cart again, now without the order
+        Map<String, Object> again = cashSale(sessionId, List.of(line(productId, 10000)), 10000);
+        again.put("replacesOrderId", orderId);
+        Res refused = keyed(adminToken, "POST", "/pos/checkout", again);
+        assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+        assertThat(refused.raw().body()).contains("already billed as " + invoice);
+        assertThat(salesOf(sessionId)).isEqualTo(sales);
+    }
+
+    private long salesOf(String session) {
+        return jdbc.sql("SELECT count(*) FROM \"Invoice\" WHERE \"cashSessionId\" = ?").param(session).query(Long.class)
+                .single();
+    }
+
+    @Test
     @Order(4)
     @DisplayName("a price change needs a reason and pos:price_override or a manager PIN; the order line keeps both prices")
     void priceOverride() {
@@ -167,6 +193,12 @@ class PosRetailIT extends ApiTestSupport {
         assertThat(noReason.raw().body()).contains("A reason is required to change the price");
 
         changed.put("priceOverrideReason", "Price match");
+        // the quote says what the price was, so the approval window can show both
+        JsonNode quoted = ok(201, "POST", "/pos/orders/quote", Map.of("lines", List.of(changed, line(productId, 10000))))
+                .get("baseLines");
+        assertThat(quoted.get(0).get("unitPrice").asInt()).isEqualTo(7000);
+        assertThat(quoted.get(0).get("originalUnitPrice").asInt()).isEqualTo(10000);
+        assertThat(quoted.get(1).has("originalUnitPrice")).isFalse();
         Res cashierNoApproval = keyed(cashier, "POST", "/pos/checkout", cashSale(cashierSessionId, List.of(changed),
                 7000));
         assertThat(cashierNoApproval.status()).as(cashierNoApproval.raw().body()).isEqualTo(403);

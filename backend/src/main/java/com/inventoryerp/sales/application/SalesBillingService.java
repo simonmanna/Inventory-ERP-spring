@@ -847,6 +847,22 @@ public class SalesBillingService {
     }
 
     /**
+     * Lock order (IPR LK-3, ADR-S094 C2b): takes the sale of an invoice, or of the invoice a credit note credits,
+     * before the document, its number and the ledger. What a post books last (its fiscal document) references the sale:
+     * without this it waited there for an event reaction that held the sale and was waiting for a number the post had
+     * taken.
+     */
+    void lockSaleOf(String documentId) {
+        db.rows("""
+                SELECT o.id FROM "SalesOrder" o
+                 WHERE o."organizationId" = ?
+                   AND o.id = (SELECT i."sourceId" FROM "Document" d
+                                 JOIN "Document" i ON i.id = COALESCE(d."reversedDocumentId", d.id)
+                                WHERE d.id = ? AND d."organizationId" = ? AND i."sourceType" = 'sales_order')
+                   FOR UPDATE""", org(), documentId, org());
+    }
+
+    /**
      * Gross invoiced per line = Σ regular links on posted / paid invoices; quantity credited = Σ credit-note links on
      * posted credit notes, whichever route created them (ADR-S094 §7.3: value credits carry no line quantity). Then the
      * order status and outcome.

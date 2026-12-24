@@ -207,7 +207,7 @@ export default function LocationsPage() {
     setLoading(true);
     setError("");
     try {
-      const res = await locationsApi.list();
+      const res = await locationsApi.list({ pageSize: 1000, sortBy: 'code', sortOrder: 'asc' });
       setLocations(res.data);
     } catch (e: any) {
       const msg = e.response?.data?.message;

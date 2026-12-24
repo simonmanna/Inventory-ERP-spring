@@ -5,6 +5,7 @@ import { ChefHat, ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react';
 import type { Category } from './types';
 import { tx } from '@/lib/i18n/tx';
 import { monogram, softTint } from './retail-tiles';
+import { TilePicture } from './MenuGrid';
 
 interface Props {
   categories: Category[];
@@ -54,7 +55,10 @@ const RetailCategoryStrip: React.FC<Props> = ({ categories, activeId, onSelect, 
   const measure = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+    const hidden = el.scrollWidth - el.clientWidth;
+    // Right to left the strip begins at the right and counts below zero: what is hidden is on the left.
+    const onTheLeft = getComputedStyle(el).direction === 'rtl' ? hidden + el.scrollLeft : el.scrollLeft;
+    setEdges({ left: onTheLeft > 4, right: onTheLeft < hidden - 4 });
   }, []);
 
   useEffect(() => {
@@ -104,11 +108,7 @@ const RetailCategoryStrip: React.FC<Props> = ({ categories, activeId, onSelect, 
               title={c.name}
             >
               <span className="pos-rcat-icon" style={{ background: tint.bg, color: tint.fg }}>
-                {thumb ? (
-                  <img src={thumb} alt="" loading="lazy"
-                    onError={(e) => { e.currentTarget.style.display = 'none'; (e.currentTarget.nextElementSibling as HTMLElement).style.display = ''; }} />
-                ) : null}
-                <span style={{ display: thumb ? 'none' : undefined }}>{monogram(c.name)}</span>
+                <TilePicture src={thumb}><span>{monogram(c.name)}</span></TilePicture>
               </span>
               <span className="pos-rcat-text">
                 <span className="pos-rcat-name">{c.name}</span>

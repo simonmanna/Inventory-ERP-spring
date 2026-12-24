@@ -62,7 +62,9 @@ account of another currency by conversion without a change of schema.
 ### 2. Prices stay in the company's currency
 
 The bill is an invoice in the functional currency, as today. The till shows the amount due in each accepted currency.
-Cash rounding stays a rule of the functional currency: a cash leg in any currency makes the bill due at its cash total.
+Cash rounding stays a rule of the functional currency: money in another currency counts at its value, and only
+functional cash is rounded, coming in and going out (section 15; until 2026-12-23 a cash leg in any currency made the
+whole bill due at its cash total).
 
 ### 3. Till currencies and drawers
 
@@ -117,6 +119,7 @@ Cash rounding stays a rule of the functional currency: a cash leg in any currenc
 - Only one tender may be more than what is still owed, and it must be cash.
 - Change is a list of cash legs from the drawers of this shift. Their values (foreign legs at the sell rate) must add up
   exactly to the change due. A foreign amount that does not divide exactly is completed in the functional currency.
+  Where the company rounds its cash, that functional leg is what is left in whole steps (section 15).
 - A leg that is larger than the drawer's balance in its currency is refused, naming the currency.
 - **Suggestions.** One function, the same on every client, so that the Android till can port it as it is:
   1. all of it in the functional currency (preselected);
@@ -153,8 +156,11 @@ Cash rounding stays a rule of the functional currency: a cash leg in any currenc
 - A sale paid with several tenders is refunded share by share over its original payments, as today. Each share follows
   its own payment.
 - No more goes back in a currency than was received in it on that payment.
-- A foreign bank or mobile-money tender goes back to the same account at the original rate.
+- A foreign bank or mobile-money tender goes back to the same account at the original rate. Given back in parts, each part
+  is at least the smallest unit of that currency, and the last one takes what is left of the tender (2026-12-24).
 - A refund to store credit stays in functional value.
+- The shares follow the payments in the order they were taken, so that a till without a connection divides a refund as the
+  server does (2026-12-24, section 19).
 
 ### 9. Stored amounts
 
@@ -179,7 +185,8 @@ starter list as rows, for that currency and for the company's own, and from then
   The functional currency keeps its present columns.
 - A shift cannot close while a currency with a balance is not counted.
 - Over or short of a currency posts to `cash_short_over` at the drawer's carrying rate. The approval threshold compares
-  the total of all currencies in functional value.
+  the total of all currencies in functional value. A shift that was right in the functional currency and short in another
+  one is reviewed and approved like any other (2026-12-24).
 - Pay-in, pay-out and banking name their currency. Banking a foreign drawer into an account of the same currency is a
   plain move; into another currency it is an exchange with the received amount stated.
 - X and Z reports and the closing statement gain a block per currency. The functional totals stay as they are.
@@ -189,6 +196,29 @@ starter list as rows, for that currency and for the company's own, and from then
 The till keeps the rate rows it last received. A sale made offline carries the id of the rate it used, and the server
 keeps that rate: the money was really taken at it. When the rate in force at that moment was another one, the sale is
 still accepted and is listed for review.
+
+That holds however the sale is sent. A registered device sends an operation of the sync protocol. A web till without
+one sends the payment again over the route it was made on, with the time it was made (`X-Offline-Recorded-At`,
+2026-12-24): the customer has left with the change, so the rate, a currency that was switched off since and what the
+drawers gave are not a reason to refuse it. Its first attempt, with the customer still at the till, is refused when the
+rate has changed. The price, the stock and the approvals of such a sale are checked like those of any other request.
+
+The steps cash is rounded in can change in the same way between the sale and the day it is sent. A phone says with each
+sale and refund which rule it rounded by, and that rule holds for them (2026-12-24): otherwise the books would hold 39,285
+where the drawer holds 39,300, and the shift could not close. It has to be a rule the company has had, so a saved change
+keeps the one it replaces; any other is not believed, and the present one applies. A web till does not say its rule; the
+change it gave is taken when it is what was due, rounded by one the company has had.
+
+A phone also closes its shift by what it knows. The books can disagree with a count that was right at the phone: the
+office changed a price while the sales waited, or added an account to be counted. The cashier has gone home by then, so
+the close is booked as it was made, and the difference goes on the manager's list with the reason "Not seen at the till"
+(2026-12-24). It was refused before, and the shift stayed open for good.
+
+A reason and an approval given at the phone are about the difference the phone showed. The close therefore says what the
+phone expected (`tillExpected`). When the books expect another amount where there is a difference, the shift goes on the
+manager's list too: with the cashier's reason, the note "the books expected another amount than the till" and the person
+who approved. A close from a device that does not say it is booked as approved. A wallet the phone counted and the office
+has removed since does not hold the close up.
 
 ### 13. The unchanged path
 
@@ -200,7 +230,136 @@ including the present netting of change on the cash leg. A company with no till 
 The phases merge one at a time into a branch that is also deployed. An installation setting, off by default, decides
 whether till currencies can be set up and foreign tenders taken. It is switched on in tests, and on an installation only
 after the reconciliation gate has passed. Switching it off again stops new foreign tenders; drawers that already hold
-foreign cash are still counted, banked and reported.
+foreign cash are still counted, banked and reported, and a sale a till made before it knew of the switch is still booked
+when it arrives.
+
+### 15. Cash rounding next to another currency (2026-12-23)
+
+A company that rounds its cash (100 for UGX) rounds what is paid and given in **its own notes and coins**, nothing else:
+
+- **Money in another currency counts at its exact value, like mobile money.** 5 USD at 3,750 pay 18,750 of a bill. What
+  is paid next to it in functional cash is rounded; what is paid next to it by mobile money, card or bank is not.
+- **A rest that no coin can pay is dropped.** 32 USD at 3,750 (120,000) settle a bill of 120,040; the 40 are the
+  rounding of the bill.
+- **Change and refunds in functional cash are given in whole steps.** 10,375 of change is 10,400, and 40 is nothing. The
+  difference to what was due goes to the account "Rounding Differences", as one line `Cash rounding · till` in the entry
+  of the payment. The cash of one refund is rounded once, whatever number of payments it goes back on.
+- **Many refunds of one bill hand out no more than its cash, rounded once** (2026-12-24). Goods taken back one at a time are
+  each rounded, possibly up. When a pay-out would take the refunds of a bill above that amount, the whole steps in what is
+  left are handed out, or nothing. Five items of 750 for 1 USD at 3,750, steps of 100, rounding up: 800 four times, then
+  600; that is 3,800 as for all five at once, not 4,000. Cash of the company's own currency goes back as it was taken, and
+  the limit leaves room for it. What goes back in notes of the other currency is taken off at its value.
+- **Notes of another currency are never rounded.** They already are whole notes.
+- With `appliesTo: all` the bill is rounded first, then the functional cash next to the other currency.
+- A split bill is rounded like any other bill (it was not, in the functional currency either).
+
+| Bill 120,875, steps of 100 | Paid | The bill | To the rounding account |
+|---|---|---|---|
+| 5 USD at 3,750 and mobile money | 18,750 + 102,125 | 120,875 | nothing |
+| 5 USD at 3,750 and cash | 18,750 + 102,100 | 120,850 | 25, by the bill's rounding line |
+| 35 USD at 3,750, change in shillings | 131,250 − 10,400 | 120,875 | 25, by the payment's line |
+| 10 USD at 3,755 and cash | 37,550 + 83,300 | 120,850 | 25, by the bill's rounding line |
+
+With `nearest` a rounding is never more than half a step. Before, the whole bill was rounded as soon as
+any cash was in it, whatever its currency: at a rate that does not end in 00 a sale could stay open for an amount that no
+payment covers, and change could be due in coins that do not exist. A sale in functional currency alone runs the code it
+ran before.
+
+### 16. A wrong or an old rate (2026-12-23)
+
+- **A rate far from the one in force has to be confirmed.** 37,500 typed for 3,750 is refused (409
+  `TILL_RATE_LARGE_CHANGE`, with both rates and the change in percent) until it is sent again as confirmed. The limit is
+  10 % unless the company sets another one; the first rate of a currency is held against its other side.
+- **Whoever may approve is told** that a rate waits: a notice with the new rate, the one in force and the reason, which
+  opens the Currency page. The list there shows both sides of a till rate as one decision, the change in percent, the
+  reason and who entered it. The person who entered it gets no notice and still cannot decide. The web app shows its
+  notices on no page yet, so its header has a button of its own, "Rates to approve: 2", for whoever may decide.
+- **The payment window says since when the rate holds**, in amber once it is older than 24 hours (a setting; 0 = never).
+  It does not stop the sale: a shop must be able to sell while its manager is away.
+
+### 17. The report of the money in other currencies (2026-12-24)
+
+A shift says what one drawer holds and the ledger what an account holds. Nobody could see, day by day, what the tills take
+in dollars. POS Reports has a tab for it, "Other Currencies", with one row per day, till and currency: at the start, taken,
+given as change, refunded, cash in and out, banked, found by a count, at the end.
+
+- **A row ends with what the books hold.** Its last figure is the balance of the drawer's account in the ledger after
+  everything up to that day, in the currency and in value, and each row starts where the one before it ended.
+- **A day is the day of the shift,** as on its X and Z report: what a shift sells, counts and banks after midnight is on the
+  row of the evening it was opened on. What has no shift counts on the day that starts at 06:00, like the other reports of
+  the POS. The journal dates a sale after midnight on the new day and the count and the deposits of the same shift on the
+  old one; rows by the date of the entry would show a drawer below zero every such night.
+- **A row says whether it matches the books:** the drawer movements the tills wrote are what their entries put on the
+  account. A difference, an entry no till made and a balance below zero are named on the row. The page also shows the
+  result of the reconciliation (every drawer, shift, payment and refund).
+- **Money that never was in the drawer** (a mobile-money or bank account held in the currency) has a column of its own.
+- **Sales made without a connection at a rate that had changed** (section 12) are listed below with both rates and the
+  difference. They were marked before and shown nowhere.
+- **A blind count stays blind.** To a caller who closes blind, a till with an open shift shows neither its takings since
+  the shift was opened nor what it holds. The same now goes for the reconciliation route.
+
+### 18. An old credit bill: paid in another currency, closed in whole steps (2026-12-24)
+
+- **A bill sold on credit can be paid in every currency the till takes.** The money pays what it is worth at the buy rate:
+  a part of the bill, all of it, or more, with change as at a sale. What the request says of currencies is checked before
+  anything is written, so a refused rate can be sent again.
+- **The cash that closes the bill is given in whole steps.** Its total was posted when it was sold and cannot change any
+  more, so the difference goes to "Rounding Differences" with the payment, as the line `Cash rounding · till`. Before, a
+  bill of 39,285 could not be closed in cash where cash is rounded to 100.
+- Only the payment that closes the bill is rounded, and only its cash; the exact amount is taken as before.
+- Goods of such a bill that come back give back what was handed over for it, 39,300, in the same steps.
+- A payment on a customer tab (a balance of its own) and of a repair stays exact and in the functional currency.
+
+| Old bill, steps of 100 | Paid | Open after | To the rounding account |
+|---|---|---|---|
+| 39,285 | 39,300 in cash | 0 | 15 more than the bill |
+| 39,235 | 39,200 in cash | 0 | 35 less |
+| 120,875 | 20 USD at 3,750 | 45,875 | nothing |
+| 120,875 | 5 USD at 3,750 and 102,100 in cash | 0 | 25 less |
+| 120,875 | 35 USD at 3,750, change 10,400 | 0 | 25 less |
+| 120,040 | 32 USD at 3,750 | 0 | 40 less, no coin can pay it |
+
+### 19. The Android till (2026-12-24)
+
+The phone sells from its own queue and cannot ask the server before a sale. It follows the rules above with what it was
+sent last, and the server books what it did (section 12).
+
+- **It knows what the web till knows:** the currencies with their rates and ids, the notes, which register has which drawer
+  and what the books hold in it, and how cash is rounded. All of it comes with every sync.
+- **At most 24 hours old.** Without a sync since then the phone takes the company's currency only and says why. That is the
+  limit the app already has for selling without a connection at all.
+- **A drawer first.** A currency is taken in cash when this register has a drawer for it and the shift was opened with it. A
+  currency set up during a shift can be taken from the next one on.
+- **A rate that changes while the customer pays** takes the payment off the bill again, with a note. The last check stands
+  directly before the sale is written.
+- **Change that the drawer may not hold,** in any currency and in the company's own, is refused as on the web till, except to
+  a cashier who closes blind: telling them would tell them the balance. The sale has happened, so the server books it, and
+  the count of the shift shows it.
+- **What the server would never take is refused before the money moves.** The server says no to a refund above the drawer or
+  without a shift, to half a shilling next to another currency, and to a card account held in another currency. On a phone
+  that answer comes hours later, when nothing can be undone and the refused record keeps the shift from closing.
+- **Refunds are paid out in the company's currency,** and the till says how much goes back in cash and how much on which
+  account. The phone has no list of what the server would allow at that moment. With the last of the goods the tip goes
+  back too, as the server books it: while its shift is open and, for a cash tip, when the drawer still holds it.
+- **A refund comes to the same on the phone and in the books.** The money has been handed over before the server hears of
+  it, so the phone does the server's sum: goods at what they were sold for with their add-ons, tax and share of a discount,
+  the service charge with them, the rounding of the bill with the last of them, all of it over the payments by what is left
+  of each. It keeps with a sale what each line was sold for, and with a refund what went back on which payment.
+- **The phone goes by its own refunds of a sale.** One made on the web or at another till is not known to it, and it offers
+  the same goods again. The server then books what is left of the bill, or refuses the refund when nothing is; the money is
+  missing at the count, and a manager has to look at it. That is as with any other sale made without a connection.
+- **A refund the server did not take** has to be sent again or given up before the next one of that sale: what the next one
+  comes to depends on it.
+- **A sale from before the update** goes back whole; a part of it only when its prices alone say what the part is worth.
+- **What a wallet should hold at the close** counts what came in, less what refunds sent back on it, and the cash the drawer
+  gave to it or fetched from it.
+- **With a branch server** the 24 hours count from the last contact with that server. How old its own copy of the rates is,
+  the phone cannot see; a sale at a rate that had changed is on the review list as always (section 12).
+- **The same sums.** One file of 301 cases, made by a generator that shares no code with the server, the web till or the
+  phone, is run by all three. One recorded day goes both ways: the server writes what it sends, the phone works a day with
+  it, and the server books that day; every bill comes to the phone's total and every drawer to its count. A second day, in
+  a café whose money has no cents, takes many bills back a part at a time: what the phone told its cashier for each refund
+  is what the server books on each payment.
 
 ## Numeric proofs
 
@@ -292,7 +451,7 @@ been reviewed.
 | MC-3.5 (built) | The reconciliation gate: read-only report, integrity check I29, the checks as SQL, the record in `docs/audits/2026-12-22-pos-multi-currency-reconciliation.md` | none |
 | MC-4 (built) | Web tills: payment screen, set-up, shift screens, languages, offline | none |
 | MC-5 (built) | Check in the browser as a cashier, a manager and an administrator; the faults it found, fixed; the record in `docs/audits/2026-12-22-pos-multi-currency-browser-check.md` | none |
-| later | Android till | planned separately |
+| MC-6 (built) | Android till (section 19) | none on the server |
 
 The plan put every table into MC-1. A table now lands with the phase whose code and tests use it, because a merged
 migration cannot be edited and a table drawn before its code is the one most likely to be wrong.
@@ -316,7 +475,8 @@ How MC-2 was built, where the rules above left a choice:
   tip is taken in SSP. Take it from SSP cash, or record the tip on its own".
 - **Offline.** A replayed sale keeps the rate row its till named and is never refused for a drawer balance; when that
   row was not the rate in force at the time, the payment carries `tenderRateReview` and the invoice an audit entry
-  `offline_till_rate_variance`. Change the till did not state is completed in the functional currency.
+  `offline_till_rate_variance`. Change the till did not state is completed in the functional currency. The clock of a
+  till counts only here: any other payment is made at the rate in force when the server gets it.
 - **Receipts** print the company's own currency code where the Nest receipt printed `UGX` for every company, one line
   per tender in another currency (`USD 100 @ 4,500:`), and the change per currency when any of it left in another one.
 
@@ -396,12 +556,22 @@ All are additions. A client that sends none of the new fields is served as befor
 | 14 | The variance approval threshold compares the functional difference | It compares the functional difference plus the absolute difference of each other currency at its carrying value (built in MC-3) |
 | 15 | A cash or bank account can be the drawer of any number of registers for another currency (MC-1) | One register per drawer account and currency; treasury, expenses and petty cash refuse such an account (built in MC-3) |
 
+| 16 | Cash rounding, for a sale with money in another currency | Only the functional cash is rounded, in, out and in refunds; the rest too small for any coin is dropped; payments carry a `Cash rounding · till` line. Split bills are rounded too (section 15) |
+| 17 | A rate is stored as entered | A till rate more than 10 % (a setting) from the one in force is refused until it is confirmed; approvers get a notice and a button in the header; the till marks a rate older than 24 hours (a setting) (section 16) |
+| 18 | What a device sends through the sync is checked like a request | Work a device already did is booked as it happened: a shift close without the counts of other currencies, a refund without a pay-out rule (then in the functional currency) and a no-sale opening without approval are accepted |
+| 19 | No report of money in other currencies | `GET /pos/reports/currency-takings` and the tab "Other Currencies"; it and the reconciliation keep a blind count blind (section 17) |
+| 20 | A bill sold on credit is paid to its last unit, in the company's currency | At a till also in every currency it takes, with change; the cash that closes the bill is given in whole steps, and the difference is posted with the payment (section 18) |
+| 21 | A refund is divided over the payments of a bill in no stated order, and one that comes to more than the rounded bill has left is refused | In the order they were taken. Lines without a value do not keep a bill open. Goods worth more than what the roundings left of the bill are refunded with what is left (sections 8 and 19) |
+| 22 | A close from a device is refused when the count is not what the books hold and nobody approved it | Closed, and on the manager's list, when the device could not know of the difference, or somebody approved another one there (section 12) |
+| 23 | Every refund paid out in the company's currency is rounded on its own | So it is, but all refunds of a bill together hand out no more than its cash, rounded once (section 15) |
+
 ## Points still open for the owner
 
 1. Two rates are the default for a new till currency; one rate is a switch.
 2. A till rate needs a second person by default; a shop with one manager switches that off.
 3. The default refund policy is `base_original`; the other two are opt-in.
-4. Card, gift card, store credit, tips and customer-tab payments stay functional in this release.
+4. Card, gift card, store credit, tips and customer-tab payments stay functional in this release. (A bill sold on credit
+   can be paid in another currency since section 18.)
 5. A sale made offline keeps the rate the till had and is listed for review when the rate had changed.
 6. The starter denomination lists need a check by someone who handles the notes daily, before MC-1 seeds them.
 7. A cash tip cannot be taken out of over-paid cash in another currency (MC-2); the cashier takes it from functional
@@ -417,3 +587,5 @@ All are additions. A client that sends none of the new fields is served as befor
     shift open on the server until someone closes it by hand.
 12. Changing money at the drawer (a pay-in of one currency against cash of another) is not offered (MC-3); a shop buys
     or sells currency through treasury, and a shift only banks.
+13. The two limits of section 16: a new rate is asked about from 10 % on, a rate is marked as old after 24 hours. Both are
+    settings of the company.

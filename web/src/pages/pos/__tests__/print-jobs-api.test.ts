@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeKotResult } from '../print-jobs-api';
+import { describeKotResult, kitchenPrinterHas } from '../print-jobs-api';
 
 // ADR-S096: a KOT that did not reach the kitchen printer is never reported as a silent success.
 describe('describeKotResult', () => {
@@ -23,5 +23,20 @@ describe('describeKotResult', () => {
   it('older API without printStatus: ok:false with a message is an error, ok:true is silent', () => {
     expect(describeKotResult({ ok: false, message: 'ECONNREFUSED' })).toEqual({ level: 'error', text: 'ECONNREFUSED' });
     expect(describeKotResult({ ok: true, backend: 'console' })).toBeNull();
+  });
+});
+
+// The preview of a ticket can print on the till's own computer: only when no kitchen printer has it, or it is cooked twice.
+describe('kitchenPrinterHas', () => {
+  it('leaves the paper to this computer when no kitchen printer took the ticket', () => {
+    expect(kitchenPrinterHas({ ok: true, backend: 'console', printStatus: 'unrouted' })).toBeNull();
+    expect(kitchenPrinterHas({ ok: true, backend: 'console' })).toBeNull();
+  });
+
+  it('keeps a ticket with the kitchen printer that printed it or has it in its queue', () => {
+    expect(kitchenPrinterHas({ ok: true, printStatus: 'printed', backend: 'escpos' })).toBe('printed');
+    expect(kitchenPrinterHas({ ok: true, backend: 'escpos' })).toBe('printed');
+    expect(kitchenPrinterHas({ ok: true, printStatus: 'queued', backend: 'relay' })).toBe('waiting');
+    expect(kitchenPrinterHas({ ok: false, printStatus: 'failed' })).toBe('waiting');
   });
 });

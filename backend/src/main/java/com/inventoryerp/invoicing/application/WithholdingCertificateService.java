@@ -1,6 +1,7 @@
 package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.BusinessZone;
@@ -145,7 +146,8 @@ public class WithholdingCertificateService {
 
     /**
      * Filing report for a period: issued (or received) certificates by partner and tax with base, amount and count,
-     * the totals, and the movement on the withholding account in the ledger for the same period.
+     * the totals, and the movement on the withholding account in the ledger for the same period (without what was owed
+     * at the cut-off date, ADR-S108: the certificates of that are in the old books).
      */
     @Transactional(readOnly = true)
     public Map<String, Object> report(String direction, String from, String to) {
@@ -187,7 +189,8 @@ public class WithholdingCertificateService {
             BigDecimal net = jdbc.sql("SELECT coalesce(sum(l.\"baseCredit\" - l.\"baseDebit\"), 0) FROM \"JournalLine\" l"
                             + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND"
                             + " l.\"accountId\" = ? AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" >= ?"
-                            + " AND e.\"postingDate\" < ? AND coalesce(e.\"sourceType\", '') <> 'withholding_remittance'")
+                            + " AND e.\"postingDate\" < ?" + LedgerQueries.MOVEMENTS
+                            + " AND coalesce(e.\"sourceType\", '') <> 'withholding_remittance'")
                     .params(org(), accountId, SqlRows.ts(BusinessZone.start(parse(from))),
                             SqlRows.ts(BusinessZone.end(parse(to)))).query(BigDecimal.class).single();
             gl = "issued".equals(dir) ? net : net.negate();

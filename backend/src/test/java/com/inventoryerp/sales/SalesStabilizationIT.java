@@ -93,13 +93,16 @@ class SalesStabilizationIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("#6 the AR statement the customer tab reads includes a back-office invoice; the POS one never did")
+    @DisplayName("#6 the AR statement the customer tab reads includes a back-office invoice; the till counts it in what is"
+            + " owed, not in its movements")
     void customerStatementSource() {
         String c = customer();
         String inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", today(), "lines", List.of(Map.of(
                 "productId", product, "quantity", 1, "unitPrice", 100)))).get("id").asString();
         ok(200, "POST", "/invoices/" + inv + "/post", null);
-        assertThat(ok(200, "GET", "/pos/customers/" + c + "/statement", null).get("outstanding").asDouble()).isZero();
+        JsonNode till = ok(200, "GET", "/pos/customers/" + c + "/statement", null);
+        assertThat(till.get("outstanding").asDouble()).as("one limit for the till and the office").isEqualTo(100);
+        assertThat(till.get("entries").size()).as("only movements of the till").isZero();
         JsonNode ar = ok(200, "GET", "/reports/ar/customers/" + c + "/statement", null);
         assertThat(ar.get("closingBalance").asDouble()).isEqualTo(100);
         assertThat(ar.get("lines").size()).isEqualTo(1);
