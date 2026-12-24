@@ -326,7 +326,23 @@ cost centre on the expense line and dimensions `vehicleId, driverId, claimId`; a
 
 ## Web
 
-Sidebar **Fleet**: Fleet Overview `/fleet`, Vehicles & Equipment `/fleet/vehicles` (+ `/new`, `/:id`, `/:id/edit`),
+Sidebar section **Fleet and Transport**, one parent per job (sub-headings in brackets):
+
+| Parent | Pages |
+|---|---|
+| Fleet | Fleet Overview, Live Fleet, Vehicles & Equipment, Fixed Plant; [Reporting] Fleet Reports, Fixed Plant Costs; [Configuration] Vehicle Classes, Telematics |
+| Transport & Dispatch | Dispatch Board, Delivery Orders, Trips, Customer Sites, Freight Bills; [Exceptions] Delivery Discrepancies; [Configuration] Dispatch Settings |
+| Weighbridge | Weighbridge, Stored Tares; [Exceptions] Weighbridge Exceptions; [Reporting] Weighbridge Discrepancies; [Configuration] Weighbridge Settings |
+| Drivers | Drivers & Operators, Check-out / Check-in, Driver Claims; [Configuration] Allowance Rules |
+| Fuel | Fuel Logs, Fuel Tanks, Fuel Cards; [Exceptions] Fuel Anomalies; [Configuration] Fuel Settings |
+| Fleet Maintenance | Services Due, Maintenance Work Orders, Vehicle Inspections, Defects, Downtime, Tyres; [Reporting] Availability & Reliability; [Configuration] Service Templates, Inspection Checklists |
+| Compliance & Safety | Compliance & Renewals, Fleet Reminders, Incidents & Claims, Traffic Fines |
+
+The driver's own pages, My Trips and Driver App, are under **My Work** at the top of the menu. The `fleet` switch
+(Developer Settings: Fleet and Transport) and the licence hide the section and those two links.
+`web/src/lib/__tests__/menu-guard.test.ts` guards the grouping.
+
+1.1 screens: Fleet Overview `/fleet`, Vehicles & Equipment `/fleet/vehicles` (+ `/new`, `/:id`, `/:id/edit`),
 Compliance & Renewals `/fleet/compliance`, Vehicle Classes `/fleet/settings/classes`. Detail tabs: overview, meters
 (record reading, corrections), compliance, status history, fixed asset, photos & documents, **driver assignments /
 check-outs** (1.2). 1.2 screens: Drivers & Operators `/fleet/drivers` (+ `/new`, `/:id`, `/:id/edit`; detail tabs
@@ -625,7 +641,7 @@ branch, dimensions and the expense account; expenses no tagger claims post exact
 
 ### Web (1.5)
 
-Menu Fleet → Fuel Logs `/fleet/fuel`, Fuel Tanks `/fleet/fuel/tanks` (+ `/:id`), Fuel Cards `/fleet/fuel/cards`, Fuel
+Menu Fuel → Fuel Logs `/fleet/fuel`, Fuel Tanks `/fleet/fuel/tanks` (+ `/:id`), Fuel Cards `/fleet/fuel/cards`, Fuel
 Anomalies `/fleet/fuel/anomalies`, Fuel Settings `/fleet/settings/fuel`; quick entry `/fleet/fuel/new` (phone first:
 large inputs, segment buttons, camera capture, sticky save bar; `?vehicleId=` / `?tankId=` prefill), detail
 `/fleet/fuel/logs/:id` (+ `/edit` for drafts); vehicle detail tab **Fuel** (totals, efficiency trend chart with the class
@@ -761,8 +777,8 @@ Consumed: `expense.paid`, `expense.voided` (`FleetExpenseSubscriber`). **hr wiri
 
 ### Web (1.7)
 
-Fleet → Tyres `/fleet/tyres` (+ `/:id`), Incidents & Claims `/fleet/incidents` (+ `/new`, `/:id`, `/:id/edit`),
-Traffic Fines `/fleet/fines` (+ `/:id`, salary-deductions tab); vehicle detail tab **Tyres** (axle diagram; tap a
+Fleet Maintenance → Tyres `/fleet/tyres` (+ `/:id`); Compliance & Safety → Incidents & Claims `/fleet/incidents`
+(+ `/new`, `/:id`, `/:id/edit`), Traffic Fines `/fleet/fines` (+ `/:id`, salary-deductions tab); vehicle detail tab **Tyres** (axle diagram; tap a
 position to fit / rotate / remove / measure). Hooks in `web/src/features/fleet/tyres-api.ts`.
 
 ### Tests (1.7)

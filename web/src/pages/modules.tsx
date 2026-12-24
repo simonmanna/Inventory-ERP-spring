@@ -37,7 +37,7 @@ const MODULE_META: Record<string, { label: string; description: string }> = {
   manufacturing: { label: tx('Manufacturing'), description: tx('Bills of materials, production and work orders, MRP') },
   plm: { label: tx('PLM'), description: tx('Product lifecycle, engineering change orders with typed approval pipelines, product versions and revisions, lifecycle rules for buying and selling') },
   rental: { label: tx('Rental'), description: tx('Rentable units, reservations, agreements, returns, deposits') },
-  fleet: { label: tx('Fleet & Logistics'), description: tx('Vehicles and equipment, drivers, dispatch, weighbridge, fuel and maintenance') },
+  fleet: { label: tx('Fleet and Transport'), description: tx('Vehicles and equipment, drivers, dispatch, weighbridge, fuel and maintenance') },
   quarry: { label: tx('Quarry & Extraction'), description: tx('Quarry sites, extraction logs into ROM stock, drilling and blasting, controlled explosives') },
   repair: { label: tx('Repair'), description: tx('Repair orders, diagnosis, jobs, parts, warranties, contracts') },
   hr: { label: tx('HR & Payroll'), description: tx('Employees, attendance, timesheets, leave, payroll runs') },

@@ -17,6 +17,7 @@ import {
   Receipt,
   FileMinus,
   HandCoins,
+  Coins,
   Globe,
   LineChart,
   Presentation,
@@ -315,6 +316,8 @@ interface NavItem {
 /** Names of bands and groups that only a variable carries further down, as phrases for the translation check. */
 export const MENU_TEXTS = () => [
   tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash and Banks'),
+  tx('Fleet and Transport'), tx('Transport & Dispatch'), tx('Weighbridge'), tx('Drivers'), tx('Fuel'), tx('Fleet Maintenance'), tx('Compliance & Safety'),
+  tx('My Work'),
 ];
 
 interface NavSection {
@@ -359,6 +362,16 @@ const NAV_SECTIONS: NavSection[] = [
       ...(AI_OPS_PERMISSIONS.length
         ? [{ to: AI_OPS_PATH, label: tx('AI Operations Intelligence'), icon: BrainCircuit, permission: AI_OPS_PERMISSIONS }]
         : []),
+    ],
+  },
+  {
+    // The signed-in person's own pages; only the driver's so far.
+    zone: 'Home',
+    title: 'My Work',
+    icon: UserCircle,
+    items: [
+      { to: '/fleet/my-trips', label: tx('My Trips'), icon: Navigation, permission: PERMISSIONS.fleetTrip.deliver, feature: 'fleet' },
+      { to: '/driver', label: tx('Driver App'), icon: Smartphone, permission: PERMISSIONS.fleetTrip.deliver, feature: 'fleet' },
     ],
   },
   // ── Sell ──
@@ -783,67 +796,6 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    // Fleet & logistics (ADR-S009), goods-movement half: dispatch, trips, weighbridge.
-    zone: 'Manufacturing & Operations',
-    title: 'Logistics',
-    icon: RouteIcon,
-    items: [
-      { to: '/fleet/dispatch', label: tx('Dispatch Board'), icon: CalendarRange, permission: PERMISSIONS.fleetDispatch.read },
-      { to: '/fleet/delivery-orders', label: tx('Delivery Orders'), icon: ClipboardList, permission: PERMISSIONS.fleetDispatch.read },
-      { to: '/fleet/trips', label: tx('Trips'), icon: RouteIcon, permission: PERMISSIONS.fleetTrip.read },
-      { to: '/fleet/my-trips', label: tx('My Trips'), icon: Navigation, permission: PERMISSIONS.fleetTrip.deliver },
-      { to: '/driver', label: tx('Driver App'), icon: Smartphone, permission: PERMISSIONS.fleetTrip.deliver },
-      { to: '/fleet/customer-sites', label: tx('Customer Sites'), icon: MapPin, permission: PERMISSIONS.fleetDispatch.read },
-      // fleet 1.4 weighbridge
-      { to: '/fleet/weighbridge', label: tx('Weighbridge'), icon: Scale, permission: PERMISSIONS.weighbridge.read, group: 'Weighbridge' },
-      { to: '/fleet/weighbridge/exceptions', label: tx('Weighbridge Exceptions'), icon: AlertTriangle, permission: PERMISSIONS.weighbridge.read, group: 'Weighbridge' },
-      { to: '/fleet/delivery-discrepancies', label: tx('Delivery Discrepancies'), icon: Scale, permission: PERMISSIONS.fleetDispatch.read, group: 'Exceptions' },
-      { to: '/fleet/freight-bills', label: tx('Freight Bills'), icon: ReceiptText, permission: PERMISSIONS.fleetFreight.read, group: 'Exceptions' },
-      { to: '/fleet/weighbridge/reports', label: tx('Weighbridge Discrepancies'), icon: BarChart3, permission: PERMISSIONS.weighbridge.read, group: 'Reporting' },
-      { to: '/fleet/settings/dispatch', label: tx('Dispatch Settings'), icon: Settings2, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
-      { to: '/fleet/weighbridge/settings', label: tx('Weighbridge Settings'), icon: Settings2, permission: PERMISSIONS.weighbridge.configure, group: 'Configuration' },
-    ],
-  },
-  {
-    // Fleet & logistics (ADR-S009), asset half: vehicles, maintenance, fuel, compliance.
-    zone: 'Manufacturing & Operations',
-    title: 'Fleet',
-    icon: Truck,
-    items: [
-      { to: '/fleet', label: tx('Fleet Overview'), icon: LayoutDashboard, permission: PERMISSIONS.fleetVehicle.read },
-      { to: '/fleet/live', label: tx('Live Fleet'), icon: MapPin, permission: PERMISSIONS.fleetTrip.read },
-      { to: '/fleet/vehicles', label: tx('Vehicles & Equipment'), icon: Truck, permission: PERMISSIONS.fleetVehicle.read },
-      { to: '/fleet/plant', label: tx('Fixed Plant'), icon: Factory, permission: PERMISSIONS.fleetVehicle.read },
-      { to: '/fleet/drivers', label: tx('Drivers & Operators'), icon: IdCard, permission: PERMISSIONS.fleetDriver.read },
-      { to: '/fleet/checkout', label: tx('Check-out / Check-in'), icon: LogOut, permission: PERMISSIONS.fleetDriver.checkout },
-      // 1.6 maintenance
-      { to: '/fleet/maintenance', label: tx('Services Due'), icon: CalendarClock, permission: PERMISSIONS.fleetMaintenance.read, group: 'Maintenance' },
-      { to: '/fleet/maintenance/work-orders', label: tx('Maintenance Work Orders'), icon: Wrench, permission: PERMISSIONS.fleetMaintenance.read, group: 'Maintenance' },
-      { to: '/fleet/inspections', label: tx('Inspections'), icon: ClipboardCheck, permission: PERMISSIONS.fleetMaintenance.read, group: 'Maintenance' },
-      { to: '/fleet/defects', label: tx('Defects'), icon: AlertTriangle, permission: PERMISSIONS.fleetMaintenance.read, group: 'Maintenance' },
-      { to: '/fleet/maintenance/downtime', label: tx('Downtime'), icon: TimerOff, permission: PERMISSIONS.fleetMaintenance.read, group: 'Maintenance' },
-      { to: '/fleet/tyres', label: tx('Tyres'), icon: Target, permission: PERMISSIONS.fleetMaintenance.read, group: 'Maintenance' },
-      { to: '/fleet/fuel', label: tx('Fuel Logs'), icon: Fuel, permission: PERMISSIONS.fleetFuel.read, group: 'Fuel' },
-      { to: '/fleet/fuel/tanks', label: tx('Fuel Tanks'), icon: Cylinder, permission: PERMISSIONS.fleetFuel.read, group: 'Fuel' },
-      { to: '/fleet/fuel/cards', label: tx('Fuel Cards'), icon: CreditCard, permission: PERMISSIONS.fleetFuel.read, group: 'Fuel' },
-      { to: '/fleet/fuel/anomalies', label: tx('Fuel Anomalies'), icon: AlertTriangle, permission: PERMISSIONS.fleetFuel.read, group: 'Fuel' },
-      { to: '/fleet/compliance', label: tx('Compliance & Renewals'), icon: ShieldCheck, permission: PERMISSIONS.fleetVehicle.read, group: 'Compliance' },
-      { to: '/fleet/reminders', label: tx('Fleet Reminders'), icon: BellRing, permission: PERMISSIONS.fleet.report, group: 'Compliance' },
-      { to: '/fleet/incidents', label: tx('Incidents & Claims'), icon: Shield, permission: PERMISSIONS.fleetIncident.read, group: 'Compliance' },
-      { to: '/fleet/fines', label: tx('Traffic Fines'), icon: Banknote, permission: PERMISSIONS.fleetIncident.read, group: 'Compliance' },
-      { to: '/fleet/claims', label: tx('Driver Claims'), icon: Receipt, permission: PERMISSIONS.fleetDriver.read, group: 'Compliance' },
-      // fleet 1.9 costing & reports
-      { to: '/fleet/reports', label: tx('Fleet Reports'), icon: BarChart3, permission: PERMISSIONS.fleet.report, group: 'Reporting' },
-      { to: '/fleet/maintenance/reliability', label: tx('Availability & Reliability'), icon: Activity, permission: PERMISSIONS.fleetMaintenance.read, group: 'Reporting' },
-      { to: '/fleet/settings/classes', label: tx('Vehicle Classes'), icon: Layers, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
-      { to: '/fleet/maintenance/templates', label: tx('Service Templates'), icon: CalendarCog, permission: PERMISSIONS.fleetMaintenance.read, group: 'Configuration' },
-      { to: '/fleet/maintenance/checklists', label: tx('Inspection Checklists'), icon: ListChecks, permission: PERMISSIONS.fleetMaintenance.read, group: 'Configuration' },
-      { to: '/fleet/settings/allowances', label: tx('Allowance Rules'), icon: HandCoins, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
-      { to: '/fleet/settings/fuel', label: tx('Fuel Settings'), icon: Settings2, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
-      { to: '/fleet/telematics', label: tx('Telematics'), icon: Radio, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
-    ],
-  },
-  {
     zone: 'Manufacturing & Operations',
     title: 'Rentals',
     icon: KeyRound,
@@ -869,6 +821,102 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/repair/reports', label: tx('Repair Reports'), icon: BarChart3, permission: PERMISSIONS.repair.read, reportId: 'repair.reports', group: 'Reporting' },
       { to: '/repair/technicians', label: tx('Technicians'), icon: Users, permission: PERMISSIONS.repair.read, group: 'Configuration' },
       { to: '/repair/labour', label: tx('Labour Catalog'), icon: Timer, permission: PERMISSIONS.repair.read, group: 'Configuration' },
+    ],
+  },
+  // ── Fleet and Transport (ADR-S009): one parent per job; the driver's own pages are under My Work ──
+  {
+    // The vehicles and machines themselves.
+    zone: 'Fleet and Transport',
+    title: 'Fleet',
+    icon: Truck,
+    items: [
+      { to: '/fleet', label: tx('Fleet Overview'), icon: LayoutDashboard, permission: PERMISSIONS.fleetVehicle.read },
+      { to: '/fleet/live', label: tx('Live Fleet'), icon: MapPin, permission: PERMISSIONS.fleetTrip.read },
+      { to: '/fleet/vehicles', label: tx('Vehicles & Equipment'), icon: Truck, permission: PERMISSIONS.fleetVehicle.read },
+      { to: '/fleet/plant', label: tx('Fixed Plant'), icon: Factory, permission: PERMISSIONS.fleetVehicle.read },
+      { to: '/fleet/reports', label: tx('Fleet Reports'), icon: BarChart3, permission: PERMISSIONS.fleet.report, group: 'Reporting' },
+      { to: '/fleet/plant/costs', label: tx('Fixed Plant Costs'), icon: Coins, permission: PERMISSIONS.fleet.report, group: 'Reporting' },
+      { to: '/fleet/settings/classes', label: tx('Vehicle Classes'), icon: Layers, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
+      { to: '/fleet/telematics', label: tx('Telematics'), icon: Radio, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
+    ],
+  },
+  {
+    // Moving goods: planning, trips and what transporters bill.
+    zone: 'Fleet and Transport',
+    title: 'Transport & Dispatch',
+    icon: RouteIcon,
+    items: [
+      { to: '/fleet/dispatch', label: tx('Dispatch Board'), icon: CalendarRange, permission: PERMISSIONS.fleetDispatch.read },
+      { to: '/fleet/delivery-orders', label: tx('Delivery Orders'), icon: ClipboardList, permission: PERMISSIONS.fleetDispatch.read },
+      { to: '/fleet/trips', label: tx('Trips'), icon: RouteIcon, permission: PERMISSIONS.fleetTrip.read },
+      { to: '/fleet/customer-sites', label: tx('Customer Sites'), icon: MapPin, permission: PERMISSIONS.fleetDispatch.read },
+      { to: '/fleet/freight-bills', label: tx('Freight Bills'), icon: ReceiptText, permission: PERMISSIONS.fleetFreight.read },
+      { to: '/fleet/delivery-discrepancies', label: tx('Delivery Discrepancies'), icon: Scale, permission: PERMISSIONS.fleetDispatch.read, group: 'Exceptions' },
+      { to: '/fleet/settings/dispatch', label: tx('Dispatch Settings'), icon: Settings2, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Fleet and Transport',
+    title: 'Weighbridge',
+    icon: Scale,
+    items: [
+      { to: '/fleet/weighbridge', label: tx('Weighbridge'), icon: Scale, permission: PERMISSIONS.weighbridge.read },
+      { to: '/fleet/weighbridge/tares', label: tx('Stored Tares'), icon: Truck, permission: PERMISSIONS.weighbridge.read },
+      { to: '/fleet/weighbridge/exceptions', label: tx('Weighbridge Exceptions'), icon: AlertTriangle, permission: PERMISSIONS.weighbridge.read, group: 'Exceptions' },
+      { to: '/fleet/weighbridge/reports', label: tx('Weighbridge Discrepancies'), icon: BarChart3, permission: PERMISSIONS.weighbridge.read, group: 'Reporting' },
+      { to: '/fleet/weighbridge/settings', label: tx('Weighbridge Settings'), icon: Settings2, permission: PERMISSIONS.weighbridge.configure, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Fleet and Transport',
+    title: 'Drivers',
+    icon: IdCard,
+    items: [
+      { to: '/fleet/drivers', label: tx('Drivers & Operators'), icon: IdCard, permission: PERMISSIONS.fleetDriver.read },
+      { to: '/fleet/checkout', label: tx('Check-out / Check-in'), icon: LogOut, permission: PERMISSIONS.fleetDriver.checkout },
+      { to: '/fleet/claims', label: tx('Driver Claims'), icon: Receipt, permission: PERMISSIONS.fleetDriver.read },
+      { to: '/fleet/settings/allowances', label: tx('Allowance Rules'), icon: HandCoins, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Fleet and Transport',
+    title: 'Fuel',
+    icon: Fuel,
+    items: [
+      { to: '/fleet/fuel', label: tx('Fuel Logs'), icon: Fuel, permission: PERMISSIONS.fleetFuel.read },
+      { to: '/fleet/fuel/tanks', label: tx('Fuel Tanks'), icon: Cylinder, permission: PERMISSIONS.fleetFuel.read },
+      { to: '/fleet/fuel/cards', label: tx('Fuel Cards'), icon: CreditCard, permission: PERMISSIONS.fleetFuel.read },
+      { to: '/fleet/fuel/anomalies', label: tx('Fuel Anomalies'), icon: AlertTriangle, permission: PERMISSIONS.fleetFuel.read, group: 'Exceptions' },
+      { to: '/fleet/settings/fuel', label: tx('Fuel Settings'), icon: Settings2, permission: PERMISSIONS.fleet.settings, group: 'Configuration' },
+    ],
+  },
+  {
+    // Fleet 1.6 and tyres (1.7). Repairs for customers are under Repair & Maintenance.
+    zone: 'Fleet and Transport',
+    title: 'Fleet Maintenance',
+    icon: CalendarCog,
+    items: [
+      { to: '/fleet/maintenance', label: tx('Services Due'), icon: CalendarClock, permission: PERMISSIONS.fleetMaintenance.read },
+      { to: '/fleet/maintenance/work-orders', label: tx('Maintenance Work Orders'), icon: Wrench, permission: PERMISSIONS.fleetMaintenance.read },
+      { to: '/fleet/inspections', label: tx('Vehicle Inspections'), icon: ClipboardCheck, permission: PERMISSIONS.fleetMaintenance.read },
+      { to: '/fleet/defects', label: tx('Defects'), icon: AlertTriangle, permission: PERMISSIONS.fleetMaintenance.read },
+      { to: '/fleet/maintenance/downtime', label: tx('Downtime'), icon: TimerOff, permission: PERMISSIONS.fleetMaintenance.read },
+      { to: '/fleet/tyres', label: tx('Tyres'), icon: Target, permission: PERMISSIONS.fleetMaintenance.read },
+      { to: '/fleet/maintenance/reliability', label: tx('Availability & Reliability'), icon: Activity, permission: PERMISSIONS.fleetMaintenance.read, group: 'Reporting' },
+      { to: '/fleet/maintenance/templates', label: tx('Service Templates'), icon: CalendarCog, permission: PERMISSIONS.fleetMaintenance.read, group: 'Configuration' },
+      { to: '/fleet/maintenance/checklists', label: tx('Inspection Checklists'), icon: ListChecks, permission: PERMISSIONS.fleetMaintenance.read, group: 'Configuration' },
+    ],
+  },
+  {
+    // Papers that run out, accidents and fines.
+    zone: 'Fleet and Transport',
+    title: 'Compliance & Safety',
+    icon: ShieldAlert,
+    items: [
+      { to: '/fleet/compliance', label: tx('Compliance & Renewals'), icon: ShieldCheck, permission: PERMISSIONS.fleetVehicle.read },
+      { to: '/fleet/reminders', label: tx('Fleet Reminders'), icon: BellRing, permission: PERMISSIONS.fleet.report },
+      { to: '/fleet/incidents', label: tx('Incidents & Claims'), icon: Shield, permission: PERMISSIONS.fleetIncident.read },
+      { to: '/fleet/fines', label: tx('Traffic Fines'), icon: Banknote, permission: PERMISSIONS.fleetIncident.read },
     ],
   },
   // ── People ──
@@ -1314,7 +1362,8 @@ export function AppShell() {
           if (collapsed && section.title) {
             const SectionIcon = section.icon ?? items[0].icon;
             const title = section.title;
-            const active = items.some((i) => i.to !== '/' && location.pathname.startsWith(i.to));
+            // By the open page's own entry: /fleet, as a prefix, would light up Fleet on every fleet page.
+            const active = items.some((i) => i.to === currentItem?.to);
             return (
               <Fragment key={idx}>
               {divider}
