@@ -14,13 +14,14 @@ import { pendingEntityOperationKey, recoverEntitySaleOperation } from '@/feature
  * as the cashier picks. Cash closes the bill in the company's rounding steps.
  */
 import { useMemo, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { currencyDecimals, useOrgCurrency } from '@/lib/format';
-import { useOpenSession, useReceivePayment } from '@/pages/pos/api';
+import { refreshAfterPayment, useOpenSession, useReceivePayment } from '@/pages/pos/api';
 import { usePosSettings } from '@/features/pos/api';
 import { closingAmount, creditCashRule, creditPayment } from '@/features/pos/credit-payment';
 import { ccyAmount, changeText, faces, quickTenderAmounts, tillCurrenciesOn } from '@/features/pos/till-currency';
@@ -58,6 +59,7 @@ export function RecordCreditPaymentDialog({ target, ...rest }: Props) {
 
 function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: CreditPaymentTarget }) {
   const currency = useOrgCurrency();
+  const qc = useQueryClient();
   const receivePayment = useReceivePayment();
   const { data: openSession } = useOpenSession();
   const { data: posSettings } = usePosSettings();
@@ -115,6 +117,10 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
     setAccountId(id); setError(null);
   };
 
+  /** The window closes: the cashier still has to count the change out. */
+  const changeToast = (result: Parameters<typeof changeText>[0]) => (Number(result?.change ?? 0) > 0 || (result?.changeLines ?? []).length > 0
+    ? { description: `${tx('Change')}: ${changeText(result, fmt)}`, duration: 15_000 } : undefined);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!openSession?.id) { setError(tx('Select an open register before recording payment.')); return; }
@@ -150,8 +156,7 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
         settled
           ? tx('{{invoiceNumber}} settled in full', { invoiceNumber: target.invoiceNumber })
           : tx('{{v1}} received — {{v2}} still owed on {{invoiceNumber}}', { v1: handed, v2: fmt(pay.left), invoiceNumber: target.invoiceNumber }),
-        // The window closes: the cashier still has to count the change out.
-        pay.change > 0 ? { description: `${tx('Change')}: ${changeText(result, fmt)}`, duration: 15_000 } : undefined,
+        changeToast(result),
       );
       onPaid?.(settled);
       onClose();
@@ -175,7 +180,12 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
         <form onSubmit={submit} className="space-y-4">
           {pendingEntityOperationKey(`/pos/invoices/${target.invoiceId}/payments`) && <Button type="button" disabled={recovering} onClick={async () => {
             setRecovering(true);
-            try { const result = await recoverEntitySaleOperation(`/pos/invoices/${target.invoiceId}/payments`); toast.success(tx('Original collection confirmed')); onPaid?.(result.settlementStatus === 'settled'); onClose(); }
+            try {
+              const result = await recoverEntitySaleOperation(`/pos/invoices/${target.invoiceId}/payments`);
+              refreshAfterPayment(qc);
+              toast.success(tx('Original collection confirmed'), changeToast(result));
+              onPaid?.(result.settlementStatus === 'settled'); onClose();
+            }
             catch (e: any) { setError(e?.response?.data?.message || e.message); }
             finally { setRecovering(false); }
           }}>{tx('Recover original collection')}</Button>}

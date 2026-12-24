@@ -35,7 +35,7 @@ import { submitEntitySaleOperation, submitSaleOperation, syncSessionOperations }
  *   /pos/reports/{sales-by-hour,top-items}
  *   /pos/override/{verify,pin}   → Manager PIN flow
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { serverUnreachable } from '@/lib/api';
 import { api } from '@/lib/api';
 import { useCartStore } from '@/features/pos/cart.store';
@@ -1491,17 +1491,15 @@ export function useReceivePayment() {
       // partially settled (table stays held). Default false = settle in full.
       allowPartial?: boolean;
     }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['pos-tables'] });
-      qc.invalidateQueries({ queryKey: ['pos-reports'] });
-      qc.invalidateQueries({ queryKey: ['pos-credit'] });
-      qc.invalidateQueries({ queryKey: ['customer-statement'] });
-      qc.invalidateQueries({ queryKey: ['invoice'] });
-      qc.invalidateQueries({ queryKey: ['cash-session'] });
-      qc.invalidateQueries({ queryKey: ['cash-session', 'expected'] });
-      qc.invalidateQueries({ queryKey: ['cash-session', 'movements'] });
-    },
+    onSuccess: () => refreshAfterPayment(qc),
   });
+}
+
+/** Everything on screen that a payment on a bill changes; also after one whose answer was lost has been recovered. */
+export function refreshAfterPayment(qc: QueryClient) {
+  for (const key of ['pos-tables', 'pos-reports', 'pos-credit', 'customer-statement', 'invoice', 'cash-session']) {
+    qc.invalidateQueries({ queryKey: [key] });
+  }
 }
 
 /** Settle an invoice on credit (postpaid house account). */

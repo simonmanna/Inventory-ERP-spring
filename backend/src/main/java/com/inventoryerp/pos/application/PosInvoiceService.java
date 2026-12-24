@@ -1493,7 +1493,11 @@ public class PosInvoiceService {
                 data.put("paymentMode", paymentMode);
             }
             if (settled && amountTendered != null) {
-                data.put("amountTendered", dec(amountTendered));
+                // Of a bill paid in parts the receipt names the rounding or the other currency of any of them: it adds
+                // up with what was handed over in all.
+                BigDecimal earlier = cashInSteps && (tillSides || rounded.signum() != 0)
+                        ? dec(invoice.get("amountPaid")) : BigDecimal.ZERO;
+                data.put("amountTendered", earlier.add(dec(amountTendered)));
             }
             db.update(Invoice.class, data, "id = ?", invoiceId);
             String receiptType = settled ? (wasCredit ? "settlement_receipt" : "payment_receipt") : "partial_payment_receipt";

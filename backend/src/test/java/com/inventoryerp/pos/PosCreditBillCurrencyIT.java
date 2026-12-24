@@ -232,6 +232,14 @@ class PosCreditBillCurrencyIT extends PosTillCurrencyRoundingFixtures {
             JsonNode rest = closed(t, invoice, paying(t, List.of(cash ? tender("cash", 45900) : mobile(wallet, 45875)),
                     null));
             assertThat(roundedBy(t, rest)).isEqualByComparingTo(cash ? "-25" : "0");
+            String paper = receipt(t, invoice);
+            assertThat(paper).containsPattern("Paid: +\\S+ 120,875\\n +" + t.usd() + " 20 @ 3,750: +\\S+ 75,000");
+            if (cash) {
+                assertThat(paper).as("what was handed over in both payments").containsPattern("Cash tendered: +\\S+"
+                        + " 120,900\\n *Rounding: +-\\S+ 25\\n *Change: +\\S+ 0");
+            } else {
+                assertThat(paper).doesNotContain("Cash tendered").doesNotContain("Rounding").doesNotContain("Change:");
+            }
         }
         assertThat(held(t, t.usdDrawer())[0]).isEqualByComparingTo("40");
         assertThat(baseMoves(t)).containsExactly("sale 45900");

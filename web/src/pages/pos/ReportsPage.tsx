@@ -376,11 +376,11 @@ type Range = { fromDate: string; toDate: string };
 const suffix = (r: Range) => `${r.fromDate}-${r.toDate}`;
 const heading = (label: string, r: Range) => `${label} — ${r.fromDate} → ${r.toDate}`;
 
-const ReportCard: React.FC<{ title: string; value: string; sub?: string; accent?: boolean }> = ({ title, value, sub, accent }) => (
+const ReportCard: React.FC<{ title: string; value: string; sub?: React.ReactNode; accent?: boolean }> = ({ title, value, sub, accent }) => (
   <div className="pos-report-card">
     <h3>{title}</h3>
     <div className={'big ' + (accent ? 'text-emerald-600' : '')}>{value}</div>
-    {sub ? <p className="text-sm text-slate-500 mt-1">{sub}</p> : null}
+    {sub ? <div className="text-sm text-slate-500 mt-1">{sub}</div> : null}
   </div>
 );
 
@@ -389,7 +389,7 @@ const moneyBold = (v: unknown) => <span className="font-mono font-bold">{fmt(v a
 
 /** Footer cell that totals a money column in whole cents. */
 const totalOf = <T,>(pick: (r: T) => string | number | null | undefined) =>
-  (rows: T[]) => <span className="font-mono">{fmt(sumMoney(rows, pick))}</span>;
+  (rows: T[]) => <span className="whitespace-nowrap font-mono">{fmt(sumMoney(rows, pick))}</span>;
 
 /* ============== X / Z ============== */
 
@@ -989,6 +989,8 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
   const worth = (key: string, header: string, pick: (r: CurrencyTakingsRow) => string | null): ReportColumn<CurrencyTakingsRow> => ({
     key, header, className: 'hidden', cell: () => null, text: (r) => (pick(r) == null ? '' : num(pick(r))), pdf: (r) => (pick(r) == null ? hiddenText : fmt(pick(r))),
   });
+  /** A kind of movement that never happened in these days has no column: the table has to fit a screen. */
+  const some = (pick: (r: CurrencyTakingsRow) => string | null) => rows.some((r) => pick(r) == null || Number(pick(r)) !== 0);
   const problems = (r: CurrencyTakingsRow) => r.problems.map((p) => (p === 'entry_without_till' && Number(r.other) !== 0
     ? `${takingsProblem(p)}: ${plain(r, r.other)}` : takingsProblem(p))).join(', ');
   const columns: Array<ReportColumn<CurrencyTakingsRow>> = [
@@ -999,15 +1001,15 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
     { ...amount('taken', tx('Taken'), (r) => r.taken, (r) => r.takenValue), footer: totalOf((r: CurrencyTakingsRow) => r.takenValue) },
     worth('takenValue', tx('Taken, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.takenValue),
     amount('changeGiven', tx('Given as change'), (r) => r.changeGiven),
-    amount('refunded', tx('Refunded'), (r) => r.refunded),
-    amount('cashIn', tx('Cash In'), (r) => r.cashIn),
-    amount('cashOut', tx('Cash Out'), (r) => r.cashOut),
-    amount('banked', tx('Banked'), (r) => r.banked),
-    amount('countDifference', tx('Count difference'), (r) => r.countDifference),
+    ...(some((r) => r.refunded) ? [amount('refunded', tx('Refunded'), (r) => r.refunded)] : []),
+    ...(some((r) => r.cashIn) ? [amount('cashIn', tx('Cash In'), (r) => r.cashIn)] : []),
+    ...(some((r) => r.cashOut) ? [amount('cashOut', tx('Cash Out'), (r) => r.cashOut)] : []),
+    ...(some((r) => r.banked) ? [amount('banked', tx('Banked'), (r) => r.banked)] : []),
+    ...(some((r) => r.countDifference) ? [amount('countDifference', tx('Count difference'), (r) => r.countDifference)] : []),
     amount('closing', tx('At the end'), (r) => r.closing, (r) => r.closingValue),
     worth('closingValue', tx('At the end, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.closingValue),
-    // Money that never was in the drawer: only where there is some.
-    ...(rows.some((r) => Number(r.otherwise) !== 0)
+    // Money that never was in the drawer.
+    ...(some((r) => r.otherwise)
       ? [amount('otherwise', tx('By mobile money or bank'), (r) => r.otherwise, (r) => r.otherwiseValue),
         worth('otherwiseValue', tx('By mobile money or bank, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.otherwiseValue)] : []),
     {
@@ -1023,7 +1025,7 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
     const secret = mine.some((d) => d.holds == null);
     return {
       ccy, secret, sum: ccyAmount(sumMoney(mine, (d) => d.holds), ccy, mine[0].decimals), value: sumMoney(mine, (d) => d.value),
-      tills: mine.length > 1 ? mine.map((d) => `${d.registerName ?? '—'}: ${plain(d, d.holds)}`).join(' · ') : '',
+      tills: mine.length > 1 ? mine : [],
     };
   });
   const wrong = check.data?.issues ?? [];
@@ -1032,7 +1034,10 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
       <div className="pos-report-grid">
         {held.map((h) => (
           <ReportCard key={h.ccy} title={tx('{{ccy}} in the drawers now', { ccy: h.ccy })} value={h.secret ? hiddenText : h.sum}
-            sub={h.secret ? undefined : [tx('{{amount}} on the books', { amount: fmt(h.value) }), h.tills].filter(Boolean).join(' · ')} />
+            sub={<>
+              {h.secret ? null : <div>{tx('{{amount}} on the books', { amount: fmt(h.value) })}</div>}
+              {h.tills.map((d) => <div key={d.registerId}><bdi>{d.registerName ?? '—'}</bdi>: <bdi>{plain(d, d.holds)}</bdi></div>)}
+            </>} />
         ))}
         <ReportCard title={tx('Matches the books')} accent={check.data?.ok === true}
           value={!check.data ? (check.isError ? '—' : tx('Checking…')) : check.data.ok ? tx('Yes') : tx('No')}
