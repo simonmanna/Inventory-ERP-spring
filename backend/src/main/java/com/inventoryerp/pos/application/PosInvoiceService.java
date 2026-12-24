@@ -136,6 +136,8 @@ public class PosInvoiceService {
     private final PricingPolicy pricing;
     private final PosStockLocation locations;
     private final TransactionTemplate tx;
+    /** The checks before anything of a payment is written: they lock and read, so their commit is no sign of a booking. */
+    private final TransactionTemplate checks;
 
     private final PriceSnapshotService snapshots;
     private final UomConversionService uom;
@@ -168,6 +170,8 @@ public class PosInvoiceService {
         this.pricing = pricing;
         this.locations = locations;
         this.tx = new TransactionTemplate(txm);
+        this.checks = new TransactionTemplate(txm);
+        this.checks.setName(BusinessOutcome.RETRY_SAFE_TX);
     }
 
     private PosServiceCharge serviceCharge;
@@ -354,7 +358,7 @@ public class PosInvoiceService {
     private void preflightPayment(double total, Map<String, Object> input, String partnerId, String branchId,
             String saleOrderId) {
         if ("credit".equals(input.get("settleMode"))) {
-            tx.executeWithoutResult(st -> assertCreditAllowed(partnerId, PosSql.decOf(total), branchId, saleOrderId));
+            checks.executeWithoutResult(st -> assertCreditAllowed(partnerId, PosSql.decOf(total), branchId, saleOrderId));
             return;
         }
         // Phase I6 (owner decision 1): only an offline replay whose device collected less than the catalog total pays
@@ -375,7 +379,7 @@ public class PosInvoiceService {
                 throw ApiException.badRequest("Cash handed over is invalid for these tenders");
             }
         }
-        tx.executeWithoutResult(st -> {
+        checks.executeWithoutResult(st -> {
             com.inventoryerp.accounting.application.TillTenderService.Plan plan = null;
             if (named) {
                 PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
@@ -606,6 +610,19 @@ public class PosInvoiceService {
         return generateInvoice(orderId, dto, external, true);
     }
 
+    /** In the request of a settle that read the order as not billed yet: it means to write the bill itself. */
+    static final String NOT_BILLED_YET = "notBilledYet";
+
+    /**
+     * An order has its bill already. Whoever asks for it gets it; a settle that meant to write it was overtaken by
+     * another till at this very moment. That till takes the payment: this one is refused before it writes anything.
+     */
+    private static void assertNotOvertaken(Map<String, Object> dto) {
+        if (Boolean.TRUE.equals(dto.get(NOT_BILLED_YET))) {
+            throw ApiException.badRequest("This order is already billed; collect against its existing invoice");
+        }
+    }
+
     private Map<String, Object> generateInvoice(String orderId, Map<String, Object> dtoIn, boolean external,
             boolean posSale) {
         Map<String, Object> dto = dtoIn == null ? Map.of() : dtoIn;
@@ -618,6 +635,7 @@ public class PosInvoiceService {
             throw ApiException.badRequest("Cannot bill a cancelled order");
         }
         if (order.get("invoiceId") != null) {
+            assertNotOvertaken(dto);
             return findInvoice((String) order.get("invoiceId"));
         }
         if (dto.get("expectedVersion") != null && num(dto.get("expectedVersion")) != PosSql.intOf(order.get("version"))) {
@@ -719,6 +737,7 @@ public class PosInvoiceService {
             Map<String, Object> locked = SqlRows.one(jdbc.sql("SELECT \"invoiceId\", version FROM \"Order\" WHERE id = ?"
                     + " AND \"organizationId\" = ?").params(orderId, orgId));
             if (locked != null && locked.get("invoiceId") != null) {
+                assertNotOvertaken(dto);
                 return db.first(Invoice.class, "id = ?", locked.get("invoiceId"));
             }
             if (locked == null || PosSql.intOf(locked.get("version")) != PosSql.intOf(order.get("version"))) {

@@ -130,6 +130,15 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
         return m;
     }
 
+    /** A payment on a table, a saved order or a bill. */
+    @SafeVarargs
+    final Map<String, Object> paid(Till t, Map<String, Object>... tenders) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cashSessionId", t.sessionId());
+        body.put("tenders", List.of(tenders));
+        return body;
+    }
+
     Map<String, Object> leg(Till t, String ccy, Object amount) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("currency", ccy);

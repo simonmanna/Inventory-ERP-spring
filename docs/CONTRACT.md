@@ -120,6 +120,8 @@ Timestamps should be emitted with millisecond precision to match Prisma (`Instan
        (`/pos/checkout`, tab / order settle) still resumes from its saved recovery evidence, once the lease has ended.
      - Commit evidence = a saved outcome or `committed` stamp, the outermost write transaction's `committedAttempt`
        stamp, or an `IdempotencyEvidence` row left by a nested transaction. With evidence → 409 `OPERATION_PENDING`.
+       A transaction that only waits for a lock or checks something (`BusinessOutcome.RETRY_SAFE_TX`) leaves none, so a
+       4xx after it is definitive.
      - Every write transaction of an attempt is fenced just before it commits: if a retry took the key over, the old
        attempt rolls back and answers 409 `{ "code": "OPERATION_PENDING", "message": "A retry with the same
        Idempotency-Key took this operation over; nothing of this attempt was saved. Retry with the same key.",

@@ -461,6 +461,25 @@ checked against the ledger. The points below came out of it. No migration, no ne
     next one." A window opened later asks first: a payment that is over is forgotten; one still without an answer is shown
     with its amount and time, and only *Recover original collection* is offered until it has one. No page sends such a
     payment in the background outside the till, so the next part of the same amount would have gone out under its key.
+32. **A refused sale frees the till** (2026-12-24). A table or a saved order is locked before it is settled, and the
+    payment is checked, in transactions that write nothing; each of them counted as something booked. A refusal after them
+    (the order was changed or paid on another till, too little stock, no credit) did not say `safeToRetry`, so the café
+    till kept its cart locked, asked for the payment every ten seconds, and served nobody else. The refusal says now that
+    nothing was booked. When a table or a saved order was paid on another till the café till says so, clears the cart and
+    goes back to its tables, as the retail till did already; the items of a cancelled order without a table are kept.
+    Two tills that charge one table or order at the same moment: the one that writes the bill takes its payment, the other
+    is refused with "This order is already billed; collect against its existing invoice". As in Nest, it went on with the
+    bill of the first one, and paid it or was told that it is fully paid (`PosRefusedSaleIT`). A till that had a table open
+    before reads it again when it is opened once more; it showed the order as it was, so a table a colleague had served
+    looked empty.
+    An order without a table that was paid on another till does not come back as a new order when this till saves the next
+    item: the paid items leave the cart, only what the order did not have yet stays. They started a new order before, and
+    were sold twice. The payment window of a table closes with it when its bill turns out to be paid elsewhere.
+    A payment the till asks for again, and that is then refused for good without the word that nothing was booked, moves to
+    *Rejected offline sales* with its reason, and the till goes on with an empty cart (both tills): it went back into the
+    queue each time, and the till stayed locked. A refused payment that its cart or its window has back is not in that list
+    as well, where it could be taken a second time. After a server error the windows for a split bill and for a credit bill
+    say what they say after a lost answer: it may already be saved, and trying again never books it twice.
 
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
 flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and

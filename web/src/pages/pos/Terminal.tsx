@@ -77,7 +77,7 @@ import {
   minutesBetween,
 } from '@/features/tables/utils';
 import { usePosSignals } from '@/features/pos/realtime';
-import { resolveCapabilities, terminalShell, isPriceMovedError, isStaleOrderError } from '@/features/pos/capabilities';
+import { resolveCapabilities, terminalShell, isClosedOrderError, isPriceMovedError, isStaleOrderError } from '@/features/pos/capabilities';
 import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { useTables, useTransferItems, useMergeTables, usePosTablesStream, useTableZones } from '@/features/tables/api';
 
@@ -676,14 +676,30 @@ const TerminalPage: React.FC = () => {
         // card can't keep showing a total that no longer exists.
         tableCartsRef.current.delete(scope.tableId);
         tableCartsRef.current.delete('walk-in');
+        setShowPayment(false);
+        setIsTabSettle(false);
         setSelectedTableId(null);
         setTableView('grid');
         toast.warning(tx('That bill was settled or cancelled on another terminal. This cart was cleared.'));
         return true;
       }
-      // Settled, cancelled or billed elsewhere. Unbind so the next save opens a
-      // fresh order rather than retrying against one that no longer accepts
-      // edits — a sale is never blocked.
+      // Billed elsewhere: its items are sold, and in a new order they would be sold twice. Only what this terminal had
+      // not saved yet is left of the cart.
+      if (view?.id && view.status !== 'cancelled') {
+        st.clear();
+        st.setOrderType(before.orderType);
+        if (localOnly.length) st.load(localOnly);
+        tabSyncSig.current = orderSig([]);
+        orderSaveSig.current = '';
+        setShowPayment(false);
+        toast.warning(localOnly.length
+          ? tx('That order was settled on another terminal. Only the items it did not have yet are left.')
+          : tx('That order was settled on another terminal. This cart was cleared.'));
+        return true;
+      }
+      // Cancelled elsewhere. Unbind so the next save opens a fresh order rather
+      // than retrying against one that no longer accepts edits — a sale is
+      // never blocked.
       st.setOrderId(undefined);
       st.setTabVersion(undefined);
       st.setServerLineIds({});
@@ -737,7 +753,9 @@ const TerminalPage: React.FC = () => {
     const onConflict = async (e: any, scope: { tableId?: string | null; orderId?: string | null }) => {
       if (e?.response?.status !== 409) throw e;
       await reconcileOrderConflict(scope);
-      throw new Error('This order changed elsewhere and has been merged. Review it, then try again.');
+      const now = useCartStore.getState();
+      if (scope.tableId ? now.tableId !== scope.tableId : now.orderId !== scope.orderId) throw new Error(tx('This order is no longer open.'));
+      throw new Error(tx('This order changed elsewhere and has been merged. Review it, then try again.'));
     };
     if (st.tableId && sig !== tabSyncSig.current) {
       // F-RESURRECT: an unbound cart saving into a table with no open order is a
@@ -750,9 +768,9 @@ const TerminalPage: React.FC = () => {
         adoptServerLines(saved.lines ?? [], st.lines);
         tabSyncSig.current = sig;
       }
-    } else if (st.orderId && sig !== orderSaveSig.current) {
+    } else if (st.orderId && sig !== orderSaveSig.current) { // a table's order too: saved once more, it is priced as of now
       const saved: any = await saveOrderItems.mutateAsync({ orderId: st.orderId, lines: st.lines.map(cartLineToPayload) as OrderLineBody[], expectedVersion: st.tabVersion })
-        .catch((e: any) => onConflict(e, { orderId: st.orderId }));
+        .catch((e: any) => onConflict(e, st.tableId ? { tableId: st.tableId } : { orderId: st.orderId }));
       if (useCartStore.getState().orderId === st.orderId) {
         useCartStore.getState().setTabVersion(saved.version);
         adoptServerLines(saved.items ?? saved.lines ?? [], st.lines);
@@ -763,13 +781,15 @@ const TerminalPage: React.FC = () => {
   }, [saveTab, saveOrderItems, customer?.id, reconcileOrderConflict]);
 
   /* Imperatively fetch THIS table's open order fresh from the server and load it
-   * into the cart. Deterministic — no react-query cache races on switch/return. */
-  const loadTableOrder = useCallback(async (id: string) => {
+   * into the cart. Deterministic — no react-query cache races on switch/return.
+   * `shown`: the cart as it was when asked; what the cashier has added to it since stays. */
+  const loadTableOrder = useCallback(async (id: string, shown?: string) => {
     try {
       const doc = (await api.get(`/pos/tabs/${id}`)).data as any;
       const serverLines = (((doc?.lines) ?? []) as any[]).map(serverLineToCart);
+      const now = useCartStore.getState();
       // Only apply if the cashier is still on this table (didn't switch again).
-      if (useCartStore.getState().tableId === id) {
+      if (now.tableId === id && (shown === undefined || orderSig(now.lines) === shown)) {
         useCartStore.getState().load(serverLines, draftRestore(doc));
         // H2 — remember the server version so saves carry the optimistic-lock token.
         useCartStore.getState().setTabVersion(doc?.version);
@@ -788,7 +808,16 @@ const TerminalPage: React.FC = () => {
 
   const handleTableClick = useCallback(async (t: PosTable) => {
     const previous = useCartStore.getState();
-    if (previous.tableId === t.id) { setSelectedTableId(t.id); setTableView('ordering'); return; }
+    if (previous.tableId === t.id) {
+      setSelectedTableId(t.id); setTableView('ordering');
+      // A colleague may have changed or paid this order since the till showed it last. What is not saved here yet stays.
+      const shown = orderSig(previous.lines);
+      if (shown === tabSyncSig.current && !previous.operationPending && !serverUnreachable()) {
+        setPendingTableLoad(t.id);
+        await loadTableOrder(t.id, shown).catch(() => undefined);
+      }
+      return;
+    }
     try {
       // Switching reads the other table's order off the server and replaces the
       // cart, so an unsaved offline cart must not be dropped into that gap.
@@ -808,7 +837,7 @@ const TerminalPage: React.FC = () => {
       setSelectedTableId(t.id); setTableView('ordering'); enterFullscreen();
     } catch (e: any) { toast.error(e?.response?.data?.message || e?.message || tx('Could not switch tables; current cart preserved')); }
     finally { setPendingTableLoad(null); }
-  }, [flushCurrentOrder, enterFullscreen]);
+  }, [flushCurrentOrder, enterFullscreen, loadTableOrder]);
 
   const handleNewOrder = handleTableClick;
   const handleContinueDraft = handleTableClick;
@@ -1821,7 +1850,7 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-        if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
+        if (isStaleOrderError(e) || isClosedOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
         if (keptOnDevice(e)) { finishUnreachableSale(finishSettle, offlineReceipt(effectiveTxPct), e); return; }
         if (useCartStore.getState().operationPending) throw stillConfirming();
@@ -1876,7 +1905,7 @@ const TerminalPage: React.FC = () => {
       } catch (e: any) {
         const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
         if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-        if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
+        if (isStaleOrderError(e) || isClosedOrderError(e)) { await recoverStaleSettle(e); return; }
         notifySettleFailure(e);
         if (keptOnDevice(e)) {
           finishUnreachableSale(() => { clearCart(); setCustomer(null); setShowPayment(false); }, offlineReceipt(effectiveTxPct), e);
@@ -1961,7 +1990,7 @@ const TerminalPage: React.FC = () => {
     } catch (e: any) {
       const msg = e?.response?.data?.message || e?.message || tx('Checkout failed');
       if (await recoverFromPricingRejection(msg, input, onSettle)) return;
-      if (isStaleOrderError(e)) { await recoverStaleSettle(e); return; }
+      if (isStaleOrderError(e) || isClosedOrderError(e)) { await recoverStaleSettle(e); return; }
       notifySettleFailure(e);
       if (keptOnDevice(e)) {
         finishUnreachableSale(() => {
@@ -2036,17 +2065,48 @@ const TerminalPage: React.FC = () => {
     toast.success(tx('Order parked — find it under Orders'));
   };
 
+  /** The sale on the screen is over, however it ended: its cart is empty, and a table goes back to the list of tables. */
+  const leaveSale = () => {
+    setShowPayment(false); setIsTabSettle(false); setCustomer(null);
+    tabSyncSig.current = orderSig([]); orderSaveSig.current = '';
+    if (selectedTableId) { setSelectedTableId(null); setTableView('grid'); tableCartsRef.current.delete(selectedTableId); }
+    refetchSession();
+  };
+
+  /** How an order ended on another terminal. One whose payment is just being booked there has its bill, so it counts as paid. */
+  const endedElsewhere = async (id: string): Promise<'paid' | 'cancelled' | null> => {
+    try {
+      const order: any = (await api.get(`/pos/orders/${id}`)).data;
+      return order?.invoiceId || order?.status === 'closed' ? 'paid' : order?.status === 'cancelled' ? 'cancelled' : null;
+    } catch { return null; }
+  };
+
   /* ADR-S098 — a settle refused because the order or its price moved: reload, close the payment, let the cashier
    * check the new total and charge again (nothing was committed). When the price moved, the saved order still has the
-   * old one: it is saved once more, which prices it as of now; else every further attempt is refused the same way. */
+   * old one: it is saved once more, which prices it as of now; else every further attempt is refused the same way.
+   * An order that was paid on another terminal is over: the cart is cleared and the till goes back to its tables. The
+   * items of a cancelled walk-in order are kept, as the retail till does. */
   const recoverStaleSettle = async (e: unknown) => {
     const saveAgain = (sig: { current: string }) => { if (isPriceMovedError(e)) { sig.current = ''; setSaveTick((n) => n + 1); } };
-    toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
+    const orderId = useCartStore.getState().orderId;
     setShowPayment(false);
     setIsTabSettle(false);
+    const ended = orderId ? await endedElsewhere(orderId) : null;
+    if (ended && useCartStore.getState().orderId !== orderId) return;
+    if (ended === 'paid') {
+      clearCart(); leaveSale();
+      toast.warning(tx('That order was settled on another terminal. This cart was cleared.'));
+      return;
+    }
+    if (ended === 'cancelled' && !tableId) {
+      const st = useCartStore.getState();
+      st.setOrderId(undefined); st.setTabVersion(undefined); st.setServerLineIds({}); orderSaveSig.current = '';
+      toast.warning(tx('That order was cancelled elsewhere. Your items are kept and will start a new order.'));
+      return;
+    }
+    toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
     queryClient.invalidateQueries({ queryKey: ['pos-sale-quote'] });
     if (tableId) { tabSyncSig.current = '__loading__'; await loadTableOrder(tableId); saveAgain(tabSyncSig); return; }
-    const orderId = useCartStore.getState().orderId;
     if (orderId) {
       try { await reloadWalkIn(orderId); saveAgain(orderSaveSig); } catch { toast.error(tx('Could not re-read this order. Your cart is preserved — try again.')); }
     }
@@ -2202,12 +2262,9 @@ const TerminalPage: React.FC = () => {
     <div className={'pos-shell-pro' + (fullscreen ? ' dark-mode' : '')}>
       <PendingSaleRecovery onRecovered={(sale) => {
         // W2b: a payment confirmed after a reload opens its receipt instead of only a toast.
-        setShowPayment(false);
-        setIsTabSettle(false);
-        setCustomer(null);
+        leaveSale();
         setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
-        refetchSession();
-      }} />
+      }} onSetAside={leaveSale} />
       <PrintHealthBanner />
       {tillCash.dialogs}
       {/* POS PIN Login screen — shown until a cashier authenticates */}

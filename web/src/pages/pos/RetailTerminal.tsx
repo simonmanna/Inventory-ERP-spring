@@ -1520,7 +1520,7 @@ const RetailTerminal: React.FC = () => {
         setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
         if (retail?.autoPrintReceipt && sale.invoiceId) void autoPrint(sale.invoiceId, sale.receiptHtml);
         refetchSession();
-      }} />
+      }} onSetAside={() => { setShowPayment(false); setCustomer(null); refetchSession(); }} />
       {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
       {showPosLogin && !posUser ? (
         <PosLoginScreen

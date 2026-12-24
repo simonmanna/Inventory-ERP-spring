@@ -247,6 +247,67 @@ describe('sales on their way to the server', () => {
     });
   });
 
+  describe('a cart that waits for the answer to its payment', () => {
+    const says = (status: number, data: object) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
+    const TAKEN = says(400, { message: 'No open tab to settle on this table' });
+    /** Paid at a table; the answer is lost and the cart stays until there is one. */
+    const waiting = async (key: string) => {
+      useCartStore.setState({ idempotencyKey: key, operationPending: false, tableId: 't1', lines: [{ lineId: 'l1', name: 'Coffee', quantity: 1, unitPrice: 6_500, discountPercent: 0 } as any] });
+      post.mockRejectedValueOnce(new Error('Network Error'));
+      await submitSaleOperation('/pos/tabs/t1/settle', { cashSessionId: 's1', expectedTotal: 6_500 }, key).catch(() => undefined);
+      expect(useCartStore.getState().operationPending).toBe(true);
+      post.mockReset();
+    };
+    const free = (key: string) => {
+      expect(useCartStore.getState()).toMatchObject({ operationPending: false, lines: [], tableId: undefined });
+      expect(useCartStore.getState().idempotencyKey).not.toBe(key);
+    };
+
+    it('is free once the server refuses it for good: the payment waits in the review, as something of it may be booked', async () => {
+      await waiting('key-40');
+      post.mockRejectedValueOnce(TAKEN);
+      await expect(recoverSaleOperation('key-40')).rejects.toMatchObject({ inReview: true, response: { status: 400 } });
+      free('key-40');
+      expect(await listPending()).toEqual([]);
+      expect(await listFailed()).toMatchObject([{ idempotencyKey: 'key-40', httpStatus: 400, lastError: 'No open tab to settle on this table' }]);
+      post.mockResolvedValueOnce(answer('INV-40'));
+      expect(await retryAndSyncFailed((await listFailed())[0]!)).toEqual({ status: 'ok' });
+      expect(post.mock.calls.at(-1)![2].headers['Idempotency-Key']).toBe('key-40'); // the same payment, should it be booked already
+    });
+
+    it('is free as well when the background sender was the one the server told', async () => {
+      await waiting('key-41');
+      post.mockRejectedValueOnce(TAKEN);
+      await replayAll();
+      expect(useCartStore.getState().operationPending).toBe(true);
+      await expect(recoverSaleOperation('key-41')).rejects.toMatchObject({ inReview: true, message: 'No open tab to settle on this table' });
+      expect(post).toHaveBeenCalledTimes(1); // it was put back into the queue here, and went round for ever
+      free('key-41');
+      expect((await listFailed()).map((s) => s.idempotencyKey)).toEqual(['key-41']);
+      await discardFailed('key-41');
+    });
+
+    it('goes on waiting while the server works on it, or cannot say', async () => {
+      await waiting('key-42');
+      for (const answered of [says(409, { code: 'OPERATION_PENDING' }), says(500, {}), says(401, {}), new Error('Network Error')]) {
+        post.mockRejectedValueOnce(answered);
+        await expect(recoverSaleOperation('key-42')).rejects.toBe(answered);
+        expect(useCartStore.getState()).toMatchObject({ operationPending: true, idempotencyKey: 'key-42', tableId: 't1' });
+      }
+      expect(await listFailed()).toEqual([]);
+      post.mockResolvedValueOnce(answer('INV-42'));
+      expect(await recoverSaleOperation('key-42')).toEqual({ invoiceNumber: 'INV-42' });
+    });
+
+    it('keeps its items when the server says that nothing was booked', async () => {
+      await waiting('key-43');
+      post.mockRejectedValueOnce(says(400, { message: 'The saved order changed. Review it before paying.', safeToRetry: true }));
+      await expect(recoverSaleOperation('key-43')).rejects.not.toMatchObject({ inReview: true });
+      expect(useCartStore.getState()).toMatchObject({ operationPending: false, tableId: 't1', lines: [{ name: 'Coffee' }] });
+      expect([await listPending(), await listFailed()]).toEqual([[], []]); // in the review as well, it could be sold twice
+    });
+  });
+
   it('a payment this device has no record of frees the cart under the same key', async () => {
     useCartStore.setState({ idempotencyKey: 'key-13', operationPending: true });
     await expect(recoverSaleOperation('key-13')).rejects.toThrow(/original operation is missing/);

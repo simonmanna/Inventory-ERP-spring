@@ -48,7 +48,8 @@ public final class BusinessOutcome {
 
     /**
      * Gaps h-06 F7: name of a REQUIRES_NEW transaction whose writes are safe to run again (a find-or-create row, the
-     * approval request a gate reuses). Its commit does not stop a failed operation from releasing its key.
+     * approval request a gate reuses), and of one that only waits for a lock or checks something. Its commit does not
+     * stop a failed operation from releasing its key, and it is no evidence that the operation booked anything.
      */
     public static final String RETRY_SAFE_TX = "erp.idempotency.retry-safe";
 

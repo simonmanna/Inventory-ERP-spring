@@ -176,11 +176,4 @@ class PosKeptPaymentIT extends PosTillCurrencyRoundingFixtures {
         assertThat(open).as("no bill is left open").isEqualByComparingTo("0");
         everythingTies(t);
     }
-
-    Map<String, Object> paid(Till t, Map<String, Object> dollars, Map<String, Object> own) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("cashSessionId", t.sessionId());
-        body.put("tenders", List.of(dollars, own));
-        return body;
-    }
 }

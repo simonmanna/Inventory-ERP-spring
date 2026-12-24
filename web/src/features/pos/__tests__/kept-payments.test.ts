@@ -162,6 +162,13 @@ describe('payments the till had no answer to', () => {
       expect(pendingEntityOperationKey(bill('b4'))).toBeNull();
     });
 
+    it('one that its window tried again and that was refused is not in the review as well: it could be taken twice', async () => {
+      const tried = await firstPart(bill('b6'));
+      post.mockRejectedValueOnce(rateChanged());
+      await expect(submitEntitySaleOperation(bill('b6'), part(20_000), tried)).rejects.toThrow();
+      expect([await listFailed(), await listPending(), pendingEntityOperationKey(bill('b6'))]).toEqual([[], [], null]);
+    });
+
     it('one that was discarded does not keep its window waiting', async () => {
       await firstPart(bill('b5'));
       post.mockRejectedValueOnce(rateChanged());
