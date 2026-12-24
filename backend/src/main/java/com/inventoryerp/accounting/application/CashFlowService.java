@@ -117,7 +117,8 @@ public class CashFlowService {
                 + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
                 + " AND l.\"accountId\" IN (" + MONEY_ACCOUNT_IDS + ")"
                 + " AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" >= ? AND e.\"postingDate\" < ?"
-                + " GROUP BY l.\"accountId\"").params(orgId, orgId, FiscalPeriodControl.ts(today[0]),
+                + LedgerQueries.MOVEMENTS + " GROUP BY l.\"accountId\"").params(orgId, orgId,
+                FiscalPeriodControl.ts(today[0]),
                         FiscalPeriodControl.ts(today[1])))) {
             todayMap.put((String) t.get("accountId"), new BigDecimal[] {SqlRows.dec(t, "d"), SqlRows.dec(t, "c")});
         }
@@ -601,7 +602,10 @@ public class CashFlowService {
         return out;
     }
 
-    /** Org-wide movement log: every entry touching a cash-equivalent account, classified by the shared taxonomy. */
+    /**
+     * Org-wide movement log: every entry touching a cash-equivalent account, classified by the shared taxonomy. Money
+     * that was there already at the cut-off date (ADR-S108) did not move.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> getAllTransactions(int pageIn, int pageSizeIn, String type, String search) {
         int page = page(pageIn);
@@ -612,7 +616,7 @@ public class CashFlowService {
                 : "transfer".equals(type) ? "treasury_transfer" : null;
         String q = search == null ? null : search.trim();
         StringBuilder where = new StringBuilder(" FROM \"JournalEntry\" je WHERE je.\"organizationId\" = :org"
-                + " AND je.status::text IN ('posted', 'reversed')"
+                + " AND je.status::text IN ('posted', 'reversed')" + LedgerQueries.movements("je")
                 + " AND EXISTS (SELECT 1 FROM \"JournalLine\" l WHERE l.\"journalEntryId\" = je.id AND l.\"accountId\" IN (:cash))");
         if (typeSource != null) {
             where.append(" AND je.\"sourceType\" = :src");

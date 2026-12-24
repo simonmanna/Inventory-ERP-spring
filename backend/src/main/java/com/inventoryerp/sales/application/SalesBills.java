@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.sales.application.SalesReportKit.Filter;
 import com.inventoryerp.sales.application.SalesReportKit.Scope;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Map;
@@ -22,6 +23,11 @@ import java.util.Map;
  * a {@code "badDebt"}.
  *
  * <p>A bill without a due date is due on its own date, as in Accounting's aging.
+ *
+ * <p>A balance taken over from other books ({@link OpeningDocument}) is an invoice with {@code "oldBalance"}: it is
+ * owed, and was never billed by this company. It keeps the number and date of the old invoice where they are known
+ * ({@code "oldNumber"}, {@code "billedOn"}, which for every other bill is its own date), and without a due date it is
+ * never overdue.
  */
 final class SalesBills {
 
@@ -30,6 +36,11 @@ final class SalesBills {
 
     /** Billed and not cancelled. */
     static final String LIVE = " AND b.live";
+
+    /**
+     * Billed by this company: not a balance taken over from other books. For what was invoiced, never for what is owed.
+     */
+    static final String OWN = " AND NOT b.\"oldBalance\"";
 
     /**
      * Lines of the bills: {@code bill} is the bill's id, {@code item} its key as in the sales fact. A refunded line is
@@ -84,7 +95,7 @@ final class SalesBills {
     private static final String VIEW = """
             (SELECT d.id, d.id AS "saleId", 'document' AS source, d."documentNumber" AS number,
                     d."documentType" AS type, d."issueDate" AS at, company_day(d."issueDate") AS date,
-                    company_day(COALESCE(d."dueDate", d."issueDate")) AS "dueDate", d.status::text AS status, {docLive} AS live,
+                    company_day({docDue}) AS "dueDate", d.status::text AS status, {docLive} AS live,
                     d."paymentStatus"::text AS "paymentStatus",
                     COALESCE(d."paymentMode", rd."paymentMode")::text AS "paymentMode", d."partnerId", p.name AS customer,
                     p."categoryId" AS "customerCategoryId",
@@ -100,6 +111,8 @@ final class SalesBills {
                     round({docOpen} * fx.rate, 6) AS "amountResidual",
                     COALESCE(d.data ->> 'creditType' = 'write_off', false) AS "badDebt",
                     company_day(d."cancelledAt") AS "cancelledOn", d.notes, rd."documentNumber" AS against,
+                    {docOld} AS "oldBalance", {docOldNumber} AS "oldNumber",
+                    CASE WHEN {docOld} THEN {docOldDate} ELSE company_day(d."issueDate") END AS "billedOn",
                     concat_ws(' ', d."documentNumber", d.reference, COALESCE(so.number, rso.number), rd."documentNumber",
                               p.name, p.code) AS text
                FROM "Document" d
@@ -128,6 +141,7 @@ final class SalesBills {
                     round(v."totalAmount" * fx.rate, 6), round((v."amountPaid" - COALESCE(rb.back, 0)) * fx.rate, 6),
                     round(GREATEST(v."totalAmount" - v."amountPaid" - COALESCE(rb.amount - rb.back, 0) - v."amountResidual",
                           0) * fx.rate, 6), round({posOpen} * fx.rate, 6), false, NULL::date, v.notes, NULL,
+                    false, NULL::text, company_day(v."issueDate"),
                     concat_ws(' ', v."invoiceNumber", v.reference, p.name, p.code)
                FROM "Invoice" v
               CROSS JOIN LATERAL (SELECT {posRate} AS rate) fx
@@ -143,7 +157,8 @@ final class SalesBills {
                     {posBranch}, {posSeller}, p."salesTeamId", NULL, 'pos', fx.rate, round(rq.sub * fx.rate, 6),
                     round(rq.tax * fx.rate, 6), round(r.amount * fx.rate, 6), round(r.amount * fx.rate, 6), 0::numeric,
                     0::numeric, false,
-                    NULL::date, r.reason, v."invoiceNumber", concat_ws(' ', v."invoiceNumber", v.reference, p.name, p.code)
+                    NULL::date, r.reason, v."invoiceNumber", false, NULL::text, company_day(r."createdAt"),
+                    concat_ws(' ', v."invoiceNumber", v.reference, p.name, p.code)
                FROM "PosRefund" r JOIN "Invoice" v ON v.id = r."invoiceId"
               CROSS JOIN LATERAL (SELECT {refundRate} AS rate) fx
               CROSS JOIN LATERAL (SELECT COALESCE(sum((e ->> 'subtotal')::numeric), 0) AS sub,
@@ -155,12 +170,16 @@ final class SalesBills {
              SELECT n.id, NULL, 'pos', n.number, 'credit_note'::"DocumentType", n."createdAt", company_day(n."createdAt"),
                     NULL::date, 'posted', true, NULL, CASE n."refundTo" WHEN 'cash' THEN 'cash' END, n."partnerId", p.name, p."categoryId",
                     cs."branchId", p."salespersonId", p."salesTeamId", NULL, 'pos', 1::numeric, n.subtotal,
-                    n."taxAmount", n.amount, n.amount, 0::numeric, 0::numeric, false, NULL::date, n.reason, NULL, concat_ws(' ', n.number, p.name, p.code)
+                    n."taxAmount", n.amount, n.amount, 0::numeric, 0::numeric, false, NULL::date, n.reason, NULL,
+                    false, NULL::text, company_day(n."createdAt"), concat_ws(' ', n.number, p.name, p.code)
                FROM "PosNoReceiptReturn" n
                LEFT JOIN "CashSession" cs ON cs.id = n."cashSessionId"
                LEFT JOIN "Partner" p ON p.id = n."partnerId"
               WHERE n."organizationId" = ?)""".replace("{channel}", SalesReportFacts.channelSql("d", "rd"))
             .replace("{docRate}", SalesReportFacts.docRate("d")).replace("{posRate}", SalesReportFacts.posRate("v"))
+            .replace("{docDue}", OpeningDocument.due("d")).replace("{docOld}", OpeningDocument.is("d"))
+            .replace("{docOldNumber}", OpeningDocument.oldNumber("d"))
+            .replace("{docOldDate}", OpeningDocument.oldDate("d"))
             .replace("{refundRate}", SalesReportFacts.refundRate("r", "v"))
             .replace("{refundStands}", SalesBillingReports.STANDS.formatted("rp"))
             .replace("{posBranch}", SalesReportFacts.POS_BRANCH).replace("{posSeller}", SalesReportFacts.POS_SELLER);
@@ -264,6 +283,19 @@ final class SalesBills {
                 "overdue|COALESCE(sum(x.\"amountResidual\") FILTER (WHERE x.\"dueDate\" < company_today()), 0)",
                 "overdueCount|count(*) FILTER (WHERE x.\"dueDate\" < company_today())",
                 "overdueCustomers|count(DISTINCT x.\"partnerId\") FILTER (WHERE x.\"dueDate\" < company_today())");
+    }
+
+    /**
+     * Whether the row {@code bill} is a balance taken over; every other bill loses the columns that only such a one
+     * has.
+     */
+    static boolean old(Map<String, Object> bill) {
+        boolean old = Boolean.TRUE.equals(bill.remove("oldBalance"));
+        if (!old) {
+            bill.remove("oldNumber");
+            bill.remove("billedOn");
+        }
+        return old;
     }
 
     /** Where a bill opens; a return without a receipt has no page. */

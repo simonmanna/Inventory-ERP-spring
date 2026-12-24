@@ -17,6 +17,7 @@ import com.inventoryerp.sales.application.SalesReportKit.Param;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
 import com.inventoryerp.sales.application.SalesReportKit.Scope;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -43,9 +44,10 @@ import org.springframework.stereotype.Component;
  * ({@link #channelSql}); {@code source} tells a POS row from a document row.
  *
  * <p>§9.4: a line is a sale when it has no account of its own (it posts to its product's income account) or posts to a
- * revenue account. So menu items, the service charge and invoice lines without a product count, and advances (liability),
- * opening balances (equity) and cash rounding (expense) do not: net sales equal the ledger's sales revenue. The item of a
- * line is its product, its menu item, or a charge.
+ * revenue account. So menu items, the service charge and invoice lines without a product count, and advances
+ * (liability) and cash rounding (expense) do not: net sales equal the ledger's sales revenue. A balance taken over from
+ * other books is no sale of this company ({@link OpeningDocument}). The item of a line is its product, its menu item,
+ * or a charge.
  */
 @Component
 public class SalesReportFacts {
@@ -521,7 +523,7 @@ public class SalesReportFacts {
               LEFT JOIN cb ON cb.doc = d.id AND cb."productId" = l."productId"
               LEFT JOIN cq ON cq.line = l.id
              WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
-               AND d.status IN ('posted', 'paid') AND {docSale}
+               AND d.status IN ('posted', 'paid') AND {docSale} AND {docOwn}
                AND company_between(d."issueDate", ?, ?)
             UNION ALL
             SELECT v.id, v.id, v."invoiceNumber", 'sales_invoice'::"DocumentType", company_day(v."issueDate"), v."partnerId",
@@ -567,7 +569,8 @@ public class SalesReportFacts {
             """.replace("{docItem}", item("l", "'other'")).replace("{channel}", channelSql("d", "rd"))
             .replace("{docBaseQty}", baseQty("l", "sg.s * l.quantity"))
             .replace("{docDiscount}", discount("l", "l.subtotal", "l.quantity")).replace("{docRate}", docRate("d"))
-            .replace("{docSale}", isSale("l")).replace("{posBranch}", "COALESCE(v.\"branchId\", vs.\"branchId\")")
+            .replace("{docSale}", isSale("l")).replace("{docOwn}", OpeningDocument.not("d"))
+            .replace("{posBranch}", "COALESCE(v.\"branchId\", vs.\"branchId\")")
             .replace("{posSeller}", "COALESCE(vu.id, p.\"salespersonId\")")
             .replace("{posItem}", item("i", "COALESCE(i.\"lineKind\", 'other')"))
             .replace("{posBaseQty}", baseQty("i", "i.quantity"))

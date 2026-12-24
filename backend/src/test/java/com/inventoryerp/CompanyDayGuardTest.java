@@ -159,7 +159,7 @@ class CompanyDayGuardTest {
     @DisplayName("[ADR-S105] new migrations use the company day too")
     void migrationsUseTheCompanyDay() throws IOException {
         List<String> found = scan(MIGRATIONS, ".sql", (path, source, hits) -> {
-            Matcher version = Pattern.compile("^V(\\d+)__").matcher(path);
+            Matcher version = Pattern.compile("^V(\\d+)(?:_\\d+)?__").matcher(path); // V879_1 comes after V879
             if (!version.find() || Integer.parseInt(version.group(1)) < 864) {
                 return;
             }

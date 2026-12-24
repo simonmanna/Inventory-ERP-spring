@@ -426,6 +426,8 @@ export interface TrialBalance {
   rows: TrialBalanceRow[];
   totals: { debit: string; credit: string };
   balanced: boolean;
+  /** Old balances entered in the period (ADR-S108), which `rows` leaves out; absent when there are none. */
+  oldBalances?: Pick<TrialBalance, 'rows' | 'totals'>;
   source?: string;
   view?: 'pre_closing' | 'post_closing';
 }
@@ -502,6 +504,8 @@ export interface CashFlowResult {
   from: string | null;
   to: string | null;
   openingCash: string;
+  /** The part of `openingCash` that was entered in this period as an old balance; absent when there is none. */
+  oldBalances?: string;
   operating: string;
   investing: string;
   financing: string;
@@ -538,8 +542,10 @@ export interface AccountLedgerResult {
   account: { id: string; code: string; name: string } | null;
   /** The account's normal side; balances are always debit-minus-credit. */
   normalBalance?: 'debit' | 'credit';
-  /** Debit-minus-credit before `from` (the running balance starts here). */
+  /** Debit-minus-credit before `from` (the running balance starts here), with old balances entered since. */
   openingBalance?: string;
+  /** The part of `openingBalance` that was entered in this period as an old balance; absent when there is none. */
+  oldBalances?: string;
   lines: AccountLedgerLine[];
   closingBalance: string;
   /** Wave C (C6): set when the request was paged. */
@@ -1704,6 +1710,8 @@ export interface CashFlowReportResult {
   filters: Required<Omit<CashFlowReportFilters, 'page' | 'pageSize'>>;
   summary: {
     openingBalance: string;
+    /** The part of `openingBalance` that was entered in this period as an old balance; absent when there is none. */
+    oldBalances?: string;
     cashIn: string;
     cashOut: string;
     netChange: string;
@@ -2194,6 +2202,8 @@ export interface DetailedReportAccount {
   categoryKey: string | null;
   normalBalance: 'debit' | 'credit';
   opening: string;
+  /** The part of `opening` that was entered in this period as an old balance; absent when there is none. */
+  oldBalances?: string;
   debit: string;
   credit: string;
   movement: string;
@@ -2207,6 +2217,7 @@ export interface DetailedReportResult {
   accounts: DetailedReportAccount[];
   totals: {
     opening: string;
+    oldBalances?: string;
     debit: string;
     credit: string;
     movement: string;

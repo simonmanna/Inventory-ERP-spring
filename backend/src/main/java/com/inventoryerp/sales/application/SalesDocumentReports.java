@@ -732,11 +732,13 @@ class SalesDocumentReports implements SalesReportSet {
              UNION ALL
              SELECT b.id, CASE b.type WHEN 'credit_note' THEN 'credit_note' ELSE 'invoice' END,
                     CASE WHEN b.source = 'pos' THEN CASE b.type WHEN 'credit_note' THEN 'POS refund' ELSE 'POS sale' END
-                         WHEN b.type = 'credit_note' THEN 'Credit note' ELSE 'Invoice' END, b.number, b.at, b.status,
+                         WHEN b.type = 'credit_note' THEN 'Credit note' WHEN b."oldBalance" THEN 'Opening balance'
+                         ELSE 'Invoice' END, b.number, b.at, b.status,
                     CASE b.type WHEN 'credit_note' THEN -1 ELSE 1 END * b."totalAmount", b."amountResidual",
-                    COALESCE('against ' || b.against, b.notes), b."partnerId", b."branchId",
+                    COALESCE('against ' || b.against, 'old invoice ' || b."oldNumber", b.notes), b."partnerId", b."branchId",
                     CASE WHEN b.source = 'pos' THEN '/pos/receipts/' || b."saleId"
-                         WHEN b.type = 'credit_note' THEN '/credit-notes/' || b.id ELSE '/invoices/' || b.id END, true
+                         WHEN b.type = 'credit_note' THEN '/credit-notes/' || b.id ELSE '/invoices/' || b.id END,
+                    NOT b."oldBalance"
                FROM {bills} b WHERE b.live
              UNION ALL
              SELECT m.id, CASE WHEN m.received THEN 'receipt' ELSE 'refund' END,
@@ -771,7 +773,8 @@ class SalesDocumentReports implements SalesReportSet {
                 + " y.\"partnerId\") AS customer FROM " + HISTORY + " y WHERE 1 = 1");
         SalesReportKit.apply(s, f, HISTORY_SCOPE, true);
         Listing all = new Listing(db, s);
-        // a draft or cancelled quotation or order is listed, and nothing was quoted or ordered with it
+        // a draft or cancelled quotation or order is listed, and nothing was quoted or ordered with it; a balance taken
+        // over from other books is listed, and was not invoiced here
         String sum = "COALESCE(sum(x.amount) FILTER (WHERE x.counts AND x.kind IN (%s)), 0)";
         Map<String, Object> t = all.totals("quoted|" + sum.formatted("'quotation'"), "ordered|" + sum.formatted("'order'"),
                 "invoiced|" + sum.formatted("'invoice'"), "credited|-" + sum.formatted("'credit_note'"),

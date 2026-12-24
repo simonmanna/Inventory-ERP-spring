@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, FileDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { oldBalanceText, OldDocumentNote } from '@/components/accounting/old-balances';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { openPdf } from '@/features/finance/api';
@@ -29,7 +30,7 @@ export function PortalInvoicesPage() {
       {data?.data.length === 0 && <Empty>{tx('No invoices here.')}</Empty>}
       {data?.data.map((i) => (
         <Link key={i.id} to={`/portal/invoices/${i.id}`} className="block rounded-xl border bg-card p-3 hover:bg-accent">
-          <div className="flex items-center justify-between gap-2"><span className="font-medium">{i.number}</span><InvoiceStatus residual={i.amountResidual} /></div>
+          <div className="flex items-center justify-between gap-2"><span className="font-medium">{i.number}<OldDocumentNote doc={i} /></span><InvoiceStatus residual={i.amountResidual} /></div>
           <div className="flex justify-between gap-2 text-sm text-muted-foreground">
             <span>{date(i.issueDate)}{i.dueDate ? ` · ${tx('Due')} ${date(i.dueDate)}` : ''}</span>
             <span className="tabular-nums">{money(i.totalAmount)}</span>
@@ -53,7 +54,7 @@ export function PortalInvoiceDetailPage() {
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="icon" aria-label={tx('Back')} onClick={() => navigate('/portal/invoices')}><ArrowLeft className="h-5 w-5" /></Button>
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold">{data.number}</h1>
+          <h1 className="text-xl font-bold">{data.number}<OldDocumentNote doc={data} /></h1>
           <p className="text-sm text-muted-foreground">{date(data.issueDate)}{data.dueDate ? ` · ${tx('Due')} ${date(data.dueDate)}` : ''}</p>
         </div>
         <Button variant="outline" onClick={() => openPdf(`/portal/invoices/${data.id}/pdf`)}><FileDown className="mr-1.5 h-4 w-4" /> {tx('PDF')}</Button>
@@ -99,6 +100,11 @@ export function PortalStatementPage() {
             <div><div className="text-muted-foreground">{tx('Opening balance')}</div><div className="font-medium tabular-nums">{money(data.openingBalance)}</div></div>
             <div><div className="text-muted-foreground">{tx('Closing balance')}</div><div className="font-medium tabular-nums">{money(data.closingBalance)}</div></div>
           </div>
+          {data.oldBalances?.lines.map((l, n) => (
+            <div key={`old-${n}`} className="flex justify-between gap-2 px-3 text-sm text-muted-foreground">
+              <span>{oldBalanceText(l)}</span><span className="tabular-nums whitespace-nowrap">{money(l.amount)}</span>
+            </div>
+          ))}
           {data.lines.length === 0 && <Empty>{tx('No movements in this period.')}</Empty>}
           {data.lines.map((l, n) => (
             <div key={`${l.entryId}-${n}`} className="rounded-xl border bg-card p-3 text-sm">

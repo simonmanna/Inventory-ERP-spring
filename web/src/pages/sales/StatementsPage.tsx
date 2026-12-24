@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ListPageHeader } from '@/components/list';
+import { oldBalanceText } from '@/components/accounting/old-balances';
+import type { OldBalanceLine } from '@/features/finance/api';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { date, money } from '@/lib/format';
@@ -18,11 +20,11 @@ import { useAuthStore } from '@/stores/auth.store';
 import { HeaderSelect, useHeaderOptions } from './OrderHeaderFields';
 
 interface Outstanding { partnerId: string; partnerName: string; email: string | null; documents: number; outstanding: number; overdue: number; oldestDue: string | null; lastSentAt: string | null }
-interface Statement { closingBalance: string; openingBalance: string; filtered: boolean; mergedRecords: number; lines: Array<{ date: string; reference: string; description: string | null; debit: string | number; credit: string | number; balance: string }>;
+interface Statement { closingBalance: string; openingBalance: string; oldBalances?: { total: string; lines: OldBalanceLine[] }; filtered: boolean; mergedRecords: number; lines: Array<{ date: string; reference: string; description: string | null; debit: string | number; credit: string | number; balance: string }>;
   reconciliation: { openInvoices: number; openCredits: number; documentsTotal: number; closingBalance: number; difference: number; reconciled: boolean | null; note: string | null };
   aging?: { buckets: Record<string, string> };
   /** Advances held on account (customer-deposit liability); absent on a filtered statement. */
-  deposits?: { openingBalance: string; totalReceived: string; totalUsed: string; closingBalance: string; lines: Array<{ date: string; reference: string; description: string; received: string; used: string; balance: string }> };
+  deposits?: { openingBalance: string; oldBalances?: Array<{ reference: string; description: string; amount: string }>; totalReceived: string; totalUsed: string; closingBalance: string; lines: Array<{ date: string; reference: string; description: string; received: string; used: string; balance: string }> };
   netBalance?: string;
   log: Array<{ id: string; createdAt: string; sentTo: string | null; delivered: boolean; error: string | null; closingBalance: number; confirmedAt: string | null; confirmedBy: string | null }>;
   disputes: Array<{ id: string; reason: string; amount: number; status: string; resolution: string | null; documentNumber: string | null; createdAt: string }> }
@@ -110,7 +112,10 @@ function OneStatement({ partnerId, canManage }: { partnerId: string; canManage: 
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('Date')}</th><th className={th}>{tx('Reference')}</th><th className={th}>{tx('Description')}</th><th className={`${th} text-right`}>{tx('Debit')}</th><th className={`${th} text-right`}>{tx('Credit')}</th><th className={`${th} text-right`}>{tx('Balance')}</th></tr></thead>
-          <tbody>{s.lines.map((l, i) => <tr key={i} className="border-t"><td className={th}>{date(l.date)}</td><td className={th}>{l.reference}</td><td className={th}>{l.description}</td><td className={`${th} text-right tabular-nums`}>{Number(l.debit).toLocaleString()}</td><td className={`${th} text-right tabular-nums`}>{Number(l.credit).toLocaleString()}</td><td className={`${th} text-right tabular-nums`}>{Number(l.balance).toLocaleString()}</td></tr>)}</tbody>
+          <tbody>
+            {s.oldBalances && <tr className="border-t font-medium"><td className={th} /><td className={th} colSpan={4}>{tx('Balance brought forward')}</td><td className={`${th} text-right tabular-nums`}>{Number(s.filtered ? s.oldBalances.total : s.openingBalance).toLocaleString()}</td></tr>}
+            {s.oldBalances?.lines.map((l, i) => <tr key={`old-${i}`} className="border-t text-xs text-muted-foreground"><td className={th} /><td className={th} colSpan={4}>{oldBalanceText(l)}</td><td className={`${th} text-right tabular-nums`}>{Number(l.amount).toLocaleString()}</td></tr>)}
+            {s.lines.map((l, i) => <tr key={i} className="border-t"><td className={th}>{date(l.date)}</td><td className={th}>{l.reference}</td><td className={th}>{l.description}</td><td className={`${th} text-right tabular-nums`}>{Number(l.debit).toLocaleString()}</td><td className={`${th} text-right tabular-nums`}>{Number(l.credit).toLocaleString()}</td><td className={`${th} text-right tabular-nums`}>{Number(l.balance).toLocaleString()}</td></tr>)}</tbody>
         </table>
       </div>
       {s.deposits && (s.deposits.lines.length > 0 || Number(s.deposits.openingBalance) !== 0 || Number(s.deposits.closingBalance) !== 0) && (
@@ -124,6 +129,7 @@ function OneStatement({ partnerId, canManage }: { partnerId: string; canManage: 
               <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('Date')}</th><th className={th}>{tx('Deposit')}</th><th className={th}>{tx('Description')}</th><th className={`${th} text-right`}>{tx('Received')}</th><th className={`${th} text-right`}>{tx('Used')}</th><th className={`${th} text-right`}>{tx('Held')}</th></tr></thead>
               <tbody>
                 <tr className="border-t text-muted-foreground"><td className={th} /><td className={th} /><td className={th}>{tx('Held at start of period')}</td><td className={th} /><td className={th} /><td className={`${th} text-right tabular-nums`}>{Number(s.deposits.openingBalance).toLocaleString()}</td></tr>
+                {s.deposits.oldBalances?.map((l) => <tr key={`old-${l.reference}`} className="border-t text-xs text-muted-foreground"><td className={th} /><td className={th} colSpan={4}>{tx('of which')}: {l.reference} · {l.description}</td><td className={`${th} text-right tabular-nums`}>{Number(l.amount).toLocaleString()}</td></tr>)}
                 {s.deposits.lines.map((l, i) => <tr key={i} className="border-t"><td className={th}>{date(l.date)}</td><td className={th}>{l.reference}</td><td className={th}>{l.description}</td><td className={`${th} text-right tabular-nums`}>{Number(l.received) ? Number(l.received).toLocaleString() : ''}</td><td className={`${th} text-right tabular-nums`}>{Number(l.used) ? Number(l.used).toLocaleString() : ''}</td><td className={`${th} text-right tabular-nums`}>{Number(l.balance).toLocaleString()}</td></tr>)}
               </tbody>
             </table>

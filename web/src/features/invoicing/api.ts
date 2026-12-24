@@ -1,12 +1,13 @@
 import { idempotentPost } from '@/lib/idempotent-request';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PaginatedResult } from '@erp/shared';
+import type { OldDocument } from '@/features/finance/api';
 import { api } from '@/lib/api';
 
 export type InvoiceDiscountType = 'percentage' | 'fixed_amount';
 export type InvoiceDiscountSource = 'manual' | 'promotion' | 'loyalty' | 'coupon';
 
-export interface Invoice {
+export interface Invoice extends OldDocument {
   id: string;
   documentNumber: string;
   partnerId: string;
@@ -329,11 +330,11 @@ export interface AgingBuckets {
   d90_plus: string;
 }
 
-export interface AgingRow {
+export interface AgingRow extends OldDocument {
   documentId: string;
   documentNumber: string;
   partnerName: string;
-  dueDate: string;
+  dueDate: string | null;
   daysOverdue: number;
   residual: string;
   bucket: string;
@@ -691,8 +692,8 @@ export interface PaymentScheduleRow {
   plannedAmount: string | null;
   onHold: boolean;
   notes: string | null;
-  /** Planned date, else the due date. */
-  paymentDate: string;
+  /** Planned date, else the due date; none for an old balance without a due date. */
+  paymentDate: string | null;
   scheduledAmount: string;
   daysOverdue: number;
   bucket: 'overdue' | 'next_7_days' | 'next_30_days' | 'later' | 'on_hold';

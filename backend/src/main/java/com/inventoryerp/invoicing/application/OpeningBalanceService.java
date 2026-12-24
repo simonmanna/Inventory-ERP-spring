@@ -18,6 +18,7 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -70,7 +71,7 @@ public class OpeningBalanceService {
     public record OpeningInput(String date, String reference, List<AccountLine> accounts,
             List<PartnerLine> customers, List<PartnerLine> suppliers) {}
 
-    static final String SOURCE = "opening_balance";
+    static final String SOURCE = OpeningDocument.SOURCE;
 
     private final JdbcClient jdbc;
     private final PostingService posting;

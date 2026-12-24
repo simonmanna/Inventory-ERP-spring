@@ -976,6 +976,7 @@ public class LedgerIntegrityService {
                     FROM "TaxSettlement" s
                     LEFT JOIN ("JournalLine" l
                                JOIN "JournalEntry" e ON e.id = l."journalEntryId" AND e."organizationId" = :org
+                                    AND e."balanceDate" IS NULL
                                     AND %s AND coalesce(e."sourceType", '') <> 'tax_settlement'
                                     AND coalesce(e.dimensions ->> 'treasuryOperation', '') <> 'tax_payment'
                                     AND NOT EXISTS (SELECT 1 FROM "JournalEntry" o WHERE o.id = e."reversalOfId"

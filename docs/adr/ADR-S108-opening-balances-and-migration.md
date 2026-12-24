@@ -1,15 +1,17 @@
 # ADR-S108 — Opening balances and the move from the old books
 
-- Status: **accepted as a design** (owner, 2026-12-23, plan version 4). **Built so far: step 1**, the ledger rule and the
-  backend for old customer debts and advances. No screen uses it yet. Each step below is its own pull request, and the
-  step that builds a rule updates this file. The feature is off until the installation switches it on (section 9)
+- Status: **accepted as a design** (owner, 2026-12-23, plan version 4; order of the steps changed on 2026-12-24, version 5).
+  **Built so far: step 1**, the ledger rule and the backend for old customer debts and advances, and **step 2a**, the
+  reports (section 11). No screen enters old balances through it yet. Each step below is its own pull request, and the step
+  that builds a rule updates this file. The feature is off until the installation switches it on (section 9)
 - Builds on: [ADR-S005](ADR-S005-accounting-completion.md) (the Opening Balances page, `OpeningBalanceService`),
   [ADR-S080](ADR-S080-foreign-currency-deposits.md) (customer deposits), [ADR-S090](ADR-S090-opening-stock-import.md)
   (opening stock import), [ADR-S103](ADR-S103-fixed-asset-ledger.md) (asset import),
   [ADR-S105](ADR-S105-company-time-zone.md) (the days of a company)
 - Changes, only for a company that has set a cut-off date: the other side of opening entries (ADR-S005, S090 and S103 say
   Retained Earnings), and `POST /opening-balances`, which is then refused
-- Migrations ([registry](migration-registry.md)): step 1 uses **V877–V879**; V890–V899 are reserved for the later steps
+- Migrations ([registry](migration-registry.md)): step 1 uses **V877–V879**, step 2a **V879_1** (views only); V890–V899 are
+  reserved for the later steps
 - Extension: no NestJS counterpart. New routes only. A company without a cut-off date gets today's behaviour, byte for
   byte in its ledger (section 10)
 
@@ -69,7 +71,7 @@ Every journal entry has a posting date. An opening entry has a balance date as w
 6. A closed period never changes.
 
 Reports decide by the balance date, never by the type of the journal. Rules 1, 5 and 6 are enforced since step 1 (code,
-database, nightly check I30). Rules 2 to 4 are the work of step 2a on the reports.
+database, nightly check I30), rules 2 to 4 since step 2a (section 11).
 
 ### 3. Opening Balance Equity
 
@@ -157,7 +159,7 @@ Whoever enters an advance says where its VAT stands.
 
 `declared` needs the written approval of a tax accountant first. It takes the tax, the VAT amount, the number of the old
 tax invoice and the month. Only the net amount is posted (1,000,000 with 18 % VAT: 847,458), because the VAT is no debt to
-the customer any more. Such an advance is never used like a payment; step 2b deducts it on the final invoice together with
+the customer any more. Such an advance is never used like a payment; step 2c deducts it on the final invoice together with
 its VAT. It is refused in a foreign currency until the tax accountant has also chosen how the VAT is converted.
 
 ### 7. Routes of step 1
@@ -209,30 +211,83 @@ refusals. The recordings were made on the code before this ADR and are not edite
 | `OpeningRegressionSwitchedOnIT` | Switched on, the company has no cut-off date |
 | `OpeningRegressionNeighbourIT` | Switched on, another company is in its migration |
 
+### 11. Old balances in reports (step 2a)
+
+Two questions decide every figure. Each has one answer in the code, which all reports share.
+
+| Question | Test | Where |
+|---|---|---|
+| Is this document a balance from other books, and no invoice or bill of this company? | `"sourceType" IS DISTINCT FROM 'opening_balance'` | `shared.persistence.OpeningDocument` |
+| Did this entry of the ledger describe a position, and no event of the period? | `"balanceDate" IS NOT NULL` | `LedgerQueries` (`MOVEMENTS`, `OLD_BALANCES`, `oldBalances`) |
+
+1. **Sales, tax and purchase figures leave old documents out,** whichever way they were entered, also through
+   `POST /opening-balances`. A credit note on an old invoice stays: it is an event of its own day. An old customer is not a
+   new customer.
+2. **Figures about open amounts keep them:** ageing, overdue, credit limit, statements, payment schedule, cash forecast.
+   A rate takes them out of both sides: money that pays off an old balance is collected, but no part of "Collected %",
+   because the old balance is not among the invoices either.
+3. **Ledger reports over a period** put old balances posted in it into the opening figure and say how much that is ("of
+   which old balances entered in this period"). They are never lines of the period. Without a first day they are opening
+   as well. A report without a column for the opening figure (analytic, branch and group trial balance) lists them apart in
+   `oldBalances`. A report up to a day, the journal lists and the audit lists show everything, as before.
+4. **Balances posted through `POST /opening-balances` have no balance date.** They leave the sales figures, but stay
+   movements of their day in the ledger reports, as they were.
+5. **Bank reconciliation, VAT settlement and withholding tax** ask for events of the period, so they leave out what was
+   there at the cut-off date: the bank shows it as its own opening balance, and tax owed for earlier months belongs to the
+   return of those months.
+6. **The number and date of the old invoice** are shown wherever the document is: statement, ageing, invoice list, invoice
+   PDF ("Opening balance"), customer portal. Days count from the due date given, or by document date from the old invoice,
+   never from the day it was posted. Without a due date an old balance is not overdue and due on no day: no list of
+   payments due has it, and a forecast shows it apart from its weeks.
+7. **Answers grow only where there is something to say.** New fields (`oldBalances`, `oldNumber`, `oldDate`), columns and
+   rows appear only when the company has old balances there. Every other answer is what it was.
+8. **Views** (V879_1): `reporting.sales_lines`, `reporting.sales_register` and `bi.sales_lines` leave old invoices out;
+   `bi.sales_invoices` and `bi.vendor_bills` mark them with `isOpeningBalance`, because they also carry what is owed;
+   `reporting.journal_lines` and `bi.journal_lines` have `balanceDate`.
+
+The example of the plan, as `OldBalancesAreOpeningIT` checks it in every ledger report: 10,000,000 in the bank at the
+cut-off, 2,000,000 received in December, another old balance of 3,000,000 entered in January when December is closed,
+1,000,000 received in January.
+
+| Bank | Opening | of which old | Movement | Closing = ledger |
+|---|---|---|---|---|
+| December | 10,000,000 | 10,000,000 | 2,000,000 | 12,000,000 |
+| January | 15,000,000 | 3,000,000 | 1,000,000 | 16,000,000 |
+
+Proof that nothing else changes: `OldBalancesInReportsIT` lets three companies do the same business, one without old
+balances, one that used the older page and one with a cut-off date. It asks every report and every page of figures, and
+names for each the only fields that may differ.
+
 ## Steps
 
 | Step | Content | Status |
 |---|---|---|
 | 1 | Ledger rule, cut-off date, entries for customer debts and advances | Built |
-| 2a | Old balances are no sales, and the two dates in every report | Planned |
-| 2b | No reminders, fees or credit blocks for old debts until finishing; deduction and refund of advances with declared VAT | Planned |
-| 3 | Customer screens and financial history | Planned |
+| 2a | Old balances are no sales, and the two dates in every report | Built |
+| 2b | No reminders, fees or credit blocks for old debts until finishing | Planned |
+| 3 | Customer screens, financial history and the screen for the cut-off date | Planned |
+| 6a | The same for suppliers, bank and cash, old tax debts and other accounts | Planned |
+| | **First use:** a company can enter all its old balances | |
 | 4 | Import from Excel and CSV | Planned |
 | 5a | Comparison with the old books, differences (3910), activation report, closing journal, finishing | Planned |
 | 5b | Balances found late, reopening, checks at month-end and year-end | Planned |
-| 6 | The same for suppliers, bank and cash, stock, fixed assets and other accounts | Planned |
+| 6b | Stock and fixed assets in the same overview | Planned |
+| 2c | Deduction and refund of advances with declared VAT | Waits for a tax accountant |
 
-Step 1 may be merged before steps 2 and 3, because it does nothing while the switch is off. The switch stays off until
-step 3 is live. Steps 5a and 5b are merged and deployed together.
+Each step may be merged on its own, because it does nothing while the switch is off; step 2a also corrects the figures of
+companies that used the older page. **The switch stays off until step 6a is live:** from the day a company sets its cut-off
+date the older page accepts nothing more, so before that step it could not enter its supplier debts and bank balances.
+Steps 5a and 5b are merged and deployed together.
 
 ## Consequences
 
-- Until step 2a, reports still show old debts of a migrating company as sales of the cut-off day, as they show balances
-  posted through `POST /opening-balances` today. The switch stays off until step 3 is live.
+- Sales, tax and purchase figures of a company that used `POST /opening-balances` drop by those balances, for the month
+  they were dated in. They were never sales.
 - An installation that goes back to an older version keeps the posted balances. Only a reversal undoes them.
 - A company cannot take back its cut-off date altogether; it can change it while nothing stands.
 - Old tax debts are not possible yet. Today's page accepts a tax account like any account that allows manual posting, but
-  its entry would count as VAT of the month. Step 5a gives old tax debts a line of their own that the VAT return leaves out.
+  its entry would count as VAT of the month. Step 6a gives old tax debts a line of their own; the VAT settlement leaves every
+  opening entry out since step 2a.
 
 ## Rejected
 

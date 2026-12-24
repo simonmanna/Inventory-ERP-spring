@@ -7,6 +7,7 @@ import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -78,8 +79,10 @@ public class ProcurementDashboardService {
             + " org.\"currencyCode\" THEN 1 ELSE COALESCE(NULLIF(p.\"exchangeRate\", 0), 1) END";
     private static final String LIVE_PO = " o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND o.status::text NOT"
             + " IN ('draft', 'cancelled') AND (?::text IS NULL OR o.\"branchId\" = ?)";
+    /** Billed to the company; a balance taken over from other books was billed before. */
     private static final String BILL = " d.\"organizationId\" = ? AND d.\"documentType\"::text = 'vendor_bill' AND"
-            + " d.status::text IN ('posted', 'paid') AND (?::text IS NULL OR d.\"branchId\" = ?)";
+            + " d.status::text IN ('posted', 'paid') AND (?::text IS NULL OR d.\"branchId\" = ?) AND "
+            + OpeningDocument.not("d");
 
     /** The dashboard for {@code period} (default this_year), optionally one branch. */
     @Transactional(readOnly = true)

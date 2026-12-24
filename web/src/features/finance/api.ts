@@ -240,6 +240,21 @@ export function useTaxPack(params: { from?: string; to?: string; branchId?: stri
 
 // ---------------------------------------------------------------- statements
 
+/** The old invoice or bill behind a balance taken over from other books (ADR-S108); empty for every other document. */
+export interface OldDocument {
+  oldNumber?: string | null;
+  oldDate?: string | null;
+}
+
+/** One old balance in the "balance brought forward" of a statement. */
+export interface OldBalanceLine extends OldDocument {
+  date: string;
+  reference: string;
+  description: string | null;
+  dueDate: string | null;
+  amount: string;
+}
+
 export interface Statement {
   side: 'ar' | 'ap';
   partner: { id: string; code?: string; name: string; email?: string | null; phone?: string | null; taxNumber?: string | null; address?: string | null };
@@ -248,6 +263,8 @@ export interface Statement {
   from?: string | null;
   to?: string | null;
   openingBalance: string;
+  /** Old balances entered in the period, part of `openingBalance` (ADR-S108); absent when there are none. */
+  oldBalances?: { total: string; lines: OldBalanceLine[] };
   totalDebit: string;
   totalCredit: string;
   closingBalance: string;
@@ -255,6 +272,8 @@ export interface Statement {
   netBalance?: string;
   deposits?: {
     openingBalance: string;
+    /** Advances from the old books entered in the period, part of `openingBalance`. */
+    oldBalances?: { date: string; reference: string; description: string; amount: string }[];
     totalReceived: string;
     totalUsed: string;
     closingBalance: string;
@@ -276,7 +295,7 @@ export interface Statement {
     totalOpen: string;
     /** Supplier statements: unapplied payments deducted from the total open. */
     unapplied?: string;
-    documents: { documentNumber: string; issueDate?: string | null; dueDate: string | null; total?: string; residual: string; daysOverdue: number }[];
+    documents: ({ documentNumber: string; issueDate?: string | null; dueDate: string | null; total?: string; residual: string; daysOverdue: number } & OldDocument)[];
   };
 }
 
@@ -340,6 +359,8 @@ export interface Consolidated {
   branches: { id: string; code: string; name: string }[];
   rows: { accountId: string; code: string; name: string; type: string; byBranch: Record<string, string>; total: string }[];
   totals: Record<string, { byBranch: Record<string, string>; total: string }>;
+  /** Old balances entered in the period (ADR-S108), which `rows` leaves out; absent when there are none. */
+  oldBalances?: { accountId: string; code: string; name: string; byBranch: Record<string, string>; total: string }[];
 }
 
 export function useConsolidated(params: { from?: string; to?: string; statement: 'pl' | 'tb' }) {

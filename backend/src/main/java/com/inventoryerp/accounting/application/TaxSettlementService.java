@@ -203,14 +203,15 @@ public class TaxSettlementService {
     /**
      * Net base (debit − credit) on {@code accountIds} posted in the range. Settlement entries and payments of tax to the
      * authority (treasury "Tax payment") are excluded: paying January's VAT in February is not February's tax (R-3).
-     * {@code from} and {@code to} are org-local wall-clock day bounds (ADR-S070).
+     * Tax owed from before the cut-off date is not the period's either (ADR-S108), and neither is taking such a balance
+     * back. {@code from} and {@code to} are org-local wall-clock day bounds (ADR-S070).
      */
     private BigDecimal movement(List<String> accountIds, Instant from, Instant to) {
         java.time.ZoneId zone = AccountingDay.zone(jdbc);
         return jdbc.sql("SELECT coalesce(sum(l.\"baseDebit\" - l.\"baseCredit\"), 0) FROM \"JournalLine\" l JOIN"
                         + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = :org AND"
                         + " l.\"accountId\" IN (:accounts) AND e.status::text IN ('posted', 'reversed')"
-                        + " AND e.\"postingDate\" >= :from AND e.\"postingDate\" <= :to"
+                        + " AND e.\"postingDate\" >= :from AND e.\"postingDate\" <= :to" + LedgerQueries.MOVEMENTS
                         + " AND coalesce(e.\"sourceType\", '') <> 'tax_settlement'"
                         + " AND coalesce(e.dimensions ->> 'treasuryOperation', '') <> 'tax_payment'"
                         // and the reversal of either: an undone settlement's reversal is no VAT of the period (A3)

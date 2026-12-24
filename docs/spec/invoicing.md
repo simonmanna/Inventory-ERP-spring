@@ -364,6 +364,20 @@ These are additive routes the owner asked for. Nest has no counterpart.
     the invoice is locked, the order in which the entry's own reversal takes them.
   - An old advance is a customer deposit with `source = opening_balance`. It cannot be used or refunded while the VAT
     status of its line is `unknown` or `declared`, and it is reversed in its entry, not with `/void`.
+- **Old invoices and bills in figures (ADR-S108, step 2a),** whichever of the two ways they were entered:
+  - `shared.persistence.OpeningDocument` holds the condition, the old number and the old date. Sales, tax and purchase
+    figures leave such documents out: `/reports/ar/sales-analysis`, `/revenue-by-*`, `/reports/tax/*`, the sales, supplier
+    and procurement dashboards, Sales → Reporting, the report centre. Their credit notes stay in.
+  - Figures of open amounts keep them. `GET /invoices`, `/invoices/{id}`, `/reports/ar/aging`, `/reports/ar/outstanding`,
+    the ageing CSV and the customer portal return `oldNumber` and `oldDate` for them, and only for them.
+  - Without a due date they are not overdue and not in "due" of any day; the payment schedule lists such a bill last, with
+    `paymentDate` null in the bucket `later`. In the report centre it is not among the upcoming payments, and the supplier
+    payment and cash forecasts show it in a row "No due date" after their weeks. Aged by document date, an old balance
+    counts from the old invoice, or not at all without that date. Other documents without a due date count from their own
+    date, as before.
+  - Sales → Reporting → Customer Receivables shows what paid off old balances in a column of its own (`collectedOld`), when
+    there is any, and leaves it out of "Collected %".
+  - The invoice PDF of an old invoice is titled "OPENING BALANCE", because the invoice itself is the old one.
 - `GET /reports/tax/summary?from&to&branchId` (`report:accounting`) shows output tax and input tax by tax, the
   net amount payable, and a GL cross-check.
 - `GET /reports/ar/customers/:id/statement[.pdf]`, `POST …/statement/email` and

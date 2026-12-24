@@ -19,6 +19,7 @@ import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -135,7 +136,8 @@ public class TaxCashReports implements ReportProvider {
 
     /**
      * Taxed lines of the period: side ({@code S}ales / {@code P}urchases), sign (credit notes −1), document, partner,
-     * tax code, VAT category, base and tax. Lines without a tax are exempt / untaxed supplies.
+     * tax code, VAT category, base and tax. Lines without a tax are exempt / untaxed supplies. A balance taken over
+     * from other books is no supply of this company ({@link OpeningDocument}).
      */
     List<Map<String, Object>> taxLines(ReportContext ctx, boolean lineLevel) {
         List<Object> p = new ArrayList<>(List.of(ctx.organizationId(), from(ctx), to(ctx)));
@@ -199,7 +201,7 @@ public class TaxCashReports implements ReportProvider {
                 + " d.id = dl.\"documentId\" LEFT JOIN \"Partner\" pt ON pt.id = d.\"partnerId\" LEFT JOIN \"Product\" pr"
                 + " ON pr.id = dl.\"productId\" WHERE d.\"organizationId\" = ? AND d.\"issueDate\" >= ? AND"
                 + " d.\"issueDate\" < ? AND d.status::text IN ('posted', 'paid') AND d.\"documentType\"::text IN"
-                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill')" + df
+                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill') AND " + OpeningDocument.not("d") + df
                 + " AND NOT EXISTS (SELECT 1 FROM \"DocumentLineTax\" bx WHERE bx.\"documentLineId\" = dl.id)"
                 // ADR-S071: multi-tax lines, one row per tax; reverse charge counts on the sales and purchase side.
                 + " UNION ALL SELECT s.side, CASE WHEN d.\"documentType\"::text = 'credit_note' THEN -1 ELSE 1 END,"
@@ -211,7 +213,7 @@ public class TaxCashReports implements ReportProvider {
                 + " pt.id = d.\"partnerId\" LEFT JOIN \"Product\" pr ON pr.id = dl.\"productId\" WHERE"
                 + " d.\"organizationId\" = ? AND d.\"issueDate\" >= ? AND d.\"issueDate\" < ? AND d.status::text IN"
                 + " ('posted', 'paid') AND bx.kind IN ('tax', 'reverse_charge') AND d.\"documentType\"::text IN"
-                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill')" + df
+                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill') AND " + OpeningDocument.not("d") + df
                 + " UNION ALL SELECT 'S', 1, i.id, 'pos_invoice', i.\"invoiceNumber\", i.\"issueDate\", pt.name,"
                 + " pt.\"taxNumber\", ii.\"taxId\", ii.subtotal, coalesce(ii.\"taxAmount\", 0), ii.id, ii.description,"
                 + " pr.name, NULL FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id = ii.\"invoiceId\" LEFT JOIN \"Partner\" pt"
