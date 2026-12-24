@@ -3,6 +3,7 @@ package com.inventoryerp.invoicing.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -69,6 +70,40 @@ class StatementPdfTest {
                 "Balance brought forward", "250,000.00", "1,234,567.50", "Closing balance: 1,484,567.50",
                 "Deposits held: 500,000.00", "Net amount due after deposits: 984,567.50", "UGX 984,567.50",
                 "Open invoices", "61", "Aging of open items", "Page 1");
+    }
+
+    /**
+     * ADR-S108: old balances entered in the period are part of the balance brought forward, each with its old number.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void oldBalancesAreNamedUnderTheBalanceBroughtForward() throws Exception {
+        Map<String, Object> st = statement("ar", 1, true, null);
+        Map<String, Object> dated = new LinkedHashMap<>(Map.of("reference", "OB-2026-00007-1", "oldNumber", "OLD-001",
+                "oldDate", LocalDate.of(2026, 9, 12), "dueDate", Instant.parse("2026-10-11T21:00:00Z"), "amount",
+                "150000"));
+        st.put("oldBalances", Map.of("total", "250000", "lines", List.of(dated, Map.of("reference", "OB-2026-00007-2",
+                "amount", "100000"))));
+        Map<String, Object> deposits = new LinkedHashMap<>((Map<String, Object>) st.get("deposits"));
+        deposits.put("oldBalances", List.of(Map.of("reference", "DEP-9", "description", "Advance from the old books",
+                "amount", "70000")));
+        st.put("deposits", deposits);
+        Map<String, Object> aging = new LinkedHashMap<>((Map<String, Object>) st.get("aging"));
+        aging.put("documents", List.of(new LinkedHashMap<>(Map.of("documentNumber", "OB-2026-00007-1", "oldNumber",
+                "OLD-001", "oldDate", LocalDate.of(2026, 9, 12), "issueDate", Instant.parse("2026-11-30T21:00:00Z"),
+                "total", "150000", "residual", "150000", "daysOverdue", 50L))));
+        st.put("aging", aging);
+
+        String p1 = text(StatementPdf.render(st, "Abiliz Cafe", List.of(), null, ZoneId.of("Africa/Kampala")), 1);
+        assertThat(p1).contains("Balance brought forward",
+                "of which old invoice OLD-001 of 12 Sep 2026, due 12 Oct 2026", "150,000.00",
+                "of which old balance OB-2026-00007-2", "100,000.00", "of which DEP-9, Advance from the old books",
+                "70,000.00", "OLD-001 (OB-2026-00007-1)", "12 Sep 2026");
+
+        st.put("side", "ap");
+        st.remove("deposits");
+        assertThat(text(StatementPdf.render(st, "Abiliz Cafe", List.of(), null, ZoneId.of("Africa/Kampala")), 1))
+                .contains( "of which old bill OLD-001 of 12 Sep 2026");
     }
 
     @Test
