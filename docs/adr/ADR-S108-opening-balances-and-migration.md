@@ -1,9 +1,10 @@
 # ADR-S108 — Opening balances and the move from the old books
 
 - Status: **accepted as a design** (owner, 2026-12-23, plan version 4; order of the steps changed on 2026-12-24, version 5).
-  **Built so far: step 1**, the ledger rule and the backend for old customer debts and advances, and **step 2a**, the
-  reports (section 11). No screen enters old balances through it yet. Each step below is its own pull request, and the step
-  that builds a rule updates this file. The feature is off until the installation switches it on (section 9)
+  **Built so far: step 1**, the ledger rule and the backend for old customer debts and advances, **step 2a**, the reports
+  (section 11), and **step 2b**, no reminders and credit blocks (section 12). No screen enters old balances through it yet.
+  Each step below is its own pull request, and the step that builds a rule updates this file. The feature is off until the
+  installation switches it on (section 9)
 - Builds on: [ADR-S005](ADR-S005-accounting-completion.md) (the Opening Balances page, `OpeningBalanceService`),
   [ADR-S080](ADR-S080-foreign-currency-deposits.md) (customer deposits), [ADR-S090](ADR-S090-opening-stock-import.md)
   (opening stock import), [ADR-S103](ADR-S103-fixed-asset-ledger.md) (asset import),
@@ -258,13 +259,42 @@ Proof that nothing else changes: `OldBalancesInReportsIT` lets three companies d
 balances, one that used the older page and one with a cut-off date. It asks every report and every page of figures, and
 names for each the only fields that may differ.
 
+### 12. Old debts wait until the move is finished (step 2b)
+
+An old debt is owed and can be overdue from the first day. But until the balances have been compared with the old books,
+nobody is reminded of it, charged a fee for it or refused credit over it. `OpeningDocument.waits` says which debts these
+are: the entry (`OpeningBalanceBatch`) belongs to the current round of a migration that is open. There is no column to keep
+up to date, so finishing sets every old debt free at the same moment. When a finished migration is opened again, a new round
+starts: debts of the earlier round stay in collection, and those added now wait.
+
+| Where | An old debt that waits |
+|---|---|
+| Reminder run with its fee and credit hold; worklist | Is left out. An ordinary invoice of the same customer is chased as always, by its own days. By e-mail the reminder comes without the statement, which would ask for the old debt as well |
+| Follow-up card | Is in the amounts due and overdue and marked in the lines; status and suggested level look only at the rest. A promise to pay is for the rest, or for the old debt when that is all they owe |
+| Monthly statements, and statements to every customer | The customer is skipped and counted in `oldDebts`. A customer somebody chooses gets theirs |
+| Credit checks: orders, deliveries, invoices, the till, group limits, the credit period, the daily hold | Does not count |
+| Figures of credit: exposure, credit control, quotation, till | Is shown beside the exposure as `oldDebts`, and is in no other figure |
+| Use of the credit limit in reports (Credit Utilisation, Outstanding Customer Balances) | Is in what they owe, and not in what they use of the limit |
+| Advice "30+ days overdue with open orders", and the advice of the sales presentation to make collection calls | Does not count, because they recommend a credit hold and calls |
+| Customer page of the CRM, ageing, customer portal, lists of open invoices, all other reports | As in section 11: owed, and overdue at once |
+
+- **Beside the exposure, not in it.** Every place that asks for room (headroom, till, alerts, the limit of a group, what a
+  till takes along offline) reads the exposure. If waiting debts were inside it, each of them would need an exception, and a
+  forgotten one would stop a sale.
+- `oldDebts` appears in an answer only when there are any, so no other company sees a difference.
+- Receipts not yet allocated, open credit notes and advances count as always, old advances too: that is money the company
+  holds. As the old debt does not count against it yet, they can give such a customer more room than they had.
+- A balance entered on the older page (`POST /opening-balances`) never waits, also when the company sets a cut-off date
+  later: it was not entered for the move, and it is in collection already.
+- The start date for reminder and fee days after finishing comes with step 5a.
+
 ## Steps
 
 | Step | Content | Status |
 |---|---|---|
 | 1 | Ledger rule, cut-off date, entries for customer debts and advances | Built |
 | 2a | Old balances are no sales, and the two dates in every report | Built |
-| 2b | No reminders, fees or credit blocks for old debts until finishing | Planned |
+| 2b | No reminders, fees or credit blocks for old debts until finishing | Built |
 | 3 | Customer screens, financial history and the screen for the cut-off date | Planned |
 | 6a | The same for suppliers, bank and cash, old tax debts and other accounts | Planned |
 | | **First use:** a company can enter all its old balances | |

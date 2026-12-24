@@ -2584,12 +2584,14 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Step 2a: old balances are no sales; the two dates in every report (V879_1, views only). No new route. Optional
   fields `oldBalances`, `oldNumber`, `oldDate` in existing answers, only where a company has old balances. Also corrects
   the sales, tax and purchase figures of companies that used `POST /opening-balances`
-- [ ] Step 2b: old debts stay quiet until finishing
+- [x] Step 2b: old debts wait until the move is finished: no reminder, fee, statement run or credit refusal over them. No
+  new route and no new column. Optional fields `oldDebts` (credit, till, quotation, follow-up card, statement run) and
+  `oldDebt` (its lines), only where such debts exist
 - [ ] Step 3: customer screens; step 6a: suppliers, bank, cash, old tax debts, other accounts; then the first use
 - [ ] Step 4: Excel; steps 5a and 5b: finishing, late balances; step 6b: stock and fixed assets; step 2c: VAT on old advances
 - Tests: `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`, `OpeningMigrationIT`; nothing changes without a migration:
   `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`; reports: `OldBalancesInReportsIT`,
-  `OldBalancesAreOpeningIT`, `OldBalancesElsewhereIT`
+  `OldBalancesAreOpeningIT`, `OldBalancesElsewhereIT`; collection and credit: `OldDebtsWaitIT`
 
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
