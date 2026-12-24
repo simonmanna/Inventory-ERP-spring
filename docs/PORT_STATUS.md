@@ -2582,7 +2582,7 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 ## Opening balances and the move from the old books (ADR-S108; no Nest counterpart)
 
 [ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request. Off on an installation until
-`OPENING_BALANCE_MIGRATION_ENABLED`, which stays off until step 3 is live.
+`OPENING_BALANCE_MIGRATION_ENABLED`, which stays off until step 6a is live.
 - [x] Step 1: balance date on opening entries, cut-off date, Opening Balance Equity (3900), entries for old customer debts
   and advances with preview, approval, correction and reversal, duplicate check, integrity check I30 (V877–V879). Permissions
   `opening_balance:create`, `:approve`, `:close`; pair `opening_balance` (off by default); event `opening_balance.posted`
@@ -2592,11 +2592,26 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   - [x] POST /api/v1/opening-balances/entries/{id}/approve, /return, /cancel, /reverse, /lines/{lineId}/vat
   - Existing routes: `POST /opening-balances` answers 409 once a cut-off date is set. Opening count, opening stock import and
     asset import post to 3900 while a migration is open. Unchanged without a cut-off date
-- [ ] Step 2a: old balances are no sales; the two dates in every report
-- [ ] Step 2b: old debts stay quiet until finishing; VAT on old advances
-- [ ] Step 3: customer screens; step 4: Excel; steps 5a and 5b: finishing, late balances; step 6: the other areas
+- [x] Step 2a: old balances are no sales; the two dates in every report (V879_1, views only). No new route. Optional
+  fields `oldBalances`, `oldNumber`, `oldDate` in existing answers, only where a company has old balances. Also corrects
+  the sales, tax and purchase figures of companies that used `POST /opening-balances`
+- [x] Step 2b: old debts wait until the move is finished: no reminder, fee, statement run or credit refusal over them. No
+  new route and no new column. Optional fields `oldDebts` (credit, till, quotation, follow-up card, statement run) and
+  `oldDebt` (its lines), only where such debts exist
+- [x] Step 3: screens for customers (cut-off date, entries and their approval, section on the customer form, tab on the
+  customer page). `POST /opening-balances/preview` takes an optional `newPartner`; `GET /opening-balances/migration` says
+  `twoPersonRule`; `GET /opening-balances` leaves the entries of the new way out
+  - [x] GET /api/v1/opening-balances/summary
+  - [x] GET /api/v1/opening-balances/customers/{partnerId} (`invoice:read`)
+- [x] Step 6a: old supplier debts and advances, bank, cash, taxes and other accounts, with their screens (V879_2: `side` and
+  `paymentId` on a line; `bi.payments` leaves old advances out). After it is live the first company can start
+  - [x] GET /api/v1/opening-balances/accounts
+  - [x] GET /api/v1/opening-balances/suppliers/{partnerId} (`expense:read`)
+- [ ] Step 4: Excel; steps 5a and 5b: finishing, late balances; step 6b: stock and fixed assets; step 2c: VAT on old advances
 - Tests: `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`, `OpeningMigrationIT`; nothing changes without a migration:
-  `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`
+  `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`; reports: `OldBalancesInReportsIT`,
+  `OldBalancesAreOpeningIT`, `OldBalancesElsewhereIT`; collection and credit: `OldDebtsWaitIT`; the screens' figures:
+  `OpeningBalanceOverviewIT`, web `features/opening-balances/form.test.ts`; suppliers and accounts: `OpeningBalanceAreasIT`
 
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 

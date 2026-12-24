@@ -26,7 +26,7 @@
     { "tab": "Cash", "name": "Top payees", "viz": "bar", "dataset": "payments", "x": "partnerName", "metric": "SUM(\"amount\")", "where": "\"direction\" = 'outbound'", "width": 6 },
 
     { "tab": "Ledger", "name": "Journal entries", "viz": "kpi_trend", "dataset": "journal_lines", "metric": "COUNT(DISTINCT \"entryNumber\")", "width": 4 },
-    { "tab": "Ledger", "name": "Activity by report section", "viz": "donut", "dataset": "journal_lines", "x": "reportSection", "metric": "SUM(ABS(\"baseNet\"))", "width": 8, "height": 30 },
+    { "tab": "Ledger", "name": "Activity by report section", "viz": "donut", "dataset": "journal_lines", "x": "reportSection", "metric": "SUM(ABS(\"baseNet\"))", "where": "\"balanceDate\" IS NULL", "width": 8, "height": 30 },
     { "tab": "Ledger", "name": "Account balances", "viz": "table", "dataset": "journal_lines", "x": ["accountCode", "accountName", "reportSection"], "metrics": [{ "sql": "SUM(\"baseDebit\")", "label": "Debit" }, { "sql": "SUM(\"baseCredit\")", "label": "Credit" }, { "sql": "SUM(\"baseNet\")", "label": "Balance (Dr - Cr)" }], "limit": 300, "search": true, "width": 12, "height": 70 }
   ]
 }

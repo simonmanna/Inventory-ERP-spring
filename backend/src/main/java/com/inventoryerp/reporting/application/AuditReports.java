@@ -18,6 +18,7 @@ import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -429,7 +430,9 @@ public class AuditReports implements ReportProvider {
                 + " AND b.\"partnerId\" = a.\"partnerId\" AND b.id < a.id AND b.status::text NOT IN ('cancelled', 'draft')"
                 + " AND ((a.reference IS NOT NULL AND a.reference <> '' AND a.reference = b.reference) OR"
                 + " (a.\"totalAmount\" = b.\"totalAmount\" AND abs(extract(epoch FROM a.\"issueDate\" - b.\"issueDate\")) <="
-                + " ? * 86400)) LEFT JOIN \"Partner\" pt ON pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND"
+                // old bills all carry the day they were entered, so equal amounts on it say nothing
+                + " ? * 86400 AND NOT " + OpeningDocument.enteredBill("a") + " AND NOT "
+                + OpeningDocument.enteredBill("b") + ")) LEFT JOIN \"Partner\" pt ON pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND"
                 + " a.\"documentType\"::text = 'vendor_bill' AND a.status::text NOT IN ('cancelled', 'draft') AND"
                 + " a.\"issueDate\" >= ? AND a.\"issueDate\" < ? ORDER BY a.\"issueDate\"").params(days,
                 ctx.organizationId(), from(ctx), to(ctx)));
@@ -451,7 +454,8 @@ public class AuditReports implements ReportProvider {
                 + " a.amount AND b.id < a.id AND b.status::text <> 'cancelled' AND b.\"voidedAt\" IS NULL AND"
                 + " abs(extract(epoch FROM a.\"paymentDate\" - b.\"paymentDate\")) <= ? * 86400 LEFT JOIN \"Partner\" pt ON"
                 + " pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND a.\"partnerId\" IS NOT NULL AND"
-                + " a.status::text <> 'cancelled' AND a.\"voidedAt\" IS NULL AND a.\"refundOfId\" IS NULL AND"
+                + " a.status::text <> 'cancelled' AND a.\"voidedAt\" IS NULL AND a.\"refundOfId\" IS NULL AND "
+                + OpeningDocument.paid("a") + " AND " + OpeningDocument.paid("b") + " AND"
                 + " a.\"paymentDate\" >= ? AND a.\"paymentDate\" < ? ORDER BY a.\"paymentDate\"").params(days,
                 ctx.organizationId(), from(ctx), to(ctx)));
         Tables.Builder t = new Tables.Builder(ctx.zone(), text("partner", "Partner"), text("direction",
@@ -465,8 +469,8 @@ public class AuditReports implements ReportProvider {
     ReportBody anomalies(ReportContext ctx) {
         BigDecimal round = ctx.request().decimalOption("roundTo");
         List<Map<String, Object>> entries = SqlRows.list(jdbc.sql("SELECT e.id, e.\"entryNumber\", e.\"postingDate\","
-                + " e.\"createdAt\", e.description, e.\"sourceType\", " + MANUAL + " AS manual, sum(l.\"baseDebit\") AS"
-                + " amount, bool_or(c.key IN ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue')) AS sensitive,"
+                + " e.\"createdAt\", e.description, e.\"sourceType\", e.\"balanceDate\" IS NOT NULL AS old, " + MANUAL
+                + " AS manual, sum(l.\"baseDebit\") AS amount, bool_or(c.key IN ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue')) AS sensitive,"
                 + " coalesce(nullif(concat_ws(' ', u.\"firstName\", u.\"lastName\"), ''), e.\"createdBy\") AS \"createdBy\""
                 + " FROM \"JournalEntry\" e JOIN \"JournalLine\" l ON l.\"journalEntryId\" = e.id JOIN \"Account\" a ON"
                 + " a.id = l.\"accountId\" LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" LEFT JOIN \"User\" u"
@@ -475,12 +479,17 @@ public class AuditReports implements ReportProvider {
                 .params(ctx.organizationId(), from(ctx), to(ctx)));
         double sum = 0;
         double sq = 0;
+        int n = 0;
         for (Map<String, Object> e : entries) {
-            double v = dec(e.get("amount")).doubleValue();
-            sum += v;
-            sq += v * v;
+            // a balance taken over from other books is as large as it is: it says nothing about the usual size of an
+            // entry
+            if (!Boolean.TRUE.equals(e.remove("old"))) {
+                double v = dec(e.get("amount")).doubleValue();
+                sum += v;
+                sq += v * v;
+                n++;
+            }
         }
-        int n = entries.size();
         double mean = n == 0 ? 0 : sum / n;
         double sd = n < 2 ? 0 : Math.sqrt(Math.max(0, sq / n - mean * mean));
         BigDecimal limit = BigDecimal.valueOf(mean + 3 * sd).setScale(2, RoundingMode.HALF_UP);

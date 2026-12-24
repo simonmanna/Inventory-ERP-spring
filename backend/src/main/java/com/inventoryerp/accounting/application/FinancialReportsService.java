@@ -84,6 +84,9 @@ public class FinancialReportsService {
      * Trial balance. {@code view = pre_closing} leaves out the period / fiscal-year closing entries (P&L accounts keep
      * their period activity); default / {@code post_closing} includes them. Snapshots are cumulative, so they answer
      * only an open-ended post-closing request (ACC-1, B10).
+     *
+     * <p>With {@code from} the rows are what happened in the period. Old balances entered in it (ADR-S108) are not:
+     * they come apart in {@code oldBalances}, only when there are any.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> trialBalance(String from, String to, String view) {
@@ -108,8 +111,24 @@ public class FinancialReportsService {
             return body("rows", rows, "totals", body("debit", plain(td), "credit", plain(tc)),
                     "balanced", td.subtract(tc).abs().compareTo(TB_EPSILON) <= 0, "source", "snapshot", "asOf", snap);
         }
-        Map<String, BigDecimal[]> grouped = ledger.balances(org(), LedgerQueries.date(from, zone()), LedgerQueries.dateEnd(to, zone()), null,
-                preClosing);
+        Map<String, Object> out = trialRows(ledger.balances(org(), LedgerQueries.date(from, zone()),
+                LedgerQueries.dateEnd(to, zone()), null, preClosing));
+        out.put("source", "live");
+        if (ranged) {
+            Map<String, BigDecimal[]> old = ledger.oldBalances(org(), LedgerQueries.date(from, zone()),
+                    LedgerQueries.dateEnd(to, zone()));
+            if (!old.isEmpty()) {
+                out.put("oldBalances", trialRows(old));
+            }
+        }
+        if (view != null) {
+            out.put("view", preClosing ? "pre_closing" : "post_closing");
+        }
+        return out;
+    }
+
+    /** {@code rows}, {@code totals} and {@code balanced} of a trial balance. */
+    private Map<String, Object> trialRows(Map<String, BigDecimal[]> grouped) {
         Map<String, AccountMeta> meta = accounts.ledgerMeta(grouped.keySet());
         BigDecimal td = BigDecimal.ZERO;
         BigDecimal tc = BigDecimal.ZERO;
@@ -127,12 +146,8 @@ public class FinancialReportsService {
         }
         rows.sort(Comparator.<Map<String, Object>>comparingInt(r -> (Integer) r.get("sortOrder"))
                 .thenComparing(r -> (String) r.get("code"), AccountResolverService::localeCompare));
-        Map<String, Object> out = body("rows", rows, "totals", body("debit", plain(td), "credit", plain(tc)),
-                "balanced", td.subtract(tc).abs().compareTo(TB_EPSILON) <= 0, "source", "live");
-        if (view != null) {
-            out.put("view", preClosing ? "pre_closing" : "post_closing");
-        }
-        return out;
+        return body("rows", rows, "totals", body("debit", plain(td), "credit", plain(tc)),
+                "balanced", td.subtract(tc).abs().compareTo(TB_EPSILON) <= 0);
     }
 
     private String rangeSql(Map<String, Object> params, String from, String to) {
@@ -175,6 +190,9 @@ public class FinancialReportsService {
      * {@code pageSize} up to {@value #ACCOUNT_LEDGER_PAGE_MAX}); the running balance of a page starts from everything
      * before it, and {@code closingBalance} is always the balance at the end of the range. An unpaged request over
      * {@value #ACCOUNT_LEDGER_UNPAGED_MAX} lines is refused instead of loading them all.
+     *
+     * <p>Old balances entered in the range (ADR-S108) are no lines of it: they are part of {@code openingBalance}, and
+     * {@code oldBalances} says how much of it, only when there are any.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> accountLedger(String accountId, String from, String to, Integer page, Integer pageSize) {
@@ -199,9 +217,13 @@ public class FinancialReportsService {
                     + " AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" < ?")
                     .params(org(), accountId, FiscalPeriodControl.ts(start)).query(BigDecimal.class).single();
         }
+        BigDecimal[] old = ledger.oldBalances(org(), start, LedgerQueries.dateEnd(to, zone())).get(accountId);
+        if (old != null) {
+            opening = opening.add(old[0]).subtract(old[1]);
+        }
         String inRange = " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
                 + " WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acct AND e.status::text IN ('posted', 'reversed')"
-                + range;
+                + LedgerQueries.MOVEMENTS + range;
         // a stable order, so pages neither repeat nor skip lines posted on the same instant
         String order = " ORDER BY e.\"postingDate\" ASC, e.\"entryNumber\" ASC, l.\"lineNumber\" ASC, l.id ASC";
         boolean paged = page != null || pageSize != null;
@@ -261,6 +283,9 @@ public class FinancialReportsService {
         AccountMeta meta = account == null ? null : accounts.meta(java.util.Set.of(accountId)).get(accountId);
         Map<String, Object> out = body("account", account, "normalBalance", meta == null ? "debit" : meta.normalBalance(),
                 "openingBalance", plain(opening), "lines", rows, "closingBalance", plain(closing));
+        if (old != null) {
+            out.put("oldBalances", plain(old[0].subtract(old[1])));
+        }
         if (paged) {
             out.put("page", pageNo);
             out.put("pageSize", size);
@@ -501,7 +526,8 @@ public class FinancialReportsService {
      * line let non-cash legs of a multi-line entry shift amounts between sections). Revaluation of cash balances
      * ({@code fx_revaluation} entries and their reversals) is not a cash flow: it is reported as
      * {@code effectOfExchangeRateChanges}, and {@code reconciled} proves opening + net cash flow + that effect = the
-     * ledger's closing cash.
+     * ledger's closing cash. Money that was there already at the cut-off date and was entered in the period (ADR-S108)
+     * is no cash flow either: it is part of {@code openingCash}, and {@code oldBalances} says how much of it.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> cashFlow(String fromRaw, String toRaw) {
@@ -517,11 +543,13 @@ public class FinancialReportsService {
                     "netCashFlow", "0", "effectOfExchangeRateChanges", "0", "closingCash", "0", "actualClosingCash", "0",
                     "reconciled", true);
         }
-        BigDecimal opening = from == null ? BigDecimal.ZERO : sumCash(cash, null, from);
+        BigDecimal old = ledger.oldBalances(org(), from, to).entrySet().stream().filter(b -> cash.contains(b.getKey()))
+                .map(b -> b.getValue()[0].subtract(b.getValue()[1])).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal opening = (from == null ? BigDecimal.ZERO : sumCash(cash, null, from)).add(old);
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("org", org());
         params.put("cash", cash);
-        StringBuilder period = new StringBuilder();
+        StringBuilder period = new StringBuilder(LedgerQueries.MOVEMENTS);
         if (from != null) {
             period.append(" AND e.\"postingDate\" >= :from");
             params.put("from", FiscalPeriodControl.ts(from));
@@ -568,11 +596,16 @@ public class FinancialReportsService {
         BigDecimal net = operating.add(investing).add(financing);
         BigDecimal closing = opening.add(net).add(fxEffect);
         BigDecimal actual = sumCash(cash, to, null);
-        return body("from", fromRaw, "to", toRaw, "openingCash", plain(opening), "operating", plain(operating),
+        Map<String, Object> out = body("from", fromRaw, "to", toRaw, "openingCash", plain(opening), "operating",
+                plain(operating),
                 "investing", plain(investing), "financing", plain(financing), "netCashFlow", plain(net),
                 "effectOfExchangeRateChanges", plain(fxEffect), "closingCash", plain(closing),
                 "actualClosingCash", plain(actual),
                 "reconciled", closing.subtract(actual).abs().compareTo(new BigDecimal("0.01")) <= 0);
+        if (old.signum() != 0) {
+            out.put("oldBalances", plain(old));
+        }
+        return out;
     }
 
     /**

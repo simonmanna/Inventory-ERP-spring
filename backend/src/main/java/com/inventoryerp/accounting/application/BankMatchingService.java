@@ -521,14 +521,15 @@ public class BankMatchingService {
     /**
      * A GL line counts as unreconciled (review R5) when no statement line is matched to it and its entry is neither a
      * payment's (those reconcile through the payment), a statement line's rule posting, a revaluation or designation
-     * (base-only adjustments, not bank movements). Callers alias the line {@code l} and its entry {@code e}.
+     * (base-only adjustments, not bank movements), nor the balance the account had at the cut-off date (ADR-S108): the
+     * bank shows that as its opening balance. Callers alias the line {@code l} and its entry {@code e}.
      */
     static final String UNMATCHED_JOURNAL_LINE = "NOT EXISTS (SELECT 1 FROM \"BankStatementLine\" b WHERE"
             + " b.\"organizationId\" = l.\"organizationId\" AND b.\"matchedJournalLineId\" = l.id) AND NOT EXISTS (SELECT 1"
             + " FROM \"BankStatementLine\" b WHERE b.\"organizationId\" = l.\"organizationId\" AND b.\"journalEntryId\" ="
             + " e.id) AND NOT EXISTS (SELECT 1 FROM \"Payment\" p WHERE p.\"organizationId\" = l.\"organizationId\" AND"
             + " p.\"journalEntryId\" = e.id) AND coalesce(e.\"sourceType\", '') NOT IN ('payment', 'bank_statement_line',"
-            + " 'fx_revaluation', 'fx_designation')";
+            + " 'fx_revaluation', 'fx_designation')" + LedgerQueries.MOVEMENTS;
 
     /**
      * Closest unreconciled posted GL line on the bank account for a statement line (review R5): money in pairs with a

@@ -61,6 +61,8 @@ export function buildAnalysis(data: PresentationData, base: Base): AnalysisSlide
   const top5Share = sum(data.topCustomers.slice(0, 5).map((c) => c.sharePercent ?? 0));
   const ar = data.receivables;
   const overdueShare = ar.total ? (ar.overdue / ar.total) * 100 : 0;
+  // Old debts are not collected before the move from the old books is finished.
+  const collectShare = ar.total ? ((ar.overdue - (ar.overdueWaiting ?? 0)) / ar.total) * 100 : 0;
   const marginPct = k.marginPercent?.current ?? null;
   const marginPts = marginPct != null && k.marginPercent?.previous != null ? marginPct - k.marginPercent.previous : null;
 
@@ -207,7 +209,7 @@ export function buildAnalysis(data: PresentationData, base: Base): AnalysisSlide
     list: [
       `Collected ${money(k.collections.current, cur)} this period (${arrow(k.collections.changePercent, k.collections.current)}).`,
       `Collections were ${pct(k.revenue.current ? (k.collections.current / k.revenue.current) * 100 : null)} of revenue invoiced in the period.`,
-      ...(overdueShare >= 30 ? ['More than 30% of receivables is overdue: prioritise collection calls.'] : []),
+      ...(collectShare >= 30 ? ['More than 30% of receivables is overdue: prioritise collection calls.'] : []),
     ],
     chart: { type: 'bar', title: '', xTitle: '', yTitle: `Amount (${cur})`, series: `Open balance (${cur})`, labels: ar.aging.map((a) => a.bucket), values: ar.aging.map((a) => a.amount) },
   };

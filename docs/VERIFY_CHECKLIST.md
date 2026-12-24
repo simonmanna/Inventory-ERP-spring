@@ -980,7 +980,7 @@ with `{scope:"database", backupFile, targetDatabase}`) and compare live with res
 ```sql
 SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
 SELECT count(*) FROM information_schema.views WHERE table_schema = 'reporting';    -- 8
-SELECT max(version::int) FROM flyway_schema_history WHERE success;                 -- 120
+SELECT max(version::numeric) FROM flyway_schema_history WHERE success;             -- 120
 SELECT (SELECT count(*) FROM "WeighbridgeTicket"), (SELECT count(*) FROM "CrushingRun"), (SELECT count(*) FROM "PortalAccount"),
        (SELECT count(*) FROM "MobileMoneyCollection"), (SELECT count(*) FROM "AlertEvent"), (SELECT count(*) FROM "PriceList");
 ```

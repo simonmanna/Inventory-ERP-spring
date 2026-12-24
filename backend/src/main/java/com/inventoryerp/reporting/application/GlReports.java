@@ -9,6 +9,9 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.reporting.application.LedgerAggregator.AccountInfo;
+import com.inventoryerp.reporting.application.LedgerAggregator.Entries;
+import com.inventoryerp.reporting.application.LedgerAggregator.OldBalances;
+import com.inventoryerp.reporting.application.LedgerAggregator.Opening;
 import com.inventoryerp.reporting.application.LedgerAggregator.Segment;
 import com.inventoryerp.reporting.application.StatementLayoutService.Layout;
 import com.inventoryerp.reporting.application.StatementLayoutService.Line;
@@ -286,8 +289,14 @@ public class GlReports implements ReportProvider {
         return v == null ? new BigDecimal[] {BigDecimal.ZERO, BigDecimal.ZERO} : v;
     }
 
-    private ReportPeriod before(ReportContext ctx) {
-        return new ReportPeriod("OPEN", "", null, ctx.current().from().minusDays(1));
+    /** How a report names the part of its opening figure that was entered in the period as old balances (ADR-S108). */
+    static final String OLD_BALANCES = "of which old balances entered in this period";
+
+    /** The lines of the old balances entered in the period: drill from {@link #OLD_BALANCES}. */
+    static Drill oldLines(ReportContext ctx, ReportPeriod period, OldBalances old, List<String> accountIds) {
+        Map<String, Object> p = new LinkedHashMap<>(lines(ctx, period.from(), period.to(), accountIds).params());
+        p.put("journalIds", old.journals());
+        return Drill.report(LedgerReports.JOURNAL_LINES, p);
     }
 
     private Map<String, String> names(String table, String org) {
@@ -301,31 +310,45 @@ public class GlReports implements ReportProvider {
 
     ReportBody trialBalance(ReportContext ctx) {
         Map<String, AccountInfo> accounts = ledger.accounts(ctx.organizationId());
-        Map<String, BigDecimal[]> open = ledger.balances(ctx, before(ctx));
+        Opening open = ledger.opening(ctx, ctx.current());
         Map<String, BigDecimal[]> mov = ledger.balances(ctx, ctx.current());
         boolean zero = "yes".equals(ctx.request().option("includeZero"));
-        Tables.Builder t = new Tables.Builder(ctx.zone(), text("code", "Code"), text("account", "Account"),
+        List<Column> cols = new ArrayList<>(List.of(text("code", "Code"), text("account", "Account"),
                 text("category", "Category"), money("openingDebit", "Opening Dr"), money("openingCredit",
                         "Opening Cr"), money("debit", "Period Dr"), money("credit", "Period Cr"),
-                money("closingDebit", "Closing Dr"), money("closingCredit", "Closing Cr"));
+                money("closingDebit", "Closing Dr"), money("closingCredit", "Closing Cr")));
+        if (!open.old().amounts().isEmpty()) {
+            cols.addAll(5, List.of(money("oldDebit", "of which old balances Dr"), money("oldCredit",
+                    "of which old balances Cr")));
+        }
+        Tables.Builder t = new Tables.Builder(ctx.zone(), cols);
         for (AccountInfo a : accounts.values()) {
             if (!ctx.request().accountIds().isEmpty() && !ctx.request().accountIds().contains(a.id())) {
                 continue;
             }
-            BigDecimal[] o = get(open, a.id());
+            BigDecimal[] o = get(open.balances(), a.id());
             BigDecimal[] m = get(mov, a.id());
             BigDecimal ob = o[0].subtract(o[1]);
             BigDecimal cb = ob.add(m[0]).subtract(m[1]);
-            if (!zero && ob.signum() == 0 && m[0].signum() == 0 && m[1].signum() == 0) {
+            boolean hasOld = open.old().on(a.id());
+            if (!zero && ob.signum() == 0 && m[0].signum() == 0 && m[1].signum() == 0 && !hasOld) {
                 continue;
             }
-            t.line(Obj.of("_id", a.id(), "accountId", a.id(), "code", a.code(), "account", a.name(), "category",
-                    a.category(), "openingDebit", ob.max(BigDecimal.ZERO), "openingCredit", ob.negate().max(
-                            BigDecimal.ZERO), "debit", m[0], "credit", m[1], "closingDebit", cb.max(BigDecimal.ZERO),
-                    "closingCredit", cb.negate().max(BigDecimal.ZERO)), Map.of("debit", lines(ctx, ctx.current()
+            BigDecimal[] was = get(open.old().amounts(), a.id());
+            BigDecimal old = was[0].subtract(was[1]);
+            Map<String, Drill> drill = new LinkedHashMap<>(Map.of("debit", lines(ctx, ctx.current()
                     .from(), ctx.current().to(), List.of(a.id())), "credit", lines(ctx, ctx.current().from(),
                     ctx.current().to(), List.of(a.id())), "closingDebit", lines(ctx, null, ctx.current().to(),
                     List.of(a.id())), "closingCredit", lines(ctx, null, ctx.current().to(), List.of(a.id()))));
+            if (hasOld) {
+                drill.put(old.signum() > 0 ? "oldDebit" : "oldCredit", oldLines(ctx, ctx.current(), open.old(),
+                        List.of(a.id())));
+            }
+            t.line(Obj.of("_id", a.id(), "accountId", a.id(), "code", a.code(), "account", a.name(), "category",
+                    a.category(), "openingDebit", ob.max(BigDecimal.ZERO), "openingCredit", ob.negate().max(
+                            BigDecimal.ZERO), "oldDebit", old.max(BigDecimal.ZERO), "oldCredit", old.negate().max(
+                            BigDecimal.ZERO), "debit", m[0], "credit", m[1], "closingDebit", cb.max(BigDecimal.ZERO),
+                    "closingCredit", cb.negate().max(BigDecimal.ZERO)), drill);
         }
         boolean all = ctx.request().accountIds().isEmpty();
         if (all) {
@@ -428,12 +451,19 @@ public class GlReports implements ReportProvider {
             t.add("total", 0, true, Obj.of("_id", h[0], "label", h[2], "amount", sum), Map.of(), false);
         }
         BigDecimal net = sections.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal opening = cashBalance(ctx, accounts, ctx.current().from().minusDays(1));
-        BigDecimal closing = cashBalance(ctx, accounts, ctx.current().to());
+        Opening open = ledger.opening(ctx, ctx.current());
+        BigDecimal opening = cash(accounts, open.balances());
+        BigDecimal closing = cash(accounts, ledger.balances(ctx, new ReportPeriod("C", "", null, ctx.current().to())));
         t.add("total", 0, true, Obj.of("_id", "NET", "label", "Net increase / (decrease) in cash", "amount", net),
                 Map.of(), false);
         t.add("subtotal", 0, true, Obj.of("_id", "OPENING_CASH", "label", "Cash at beginning of period", "amount",
                 opening), Map.of(), false);
+        BigDecimal old = cash(accounts, open.old().amounts());
+        if (old.signum() != 0) {
+            t.add("kpi", 1, false, Obj.of("_id", "OLD_BALANCES", "label", OLD_BALANCES, "amount", old),
+                    Map.of("amount", oldLines(ctx, ctx.current(), open.old(), open.old().amounts().keySet().stream()
+                    .filter(cash::contains).toList())), false);
+        }
         t.add("total", 0, true, Obj.of("_id", "CLOSING_CASH", "label", "Cash at end of period", "amount",
                 closing), Map.of(), false);
         t.tie("CASH_RECONCILES", "Opening cash plus net cash flow equals closing cash", opening.add(net), closing);
@@ -441,10 +471,10 @@ public class GlReports implements ReportProvider {
         return t.build(false);
     }
 
-    private BigDecimal cashBalance(ReportContext ctx, Map<String, AccountInfo> accounts, LocalDate to) {
+    /** Debit balance of the cash and cash-equivalent accounts among {@code balances}. */
+    static BigDecimal cash(Map<String, AccountInfo> accounts, Map<String, BigDecimal[]> balances) {
         BigDecimal sum = BigDecimal.ZERO;
-        for (Map.Entry<String, BigDecimal[]> b : ledger.balances(ctx, new ReportPeriod("C", "", null, to))
-                .entrySet()) {
+        for (Map.Entry<String, BigDecimal[]> b : balances.entrySet()) {
             AccountInfo a = accounts.get(b.getKey());
             if (a != null && StatementLayoutService.CASH_CATEGORIES.contains(a.category())) {
                 sum = sum.add(b.getValue()[0]).subtract(b.getValue()[1]);
@@ -471,13 +501,14 @@ public class GlReports implements ReportProvider {
 
     ReportBody changesInEquity(ReportContext ctx) {
         Map<String, AccountInfo> accounts = ledger.accounts(ctx.organizationId());
-        Map<String, BigDecimal[]> open = ledger.balances(ctx, before(ctx));
+        Opening open = ledger.opening(ctx, ctx.current());
         Map<String, BigDecimal> mov = equityMovements(ctx, ctx.current(), false);
         Predicate<AccountInfo> pl = a -> StatementLayoutService.PL_SECTIONS.contains(a.section());
         Predicate<AccountInfo> re = a -> "3100".equals(a.code()) || nameHas(a, "retained");
         Predicate<AccountInfo> oci = a -> cat(a, "other_comprehensive_income");
         Predicate<AccountInfo> capital = a -> "equity".equals(a.section()) && !re.test(a) && !oci.test(a);
         BigDecimal[] opening = new BigDecimal[3];
+        BigDecimal[] old = {BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
         BigDecimal[] profit = new BigDecimal[3];
         BigDecimal[] ociMov = new BigDecimal[3];
         BigDecimal[] other = new BigDecimal[3];
@@ -488,7 +519,8 @@ public class GlReports implements ReportProvider {
             other[i] = BigDecimal.ZERO;
         }
         for (AccountInfo a : accounts.values()) {
-            BigDecimal[] o = get(open, a.id());
+            BigDecimal[] o = get(open.balances(), a.id());
+            BigDecimal[] was = get(open.old().amounts(), a.id());
             BigDecimal ob = o[1].subtract(o[0]);
             BigDecimal m = mov.getOrDefault(a.id(), BigDecimal.ZERO);
             int col = capital.test(a) ? 0 : (re.test(a) || pl.test(a)) ? 1 : oci.test(a) ? 2 : -1;
@@ -496,6 +528,7 @@ public class GlReports implements ReportProvider {
                 continue;
             }
             opening[col] = opening[col].add(ob);
+            old[col] = old[col].add(was[1]).subtract(was[0]);
             if (pl.test(a)) {
                 profit[col] = profit[col].add(m);
             } else if (oci.test(a)) {
@@ -519,6 +552,12 @@ public class GlReports implements ReportProvider {
             }
             t.add((String) r[3], 0, "subtotal".equals(r[3]), Obj.of("_id", r[0], "label", r[1], "capital", v[0],
                     "retained", v[1], "oci", v[2], "total", v[0].add(v[1]).add(v[2])), Map.of(), false);
+            if ("OPENING".equals(r[0]) && java.util.Arrays.stream(old).anyMatch(x -> x.signum() != 0)) {
+                t.add("kpi", 1, false, Obj.of("_id", "OLD_BALANCES", "label", OLD_BALANCES, "capital", old[0],
+                        "retained", old[1], "oci", old[2], "total", old[0].add(old[1]).add(old[2])),
+                        Map.of("total", oldLines(ctx, ctx.current(), open.old(), open.old().amounts().keySet().stream()
+                        .filter(id -> capital.or(re).or(pl).or(oci).test(accounts.get(id))).toList())), false);
+            }
         }
         BigDecimal total = closing[0].add(closing[1]).add(closing[2]);
         t.add("total", 0, true, Obj.of("_id", "CLOSING", "label", "Balance at " + ctx.current().to(), "capital",
@@ -538,7 +577,7 @@ public class GlReports implements ReportProvider {
 
     ReportBody retainedEarnings(ReportContext ctx) {
         Map<String, AccountInfo> accounts = ledger.accounts(ctx.organizationId());
-        Map<String, BigDecimal[]> open = ledger.balances(ctx, before(ctx));
+        Map<String, BigDecimal[]> open = ledger.opening(ctx, ctx.current()).balances();
         Map<String, BigDecimal> mov = equityMovements(ctx, ctx.current(), false);
         Map<String, BigDecimal> closingEntries = equityMovements(ctx, ctx.current(), true);
         BigDecimal reOpen = BigDecimal.ZERO;
@@ -593,9 +632,8 @@ public class GlReports implements ReportProvider {
             return t.build(false);
         }
         ReportRequest r = ctx.request().withAccounts(ids);
-        Map<String, BigDecimal[]> open = ledger.balances(new ReportContext(ctx.organizationId(), ctx.definition(), r,
-                ctx.zone(), ctx.current(), List.of(), false, false, false, ctx.today(), ctx.fiscalStart()),
-                before(ctx));
+        Opening open = ledger.opening(new ReportContext(ctx.organizationId(), ctx.definition(), r, ctx.zone(),
+                ctx.current(), List.of(), false, false, false, ctx.today(), ctx.fiscalStart()), ctx.current());
         List<Map<String, Object>> lines = ledger.linesByAccount(ctx.organizationId(), r, ctx.zone(), ctx.current()
                 .from(), ctx.current().to(), MAX_LINES + 1);
         boolean truncated = lines.size() > MAX_LINES;
@@ -610,15 +648,21 @@ public class GlReports implements ReportProvider {
         BigDecimal totalCredit = BigDecimal.ZERO;
         for (String id : ids) {
             AccountInfo a = accounts.get(id);
-            BigDecimal[] o = get(open, id);
+            BigDecimal[] o = get(open.balances(), id);
             List<Map<String, Object>> ls = byAccount.getOrDefault(id, List.of());
-            if (ls.isEmpty() && o[0].compareTo(o[1]) == 0) {
+            if (ls.isEmpty() && o[0].compareTo(o[1]) == 0 && !open.old().on(id)) {
                 continue;
             }
             BigDecimal running = natural(a, o[0], o[1]);
             t.add("header", 0, true, Obj.of("_id", "A:" + id, "postingDate", null, "description", a.code() + " "
                     + a.name() + " — opening balance", "balance", running), Map.of("balance", lines(ctx, null,
                     ctx.current().from().minusDays(1), List.of(id))), false);
+            if (open.old().on(id)) {
+                BigDecimal[] was = open.old().amounts().get(id);
+                t.add("kpi", 1, false, Obj.of("_id", "OLD:" + id, "description", OLD_BALANCES, "balance",
+                        natural(a, was[0], was[1])), Map.of("balance", oldLines(ctx, ctx.current(), open.old(),
+                        List.of(id))), false);
+            }
             BigDecimal d = BigDecimal.ZERO;
             BigDecimal c = BigDecimal.ZERO;
             for (Map<String, Object> l : ls) {
@@ -652,9 +696,10 @@ public class GlReports implements ReportProvider {
         return t.build(false);
     }
 
+    /** The list of the entries of a period, so old balances entered in it are listed too. */
     ReportBody journalRegister(ReportContext ctx) {
         LedgerAggregator.Where w = ledger.where(ctx.organizationId(), ctx.request(), ctx.zone(), ctx.current()
-                .from(), ctx.current().to());
+                .from(), ctx.current().to(), Entries.ALL);
         List<Object> params = new ArrayList<>(w.params());
         params.add(MAX_LINES + 1);
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("""
@@ -704,27 +749,38 @@ public class GlReports implements ReportProvider {
 
     ReportBody rollForward(ReportContext ctx, Predicate<AccountInfo> family) {
         Map<String, AccountInfo> accounts = ledger.accounts(ctx.organizationId());
-        Map<String, BigDecimal[]> open = ledger.balances(ctx, before(ctx));
+        Opening open = ledger.opening(ctx, ctx.current());
         Map<String, BigDecimal[]> mov = ledger.balances(ctx, ctx.current());
-        Tables.Builder t = new Tables.Builder(ctx.zone(), text("code", "Code"), text("account", "Account"),
+        List<Column> cols = new ArrayList<>(List.of(text("code", "Code"), text("account", "Account"),
                 text("normal", "Normal"), money("opening", "Opening"), money("debit", "Debits"), money("credit",
-                        "Credits"), money("closing", "Closing"));
+                        "Credits"), money("closing", "Closing")));
+        if (accounts.values().stream().anyMatch(a -> family.test(a) && open.old().on(a.id()))) {
+            cols.add(4, money("old", "of which old balances"));
+        }
+        Tables.Builder t = new Tables.Builder(ctx.zone(), cols);
         for (AccountInfo a : accounts.values()) {
             if (!family.test(a) || !ctx.request().accountIds().isEmpty() && !ctx.request().accountIds().contains(
                     a.id())) {
                 continue;
             }
-            BigDecimal[] o = get(open, a.id());
+            BigDecimal[] o = get(open.balances(), a.id());
             BigDecimal[] m = get(mov, a.id());
-            if (o[0].compareTo(o[1]) == 0 && m[0].signum() == 0 && m[1].signum() == 0) {
+            boolean hasOld = open.old().on(a.id());
+            if (o[0].compareTo(o[1]) == 0 && m[0].signum() == 0 && m[1].signum() == 0 && !hasOld) {
                 continue;
             }
             BigDecimal opening = natural(a, o[0], o[1]);
             BigDecimal closing = opening.add(natural(a, m[0], m[1]));
+            BigDecimal[] was = get(open.old().amounts(), a.id());
             Drill d = lines(ctx, ctx.current().from(), ctx.current().to(), List.of(a.id()));
+            Map<String, Drill> drill = new LinkedHashMap<>(Map.of("debit", d, "credit", d, "closing", lines(ctx, null,
+                    ctx.current().to(), List.of(a.id()))));
+            if (hasOld) {
+                drill.put("old", oldLines(ctx, ctx.current(), open.old(), List.of(a.id())));
+            }
             t.line(Obj.of("_id", a.id(), "accountId", a.id(), "code", a.code(), "account", a.name(), "normal",
-                    a.normalBalance(), "opening", opening, "debit", m[0], "credit", m[1], "closing", closing),
-                    Map.of("debit", d, "credit", d, "closing", lines(ctx, null, ctx.current().to(), List.of(a.id()))));
+                    a.normalBalance(), "opening", opening, "old", natural(a, was[0], was[1]), "debit", m[0], "credit",
+                    m[1], "closing", closing), drill);
         }
         return t.build();
     }

@@ -19,8 +19,8 @@ import { cn } from '@/lib/utils';
 import { companyInstant } from '@/lib/dates';
 
 /** Customer dropdown with type-ahead search (partners search), styled like the order-line product picker. */
-export function PartnerPicker({ value, label, onPick, placeholder, className, pinned, type }: {
-  value: string; label?: string | null; onPick: (id: string, name: string) => void; placeholder?: string; className?: string;
+export function PartnerPicker({ value, label, onPick, placeholder, searchPlaceholder, className, pinned, type }: {
+  value: string; label?: string | null; onPick: (id: string, name: string) => void; placeholder?: string; searchPlaceholder?: string; className?: string;
   /** Only customers (or suppliers): `GET /partners?type=`. */
   type?: 'customer' | 'supplier';
   /** Options always listed first (e.g. the branch walk-in customer), whatever the search. */
@@ -44,7 +44,7 @@ export function PartnerPicker({ value, label, onPick, placeholder, className, pi
       onOpenChange={setOpen}
       loading={isFetching}
       placeholder={placeholder ?? tx('Select a customer…')}
-      searchPlaceholder={tx('Search customers…')}
+      searchPlaceholder={searchPlaceholder ?? tx('Search customers…')}
       clearLabel={tx('Clear')}
       className={className}
     />

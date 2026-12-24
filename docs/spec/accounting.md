@@ -1835,7 +1835,8 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
   person reconciling. `GET /bank-reconciliation/ledger-items?bankAccountId&asOf` lists the unreconciled ones (newest 200);
   `inTransitLineIds` on `GET` and `POST /bank-reconciliation/statement` counts them as outstanding. A line that is matched
   or dated after the day is refused (400). The ids stay in the audit record of the sign-off. They are never counted by
-  themselves, because an opening balance is also an unmatched ledger line.
+  themselves, because an opening balance is also an unmatched ledger line. (An opening entry with a balance date, ADR-S108,
+  is no longer listed: the bank shows it as its own opening balance.)
 - A sign-off dated after the company's today is refused: a lock freezes the ledger through its day.
 - A lock is refused (400) while a statement line up to its day is unmatched or partly matched, although the figures prove
   (month-end trial, 2026-12-23): it would freeze the month without the missing bank charge. `openStatementLines` on
@@ -1953,3 +1954,37 @@ cut-off date.
   date is a CHECK of the table.
 - Tests: `OpeningMigrationIT`, `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`; nothing else changes:
   `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`.
+
+### Old balances in reports (ADR-S108, step 2a)
+
+The rules are in [section 11 of the ADR](../adr/ADR-S108-opening-balances-and-migration.md#11-old-balances-in-reports-step-2a).
+An answer gets a new field, column or row only when old balances were posted in its period; otherwise it is what it was.
+
+| Report | Where old balances of the period are |
+|---|---|
+| `GET /reports/accounting/trial-balance?from&to` | apart, in `oldBalances: {rows, totals, balanced}` |
+| `…/account-ledger/{id}`, `…/cash-flow` | in `openingBalance` / `openingCash`; `oldBalances` is how much of it |
+| `…/detailed` | in `opening`; `accounts[].oldBalances`, `totals.oldBalances`. With `journalId` that journal is listed as it is |
+| `…/consolidated?statement=tb`, `/intercompany/consolidation?statement=tb`, `/analytic-dimensions/reports/trial-balance` | apart, in `oldBalances` |
+| `GET /accounts/cash-flow/report` | in `summary.openingBalance`; `summary.oldBalances` |
+| `GET /petty-cash-funds/{id}/statement` | in `openingBalance`; `oldBalances` |
+| Customer and supplier statements (also PDF, portal, Sales → Statements) | in `openingBalance`; `oldBalances: {total, lines}` with the old number, date and due date of each; advances in `deposits.oldBalances` |
+| Report centre: trial balance, account activity, deferred revenue | columns "of which old balances" beside the opening columns |
+| Report centre: general ledger, cash book, customer and supplier ledger and statement, cash flow, changes in equity | a row "of which old balances" under the opening row, with a drill-down to the entries |
+| Journal lines (report centre) | listed as a figure of their own under the lines |
+| Journal register, `…/general-ledger`, audit reports | listed like every entry, as before |
+
+- **`LedgerQueries`:** `MOVEMENTS` is the condition for events of a period, `OLD_BALANCES` its opposite, and
+  `oldBalances(org, from, to)` the small second query (it uses the partial index of V877). `balances(…)` with a first day
+  leaves old balances out, without one it is the ledger balance.
+- **`LedgerAggregator`** (report centre) takes `Entries.MOVEMENTS`, `OLD_BALANCES` or `ALL`. A report on chosen journals or
+  sources lists their opening entries as lines and does not add them to its opening figure.
+- **Tax:** `TaxSettlementService.preview`, the VAT part of integrity check I11, `TaxReportService` and the withholding
+  report compare events of the period only.
+- **Bank reconciliation:** an opening entry is never offered as the ledger side of a bank line.
+- **Audit lists** keep every entry. The usual size of an entry, from which "unusual amounts" is measured, is taken without
+  old balances.
+- Not covered yet: stock turnover and the stock ledger reports (step 6b); duplicate checks of old supplier bills (step 6a).
+- Tests: `OldBalancesInReportsIT` (every report, three companies with the same business), `OldBalancesAreOpeningIT` (the
+  example of the ADR in every ledger report), `OldBalancesElsewhereIT` (documents, views, consolidation, petty cash, bank,
+  withholding), `StatementPdfTest`.

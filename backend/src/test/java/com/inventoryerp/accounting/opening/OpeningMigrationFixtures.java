@@ -129,6 +129,11 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
                 "name", name, "isCustomer", true)).get("id").asString();
     }
 
+    String supplier(Books b, String name) {
+        return okAs(b, 201, "POST", "/partners", Map.of("code", "S-" + UUID.randomUUID().toString().substring(0, 6),
+                "name", name, "isSupplier", true)).get("id").asString();
+    }
+
     /** A sales invoice of today, posted; returns its id. */
     String invoice(Books b, String customer, Object amount) {
         String id = good(moneyAs(b, "POST", "/invoices", Map.of("partnerId", customer, "issueDate", today(b), "lines",

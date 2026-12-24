@@ -68,9 +68,12 @@ public class IntercompanyConsolidationService {
         this.readTx.setReadOnly(true);
     }
 
-    /** One member's ledger: net (debit − credit) per account and the eliminated part, in its own currency. */
-    private record Ledger(Map<String, BigDecimal> net, Map<String, BigDecimal> eliminated, Map<String, AccountMeta> meta,
-            Map<String, Trade> trade, String cogsAccountId, String stockAccountId) {}
+    /**
+     * One member's ledger: net (debit − credit) per account and the eliminated part, in its own currency; {@code old}
+     * are the old balances entered in the range (ADR-S108), which are not in the net.
+     */
+    private record Ledger(Map<String, BigDecimal> net, Map<String, BigDecimal> old, Map<String, BigDecimal> eliminated,
+            Map<String, AccountMeta> meta, Map<String, Trade> trade, String cogsAccountId, String stockAccountId) {}
 
     /**
      * What one member did with one counterpart in the range, in its own currency. As seller: intercompany revenue on
@@ -102,7 +105,11 @@ public class IntercompanyConsolidationService {
         return TenantContext.unscoped(() -> readTx.execute(s -> body.get()));
     }
 
-    /** {@code GET /intercompany/consolidation}. */
+    /**
+     * {@code GET /intercompany/consolidation}. With {@code from} it is what happened in the range: old balances a
+     * member entered in it come apart in {@code oldBalances} of the trial balance, before eliminations, only when there
+     * are any.
+     */
     public Map<String, Object> consolidation(String fromRaw, String toRaw, String statement) {
         String kind = statement == null || statement.isBlank() ? "pl" : statement;
         if (!"pl".equals(kind) && !"tb".equals(kind)) {
@@ -232,8 +239,34 @@ public class IntercompanyConsolidationService {
                 m.organizationId(), "code", m.code(), "name", m.name(), "currencyCode", m.currencyCode(),
                 "ownershipPercent", m.ownershipPercent().stripTrailingZeros().toPlainString(), "isParent", m.parent(),
                 "rate", rates.get(m.organizationId()).stripTrailingZeros().toPlainString())).toList();
-        return Obj.of("statement", kind, "from", fromRaw, "to", toRaw, "groupId", g.id(), "groupName", g.name(),
-                "currencyCode", g.currencyCode(), "companies", companies, "rows", out, "totals", totals);
+        Map<String, Object> result = Obj.of("statement", kind, "from", fromRaw, "to", toRaw, "groupId", g.id(),
+                "groupName", g.name(), "currencyCode", g.currencyCode(), "companies", companies, "rows", out, "totals",
+                totals);
+        List<Map<String, Object>> old = "tb".equals(kind) ? oldBalances(g, ledgers, rates) : List.of();
+        if (!old.isEmpty()) {
+            result.put("oldBalances", old);
+        }
+        return result;
+    }
+
+    /** Old balances per account and company in the group currency, before eliminations. */
+    private static List<Map<String, Object>> oldBalances(Group g, Map<String, Ledger> ledgers,
+            Map<String, BigDecimal> rates) {
+        Map<String, Map<String, Object>> rows = new java.util.TreeMap<>();
+        for (Member m : g.members()) {
+            Ledger l = ledgers.get(m.organizationId());
+            l.old().forEach((id, v) -> {
+                AccountMeta a = l.meta().get(id);
+                if (a != null && v.signum() != 0) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> byCompany = (Map<String, Object>) rows.computeIfAbsent(a.code(), c ->
+                            Obj.of("code", c, "name", a.name(), "byCompany", new LinkedHashMap<String, Object>()))
+                            .get("byCompany");
+                    byCompany.put(m.organizationId(), money(v.multiply(rates.get(m.organizationId()), MC)));
+                }
+            });
+        }
+        return new ArrayList<>(rows.values());
     }
 
     /** {@code GET /intercompany/reconciliation}: each pair's positions with each other in the group currency. */
@@ -299,16 +332,15 @@ public class IntercompanyConsolidationService {
             range.append(" AND e.\"postingDate\" <= ?");
             rangeParams.add(Timestamp.from(to));
         }
-        Map<String, BigDecimal> net = new LinkedHashMap<>();
-        List<Object> p = new ArrayList<>(List.of(org));
-        p.addAll(rangeParams);
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d,"
-                + " sum(l.\"baseCredit\") AS c FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
-                + " l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed')"
-                + range + " GROUP BY 1").params(p))) {
-            net.put((String) r.get("accountId"), SqlRows.dec(r, "d").subtract(SqlRows.dec(r, "c")));
+        Map<String, BigDecimal> old = from == null ? Map.of() : net(org, range + LedgerQueries.OLD_BALANCES,
+                rangeParams);
+        if (from != null) {
+            range.append(LedgerQueries.MOVEMENTS);
         }
-        Map<String, AccountMeta> meta = accounts.meta(net.keySet());
+        Map<String, BigDecimal> net = net(org, range.toString(), rangeParams);
+        HashSet<String> ids = new HashSet<>(net.keySet());
+        ids.addAll(old.keySet());
+        Map<String, AccountMeta> meta = accounts.meta(ids);
         Map<String, BigDecimal> eliminated = new HashMap<>();
         String[] ic = partners.partnersInGroup(org, g).keySet().toArray(String[]::new);
         if (ic.length > 0) {
@@ -355,7 +387,21 @@ public class IntercompanyConsolidationService {
                 meta.putAll(accounts.meta(new HashSet<>(extra)));
             }
         }
-        return new Ledger(net, eliminated, meta, trade, cogs, stock);
+        return new Ledger(net, old, eliminated, meta, trade, cogs, stock);
+    }
+
+    /** accountId → debit less credit of the entries {@code e} that {@code range} reads. */
+    private Map<String, BigDecimal> net(String org, String range, List<Object> rangeParams) {
+        Map<String, BigDecimal> net = new LinkedHashMap<>();
+        List<Object> p = new ArrayList<>(List.of(org));
+        p.addAll(rangeParams);
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d,"
+                + " sum(l.\"baseCredit\") AS c FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
+                + " l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed')"
+                + range + " GROUP BY 1").params(p))) {
+            net.put((String) r.get("accountId"), SqlRows.dec(r, "d").subtract(SqlRows.dec(r, "c")));
+        }
+        return net;
     }
 
     private String mapped(String org, String key) {

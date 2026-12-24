@@ -430,6 +430,17 @@ public class PostingService {
     }
 
     /**
+     * ADR-S108: {@code date} when an entry on these accounts may still be posted to it, else today: as
+     * {@link #openDateOrToday(Instant)}, and also today when a settled VAT period or a locked bank reconciliation
+     * covers that day for one of them.
+     */
+    public Instant openDateOrToday(Instant date, java.util.Collection<String> accountIds) {
+        String org = TenantContext.organizationId();
+        return date != null && fiscalPeriod.isOpen(date) && taxLockedThrough(org, date, accountIds, null) == null
+                && bankReconciledThrough(org, date, accountIds) == null ? date : Instant.now();
+    }
+
+    /**
      * POS readiness W2 (2026-12-14, owner decision): whether a POS sale and its payment can be dated {@code date} —
      * the books lock and the fiscal period allow it, and no settled VAT period covers it. An offline sale that reaches
      * the server after its period was closed is dated on the first open day instead of being refused (its stock side

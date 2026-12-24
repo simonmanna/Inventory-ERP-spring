@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Money Activity (port of {@code money-activity.service.ts}): one row per journal entry touching a money
  * account, classified by the shared taxonomy with every money-account leg attached; classification, direction
- * and filters all run in SQL so counts and totals cover every matching entry.
+ * and filters all run in SQL so counts and totals cover every matching entry. Money that was there already at the
+ * cut-off date (ADR-S108) is no activity: only the account's own page lists it, with the balance after it.
  */
 @Service
 public class MoneyActivityService {
@@ -89,7 +90,8 @@ public class MoneyActivityService {
                     "categoryOptions", MoneyActivityTaxonomy.CATEGORY_OPTIONS);
         }
         List<String> where = new ArrayList<>(List.of("je.\"organizationId\" = :org",
-                "je.status::text IN ('posted', 'reversed')", "jl.\"accountId\" IN (:money)"));
+                "je.status::text IN ('posted', 'reversed')", "jl.\"accountId\" IN (:money)",
+                "je.\"balanceDate\" IS NULL"));
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("org", orgId);
         params.put("money", moneyIds);

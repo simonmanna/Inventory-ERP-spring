@@ -83,6 +83,14 @@ describe('analysis slides in the weekly report', () => {
     expect(slides.find((s) => s.id === 'risks')!.list).toEqual(['WARNING — Overdue invoices: 3 customers are past due']);
   });
 
+  it('advises collection calls about what is collected, not about old debts that wait for the end of the move', () => {
+    const calls = (overdueWaiting?: number) => buildReport({ data: { ...data, receivables: { ...data.receivables, overdueWaiting } }, older: null, month: null, presenter: '' })
+      .find((s) => s.id === 'receivables')!.list!.some((l) => l.includes('collection calls'));
+    expect(calls()).toBe(true);
+    expect(calls(500_000)).toBe(true);
+    expect(calls(2_000_000)).toBe(false);
+  });
+
   it('leaves a slide out when its data is empty', () => {
     const empty = buildReport({ data: { ...data, salespeople: [], trend: { ...data.trend, buckets: [] } }, older: null, month: null, presenter: '' });
     expect(empty.find((s) => s.id === 'team')!.on).toBe(false);

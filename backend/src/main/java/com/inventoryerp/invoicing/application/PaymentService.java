@@ -33,6 +33,7 @@ import com.inventoryerp.kernel.idempotency.BusinessOutcome;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.workflow.WorkflowService;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
@@ -1020,8 +1021,9 @@ public class PaymentService {
                     .orElseThrow(() -> ApiException.badRequest("The payment's receivable / payable line was not found"));
             String amount = JsNumbers.dec(fxTotal.abs());
             String label = "Realised FX · advance " + p.get("paymentNumber") + " allocated";
-            // inbound gain: the advance (credit) exceeded the invoices' carrying value → Dr AR; payable mirror-image
-            boolean debitCounter = "inbound".equals(direction) == (fxTotal.signum() > 0);
+            // A gain is what stays on the receivable or payable as a credit: the advance exceeded the invoices' carrying
+            // value, or fell short of the bills'. So a gain always debits that account, and a loss credits it.
+            boolean debitCounter = fxTotal.signum() > 0;
             Line counterLine = new Line(counter, debitCounter ? amount : null, debitCounter ? null : amount, partnerId,
                     label, null, null, null).inCurrency(payCurrency, "0");
             Line fxLine = fxTotal.signum() > 0 ? Line.credit(determination.mapped("fx_gain"), amount, label)
@@ -1252,6 +1254,14 @@ public class PaymentService {
         this.reversals = reversals;
     }
 
+    private org.springframework.beans.factory.ObjectProvider<OpeningBalanceEntryService> openingEntries;
+
+    /** ADR-S108: an advance to a supplier from the old books belongs to a line of an opening balance entry. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpeningEntries(org.springframework.beans.factory.ObjectProvider<OpeningBalanceEntryService> openingEntries) {
+        this.openingEntries = openingEntries;
+    }
+
     /**
      * Payment document reversal (void; hardened by the owner decision 2026-11-17): with a reason, behind the
      * {@code payment_void} approval gate and the {@code document_reversal} separation-of-duties pair; refused while the
@@ -1291,6 +1301,10 @@ public class PaymentService {
         String number = (String) payment.get("paymentNumber");
         reversals.requireApproval("payment_void", id, "payment " + number, Money.dec(payment.get("amount")));
         reversals.assertSeparated("Payment", id, java.util.Arrays.asList((String) payment.get("createdBy")));
+        boolean oldAdvance = OpeningDocument.PAYMENT_METHOD.equals(voidMethod);
+        if (oldAdvance) {
+            openingEntries.getObject().beforeAdvanceVoided(id);
+        }
         jdbc.sql("SELECT id FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
                 .query().listOfRows();
         // Bank-reconciled cash is not silently un-reconciled: unmatch the statement line first (POST
@@ -1308,6 +1322,9 @@ public class PaymentService {
         payload.put("reason", reason.trim());
         payload.put("correctionSessionId", correctionSessionId);
         workflow.transition("payment", id, "void", payload, payment);
+        if (oldAdvance) {
+            openingEntries.getObject().advanceVoided(id);
+        }
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("payment", id,
                 number, (String) payment.get("partnerId"), reason.trim(), "Payment", List.of("payment"), List.of(),
                 voidedAllocations(id)));
