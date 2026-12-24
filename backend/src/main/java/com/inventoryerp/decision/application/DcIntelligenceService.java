@@ -3,6 +3,7 @@ package com.inventoryerp.decision.application;
 import com.inventoryerp.accounting.application.InventoryValuationService;
 import com.inventoryerp.credit.application.CreditService;
 import com.inventoryerp.inventory.application.AbcClassifier;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.procurement.application.PurchaseRequestsService;
 import com.inventoryerp.reporting.application.OpenItems;
 import com.inventoryerp.reporting.spi.ReportContext;
@@ -103,7 +104,7 @@ public class DcIntelligenceService {
 
     /** Runs a claimed scoring job: computes first, then writes in one transaction held by the lease token. */
     public Map<String, Object> execute(DcJobs.Claimed job) {
-        LocalDate asOf = facts.context(LocalDate.now(), LocalDate.now(), List.of()).today();
+        LocalDate asOf = facts.context(BusinessZone.today(), BusinessZone.today(), List.of()).today();
         List<DemandRow> demand = readTx.execute(s -> demand(asOf));
         List<CustomerRow> customers = readTx.execute(s -> customers(asOf));
         DcInsightService.Computed found = readTx.execute(s -> insights.compute(asOf, demand, customers));

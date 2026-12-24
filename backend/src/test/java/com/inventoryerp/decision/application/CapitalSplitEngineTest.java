@@ -3,13 +3,13 @@ package com.inventoryerp.decision.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
-import com.inventoryerp.decision.application.AllocationEngine.Option;
+import com.inventoryerp.decision.application.CapitalSplitEngine.Option;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** DC-OPT-1..4 hand-worked cases. No Spring. */
-class AllocationEngineTest {
+class CapitalSplitEngineTest {
 
     static List<double[]> curve(double... xy) {
         List<double[]> l = new java.util.ArrayList<>();
@@ -24,7 +24,7 @@ class AllocationEngineTest {
     void concave() {
         Option stock = new Option("stock", curve(40, 20, 100, 32), 0, 100, 0.1);
         Option mkt = new Option("marketing", curve(100, 30), 0, 100, 0.5);
-        AllocationEngine.Result r = AllocationEngine.allocate(List.of(stock, mkt), 100, 10, null);
+        CapitalSplitEngine.Result r = CapitalSplitEngine.allocate(List.of(stock, mkt), 100, 10, null);
         assertThat(r.status()).isEqualTo("optimal");
         assertThat(r.concave()).isTrue();
         assertThat(r.allocation()).containsEntry("stock", 40.0).containsEntry("marketing", 60.0);
@@ -38,7 +38,7 @@ class AllocationEngineTest {
     void nonConcave() {
         Option equip = new Option("equipment", curve(59, 0, 60, 40, 100, 45), 0, 100, 0);
         Option mkt = new Option("marketing", curve(100, 30), 0, 100, 0);
-        AllocationEngine.Result r = AllocationEngine.allocate(List.of(equip, mkt), 100, 10, null);
+        CapitalSplitEngine.Result r = CapitalSplitEngine.allocate(List.of(equip, mkt), 100, 10, null);
         assertThat(r.concave()).isFalse();
         assertThat(r.allocation()).containsEntry("equipment", 60.0).containsEntry("marketing", 40.0);
         assertThat(r.expected()).isCloseTo(52, within(1e-9));
@@ -49,22 +49,22 @@ class AllocationEngineTest {
     void riskAndMinimums() {
         Option stock = new Option("stock", curve(100, 30), 0, 100, 0.0);
         Option mkt = new Option("marketing", curve(100, 40), 0, 100, 0.5);
-        AllocationEngine.Result free = AllocationEngine.allocate(List.of(stock, mkt), 100, 10, null);
+        CapitalSplitEngine.Result free = CapitalSplitEngine.allocate(List.of(stock, mkt), 100, 10, null);
         assertThat(free.allocation()).containsEntry("marketing", 100.0); // 40 expected, P10 20
-        AllocationEngine.Result safe = AllocationEngine.allocate(List.of(stock, mkt), 100, 10, 30.0);
+        CapitalSplitEngine.Result safe = CapitalSplitEngine.allocate(List.of(stock, mkt), 100, 10, 30.0);
         assertThat(safe.allocation()).containsEntry("stock", 100.0);
         assertThat(safe.p10()).isCloseTo(30, within(1e-9));
         assertThat(safe.binding()).isEqualTo("risk_floor");
-        assertThat(AllocationEngine.allocate(List.of(stock, mkt), 100, 10, 50.0).status()).isEqualTo("infeasible");
+        assertThat(CapitalSplitEngine.allocate(List.of(stock, mkt), 100, 10, 50.0).status()).isEqualTo("infeasible");
         Option minStock = new Option("stock", curve(100, 30), 30, 100, 0.0);
-        assertThat(AllocationEngine.allocate(List.of(minStock, mkt), 100, 10, null).allocation())
+        assertThat(CapitalSplitEngine.allocate(List.of(minStock, mkt), 100, 10, null).allocation())
                 .containsEntry("stock", 30.0).containsEntry("marketing", 70.0);
     }
 
     @Test
     @DisplayName("Curves flat before the capital is used: the rest stays as cash")
     void leftover() {
-        AllocationEngine.Result r = AllocationEngine.allocate(List.of(new Option("a", curve(30, 9), 0, 100, 0)), 100,
+        CapitalSplitEngine.Result r = CapitalSplitEngine.allocate(List.of(new Option("a", curve(30, 9), 0, 100, 0)), 100,
                 10, null);
         assertThat(r.allocation()).containsEntry("a", 30.0);
         assertThat(r.unallocated()).isCloseTo(70, within(1e-9));

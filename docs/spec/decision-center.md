@@ -181,7 +181,7 @@ time. Nothing is written to the books.
 | Rule | Text | Test |
 |---|---|---|
 | DC-PRC-1 | Pricing assumptions: `lookbackMonths` 1–24 (default 12), `returnsRestocked` (default true), `feePct`, `targetMarginPct`, 1–100 items (no duplicates; `newPrice` or `pricePct`, not both), optional cross effects between two items of the scenario. Rates ≥ 0 and < 100; elasticity ±10. | `PricingEngineTest.validation` |
-| DC-PRC-2 | Facts per product from `SalesReportFacts.productMonths` over the complete months ending with the baseline's last complete month, in the caller's branch scope: sold, revenue, discount, tax, cost, returns (credit notes). | `SalesProductMonthsIT` |
+| DC-PRC-2 | Facts per product from `SalesReportFacts.productMonths` over the complete months ending with the baseline's last complete month, in the caller's branch scope: sold, revenue, discount, tax, cost, returns (credit notes). A return's cost is the value of the goods that came back to stock; when none came back the customer kept them and their cost stays (zero return cost), as in the sales reports. | `SalesProductMonthsIT` |
 | DC-PRC-3 | Today: price = (revenue + discount) ÷ sold, discount rate, return rate (cap 99 %), cost per unit, tax rate, units a month. No sales: list price and cost price, zero units, flag `NO_SALES`. Cost partly from the cost price: `ESTIMATED_COST`. | `PricingEngineTest`, `DecisionScenarioIT.pricing` |
 | DC-PRC-4 | Economics: net sales S = P(1−d)·Q(1−r); fees f·S; cost c·Q(1−r) when returns are restocked, else c·Q; contribution = S − fees − cost; tax t·S shown apart, never as revenue. Default fee = variable-revenue cost accounts ÷ net revenue, last 12 complete months. | `PricingEngineTest.current` |
 | DC-PRC-5 | Thresholds: minimum price = cost per kept unit ÷ ((1−d)(1−r)(1−f)); price for the target margin; maximum discount that keeps it; best discount (0–50 % in 0.5 steps) only with an elasticity. Flags `BELOW_MINIMUM_PRICE`, `TARGET_NOT_REACHABLE`, `ABOVE_COMPETITOR`. | `PricingEngineTest.thresholds`, `.flags` |
@@ -590,9 +590,9 @@ reload it` (409).
 
 | Rule | Text | Test |
 |---|---|---|
-| DC-OPT-1 | Each option has a return curve (amount → return over the horizon, straight lines through (0, 0) and the points, flat after the last), a minimum, a maximum and a downside share (P10 return = return × (1 − downside)); up to 12 options, 400 steps. | `AllocationEngineTest` |
-| DC-OPT-2 | Dynamic programming over equal steps finds the best split exactly on the step grid whether or not the curves have diminishing returns; money no option pays for stays as cash (`curves`). | `AllocationEngineTest.concave`, `.nonConcave`, `.leftover` |
-| DC-OPT-3 | With a P10 floor the objective is (1 − λ) × expected + λ × P10 for the smallest λ in 0, 0.05 … 1 that meets it; none → `infeasible` with the most cautious split. | `AllocationEngineTest.riskAndMinimums` |
+| DC-OPT-1 | Each option has a return curve (amount → return over the horizon, straight lines through (0, 0) and the points, flat after the last), a minimum, a maximum and a downside share (P10 return = return × (1 − downside)); up to 12 options, 400 steps. | `CapitalSplitEngineTest` |
+| DC-OPT-2 | Dynamic programming over equal steps finds the best split exactly on the step grid whether or not the curves have diminishing returns; money no option pays for stays as cash (`curves`). | `CapitalSplitEngineTest.concave`, `.nonConcave`, `.leftover` |
+| DC-OPT-3 | With a P10 floor the objective is (1 − λ) × expected + λ × P10 for the smallest λ in 0, 0.05 … 1 that meets it; none → `infeasible` with the most cautious split. | `CapitalSplitEngineTest.riskAndMinimums` |
 | DC-OPT-4 | "Keep the minimum cash" caps the capital at cash and bank less the minimum cash. | `DecisionRegisterIT.allocation` |
 
 ### Action Board (DC-ACT)
