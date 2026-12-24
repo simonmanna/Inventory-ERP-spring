@@ -1211,6 +1211,7 @@ class SyncRepository @Inject constructor(
                     requiresReference = row.bool("requiresReference") ?: false,
                     trackInShift = row.bool("trackInShift") ?: false,
                     sortOrder = row.int("sortOrder") ?: 0,
+                    accountCurrency = row.str("accountCurrency"),
                 )
             },
         )

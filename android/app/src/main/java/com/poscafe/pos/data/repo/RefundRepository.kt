@@ -1,12 +1,15 @@
 package com.poscafe.pos.data.repo
 
+import com.poscafe.pos.data.DeviceConfig
 import com.poscafe.pos.data.local.dao.CashSessionDao
 import com.poscafe.pos.data.local.dao.InventoryDao
 import com.poscafe.pos.data.local.dao.OpQueueDao
 import com.poscafe.pos.data.local.dao.RefundDao
 import com.poscafe.pos.data.local.dao.SaleDao
+import com.poscafe.pos.data.local.dao.SettingsDao
 import com.poscafe.pos.data.local.entity.InventoryMovementEntity
 import com.poscafe.pos.data.local.entity.LocalRefundEntity
+import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.local.entity.OpQueueEntity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -17,6 +20,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -46,6 +50,8 @@ class RefundRepository @Inject constructor(
     private val cashSessionDao: CashSessionDao,
     private val opQueue: OpQueueDao,
     private val inventoryDao: InventoryDao,
+    private val settingsDao: SettingsDao,
+    private val config: DeviceConfig,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -190,16 +196,10 @@ class RefundRepository @Inject constructor(
             l != null && l.quantity >= saleLines[i].quantity - EPS
         }
 
-        // Local drawer figure: the sale total split by line value. The server computes the real refund.
-        val saleValue = saleLines.sumOf { it.value }
-        val amount = when {
-            whole -> sale.total
-            saleValue <= 0.0 -> 0.0
-            else -> CartEngine.round2(lines.sumOf { r ->
-                val l = saleLines[r.lineIndex]
-                if (l.quantity <= 0.0) 0.0 else sale.total * (l.value / saleValue) * (r.quantity / l.quantity)
-            })
+        val everythingBack = saleLines.indices.all { i ->
+            (already[i] ?: 0.0) + lines.filter { it.lineIndex == i }.sumOf { it.quantity } >= saleLines[i].quantity - EPS
         }
+        val sum = refundSum(sale, saleLines, lines, previous, whole, everythingBack)
 
         val session = cashSessionDao.open()
         val id = UUID.randomUUID().toString()
@@ -218,7 +218,7 @@ class RefundRepository @Inject constructor(
             serverInvoiceId = invoiceRef,
             type = type,
             reason = reason,
-            amount = amount,
+            amount = sum.amount.toDouble(),
             overrideById = overrideById,
             cashSessionLocalId = session?.id,
             occurredAt = now.toEpochMilli(),
@@ -234,6 +234,7 @@ class RefundRepository @Inject constructor(
                 }.toString()
             },
             stockDisposition = stockDisposition,
+            cashAmount = sum.cash.toDouble(),
         )
         refundDao.insert(row)
 
@@ -301,6 +302,53 @@ class RefundRepository @Inject constructor(
             )
         }
         return row
+    }
+
+    /**
+     * What the refund comes to and what of it leaves the drawer, for this till's own figures (the server works out the
+     * real refund): the goods at their share of the bill, back through the payments of the sale. The money that came in
+     * in another currency goes back in the company's (ADR-S106: the first version on the phone).
+     */
+    private suspend fun refundSum(
+        sale: LocalSaleEntity,
+        saleLines: List<SaleLine>,
+        lines: List<RefundLine>,
+        previous: List<LocalRefundEntity>,
+        whole: Boolean,
+        everythingBack: Boolean,
+    ): TillPayment.RefundSum {
+        val paid = TillPayment.tendersOf(sale.tendersJson)
+        val cash = paid.filter { it.method == "cash" }
+        val cashPaid = cash.fold(BigDecimal.ZERO) { a, t -> a.add(t.amount) }
+        val total = BigDecimal.valueOf(sale.total)
+        val terms = TillPayment.terms(settingsDao.byKey(TillCurrencyEngine.ROUNDING_KEY)?.valueJson, config)
+        val saleValue = saleLines.sumOf { it.value }
+        // the bill without what it was rounded by: that goes back with the last of the goods only
+        val exact = if (terms == null) sale.total else sale.total - (sale.roundingAmount ?: 0.0)
+        val amount = when {
+            whole -> sale.total
+            terms != null && everythingBack -> sale.total - previous.sumOf { it.amount }
+            saleValue <= 0.0 -> 0.0
+            else -> CartEngine.round2(lines.sumOf { r ->
+                val l = saleLines[r.lineIndex]
+                if (l.quantity <= 0.0) 0.0 else exact * (l.value / saleValue) * (r.quantity / l.quantity)
+            })
+        }
+        if (terms == null) {
+            val share = if (sale.total <= 0) 0.0 else (cashPaid.toDouble() / sale.total).coerceIn(0.0, 1.0)
+            return TillPayment.RefundSum(BigDecimal.valueOf(amount), BigDecimal.valueOf(amount * share))
+        }
+        val cashBack = previous.fold(BigDecimal.ZERO) { a, r -> a.add(BigDecimal.valueOf(CashSessionRepository.cashRefund(r, sale))) }
+        val back = previous.fold(BigDecimal.ZERO) { a, r -> a.add(BigDecimal.valueOf(r.amount)) }
+        val cashLeft = cashPaid.subtract(cashBack).max(BigDecimal.ZERO)
+        return TillPayment.refund(
+            amount = BigDecimal.valueOf(amount),
+            cashLeft = cashLeft,
+            otherLeft = total.subtract(back).subtract(cashLeft).max(BigDecimal.ZERO),
+            foreignCash = cash.any { it.currency != null },
+            everythingBack = everythingBack,
+            terms = terms,
+        )
     }
 
     private fun fmt(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else v.toString()

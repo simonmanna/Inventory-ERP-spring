@@ -148,6 +148,32 @@ From the Android POS release review (findings B2, B3, H1–H4, H8). Protocol-2 a
   adds `code: DEVICE_REVOKED`; the Android till wipes staff/enrollment only on that code.
 - Tests: `SyncAndroidReplayIT` (6), `SyncProtocolContractIT`.
 
+### Other currencies and cash rounding on the Android till (ADR-S106, 2026-12-24, awaiting owner approval)
+
+Additive; no migration, no new op type. An app that does not know a row stores it and goes on as before.
+
+- **Two more rows of the `settings` pull scope,** sent with every settings pull (`SyncPullService.withTillSettings`):
+  - `pos.cashRounding`: `{increment, mode, appliesTo}` as in the POS settings; `increment` 0 rounds nothing.
+  - `pos.tillCurrencies`: `{enabled, baseCurrency, currencies[], drawers[], rateOldAfterHours}`. The currencies are those of
+    `GET /pos/till-currencies` with the rates in force and their ids. `drawers[]` names the drawers of other currencies a
+    shift would open with (offered at the tills, or still holding money): `cashRegisterId`, `currencyCode`, `decimals`,
+    `accountId` and `balance`, what the ledger holds in it. `enabled` is false while the release switch is off.
+- **Accounts held in another currency** (`ledgerAccounts` scope): `currencyCode`, the `balance` in that currency, and roles
+  that carry it (`pay_in:USD`, `pay_out:USD`, `float_source:USD`, `drawer:USD`). They have none of the plain roles and never
+  `expense_payment`. A till of before offered such an account for a movement in the company's currency, which the server
+  refuses; now it does not find it. A payment method whose account is held in another currency has `accountCurrency`, as in
+  `GET /pos/payment-methods`.
+- **What a phone sends** are the members the web till sends, in the ops that were there: `tenders[]` with `tenderCurrency`,
+  `tenderAmount`, `rateId`, and `change[]` (`sale.checkout`); `openingCurrencies[]` (`cash_session.open`); `currency`
+  (`cash_session.movement`); `closingCurrencies[]` (`cash_session.close`). `expectedTotal` is the bill as the till rounded it.
+- **The day of a phone, checked in both directions.** `contract-tests/sync-protocol/till-currency/pull.json` is what the
+  server sends; `android.json` is the batch a phone then records with it (float, sales, change, a pay-out, refunds, counts).
+  `PosTillCurrencyPhoneIT` keeps the first current and replays the second: every bill at the phone's total, no price note, no
+  difference in any drawer. The Android test `TillCurrencyGoldenTest` does the other half.
+- The sums themselves are held together by one file of cases, `android/app/src/test/resources/till-currency-vectors.json`
+  (written by `tools/till-currency-vectors/generate.py`, which shares no code with any of the three):
+  `TillCurrencyVectorParityTest` (server), `till-currency-vectors.test.ts` (web), `TillCurrencyEngineTest` (Android).
+
 ## Extensions (ADR-S083 O0, owner-approved 2026-11-20)
 
 Spring-only, additive. Every Nest route and member is unchanged. Full rules are in

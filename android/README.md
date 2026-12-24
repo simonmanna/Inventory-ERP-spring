@@ -228,6 +228,21 @@ treated basePrice as MINOR (÷100 on pull, ×100 on push) and sold menu items at
 by an old build are not rewritten — that is what was charged; void them in the
 back office if needed.
 
+## Other currencies and cash in whole steps (ADR-S106)
+
+A till can take dollars or pounds next to the company's currency and rounds its cash to the smallest coin, by the rules of
+the server and the web till:
+
+- `TillCurrencyEngine` (sums, exact decimals), `TillPayment` (a bill paid in several currencies: what is left, what goes
+  back, what the sale sends), `PaymentDesk` (what this till may take right now). All three are pure Kotlin.
+- The rates, drawers and the rounding come with the `settings` scope of every pull (`pos.tillCurrencies`, `pos.cashRounding`).
+  Other currencies are taken only while the last sync is at most 24 hours old and in a shift opened with a drawer for them.
+- `app/src/test/resources/till-currency-vectors.json` is one file for the server, the web and the phone. It is generated:
+  change `tools/till-currency-vectors/generate.py`, never the file (`--check` says whether it is up to date).
+- `contract-tests/sync-protocol/till-currency/`: `pull.json` is written by the backend test `PosTillCurrencyPhoneIT`,
+  `android.json` by `TillCurrencyGoldenTest` with it; the backend test then replays `android.json`. After a wanted change run
+  them in that order with `UPDATE_GOLDEN=1`, then the backend test once more without it.
+
 ## Networking
 
 Plain HTTP is accepted only for local-network servers (private, loopback and

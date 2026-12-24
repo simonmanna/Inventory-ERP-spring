@@ -292,6 +292,26 @@ given as change, refunded, cash in and out, banked, found by a count, at the end
 | 120,875 | 35 USD at 3,750, change 10,400 | 0 | 25 less |
 | 120,040 | 32 USD at 3,750 | 0 | 40 less, no coin can pay it |
 
+### 19. The Android till (2026-12-24)
+
+The phone sells from its own queue and cannot ask the server before a sale. It follows the rules above with what it was
+sent last, and the server books what it did (section 12).
+
+- **It knows what the web till knows:** the currencies with their rates and ids, the notes, which register has which drawer
+  and what the books hold in it, and how cash is rounded. All of it comes with every sync.
+- **At most 24 hours old.** Without a sync since then the phone takes the company's currency only and says why. That is the
+  limit the app already has for selling without a connection at all.
+- **A drawer first.** A currency is taken in cash when this register has a drawer for it and the shift was opened with it. A
+  currency set up during a shift can be taken from the next one on.
+- **A rate that changes while the customer pays** takes the payment off the bill again, with a note. The last check stands
+  directly before the sale is written.
+- **Change that the drawer may not hold** is refused as on the web till, except to a cashier who closes blind: telling them
+  would tell them the balance. The sale has happened, so the server books it, and the count of the shift shows it.
+- **Refunds are paid out in the company's currency.** The phone has no list of what the server would allow at that moment.
+- **The same sums.** One file of 301 cases, made by a generator that shares no code with the server, the web till or the
+  phone, is run by all three. One recorded day goes both ways: the server writes what it sends, the phone works a day with
+  it, and the server books that day; every bill comes to the phone's total and every drawer to its count.
+
 ## Numeric proofs
 
 Functional currency SSP. One note of 1 USD is the smallest USD denomination.
@@ -382,7 +402,7 @@ been reviewed.
 | MC-3.5 (built) | The reconciliation gate: read-only report, integrity check I29, the checks as SQL, the record in `docs/audits/2026-12-22-pos-multi-currency-reconciliation.md` | none |
 | MC-4 (built) | Web tills: payment screen, set-up, shift screens, languages, offline | none |
 | MC-5 (built) | Check in the browser as a cashier, a manager and an administrator; the faults it found, fixed; the record in `docs/audits/2026-12-22-pos-multi-currency-browser-check.md` | none |
-| later | Android till | planned separately |
+| MC-6 (built) | Android till (section 19) | none on the server |
 
 The plan put every table into MC-1. A table now lands with the phase whose code and tests use it, because a merged
 migration cannot be edited and a table drawn before its code is the one most likely to be wrong.

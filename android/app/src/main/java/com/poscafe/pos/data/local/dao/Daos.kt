@@ -260,8 +260,19 @@ interface CashSessionDao {
     @Query("SELECT * FROM local_cash_sessions WHERE id = :id")
     suspend fun byId(id: String): LocalCashSessionEntity?
 
-    @Query("UPDATE local_cash_sessions SET status = 'closed', closedAt = :closedAt, closingCounted = :counted, varianceReason = :reason, closingAccountsJson = :closingAccountsJson WHERE id = :id")
-    suspend fun close(id: String, closedAt: Long, counted: Double, reason: String?, closingAccountsJson: String? = null)
+    /** The shift closed last on a register. */
+    @Query("SELECT * FROM local_cash_sessions WHERE cashRegisterId = :cashRegisterId AND status = 'closed' ORDER BY closedAt DESC LIMIT 1")
+    suspend fun lastClosed(cashRegisterId: String): LocalCashSessionEntity?
+
+    @Query("UPDATE local_cash_sessions SET status = 'closed', closedAt = :closedAt, closingCounted = :counted, varianceReason = :reason, closingAccountsJson = :closingAccountsJson, closingCurrenciesJson = :closingCurrenciesJson WHERE id = :id")
+    suspend fun close(
+        id: String,
+        closedAt: Long,
+        counted: Double,
+        reason: String?,
+        closingAccountsJson: String? = null,
+        closingCurrenciesJson: String? = null,
+    )
 
     @Query("UPDATE local_cash_sessions SET syncStatus = :status, serverId = :serverId WHERE id = :id")
     suspend fun markSync(id: String, status: String, serverId: String?)

@@ -1156,7 +1156,8 @@ No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026
    **Android till:** reads both switches from the `pos.capabilities` setting it syncs (`BlindClose.kt`) and applies them
    offline as well. The close dialog shows no expected figure and no live difference and asks for the reason only after
    a try; the More screen, the shift history and the dashboard say "Hidden"; the POS report and the Summary open once
-   the shift is closed. A standalone till (no server) has no such setting and is not blind.
+   the shift is closed. A standalone till (no server) has no such setting and is not blind. The same holds for the drawers of
+   other currencies: every one of them has to be counted, also one that should be empty.
 9. **Card and mobile money not yet in the bank**: the daily reconciliation shows the total with a link to Money →
    Settlements (`UnsettledTenderNotice`, only for `cash_session:reconcile`); the shift close links there; a method
    posted straight to a bank account (`directToBank`) is warned about there and on the settlement page.
@@ -1794,6 +1795,44 @@ shift and the ledger in agreement), `PosKeptPaymentIT` (a payment the till sends
 less, the currency is off, on every payment route; a till whose clock is behind); web: `credit-payment.test.ts` (every old
 bill of a sweep over rates and notes can be closed), `kept-payments.test.ts` (what is sent again and when, what comes to
 the review, what the close names, the parts of a credit bill).
+
+#### Other currencies and cash rounding on the Android till (2026-12-24, branch `feat/android-till-currencies`; awaiting owner approval)
+
+ADR-S106, section 19. No migration and no route: the server sends the phones two more settings rows and names the currency of
+accounts held in another one ([sync.md](sync.md), "Other currencies and cash rounding on the Android till"). Before, a phone
+took the company's currency only and did not round cash: in a company that rounds, its bills had to be corrected at sync.
+
+| Screen of the app | What it does |
+|---|---|
+| Payment (`TerminalCheckout.kt`; rules in `PaymentDesk.kt`, `TillPayment.kt`, sums in `TillCurrencyEngine.kt`) | Cash of the company in whole steps, with a line that says what the bill was before. Currency buttons for cash, the value and the rate with since when it holds (an old one stands out), quick amounts from the notes, the change in the ways the web till offers or typed. An account held in another currency is paid in that currency, never more than is owed |
+| Open shift (`CashDialogs.kt`) | A count per drawer of another currency; more than the books hold names the safe or bank of that currency it came from |
+| Cash in and out | The currency first, then the accounts that belong to it |
+| Close shift | A count per currency. Every drawer that holds or moved money has to be counted; a difference in any of them needs the reason and, from the limit on, a manager |
+| Receipt and reprint (`ReceiptPrinter.kt`) | `USD 10 @ 3,900` with its value, "Rounding", and the change per currency |
+| Orders, POS report, shift history, X and Z figures | Each currency in its own column of figures; the shillings drawer without them. The CSV too |
+
+- **Other currencies are taken only while the last sync is at most 24 hours old,** and only in a shift that opened with a
+  drawer of that currency. The payment window says why a currency is missing. While it is open the till reads the rates
+  again when they are more than five minutes old; a payment counted at a rate that has changed is taken off again. A last
+  check stands before the sale is booked.
+- **A refund on the phone is paid out in the company's currency,** at the rate of the sale, in whole steps, and says so. The
+  choice of a currency stays with the return screen of the office.
+- **A cashier who closes blind** sees no figure of a drawer of another currency either, and the payment window does not say
+  that a drawer holds too little for a change; the till lets such a change through, and the count shows it.
+- Not on the phone: banking and exchange of other currencies, the handover, payments on old credit bills.
+- **The next shift starts from the last count, also without a connection.** The server books the count of a close as what the
+  drawers hold. Until that close has been sent and a sync has brought the new balances, the till opens the next shift on the
+  same register with the counted amounts, shillings and other currencies alike. It went by the balances of the last sync
+  before, and asked the next cashier where the money came from that the last one had left in the drawer.
+- **A reprint** carries the tax, the total and the rounding of the sale itself and names a tip on a card payment; it summed up
+  the lines before and showed the difference as change. A service charge or an order discount has no line of its own on it.
+- A sale from before the update counts as it did (Room version 17, `MIGRATION_16_17`, only adds columns).
+
+Tests: `TillCurrencyEngineTest` (the shared cases), `TillPaymentTest` (every bill of a sweep over rates, steps and mixes can be
+paid), `PaymentDeskTest`, `CheckoutSheetTest` (what the cashier sees, taps and sends), `TillCurrencyGoldenTest` with
+`PosTillCurrencyPhoneIT` on the server (a whole day in three currencies, both ways over the wire), `ShiftCurrencyTest` (float,
+cash in and out and count under the rules of the own drawer, and the next shift without a connection) with `CashDialogsTest` for
+its three windows, `EscPosTest`, `PosReportTest`, `RoomMigration17Test`.
 
 #### MC-5: the check in the browser
 

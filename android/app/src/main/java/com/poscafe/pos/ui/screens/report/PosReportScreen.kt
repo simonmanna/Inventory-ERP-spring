@@ -132,6 +132,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.poscafe.pos.data.repo.PosReport
 import com.poscafe.pos.data.repo.PosReport.SaleStatus
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import com.poscafe.pos.ui.components.Money
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.AttentionTarget
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Period
@@ -1404,6 +1405,24 @@ private fun ShiftCard(s: PosReportViewModel.ShiftRow, ui: ReportUi, actions: Rep
                         }
                     }
                 }
+                // ADR-S106: the drawers of other currencies, each in its own
+                z.others.forEach { d ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(TillCurrencyEngine.text(d.expected, d.currency), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(d.counted?.let { TillCurrencyEngine.number(it) } ?: "—", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        val diff = d.difference
+                        Text(
+                            diff?.let { (if (it.signum() > 0) "+" else "") + TillCurrencyEngine.number(it) } ?: "—",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End,
+                            color = when {
+                                diff == null -> MaterialTheme.colorScheme.onSurface
+                                diff.signum() == 0 -> accents.success
+                                else -> MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 s.session.varianceReason?.takeIf { it.isNotBlank() }?.let {
                     Spacer(Modifier.height(6.dp))
                     Text("Reason: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1446,6 +1465,30 @@ private fun LazyListScope.cashTab(r: PosReport.Result, ui: ReportUi) {
                 z.counted?.let { CashLine("Counted at close", it, MaterialTheme.colorScheme.onSurface) }
                 z.variance?.let { CashLine("Over / short", it, if (kotlin.math.abs(it) < 0.5) accents.success else MaterialTheme.colorScheme.error, bold = true, signed = true) }
             }
+            // ADR-S106: other currencies stay in their own; they are never added to the shillings above
+            val drawers = shift?.z?.others.orEmpty()
+            (c.others.map { it.currency } + drawers.map { it.currency }).distinct().forEach { code ->
+                val o = c.others.firstOrNull { it.currency == code }
+                val d = drawers.firstOrNull { it.currency == code }
+                Spacer(Modifier.height(12.dp))
+                Text("Cash in $code", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                d?.let { CurrencyLine("Float", it.opening, code, MaterialTheme.colorScheme.onSurface) }
+                if (o != null) {
+                    CurrencyLine("Cash sales (net of change)", o.sales, code, accents.success, signed = true)
+                    if (o.payIns.signum() != 0) CurrencyLine("Pay-ins", o.payIns, code, accents.success, signed = true)
+                    if (o.payOuts.signum() != 0) CurrencyLine("Pay-outs", o.payOuts.negate(), code, ChartColors[4], signed = true)
+                    if (o.adjustments.signum() != 0) CurrencyLine("Adjustments", o.adjustments, code, chartColor(2), signed = true)
+                    if (d == null) CurrencyLine("Net cash movement", o.net, code, MaterialTheme.colorScheme.onSurface, bold = true)
+                }
+                d?.let {
+                    CurrencyLine("Expected in drawer", it.expected, code, MaterialTheme.colorScheme.onSurface, bold = true)
+                    it.counted?.let { n -> CurrencyLine("Counted at close", n, code, MaterialTheme.colorScheme.onSurface) }
+                    it.difference?.let { n ->
+                        CurrencyLine("Over / short", n, code, if (n.signum() == 0) accents.success else MaterialTheme.colorScheme.error, bold = true, signed = true)
+                    }
+                }
+            }
             val nonCash = r.byMethod.filter { it.key != "cash" }
             if (nonCash.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
@@ -1475,7 +1518,8 @@ private fun LazyListScope.cashTab(r: PosReport.Result, ui: ReportUi) {
                         )
                     }
                     Text(
-                        (if (m.movementType == "pay_out") "−" else "+") + Money.bare(m.amount),
+                        (if (m.movementType == "pay_out") "−" else "+") +
+                            (m.currencyCode?.let { TillCurrencyEngine.text(java.math.BigDecimal.valueOf(m.amount), it) } ?: Money.bare(m.amount)),
                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = tint,
                     )
                 }
@@ -1567,6 +1611,23 @@ private fun MarginPill(margin: Double) {
     val c = when { margin >= 50 -> accents.success; margin >= 20 -> accents.onWarningContainer; else -> MaterialTheme.colorScheme.error }
     Surface(shape = RoundedCornerShape(999.dp), color = c.copy(alpha = 0.12f)) {
         Text("%.0f%% margin".format(margin), color = c, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp))
+    }
+}
+
+/** A line of the cash section in another currency than the company's. */
+@Composable
+private fun CurrencyLine(label: String, amount: java.math.BigDecimal, code: String, color: Color, bold: Boolean = false, signed: Boolean = false) {
+    val sign = when {
+        amount.signum() < 0 -> "−"
+        signed && amount.signum() > 0 -> "+"
+        else -> ""
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+        Text(
+            sign + TillCurrencyEngine.text(amount.abs(), code),
+            style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, color = color,
+        )
     }
 }
 

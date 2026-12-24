@@ -30,6 +30,15 @@ data class LocalSaleEntity(
     val serverInvoiceId: String?,
     val finalInvoiceNumber: String?,
     val lastError: String?,
+    /**
+     * ADR-S106: the change by currency, `[{"currency":"USD","amount":8,"rateId":"…","value":31600}]`, when another
+     * currency is part of the sale. Null: the change was in the company's currency and is taken off the cash legs of
+     * [tendersJson] already. A payment taken in another currency carries it in [tendersJson] (`tenderCurrency`,
+     * `tenderAmount`, `rateId`, `rate`).
+     */
+    val changeJson: String? = null,
+    /** What [total] was rounded by to be paid in cash; null for a sale from before the till rounded. */
+    val roundingAmount: Double? = null,
 )
 
 /**
@@ -52,6 +61,10 @@ data class LocalCashSessionEntity(
     val serverId: String?,
     /** accountId → counted balance of each shift-tracked tender at close. */
     val closingAccountsJson: String? = null,
+    /** ADR-S106: what the drawers of other currencies opened with, `{"USD":"299"}`. Null: a shift from before that. */
+    val openingCurrenciesJson: String? = null,
+    /** What was counted in them at close; a currency that was not counted is not in it. */
+    val closingCurrenciesJson: String? = null,
 )
 
 @Entity(tableName = "local_cash_movements")
@@ -63,6 +76,8 @@ data class LocalCashMovementEntity(
     val reason: String?,
     val occurredAt: Long,
     val syncStatus: String,
+    /** ADR-S106: the currency of the drawer the money moved in or out of; null = the company's own. */
+    val currencyCode: String? = null,
 )
 
 /**
@@ -121,6 +136,11 @@ data class LocalRefundEntity(
     val linesJson: String? = null,
     /** restock | waste | no_return — what happens to the returned goods. */
     val stockDisposition: String? = null,
+    /**
+     * The cash handed out of the drawer, always in the company's currency and rounded as its cash is. Null for a refund
+     * recorded before the till rounded: its share of the sale's cash.
+     */
+    val cashAmount: Double? = null,
 )
 
 /**

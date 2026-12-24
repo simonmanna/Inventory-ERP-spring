@@ -11,14 +11,18 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.poscafe.pos.data.local.entity.LedgerAccountEntity
 import com.poscafe.pos.data.local.entity.PaymentMethodEntity
 import com.poscafe.pos.data.repo.CashSessionRepository
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import com.poscafe.pos.ui.components.KVRow
 import com.poscafe.pos.ui.components.Money
+import java.math.BigDecimal
 import kotlin.math.abs
 
 /**
@@ -68,8 +72,15 @@ private fun AccountPicker(label: String, accounts: List<LedgerAccountEntity>, se
 fun OpenSessionDialog(
     options: CashSessionRepository.OpeningOptions?,
     error: String?,
-    onOpen: (registerId: String, float: Double, sourceAccountId: String?, notes: String?) -> Unit,
+    onOpen: (
+        registerId: String,
+        float: Double,
+        sourceAccountId: String?,
+        notes: String?,
+        others: List<CashSessionRepository.OpeningCount>,
+    ) -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
 ) {
     val registers = options?.registers.orEmpty()
     var registerId by remember(registers) { mutableStateOf(registers.firstOrNull()?.id) }
@@ -79,9 +90,18 @@ fun OpenSessionDialog(
     var notes by remember { mutableStateOf("") }
     val floatValue = float.toDoubleOrNull()
     val added = if (ledger != null && floatValue != null) floatValue - ledger else 0.0
+    // ADR-S106: the register's drawers of other currencies, each counted like its own.
+    val drawers = registerId?.let { options?.otherDrawers?.get(it) }.orEmpty()
+    val counts = remember(registerId, drawers) {
+        mutableStateMapOf<String, String>().apply { drawers.forEach { put(it.currency, TillCurrencyEngine.input(it.balance.max(BigDecimal.ZERO))) } }
+    }
+    val sources = remember(registerId) { mutableStateMapOf<String, String>() }
+    val others = drawers.map { d -> OtherOpening(d, counts[d.currency].orEmpty(), sources[d.currency]) }
+    val asksReason = added > 0.005 || others.any { it.added.signum() > 0 }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = properties,
         shape = MaterialTheme.shapes.extraLarge,
         title = { Text("Open cash session", style = MaterialTheme.typography.headlineSmall) },
         text = {
@@ -124,6 +144,36 @@ fun OpenSessionDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         AccountPicker("Funding account", options?.floatSources.orEmpty(), sourceId) { sourceId = it }
+                    }
+                    others.forEach { o ->
+                        val code = o.drawer.currency
+                        HorizontalDivider()
+                        KVRow("$code drawer holds (recorded)", TillCurrencyEngine.text(o.drawer.balance, code))
+                        OutlinedTextField(
+                            value = o.typed,
+                            onValueChange = { counts[code] = it.money() },
+                            label = { Text("Counted $code") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth().testTag("float-$code"),
+                        )
+                        if (o.added.signum() < 0) {
+                            Text(
+                                "The $code count is below what the drawer should hold. Record the removal in the back office before opening.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (o.added.signum() > 0) {
+                            Text(
+                                "${TillCurrencyEngine.text(o.added, code)} is being added to the drawer — where did it come from?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            AccountPicker("Funding account in $code", options?.otherSources?.get(code).orEmpty(), sources[code]) { sources[code] = it }
+                        }
+                    }
+                    if (asksReason) {
                         OutlinedTextField(
                             value = notes,
                             onValueChange = { notes = it },
@@ -139,15 +189,25 @@ fun OpenSessionDialog(
         confirmButton = {
             Button(
                 enabled = registerId != null && floatValue != null && added >= -0.005 &&
-                    (added <= 0.005 || (sourceId != null && notes.isNotBlank())),
+                    (added <= 0.005 || sourceId != null) && others.all { it.ready } && (!asksReason || notes.isNotBlank()),
                 shape = MaterialTheme.shapes.medium,
                 onClick = {
-                    registerId?.let { onOpen(it, floatValue ?: 0.0, sourceId.takeIf { added > 0.005 }, notes.takeIf { it.isNotBlank() }) }
+                    registerId?.let { id ->
+                        onOpen(id, floatValue ?: 0.0, sourceId.takeIf { added > 0.005 }, notes.takeIf { it.isNotBlank() }, others.map { it.count })
+                    }
                 },
             ) { Text("Open session") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** The count of a drawer of another currency at the opening, as typed. */
+private class OtherOpening(val drawer: TillCurrencyEngine.Drawer, val typed: String, val source: String?) {
+    private val amount: BigDecimal? = typed.toBigDecimalOrNull()?.takeIf { it.stripTrailingZeros().scale() <= drawer.decimals }
+    val added: BigDecimal = amount?.subtract(drawer.balance) ?: BigDecimal.ZERO
+    val ready: Boolean = amount != null && added.signum() >= 0 && (added.signum() == 0 || source != null)
+    val count get() = CashSessionRepository.OpeningCount(drawer.currency, amount ?: drawer.balance, source.takeIf { added.signum() > 0 })
 }
 
 // ---------------------------------------------------------------- cash in / out
@@ -157,29 +217,41 @@ fun MovementDialog(
     type: String,
     context: CashSessionRepository.CashContext?,
     error: String?,
-    onSave: (amount: Double, reason: String, counterpartAccountId: String?, managerPin: String?) -> Unit,
+    onSave: (amount: Double, reason: String, counterpartAccountId: String?, managerPin: String?, currency: String?) -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
 ) {
     var amount by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     var counterpart by remember { mutableStateOf<String?>(null) }
     var pin by remember { mutableStateOf("") }
+    // ADR-S106: which drawer the money moves in or out of; null for the company's own currency
+    var currency by remember { mutableStateOf<String?>(null) }
+    val drawers = context?.otherDrawers.orEmpty()
+    val decimals = drawers.firstOrNull { it.currency == currency }?.decimals ?: Money.decimals
     val needsManager = type != "pay_in"
-    val amountValue = amount.toDoubleOrNull()
-    val accounts = if (type == "pay_in") context?.payInAccounts.orEmpty() else context?.payOutAccounts.orEmpty()
+    val amountValue = amount.toBigDecimalOrNull()?.takeIf { it.stripTrailingZeros().scale() <= decimals }?.toDouble()
+    val accounts = context?.counterparts(type, currency).orEmpty()
     val needsAccount = context?.synced == true
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = properties,
         shape = MaterialTheme.shapes.extraLarge,
         icon = { Icon(Icons.Outlined.SwapVert, null) },
         title = { Text(if (type == "pay_in") "Cash in" else "Cash out", style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (drawers.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Choice(Money.code, currency == null) { currency = null; counterpart = null }
+                        drawers.forEach { d -> Choice(d.currency, currency == d.currency) { currency = d.currency; counterpart = null } }
+                    }
+                }
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { amount = it.money() },
-                    label = { Text("Amount") },
+                    label = { Text(currency?.let { "Amount in $it" } ?: "Amount") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
@@ -203,7 +275,7 @@ fun MovementDialog(
                 enabled = amountValue != null && amountValue > 0 && reason.isNotBlank() &&
                     (!needsAccount || counterpart != null) && (!needsManager || pin.length >= 4),
                 shape = MaterialTheme.shapes.medium,
-                onClick = { onSave(amountValue ?: 0.0, reason, counterpart, pin.takeIf { needsManager }) },
+                onClick = { onSave(amountValue ?: 0.0, reason, counterpart, pin.takeIf { needsManager }, currency) },
             ) { Text("Record") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -280,6 +352,8 @@ data class CloseRequest(
     val closingAccounts: Map<String, Double>,
     val uncountedAccounts: Map<String, String>,
     val managerPin: String?,
+    /** ADR-S106: the count of each drawer of another currency. */
+    val others: Map<String, BigDecimal> = emptyMap(),
 )
 
 /** What a close still needs: a reason for a difference, a manager's PIN. */
@@ -295,8 +369,11 @@ fun CloseSessionDialog(
     error: String?,
     /** Blind closing: no expected figure and no difference before the shift is closed. */
     blind: Boolean,
+    /** ADR-S106: the till's currencies, for the value of a difference in one of them. */
+    till: TillCurrencyEngine.Till? = null,
     onClose: (CloseRequest) -> Unit,
     onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
 ) {
     // Blind: what a refused try to close asked for. Not worked out while the cashier types, which would tell the figure.
     var asked by remember { mutableStateOf<CloseNeeds?>(null) }
@@ -307,6 +384,13 @@ fun CloseSessionDialog(
     val notCounted = remember { mutableStateMapOf<String, String>() }
     val countedValue = counted.toDoubleOrNull()
     val variance = if (countedValue != null && x != null) countedValue - x.expectedCash else null
+    // The drawers of other currencies: each is counted. Blind, an empty one too: leaving it out would tell that it is.
+    val others = x?.others.orEmpty()
+    val otherCounts = remember { mutableStateMapOf<String, String>() }
+    fun otherCount(code: String): BigDecimal? = otherCounts[code]?.toBigDecimalOrNull()
+        ?.takeIf { it.stripTrailingZeros().scale() <= (till?.drawers?.firstOrNull { d -> d.currency == code }?.decimals ?: 2) }
+    val othersDone = others.all { d -> otherCount(d.currency) != null || (!blind && !d.mustCount && otherCounts[d.currency].isNullOrEmpty()) }
+    val otherDiff = others.mapNotNull { d -> otherCount(d.currency)?.let { d.currency to it.subtract(d.expected) } }
 
     val tendersDone = trackedTenders.all { t ->
         val acc = t.accountId!!
@@ -317,17 +401,17 @@ fun CloseSessionDialog(
         acc !in notCounted && walletCounts[acc]?.toDoubleOrNull()?.let { abs(it - (x?.expectedByAccount?.get(acc) ?: 0.0)) > 0.005 } == true
     }
     val needs = CloseNeeds(
-        reason = (variance != null && abs(variance) > 0.005) || walletDiff,
-        manager = notCounted.isNotEmpty() || walletDiff ||
-            (variance != null && abs(variance) >= CashSessionRepository.LARGE_VARIANCE),
+        reason = (variance != null && abs(variance) > 0.005) || walletDiff || otherDiff.any { it.second.signum() != 0 },
+        manager = notCounted.isNotEmpty() || walletDiff || CashSessionRepository.needsManager(variance ?: 0.0, otherDiff, till),
     )
     val hasVariance = if (blind) asked?.reason == true else needs.reason
     val needsManager = if (blind) asked?.manager == true || notCounted.isNotEmpty() else needs.manager
-    val ready = blocker == null && countedValue != null && tendersDone &&
+    val ready = blocker == null && countedValue != null && tendersDone && othersDone &&
         (blind || ((!hasVariance || reason.isNotBlank()) && (!needsManager || pin.length >= 4)))
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = properties,
         shape = MaterialTheme.shapes.extraLarge,
         title = { Text("Close session", style = MaterialTheme.typography.headlineSmall) },
         text = {
@@ -356,6 +440,25 @@ fun CloseSessionDialog(
                         Money.format(it),
                         valueColor = if (abs(it) <= 0.005) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     )
+                }
+                others.forEach { d ->
+                    HorizontalDivider()
+                    if (!blind) KVRow("Expected ${d.currency}", TillCurrencyEngine.text(d.expected, d.currency))
+                    OutlinedTextField(
+                        value = otherCounts[d.currency] ?: "",
+                        onValueChange = { otherCounts[d.currency] = it.money() },
+                        label = { Text("Counted ${d.currency}") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().testTag("count-${d.currency}"),
+                    )
+                    otherDiff.firstOrNull { it.first == d.currency }?.second?.takeIf { !blind }?.let {
+                        KVRow(
+                            "${d.currency} variance",
+                            TillCurrencyEngine.text(it, d.currency),
+                            valueColor = if (it.signum() == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
                 // Every shift-tracked wallet (card, mobile money, bank) is counted
                 // against its provider balance, or explicitly skipped with a reason.
@@ -448,6 +551,7 @@ fun CloseSessionDialog(
                             }.toMap(),
                             uncountedAccounts = notCounted.toMap(),
                             managerPin = pin.takeIf { needs.manager },
+                            others = others.mapNotNull { d -> otherCount(d.currency)?.let { d.currency to it } }.toMap(),
                         ),
                     )
                 },

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -46,6 +47,8 @@ object PosReport {
         val unitCostOf: (menuItemId: String?, productId: String?) -> Double,
         /** The customer a sale was rung up for (its checkout op's partner), null for a walk-in. */
         val customerOf: (saleId: String) -> String? = { null },
+        /** The company's currency; money in any other has its own drawer (ADR-S106). */
+        val baseCurrency: String = "",
     )
 
     data class Tender(val method: String, val amount: Double)
@@ -99,7 +102,15 @@ object PosReport {
         val tableId: String? = null,
         /** Refunds and voids against this sale, whenever they happened (filled in by [build]). */
         val refundRows: List<RefundInfo> = emptyList(),
+        /**
+         * ADR-S106: the cash this sale left in the drawers by currency, change taken off, when another currency was part
+         * of it; null when it was paid in the company's only (its cash is then its cash payments).
+         */
+        val drawers: Map<String, BigDecimal>? = null,
     ) {
+        /** The cash of the company's [base] currency it left in the drawer. */
+        fun ownCash(base: String): Double =
+            if (drawers != null) drawers[base]?.toDouble() ?: 0.0 else tenders.filter { it.method == "cash" }.sumOf { it.amount }
         val primaryMethod: String get() = tenders.maxByOrNull { it.amount }?.method ?: "cash"
         val refunded: Double get() = refundRows.sumOf { it.amount }
         val voided: Boolean get() = refundRows.any { it.type == "void" }
@@ -146,6 +157,19 @@ object PosReport {
 
     data class DayRow(val date: LocalDate, val count: Int, val amount: Double, val profit: Double = 0.0)
 
+    /** ADR-S106: what the drawers of another currency gained over the period, in that currency. */
+    data class CurrencyFlow(
+        val currency: String,
+        /** Taken for sales, less what was given as change. */
+        val sales: BigDecimal,
+        val payIns: BigDecimal,
+        val payOuts: BigDecimal,
+        val adjustments: BigDecimal,
+    ) {
+        val net: BigDecimal get() = sales.add(payIns).subtract(payOuts).add(adjustments)
+    }
+
+    /** The cash of the company's currency; other currencies are in [others]. */
     data class CashFlow(
         val cashSales: Double,
         val cashRefunds: Double,
@@ -153,6 +177,7 @@ object PosReport {
         val payOuts: Double,
         val adjustments: Double,
         val movements: List<LocalCashMovementEntity>,
+        val others: List<CurrencyFlow> = emptyList(),
     ) {
         /** Cash the drawer gained over the period (excluding opening floats). */
         val net: Double get() = cashSales - cashRefunds + payIns - payOuts + adjustments
@@ -272,6 +297,8 @@ object PosReport {
             customer = lookups.customerOf(e.id),
             cashier = lookups.cashierName(e.actorUserId),
             tableId = e.tableId,
+            drawers = if (e.changeJson == null && TillPayment.tendersOf(e.tendersJson).none { it.currency != null }) null
+                else TillPayment.cashMoves(e.tendersJson, e.changeJson, lookups.baseCurrency),
         )
     }
 
@@ -423,8 +450,23 @@ object PosReport {
 
         // Cash drawer view. Movements belong to shifts, not sales, so only the shift filter applies.
         val moves = movements.filter { inRange(it.occurredAt) && (filter.sessionId == null || it.sessionLocalId == filter.sessionId) }
-        val cashSales = picked.sumOf { s -> s.tenders.filter { it.method == "cash" }.sumOf { it.amount } }
+        val ownMoves = moves.filter { it.currencyCode == null }
+        val cashSales = picked.sumOf { it.ownCash(lookups.baseCurrency) }
+        // Other currencies, each in its own: what sales and change left in their drawers, and money moved in and out.
+        val otherSales = picked.flatMap { s -> s.drawers.orEmpty().filterKeys { it != lookups.baseCurrency }.toList() }
+        val others = (otherSales.map { it.first } + moves.mapNotNull { it.currencyCode }).distinct().sorted().map { c ->
+            fun moved(type: String) = moves.filter { it.currencyCode == c && it.movementType == type }
+                .fold(BigDecimal.ZERO) { a, m -> a.add(BigDecimal.valueOf(m.amount)) }
+            CurrencyFlow(
+                currency = c,
+                sales = otherSales.filter { it.first == c }.fold(BigDecimal.ZERO) { a, s -> a.add(s.second) },
+                payIns = moved("pay_in"),
+                payOuts = moved("pay_out"),
+                adjustments = moved("adjustment"),
+            )
+        }
         val cashRefunds = drawerRefunds.sumOf { r ->
+            r.cashAmount?.let { return@sumOf it } // what went out of the drawer, as it was rounded
             val s = saleById[r.saleLocalId] ?: entityById[r.saleLocalId]?.let { toSale(it, lookups) } ?: return@sumOf 0.0
             val cashShare = s.tenders.filter { it.method == "cash" }.sumOf { it.amount } / s.total.coerceAtLeast(0.01)
             r.amount * cashShare.coerceIn(0.0, 1.0)
@@ -505,10 +547,11 @@ object PosReport {
             cash = CashFlow(
                 cashSales = cashSales,
                 cashRefunds = cashRefunds,
-                payIns = moves.filter { it.movementType == "pay_in" }.sumOf { it.amount },
-                payOuts = moves.filter { it.movementType == "pay_out" }.sumOf { it.amount },
-                adjustments = moves.filter { it.movementType == "adjustment" }.sumOf { it.amount },
+                payIns = ownMoves.filter { it.movementType == "pay_in" }.sumOf { it.amount },
+                payOuts = ownMoves.filter { it.movementType == "pay_out" }.sumOf { it.amount },
+                adjustments = ownMoves.filter { it.movementType == "adjustment" }.sumOf { it.amount },
                 movements = moves.sortedByDescending { it.occurredAt },
+                others = others,
             ),
             unsynced = picked.count { !it.synced },
             refundTax = refundTax,

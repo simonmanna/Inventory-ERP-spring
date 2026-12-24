@@ -66,6 +66,8 @@ class MoreViewModel @Inject constructor(
     var opening by mutableStateOf<CashSessionRepository.OpeningOptions?>(null); private set
     var cashContext by mutableStateOf<CashSessionRepository.CashContext?>(null); private set
     var closeBlocker by mutableStateOf<String?>(null); private set
+    /** ADR-S106: the till's other currencies, for the value of a difference in one of them. */
+    var till by mutableStateOf<com.poscafe.pos.data.repo.TillCurrencyEngine.Till?>(null); private set
     var error by mutableStateOf<String?>(null); private set
     /** Error shown inside the open/close/movement dialog that is on screen. */
     var dialogError by mutableStateOf<String?>(null); private set
@@ -87,14 +89,22 @@ class MoreViewModel @Inject constructor(
         viewModelScope.launch {
             cashContext = sessions.context(null)
             closeBlocker = sessions.closeBlocker()
+            till = sessions.till()
             xReport = sessions.xReport()
         }
     }
 
-    fun openSession(registerId: String, float: Double, sourceId: String?, notes: String?, onDone: () -> Unit) {
+    fun openSession(
+        registerId: String,
+        float: Double,
+        sourceId: String?,
+        notes: String?,
+        others: List<CashSessionRepository.OpeningCount>,
+        onDone: () -> Unit,
+    ) {
         val user = auth.current ?: return
         viewModelScope.launch {
-            runCatching { sessions.open(user.userId, registerId, float, sourceId, notes) }
+            runCatching { sessions.open(user.userId, registerId, float, sourceId, notes, others) }
                 .onFailure { dialogError = it.message }
                 .onSuccess { dialogError = null; error = null; refreshXReport(); onDone() }
         }
@@ -110,7 +120,7 @@ class MoreViewModel @Inject constructor(
                     val mgr = auth.verifyPinFor(pin, "cash_session:approve_variance", excludeCurrent = true).getOrThrow()
                     CashSessionRepository.Approval(mgr.userId, pin)
                 }
-                sessions.close(user.userId, req.counted, req.varianceReason, req.closingAccounts, req.uncountedAccounts, approval)
+                sessions.close(user.userId, req.counted, req.varianceReason, req.closingAccounts, req.uncountedAccounts, approval, req.others)
             }
                 .onFailure { dialogError = it.message }
                 .onSuccess { dialogError = null; error = null; xReport = null; onDone() }
@@ -135,7 +145,15 @@ class MoreViewModel @Inject constructor(
         }
     }
 
-    fun recordMovement(type: String, amount: Double, reason: String, counterpartId: String?, managerPin: String?, onDone: () -> Unit) {
+    fun recordMovement(
+        type: String,
+        amount: Double,
+        reason: String,
+        counterpartId: String?,
+        managerPin: String?,
+        currency: String?,
+        onDone: () -> Unit,
+    ) {
         val user = auth.current ?: return
         viewModelScope.launch {
             runCatching {
@@ -143,7 +161,7 @@ class MoreViewModel @Inject constructor(
                     val mgr = auth.verifyPinFor(pin, "cash_session:cash_out", excludeCurrent = true).getOrThrow()
                     CashSessionRepository.Approval(mgr.userId, pin)
                 }
-                sessions.recordMovement(user.userId, type, amount, reason, counterpartId, approval)
+                sessions.recordMovement(user.userId, type, amount, reason, counterpartId, approval, currency = currency)
             }
                 .onFailure { dialogError = it.message }
                 .onSuccess { dialogError = null; refreshXReport(); onDone() }
@@ -330,6 +348,9 @@ fun MoreScreen(
                             StatCard(if (hidden.sales) "Hidden" else Money.bare(x.salesTotal), "Takings", Modifier.weight(1f))
                             StatCard(if (hidden.cash) "Hidden" else Money.bare(x.expectedCash), "Expected cash", Modifier.weight(1f), accent = MaterialTheme.colorScheme.primary)
                         }
+                        x.others.forEach { d ->
+                            KVRow("Expected ${d.currency}", if (hidden.cash) "Hidden" else com.poscafe.pos.data.repo.TillCurrencyEngine.text(d.expected, d.currency))
+                        }
                     }
                     // Two rows: three buttons in one row wrapped/clipped their
                     // labels ("Cash\nin") on phone widths.
@@ -430,7 +451,7 @@ fun MoreScreen(
         OpenSessionDialog(
             options = vm.opening,
             error = vm.dialogError,
-            onOpen = { id, float, sourceId, notes -> vm.openSession(id, float, sourceId, notes) { showOpen = false } },
+            onOpen = { id, float, sourceId, notes, others -> vm.openSession(id, float, sourceId, notes, others) { showOpen = false } },
             onDismiss = { showOpen = false },
         )
     }
@@ -442,6 +463,7 @@ fun MoreScreen(
             blocker = vm.closeBlocker,
             error = vm.dialogError,
             blind = hidden.cash,
+            till = vm.till,
             onClose = { req -> vm.closeSession(req) { showClose = false } },
             onDismiss = { showClose = false },
         )
@@ -452,7 +474,9 @@ fun MoreScreen(
             type = type,
             context = vm.cashContext,
             error = vm.dialogError,
-            onSave = { amount, reason, counterpart, pin -> vm.recordMovement(type, amount, reason, counterpart, pin) { showMovement = null } },
+            onSave = { amount, reason, counterpart, pin, currency ->
+                vm.recordMovement(type, amount, reason, counterpart, pin, currency) { showMovement = null }
+            },
             onDismiss = { showMovement = null },
         )
     }
