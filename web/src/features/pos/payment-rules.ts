@@ -16,9 +16,13 @@ export function paymentErrorMessage(e: unknown, fallback: string): string {
   const known = idempotencyOf(e)?.message;
   if (known) return known;
   if (keptOnDevice(e)) return tx('The server has not answered, so this may already be saved. Try again with the same amounts: it is never booked twice.');
+  const err = e as { response?: { status?: number }; message?: unknown; operationKey?: string } | null | undefined;
+  // `operationKey`: the payment was sent, and the next press asks for the same one again.
+  if (err?.operationKey && Number(err.response?.status) >= 500) {
+    return tx('The server reported an error, so this may already be saved. Try again with the same amounts: it is never booked twice.');
+  }
   const server = apiErrorMessage(e, '');
   if (server) return server;
-  const err = e as { response?: unknown; message?: unknown } | null | undefined;
   if (err && !err.response && typeof err.message === 'string' && err.message.trim()) return err.message;
   return fallback;
 }

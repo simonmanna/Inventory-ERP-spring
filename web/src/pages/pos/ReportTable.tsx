@@ -155,7 +155,7 @@ export function ReportTable<T>({
               <tfoot>
                 <tr className="border-t-2 border-slate-300 font-bold text-slate-800">
                   {columns.map((c) => (
-                    <td key={c.key} className={`py-2 pr-3 ${alignClass(c.align)}`}>
+                    <td key={c.key} className={`py-2 pr-3 ${alignClass(c.align)} ${c.className ?? ''}`}>
                       {c.footer ? c.footer(sorted) : null}
                     </td>
                   ))}

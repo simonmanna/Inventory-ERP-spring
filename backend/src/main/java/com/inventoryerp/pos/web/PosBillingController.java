@@ -32,7 +32,7 @@ public class PosBillingController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> receivePayment(@PathVariable String id, @Valid @RequestBody ReceivePaymentRequest dto) {
-        return billing.receivePayment(id, PosDtos.data(dto));
+        return billing.collect(id, PosDtos.data(dto));
     }
 
     @PostMapping("/{id}/credit")

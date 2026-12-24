@@ -6,8 +6,10 @@
  * the device). An item's name continues on the next row, the amount columns are as wide as the largest amount needs, and
  * the rows lead to the total, as on the server's receipt.
  */
+import { ccyAmount, changeText } from '@/features/pos/till-currency';
 import { dateAs } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import type { ChangeLegInput, PaymentTender } from './types';
 
 export const PAPER_COLUMNS = 44;
 const W = PAPER_COLUMNS;
@@ -39,9 +41,38 @@ export interface ReceiptLine {
 
 /** What was paid and given back. */
 export interface BillPaid {
-  tenders: Array<{ method: string; amount: number }>;
+  /** `handed`: what was handed over in another currency ("USD 35"); `amount` is always in the company's. */
+  tenders: Array<{ method: string; amount: number; handed?: string }>;
   tendered: number;
+  /** The change as it is given; `rounding` is what that is more (or less) than was due. */
   change: number;
+  rounding?: number;
+  /** The change in its currencies when part of it is in another one ("USD 5 + UGX 10,300"). */
+  changeText?: string;
+  /** The tip that came with the payment (ADR-S100): no part of the bill, nor of the change. */
+  tip?: number;
+}
+
+/** What the till's own receipt says was paid, for a sale the server has not answered yet. */
+export function billPaid(input: {
+  tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number;
+  tip?: { amount: number };
+}, billed: number): BillPaid {
+  // ADR-S106: with another currency in the sale the cash handed over is on its tenders; its value is what was paid plus
+  // the change due.
+  const tendered = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
+  const due = input.changeValue ?? Math.max(0, tendered - billed);
+  const change = input.changeGiven ?? due;
+  return {
+    tenders: input.tenders.map((t) => ({
+      method: t.method, amount: t.amount, ...(t.tenderCurrency ? { handed: ccyAmount(t.tenderAmount ?? 0, t.tenderCurrency, 6) } : {}),
+    })),
+    tendered, change,
+    ...(Math.abs(change - due) > 1e-6 ? { rounding: Number((change - due).toFixed(6)) } : {}),
+    // only a part in another currency has a rate
+    ...(input.change?.some((l) => l.rateId) ? { changeText: changeText({ changeLines: input.change }, String) } : {}),
+    ...(input.tip ? { tip: input.tip.amount } : {}),
+  };
 }
 
 export interface BillInput {
@@ -117,6 +148,8 @@ export function billText(p: BillInput): string {
   const out: string[] = [];
   const money = (n: number) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: p.decimals });
   const amount = (n: number) => `${p.currency} ${money(n)}`.trim();
+  // A percentage has decimals of its own: 3.3 % is not 3 %, also where the money has none.
+  const percent = (n: number) => `${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
   const middle = (s: string) => { for (const row of wrapText(s, W)) out.push(center(row)); };
 
   out.push('='.repeat(W));
@@ -172,14 +205,14 @@ export function billText(p: BillInput): string {
     if (it.modifiers?.length) out.push(`  + ${it.modifiers.join(', ')}`);
     const off = lineDiscount(it);
     offLines += off;
-    if (off > 0) out.push(it.discountPercent > 0 && !it.discountAmount ? `  (discount ${money(it.discountPercent)}%: -${money(off)})` : `  (discount: -${money(off)})`);
+    if (off > 0) out.push(it.discountPercent > 0 && !it.discountAmount ? `  (discount ${percent(it.discountPercent)}: -${money(off)})` : `  (discount: -${money(off)})`);
     if (it.note) out.push(`  Note: ${it.note}`);
   }
   out.push('-'.repeat(W));
   out.push(two('Subtotal', amount(gross)));
   const offOrder = p.discountAmount || (gross - offLines) * (Math.max(0, p.discountPercent ?? 0) / 100);
   if (offLines + offOrder > 0) {
-    const pct = p.discountPercent && p.discountPercent > 0 && offLines === 0 ? ` (${money(p.discountPercent)}%)` : '';
+    const pct = p.discountPercent && p.discountPercent > 0 && offLines === 0 ? ` (${percent(p.discountPercent)})` : '';
     out.push(two(`Discount${pct}`, `-${amount(offLines + offOrder)}`));
   }
   if (p.serviceCharge && p.serviceCharge.amount > 0) out.push(two(p.serviceCharge.label, amount(p.serviceCharge.amount)));
@@ -196,10 +229,14 @@ export function billText(p: BillInput): string {
   }
   if (p.paid && p.paid.tenders.length > 0) {
     const label = p.methodLabel ?? ((m: string) => m.replace(/_/g, ' '));
-    for (const t of p.paid.tenders) out.push(two(`${tx('Paid')}: ${label(t.method)}`, amount(t.amount)));
-    if (p.paid.change > 0) {
-      out.push(two(tx('Cash tendered'), amount(p.paid.tendered)));
-      out.push(two(tx('Change'), amount(p.paid.change)));
+    for (const t of p.paid.tenders) out.push(two(`${tx('Paid')}: ${label(t.method)}${t.handed ? ` ${t.handed}` : ''}`, amount(t.amount)));
+    const { change, rounding, tip, tendered } = p.paid;
+    if (rounding || tendered > p.paid.tenders.reduce((s, t) => s + t.amount, 0) + 0.001) out.push(two(tx('Cash tendered'), amount(tendered)));
+    if (rounding) out.push(two(tx('Rounding'), amount(rounding)));
+    if (tip) out.push(two(tx('Tip'), amount(tip)));
+    if (change > 0 || rounding) {
+      out.push(two(tx('Change'), amount(change)));
+      if (p.paid.changeText) out.push(`  ${p.paid.changeText}`);
     }
   }
   out.push('-'.repeat(W));

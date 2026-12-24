@@ -15,7 +15,7 @@
  */
 import { sha256Hex } from './checksum';
 import { type ChannelLike, defaultLocks, type LockLike, openChannel } from './lock';
-import { applyResult, applyTransientFailure, dueOps } from './retry';
+import { applyResult, applyTransientFailure, dueOps, NO_ANSWER_WAIT_MS } from './retry';
 import { runSnapshot } from './snapshot';
 import { clearRegistered, markRegistered } from './storage';
 import type { SyncStore } from './store';
@@ -24,7 +24,8 @@ import type { DeviceInfo, NewOp, OfflinePolicy, PullResponse, PushResult, SyncOp
 import { FULL_SET_SCOPES } from './types';
 import { Vault } from './vault';
 
-export const PUSH_BATCH = 100;
+/** A sale takes the server a second or two, and the transport waits 30 s for the answer to a batch. */
+export const PUSH_BATCH = 10;
 export const MAX_PULL_ROUNDS = 20;
 const TOKEN = 'deviceToken';
 
@@ -195,7 +196,8 @@ export class SyncEngine {
         }
         // No answer, 5xx, 429, 409 batch pending: same opIds, later.
         const msg = e instanceof Error ? e.message : String(e);
-        await this.store.putOps(flying.map((o) => applyTransientFailure(o, msg, this.clock(), this.opts.random)));
+        const longest = e instanceof TransportError && e.offline ? NO_ANSWER_WAIT_MS : undefined;
+        await this.store.putOps(flying.map((o) => applyTransientFailure(o, msg, this.clock(), this.opts.random, longest)));
         throw e;
       }
       answered = true;

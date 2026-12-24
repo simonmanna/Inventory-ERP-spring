@@ -155,6 +155,10 @@ class PosTipsIT extends ApiTestSupport {
         assertThat(imbalance("cash_movement", movementId)).isEqualByComparingTo("0");
         assertThat(credited("invoice", inv, "2190")).isEqualByComparingTo("0");
         assertThat(expected().subtract(before)).isEqualByComparingTo("123000");
+        // the customer's receipt names the tip: 5,000 of what was handed over is no change
+        assertThat(sale.get("receiptText").asString()).containsPattern("Paid: +\\S+ 118,000\\n *Cash tendered: +\\S+"
+                + " 130,000\\n *Tip: +\\S+ 5,000\\n *Change: +\\S+ 7,000");
+        assertThat(ok(200, "GET", "/pos/receipts/" + inv, null).get("tip").get("amount").asInt()).isEqualTo(5000);
     }
 
     @Test
@@ -177,6 +181,8 @@ class PosTipsIT extends ApiTestSupport {
                 + " AND l.\"accountId\" = ?").params(tipId, cardAccount()).query(BigDecimal.class).single();
         assertThat(debited).isEqualByComparingTo("3000");
         assertThat(expected()).isEqualByComparingTo(before);
+        assertThat(sale.get("receiptText").asString()).doesNotContain("Change:")
+                .containsPattern("Paid: +\\S+ 118,000\\n *Tip \\(card\\): +\\S+ 3,000");
     }
 
     @Test
