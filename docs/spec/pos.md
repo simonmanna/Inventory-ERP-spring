@@ -1156,7 +1156,8 @@ No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026
    **Android till:** reads both switches from the `pos.capabilities` setting it syncs (`BlindClose.kt`) and applies them
    offline as well. The close dialog shows no expected figure and no live difference and asks for the reason only after
    a try; the More screen, the shift history and the dashboard say "Hidden"; the POS report and the Summary open once
-   the shift is closed. A standalone till (no server) has no such setting and is not blind.
+   the shift is closed. A standalone till (no server) has no such setting and is not blind. The same holds for the drawers of
+   other currencies: every one of them has to be counted, also one that should be empty.
 9. **Card and mobile money not yet in the bank**: the daily reconciliation shows the total with a link to Money →
    Settlements (`UnsettledTenderNotice`, only for `cash_session:reconcile`); the shift close links there; a method
    posted straight to a bank account (`directToBank`) is warned about there and on the settlement page.
@@ -1794,6 +1795,102 @@ shift and the ledger in agreement), `PosKeptPaymentIT` (a payment the till sends
 less, the currency is off, on every payment route; a till whose clock is behind); web: `credit-payment.test.ts` (every old
 bill of a sweep over rates and notes can be closed), `kept-payments.test.ts` (what is sent again and when, what comes to
 the review, what the close names, the parts of a credit bill).
+
+#### Other currencies and cash rounding on the Android till (2026-12-24, branch `feat/android-till-currencies`; awaiting owner approval)
+
+ADR-S106, section 19. No migration and no route: the server sends the phones two more settings rows and names the currency of
+accounts held in another one ([sync.md](sync.md), "Other currencies and cash rounding on the Android till"). Before, a phone
+took the company's currency only and did not round cash: in a company that rounds, its bills had to be corrected at sync.
+
+| Screen of the app | What it does |
+|---|---|
+| Payment (`TerminalCheckout.kt`; rules in `PaymentDesk.kt`, `TillPayment.kt`, sums in `TillCurrencyEngine.kt`) | Cash of the company in whole steps, with a line that says what the bill was before. Currency buttons for cash, the value and the rate with since when it holds (an old one stands out), quick amounts from the notes, the change in the ways the web till offers or typed. An account held in another currency is paid in that currency, never more than is owed |
+| Open shift (`CashDialogs.kt`) | A count per drawer of another currency; more than the books hold names the safe or bank of that currency it came from |
+| Cash in and out | The currency first, then the accounts that belong to it |
+| Close shift | A count per currency. Every drawer that holds or moved money has to be counted; a difference in any of them needs the reason and, from the limit on, a manager |
+| Receipt and reprint (`ReceiptPrinter.kt`) | `USD 10 @ 3,900` with its value, "Rounding", and the change per currency |
+| Orders, POS report, shift history, X and Z figures | Each currency in its own column of figures; the shillings drawer without them. The CSV too |
+
+- **Other currencies are taken only while the last sync is at most 24 hours old,** and only in a shift that opened with a
+  drawer of that currency. The payment window says why a currency is missing. While it is open the till reads the rates
+  again when they are more than five minutes old; a payment counted at a rate that has changed is taken off again. A last
+  check stands before the sale is booked.
+- **A refund on the phone is paid out in the company's currency,** at the rate of the sale, in whole steps, and says so. The
+  choice of a currency stays with the return screen of the office. Once it is recorded the till says what to hand back:
+  "Hand back UGX 35,000 and the tip of UGX 2,000", "Return UGX 14,132 by Airtel" (the name on the payment button).
+- **The phone works a refund out as the server does** (`RefundEngine.kt`, after `PosInvoiceService.refund`, `RefundPayout` and
+  `TillTenderService.refund`). Goods go back at what they were sold for, with their add-ons, the tax and their share of an
+  order discount; a service charge goes with them in proportion, the rounding of the bill with the last of them. The amount
+  goes over the payments by what is left of each, in the order they were taken, and only its cash is rounded. The phone
+  went by the list prices of the lines before, and told the cashier another amount than the books took. It now keeps with a
+  sale what each line was sold for (`subtotal`, `taxAmount` in its own copy of the lines), and with a refund what went back
+  on which payment. A sale or refund from before the update is worked out by the prices; of a sale with add-ons or a tax on
+  top the prices do not say what a part is worth, so it goes back whole or in the back office.
+- **One refund after the other.** While the server has refused an earlier refund of the sale, the next one is refused at the
+  phone until that one is sent again or given up on the Sync screen. After it was given up, the tip does not go back twice.
+- **Refunds made elsewhere are not known at the phone.** When goods of the same sale were taken back on the web or at another
+  till, the phone still offers them. The server then books what is left of the bill, or refuses the refund when nothing is.
+  The money is missing at the count of that shift.
+- **Refused at the till instead of at the sync** (`RefundRepository.kt`): cash back without an open shift, more of it than
+  the drawer holds, and a refund of nothing but free goods. The server refuses them, and a refused operation keeps the
+  shift from closing. The message names no figure, for the cashier who counts blind.
+- **The tip goes back with the last of the goods,** out of the drawer or on the account it came in on, as the server books it
+  (`PosTipsService.reverseForRefund`). It stayed in the phone's drawer before, and the count was short by it.
+- **A tip on mobile money, a card or a bank transfer names the account its payment came in on,** as on the web till. The phone
+  left it out: the server booked the tip on the default account of the method, or refused the whole sale when there is none.
+- **The expected balance of a wallet** at the close takes off what refunds sent back on it and adds the cash paid into it
+  from the drawer. It was the takings alone.
+- **What a manager gave up on in the sync list** (a refused refund, cash movement, or the tip of a refused sale) no longer
+  counts in the drawer. Only the sale did not.
+- **A second tap** on a refund, on the opening or the close of a shift, on cash in or out and on "No sale" records nothing:
+  the button waits, and the check and the record are one transaction.
+- **Mobile money of more than what is left** after cash in the company's currency sends that cash back as change, as it did
+  before the app rounded.
+- **A cashier who closes blind** sees no figure of a drawer of another currency either, and the payment window does not say
+  that a drawer holds too little for a change; the till lets such a change through, and the count shows it.
+- Not on the phone: banking and exchange of other currencies, the handover, payments on old credit bills.
+- **The next shift starts from the last count, also without a connection.** The server books the count of a close as what the
+  drawers hold. Until that close has been sent and a sync has brought the new balances, the till opens the next shift on the
+  same register with the counted amounts, shillings and other currencies alike. It went by the balances of the last sync
+  before, and asked the next cashier where the money came from that the last one had left in the drawer.
+- **A reprint** carries the tax, the total and the rounding of the sale itself and names a tip on a card payment; it summed up
+  the lines before and showed the difference as change. A service charge or an order discount has no line of its own on it.
+- A sale from before the update counts as it did (Room version 17, `MIGRATION_16_17`, only adds columns).
+
+On the server, for the web till and the return screen as well (ADR-S106, sections 8, 11 and 12):
+
+- **A refund goes over the payments of its bill in the order they were taken** (`PosInvoiceService.refund`). The order was not
+  stated, so the last shilling of a division could land on another payment than at the till.
+- **Things that were free do not keep a bill open.** When all that was paid for is back, the refund takes what is left of the
+  bill, and the tip goes back, whether a free item comes back or not.
+- **Goods worth more than what is left of a rounded bill are refunded with what is left.** On a bill of 9,650 + 9,650 + 10,
+  rounded to 19,300, the second bottle gives back 9,600 after the first gave 9,700. It was refused with "Refund exceeds
+  remaining invoice value" while the bag of 10 stayed out.
+- **A bank or mobile payment in another currency given back in parts** goes back to the cent: each part is at least the
+  smallest unit, and the last one takes what is left of the payment. Nine parts of USD 20 left cents on the account, and an
+  item worth less than a cent could not be refunded.
+- **A shift closed on a phone without a connection** with a difference the phone could not see (`CashSessionService`: a price
+  changed while its sales waited, an account to count that it did not know) is closed, with the difference for the manager to
+  review. The close was refused before, and the shift stayed open. A wrong PIN is still refused. The phone says what it
+  expected (`tillExpected`, [sync.md](sync.md)): a difference somebody approved there that is another one in the books is
+  listed for review as well. A counted wallet that the office has removed since no longer refuses the close.
+- **Refunds of a bill paid in another currency hand out no more than its cash, rounded once** (`TillTenderService.ownCash`;
+  ADR-S106, section 15). Each refund was rounded on its own: with rounding up, many small ones gave out 4,200 for 3,750.
+  When nothing is left to hand out the return screens say so.
+- **A difference in another currency alone can be reviewed** (`PATCH /cash-sessions/{id}/variance`), as the list of shifts
+  asked for; it was refused because the shillings were right.
+
+Tests: `TillCurrencyEngineTest` (the shared cases), `TillPaymentTest` (every bill of a sweep over rates, steps and mixes can be
+paid), `PaymentDeskTest`, `CheckoutSheetTest` (what the cashier sees, taps and sends), `TillCurrencyGoldenTest` with
+`PosTillCurrencyPhoneIT` on the server (a whole day in three currencies, both ways over the wire), `RefundEngineTest` (cases with
+a figure to check, and a sweep of bills taken back in parts) and `RefundDayTest` with the same server test (a café's day of
+refunds: what the cashier was told is what is booked on each payment), `ShiftCurrencyTest` (float, cash in and out and count
+under the rules of the own drawer, and the next shift without a connection) with `CashDialogsTest` for its three windows,
+`RefundTest` (what is refused, the tip, the wallet, a second tap, a refund the server did not take, sales from before the
+update), `EscPosTest`, `PosReportTest`, `RoomMigration17Test`; server:
+`PosTillCurrencySyncIT` (the rule, the switch and a price changed before a phone's sales arrive, a difference approved at the
+phone that is another one in the books), `PosCashRoundingIT`, `PosTillCurrencyRoundingIT` (many small refunds),
+`PosTillCurrencySaleIT` (parts of a transfer), `PosTillShiftCurrencyIT`.
 
 #### MC-5: the check in the browser
 

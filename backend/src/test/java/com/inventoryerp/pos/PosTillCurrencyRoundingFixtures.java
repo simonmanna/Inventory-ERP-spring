@@ -18,7 +18,10 @@ abstract class PosTillCurrencyRoundingFixtures extends PosTillCurrencyFixtures {
 
     /** Shillings are rounded to {@code increment}; the till takes USD at {@code buy} and gives them at {@code sell}. */
     Till rounded(int increment, String mode, String appliesTo, String buy, String sell) {
-        Till t = till();
+        return rounded(till(), increment, mode, appliesTo, buy, sell);
+    }
+
+    Till rounded(Till t, int increment, String mode, String appliesTo, String buy, String sell) {
         okAs(t.b(), 200, "PATCH", "/pos/settings", Map.of("retail", Map.of("cashRounding", Map.of("increment",
                 increment, "mode", mode, "appliesTo", appliesTo))));
         tillRate(t.b(), t.usd(), buy, sell);

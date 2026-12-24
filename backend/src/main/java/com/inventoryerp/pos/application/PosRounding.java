@@ -76,15 +76,37 @@ public class PosRounding implements TillTenderService.CashSteps {
         public static final Paid ALL_CASH = new Paid(true, false, BigDecimal.ZERO, null);
     }
 
+    /**
+     * How cash is rounded: the company's rule, or, for a sale or refund an offline till sends later, the one that till
+     * rounded by ({@link OfflineReplay#CASH_ROUNDING}). The money has changed hands, and the drawer is counted by it. A
+     * rule the company never had is not believed; that a till did not round always is.
+     */
+    private RetailSettings.CashRounding rule() {
+        RetailSettings retail = settings.retail();
+        if (OfflineReplay.stated(OfflineReplay.CASH_ROUNDING) instanceof Map<?, ?> stated
+                && stated.get("increment") instanceof Number) {
+            RetailSettings.CashRounding then = RetailSettings.CashRounding.of(stated);
+            if (!then.active() || retail.knows(then)) {
+                return then;
+            }
+        }
+        return retail.cashRounding();
+    }
+
+    @Override
+    public boolean roundedBefore(BigDecimal amount, BigDecimal given) {
+        return settings.retail().earlierCashRounding().stream().anyMatch(r -> r.apply(amount).compareTo(given) == 0);
+    }
+
     /** Whether the organisation rounds cash at all. */
     public boolean active() {
-        return settings.retail().cashRounding().active();
+        return rule().active();
     }
 
     /** The rounded target for {@code total}: currency decimals, then the cash increment on what is paid in cash. */
     public BigDecimal target(BigDecimal total, Paid paid) {
         BigDecimal t = total.setScale(builder.moneyScale(), RoundingMode.HALF_UP);
-        RetailSettings.CashRounding rule = settings.retail().cashRounding();
+        RetailSettings.CashRounding rule = rule();
         if (!rule.appliesToPayment(paid.cash() || paid.foreign())) {
             return t;
         }
@@ -138,7 +160,12 @@ public class PosRounding implements TillTenderService.CashSteps {
     /** The same where nothing is an answer: the change that is left when a customer pays in another currency. */
     @Override
     public BigDecimal round(BigDecimal amount) {
-        return settings.retail().cashRounding().apply(amount);
+        return rule().apply(amount);
+    }
+
+    @Override
+    public BigDecimal within(BigDecimal amount) {
+        return rule().within(amount);
     }
 
     /**
@@ -161,7 +188,7 @@ public class PosRounding implements TillTenderService.CashSteps {
     public Map<String, Object> quoteView(BigDecimal unrounded) {
         BigDecimal total = target(unrounded, Paid.NO_CASH);
         BigDecimal cashTotal = target(unrounded, Paid.ALL_CASH);
-        RetailSettings.CashRounding cash = settings.retail().cashRounding();
+        RetailSettings.CashRounding cash = rule();
         return Obj.of("amount", PosSql.js(total.subtract(unrounded)), "increment", PosSql.js(cash.increment()), "mode",
                 cash.mode(), "appliesTo", cash.appliesTo(), "total", PosSql.js(total), "cashTotal", PosSql.js(cashTotal),
                 "cashAdjustment", PosSql.js(cashTotal.subtract(unrounded)));

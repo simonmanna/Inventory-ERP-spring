@@ -123,13 +123,14 @@ public class SyncLedger implements TransactionExecutionListener, SmartInitializi
 
     /**
      * Run idempotent pre-work of an op (claimed, keyed work that is safe to run again, such as the stock-posting drain
-     * before a shift close) without letting its commits anchor the ledger row.
+     * before a shift close) without letting its commits anchor the ledger row or count as commits of the op: an op that
+     * failed after its pre-work kept its key and answered {@code OPERATION_PENDING} for good.
      */
     public <T> T outside(Supplier<T> body) {
         Context previous = CURRENT.get();
         CURRENT.remove();
         try {
-            return body.get();
+            return BusinessOutcome.run(null, body);
         } finally {
             if (previous != null) {
                 CURRENT.set(previous);

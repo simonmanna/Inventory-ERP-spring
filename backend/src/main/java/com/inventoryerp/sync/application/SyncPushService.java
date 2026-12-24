@@ -56,6 +56,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -212,6 +213,18 @@ public class SyncPushService {
         this.metrics = metrics;
     }
 
+    /** The devices whose ops a request is working through right now. */
+    private final Set<String> pushing = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Apply a batch, one op after the other in the order of the device.
+     *
+     * <p>A till that gives up waiting for the answer sends its ops again while the first request still works on them:
+     * a sale takes a second or two, and a day without a connection brings many. Side by side the two requests overtook
+     * each other. A shift could close before its last sale was booked, or was refused because the sale being booked
+     * was taken for one broken off. So an op does not run while another request works on ops of the device, nor behind
+     * an op whose earlier attempt is still open. It gets its result when there is one, or is to be sent again.
+     */
     public Map<String, Object> push(Device device, List<Op> opsIn) {
         List<Op> ops = new ArrayList<>(opsIn);
         ops.sort(Comparator.comparingInt(Op::deviceSeq));
@@ -220,14 +233,24 @@ public class SyncPushService {
         Set<String> failedClientIds = new LinkedHashSet<>();
         Map<String, List<String>> actorOk = new HashMap<>();
         int lastAppliedSeq = 0;
-        for (Op op : ops) {
-            Map<String, Object> result = applyOp(device, op, clientIdMap, failedClientIds, actorOk);
-            results.add(result);
-            if (metrics != null) {
-                metrics.pushed(result.get("status"));
+        boolean first = pushing.add(device.id());
+        boolean wait = !first;
+        try {
+            for (Op op : ops) {
+                Map<String, Object> result = wait ? resultByNow(device, op)
+                        : applyOp(device, op, clientIdMap, failedClientIds, actorOk);
+                wait = wait || "OPERATION_PENDING".equals(result.get("code"));
+                results.add(result);
+                if (metrics != null) {
+                    metrics.pushed(result.get("status"));
+                }
+                if (!"failed".equals(result.get("status"))) {
+                    lastAppliedSeq = op.deviceSeq();
+                }
             }
-            if (!"failed".equals(result.get("status"))) {
-                lastAppliedSeq = op.deviceSeq();
+        } finally {
+            if (first) {
+                pushing.remove(device.id());
             }
         }
         try {
@@ -241,6 +264,30 @@ public class SyncPushService {
         out.put("lastPushSeq", lastAppliedSeq);
         out.put("serverTime", JsonConfig.toJsIso(Instant.now()));
         return out;
+    }
+
+    /** The recorded result of an op, or that it is to be sent again; runs nothing. */
+    private Map<String, Object> resultByNow(Device device, Op op) {
+        SyncLedger.Entry entry = ledger.find(device.organizationId(), op.opId());
+        return entry != null && entry.applied() && entry.payloadHash().equals(payloadHash(op))
+                ? success(op, true, entry.httpStatus() == null ? 201 : entry.httpStatus(), asMap(entry.result()))
+                : stillProcessed(op);
+    }
+
+    private Map<String, Object> stillProcessed(Op op) {
+        return failed(op, 409, "This operation is still being processed; retry with the same operation id",
+                "OPERATION_PENDING", true);
+    }
+
+    /**
+     * ADR-S083 C1: the ledger hash is key-order independent. A stored dead-letter payload comes back from jsonb with
+     * its keys reordered; a supervisor retry or recovery must still be recognised as the same op.
+     */
+    private String payloadHash(Op op) {
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("type", op.type());
+        canonical.put("payload", canonical(op.payload()));
+        return idempotency.hashPayload(canonical);
     }
 
     /** The actor's current role permissions when they are an active user of the device's org; else null. */
@@ -322,12 +369,7 @@ public class SyncPushService {
         hashed.put("payload", op.payload());
         // Hash of the payload as sent (key order as received): what idempotency records written before O0 carry.
         String legacyHash = idempotency.hashPayload(hashed);
-        // ADR-S083 C1: the ledger hash is key-order independent. A stored dead-letter payload comes back from jsonb
-        // with its keys reordered; a supervisor retry or recovery must still be recognised as the same op.
-        Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("type", op.type());
-        canonical.put("payload", canonical(op.payload()));
-        String payloadHash = idempotency.hashPayload(canonical);
+        String payloadHash = payloadHash(op);
         String[] keyHash = {payloadHash};
         // ADR-S083 S2 (O0 correction 2): the cut-off is decided by server time only. Every push a revoked or expired
         // device makes arrives after its cut-off (receivedAt > revokedAt), so nothing new is applied, whatever
@@ -462,8 +504,7 @@ public class SyncPushService {
         }
         if (pre != null) {
             markFailed.run();
-            return failed(op, 409, "This operation is still being processed; retry with the same operation id",
-                    "OPERATION_PENDING", true);
+            return stillProcessed(op);
         }
         try {
             IdempotencyService.Result outcome = TenantContext.run(store, () -> idempotency.executeWithKey(op.opId(),
@@ -884,6 +925,21 @@ public class SyncPushService {
                 () -> runOpBody(device, op, clientIdMap));
     }
 
+    /**
+     * What a device says of how it handled the money of an op ({@code OfflineReplay.stated}): its cash rounding, and
+     * what it expected at the close of a shift.
+     */
+    private static Map<String, Object> stated(Map<String, Object> payload) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String key : List.of(com.inventoryerp.kernel.common.OfflineReplay.CASH_ROUNDING,
+                com.inventoryerp.kernel.common.OfflineReplay.TILL_EXPECTED)) {
+            if (payload.get(key) != null) {
+                out.put(key, payload.get(key));
+            }
+        }
+        return out;
+    }
+
     private Map<String, Object> runOpBody(Device device, Op op, Map<String, String> clientIdMap) {
         Map<String, Object> payload = resolveRefsDurable(device, op.payload() == null ? Map.of() : op.payload(),
                 clientIdMap);
@@ -915,7 +971,7 @@ public class SyncPushService {
                 }
                 // ADR-S106: the drawer was counted and the shift left at the till. A till that counts no other currency
                 // is not refused for it (OfflineReplay): that drawer stays uncounted, its money on the ledger.
-                Map<String, Object> closed = com.inventoryerp.kernel.common.OfflineReplay.run(
+                Map<String, Object> closed = com.inventoryerp.kernel.common.OfflineReplay.run(Set.of(), stated(payload),
                         () -> cashSessions.close(new CashSessionService.CloseInput(
                         obj(payload.get("closingAccounts")), obj(payload.get("uncountedAccounts")), null,
                         decimal(payload.get("closingCounted")), str(payload.get("notes")), str(payload.get("varianceReason")),
@@ -957,7 +1013,9 @@ public class SyncPushService {
                         hints.add(h);
                     }
                 }
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, () -> pos.checkout(checkout));
+                checkout.remove(com.inventoryerp.kernel.common.OfflineReplay.CASH_ROUNDING);
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, stated(payload),
+                        () -> pos.checkout(checkout));
                 stampSale(res, device.id(), str(provisional));
                 m.put("id", res.get("invoiceId"));
                 m.put("mapping", mapOf("invoiceId", res.get("invoiceId"), "orderId", res.get("orderId"),
@@ -1006,13 +1064,15 @@ public class SyncPushService {
                 // (ADR-S106), whatever the return window says and out of whichever drawer the device names.
                 boolean held = holdStock;
                 List<Map<String, Object>> returned = lines;
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(() -> held
-                        ? billing.refundWithHeldStock(invoiceId, reason, str(payload.get("overrideById")),
-                                str(payload.get("overridePin")), str(payload.get("cashSessionId")), returned,
-                                str(payload.get("refundPolicy")))
-                        : billing.refund(invoiceId, reason, str(payload.get("overrideById")),
-                                str(payload.get("overridePin")), disposition, str(payload.get("cashSessionId")), returned,
-                                null, str(payload.get("refundPolicy"))));
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(Set.of(), stated(payload),
+                        () -> held
+                                ? billing.refundWithHeldStock(invoiceId, reason, str(payload.get("overrideById")),
+                                        str(payload.get("overridePin")), str(payload.get("cashSessionId")), returned,
+                                        str(payload.get("refundPolicy")))
+                                : billing.refund(invoiceId, reason, str(payload.get("overrideById")),
+                                        str(payload.get("overridePin")), disposition,
+                                        str(payload.get("cashSessionId")), returned, null,
+                                        str(payload.get("refundPolicy"))));
                 if (holdStock) {
                     stockOps.holdRefundRestock(stockCtx(device, op), invoiceId, res == null ? null
                             : (String) res.get("refundId"), lines);
@@ -1808,8 +1868,9 @@ public class SyncPushService {
                 params.add(provisionalNumber);
             }
             params.add(id);
-            jdbc.sql("UPDATE \"" + table + "\" SET " + set + ", \"updatedAt\" = " + PosSql.NOW + " WHERE id = ?")
-                    .params(params).update();
+            // a receipt is written once and has no time of change
+            String changed = "Receipt".equals(table) ? "" : ", \"updatedAt\" = " + PosSql.NOW;
+            jdbc.sql("UPDATE \"" + table + "\" SET " + set + changed + " WHERE id = ?").params(params).update();
         } catch (RuntimeException e) {
             log.warn("stamp {} failed: {}", table, e.toString());
         }

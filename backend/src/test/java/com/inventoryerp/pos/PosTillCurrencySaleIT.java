@@ -363,6 +363,68 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         reconciles(t);
     }
 
+    @Test
+    @DisplayName("a small item of a bill paid by transfer in another currency goes back as its smallest unit, not refused")
+    void aSmallItemPaidByTransfer() {
+        Till t = till();
+        String wallet = cashAccount(t.b(), "mobile_money", t.usd());
+        Map<String, Object> mm = tender(t, t.usd(), 90000, 20);
+        mm.put("method", "mobile_money");
+        mm.put("accountId", wallet);
+        String bag = okAs(t.b(), 201, "POST", "/products", Map.of("code", "MC-BAG-" + sfx(), "name", "Bag",
+                "productType", "service", "salesPrice", 10, "costPrice", 0)).get("id").asString();
+        Map<String, Object> body = sale(t, List.of(mm, tender("cash", 10010)), null);
+        body.put("lines", List.of(Map.of("productId", t.productId(), "description", "Meal", "quantity", 1, "unitPrice",
+                100000), Map.of("productId", bag, "description", "Bag", "quantity", 1, "unitPrice", 10)));
+        Res sold = moneyAs(t.b(), "POST", "/pos/checkout", body);
+        assertThat(sold.status()).as(sold.raw().body()).isEqualTo(200);
+        String invoiceId = sold.body().get("invoiceId").asString();
+        String lineId = inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE"
+                + " \"invoiceId\" = ? AND \"productId\" = ?").params(invoiceId, bag).query(String.class).single());
+        // 9 of the 10 came in on the wallet: 0.002 at the rate of the payment
+        Res back = moneyAs(t.b(), "POST", "/pos/invoices/" + invoiceId + "/refund", Map.of("reason", "Not needed",
+                "overrideById", t.b().ownerId(), "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId",
+                t.sessionId(), "lines", List.of(Map.of("lineId", lineId, "quantity", 1))));
+        assertThat(back.status()).as(back.raw().body()).isEqualTo(200);
+        assertThat(back.body().get("amount").asInt()).isEqualTo(10);
+        assertThat(held(t, wallet)[0]).isEqualByComparingTo("19.99");
+        assertThat(held(t, wallet)[1]).as("still at the rate it came in at").isEqualByComparingTo("89955");
+        reconciles(t);
+        // the rest of it goes back to the cent
+        assertThat(refund(t, invoiceId, null).get("amount").asInt()).isEqualTo(100000);
+        assertThat(held(t, wallet)[0]).isEqualByComparingTo("0");
+        assertThat(held(t, wallet)[1]).isEqualByComparingTo("0");
+        reconciles(t);
+    }
+
+    @Test
+    @DisplayName("parts of a transfer in another currency that are rounded down leave no cents behind with the last one")
+    void aTransferGivenBackInParts() {
+        Till t = till();
+        String wallet = cashAccount(t.b(), "mobile_money", t.usd());
+        Map<String, Object> mm = tender(t, t.usd(), 90000, 20);
+        mm.put("method", "mobile_money");
+        mm.put("accountId", wallet);
+        String cup = okAs(t.b(), 201, "POST", "/products", Map.of("code", "MC-CUP-" + sfx(), "name", "Cup",
+                "productType", "service", "salesPrice", 10000, "costPrice", 0)).get("id").asString();
+        Map<String, Object> body = sale(t, List.of(mm), null);
+        body.put("lines", List.of(Map.of("productId", cup, "description", "Cup", "quantity", 9, "unitPrice", 10000)));
+        Res sold = moneyAs(t.b(), "POST", "/pos/checkout", body);
+        assertThat(sold.status()).as(sold.raw().body()).isEqualTo(200);
+        String invoiceId = sold.body().get("invoiceId").asString();
+        String lineId = inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE"
+                + " \"invoiceId\" = ? AND \"productId\" = ?").params(invoiceId, cup).query(String.class).single());
+        for (int i = 1; i <= 9; i++) { // 10,000 are 2.22 at 4,500; nine of them 19.98
+            Res back = moneyAs(t.b(), "POST", "/pos/invoices/" + invoiceId + "/refund", Map.of("reason", "Broken",
+                    "overrideById", t.b().ownerId(), "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId",
+                    t.sessionId(), "lines", List.of(Map.of("lineId", lineId, "quantity", 1))));
+            assertThat(back.status()).as(back.raw().body()).isEqualTo(200);
+        }
+        assertThat(held(t, wallet)[0]).isEqualByComparingTo("0");
+        assertThat(held(t, wallet)[1]).isEqualByComparingTo("0");
+        reconciles(t);
+    }
+
     // ------------------------------------------------------------------ example C
 
     @Test

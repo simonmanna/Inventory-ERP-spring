@@ -1,6 +1,7 @@
 package com.inventoryerp.pos;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventoryerp.kernel.common.OfflineReplay;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -317,6 +318,74 @@ class PosTillCurrencyRoundingIT extends PosTillCurrencyRoundingFixtures {
         closes(t);
     }
 
+    /** Sells {@code pieces} at {@code price} for {@code dollars} at 3,750 and {@code cash} next to them; the invoice. */
+    private String pieces(Till t, int price, int pieces, int dollars, int cash) {
+        Map<String, Object> foreign = tender(t, t.usd(), Math.min(price * pieces, dollars * 3750), dollars);
+        Map<String, Object> body = bill(t, price, cash == 0 ? List.of(foreign) : List.of(foreign, tender("cash", cash)),
+                null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> line = new LinkedHashMap<>(((List<Map<String, Object>>) body.get("lines")).getFirst());
+        line.put("quantity", pieces);
+        body.put("lines", List.of(line));
+        Res sold = moneyAs(t.b(), "POST", "/pos/checkout", body);
+        assertThat(sold.status()).as(sold.raw().body()).isEqualTo(200);
+        return sold.body().get("invoiceId").asString();
+    }
+
+    /** Takes {@code pieces} of the bill's one item back; what the server says to hand over for them. */
+    private String handedBack(Till t, String invoiceId, int pieces, String policy) {
+        String line = inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE"
+                + " \"invoiceId\" = ? AND \"productId\" IS NOT NULL").param(invoiceId).query(String.class).single());
+        Res r = moneyAs(t.b(), "POST", "/pos/invoices/" + invoiceId + "/refund", Map.of("reason", "Broken seal",
+                "overrideById", t.b().ownerId(), "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId",
+                t.sessionId(), "refundPolicy", policy, "lines", List.of(Map.of("lineId", line, "quantity", pieces))));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+        if (!r.body().has("payoutLines")) {
+            return r.body().get("amountReturned").asString(); // named per currency only when it is not that amount
+        }
+        List<String> out = new ArrayList<>();
+        r.body().get("payoutLines").forEach(l -> out.add(l.get("amount").asString()));
+        return String.join(" + ", out);
+    }
+
+    @Test
+    @DisplayName("goods come back one at a time, each rounded up: together no more than the cash of the bill, rounded once")
+    void manySmallRefunds() {
+        Till t = rounded(100, "up", "cash", "3750", "3800");
+        allowAllRefundPolicies(t);
+        sold(t, 100000, List.of(tender("cash", 100000)), null);
+        for (String policy : List.of("base_original", "tender_original")) {
+            assertThat(oneAtATime(t, pieces(t, 750, 5, 1, 0), 5, policy)).as(policy + ": 3,800 for 3,750")
+                    .containsExactly("800", "800", "800", "800", "600");
+        }
+        assertThat(oneAtATime(t, pieces(t, 800, 10, 1, 4300), 10, "tender_original"))
+                .as("8,100 for 8,050; the 4,300 shillings go back as they came").containsExactly("900", "900", "900",
+                        "900", "900", "900", "900", "900", "700", "200");
+        String ten = pieces(t, 750, 10, 2, 0);
+        assertThat(handedBack(t, ten, 5, "tender_original")).as("one of the two notes").isEqualTo("1");
+        assertThat(oneAtATime(t, ten, 5, "tender_original")).as("3,800 for the other")
+                .containsExactly("800", "800", "800", "800", "600");
+        List<String> small = oneAtATime(t, pieces(t, 250, 15, 1, 0), 15, "tender_original");
+        assertThat(small.subList(0, 12)).containsOnly("300");
+        assertThat(small.subList(12, 15)).as("200 are left, then nothing").containsExactly("200", "", "");
+
+        rounded(t, 100, "nearest", "cash", "3750", "3800");
+        for (String policy : List.of("base_original", "tender_original")) {
+            assertThat(oneAtATime(t, pieces(t, 1870, 4, 2, 0), 4, policy)).as(policy + ": 7,500 for 7,480")
+                    .containsExactly("1900", "1900", "1900", "1800");
+        }
+        everythingTies(t);
+        closes(t);
+    }
+
+    private List<String> oneAtATime(Till t, String invoiceId, int pieces, String policy) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < pieces; i++) {
+            out.add(handedBack(t, invoiceId, 1, policy));
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------ offline, split bills, shillings only
 
     @Test
@@ -342,6 +411,34 @@ class PosTillCurrencyRoundingIT extends PosTillCurrencyRoundingFixtures {
             assertThat(result).doesNotContainKey("priceVariance");
         }
         assertThat(baseMoves(t)).containsExactly("sale 100000", "change 10400", "sale 102100");
+        everythingTies(t);
+        closes(t);
+    }
+
+    @Test
+    @DisplayName("change a till rounded without a connection stands when the company stopped rounding meanwhile")
+    void offlineChangeOfTheOldRule() {
+        Till t = nearest100("3750", "3800");
+        sold(t, 100000, List.of(tender("cash", 100000)), null);
+        Map<String, Object> usd = tender(t, t.usd(), 120875, 35);
+        Map<String, Object> more = bill(t, 120875, List.of(usd), List.of(leg(t, t.base(), 10400)));
+        Map<String, Object> less = bill(t, 120910, List.of(tender(t, t.usd(), 120910, 35)),
+                List.of(leg(t, t.base(), 10300)));
+        Map<String, Object> wrong = bill(t, 120875, List.of(usd), List.of(leg(t, t.base(), 10600)));
+        for (int increment : new int[] {500, 0}) {
+            okAs(t.b(), 200, "PATCH", "/pos/settings", Map.of("retail", Map.of("cashRounding",
+                    Map.of("increment", increment))));
+        }
+        assertThat(okAs(t.b(), 200, "GET", "/pos/settings", null).get("retail").has("earlierCashRounding"))
+                .as("the rules of before are the server's own note").isFalse();
+        assertThat(refused(t, more)).as("at the counter the till is asked again").contains("The change adds up to");
+        TenantContext.run(TenantStore.user(t.b().org(), t.b().ownerId()), () -> {
+            OfflineReplay.run(() -> pos.checkout(more));
+            OfflineReplay.run(() -> pos.checkout(less));
+            assertThatThrownBy(() -> OfflineReplay.run(() -> pos.checkout(wrong)))
+                    .as("10,375 was never 10,600").hasMessageContaining("The change adds up to");
+        });
+        assertThat(baseMoves(t)).containsExactly("sale 100000", "change 10400", "change 10300");
         everythingTies(t);
         closes(t);
     }
