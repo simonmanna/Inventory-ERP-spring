@@ -2,9 +2,12 @@ package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.notifications.NotificationsService;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -15,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>A till rate is never overwritten: every change is a new row that keeps the rate it replaced, who entered it and
  * why. {@link CurrencyService#upsertRate}, which replaces a row with the same pair, time and type, refuses these types.
+ *
+ * <p>A rate far from the one it replaces is most often a typing error (37,500 for 3,750), and the first note taken at it
+ * is lost money: such an entry is refused until it is confirmed ({@link #largeChangePct()}).
  */
 @Service
 public class TillRateService {
@@ -41,8 +48,12 @@ public class TillRateService {
     /** Rate policy context of the till. */
     public static final String CONTEXT = "pos";
 
+    /** How far a new rate may be from the one it replaces before it has to be confirmed, unless the company says else. */
+    public static final BigDecimal LARGE_CHANGE_PCT = BigDecimal.TEN;
+
     private static final int MAX_DECIMALS = 8;
     private static final BigDecimal MAX_RATE = new BigDecimal("10000000000");
+    private static final BigDecimal HUNDRED = new BigDecimal(100);
 
     /** One side's rate in force: its row, the rate and since when it applies. */
     public record InForce(String rateId, BigDecimal rate, Instant since) {}
@@ -50,12 +61,16 @@ public class TillRateService {
     /** The two rates in force for a currency; with one rate for both directions {@code sell} is the buy rate. */
     public record Pair(InForce buy, InForce sell) {}
 
-    /** A new rate as entered; {@code sellRate} is left out by a company that uses one rate. */
+    /**
+     * A new rate as entered; {@code sellRate} is left out by a company that uses one rate. {@code confirmLargeChange}:
+     * whoever enters it was told that it is far from the rate in force, and it is right.
+     */
     public record Entry(String currencyCode, BigDecimal buyRate, BigDecimal sellRate, Instant effectiveAt,
-            String reason) {}
+            String reason, boolean confirmLargeChange) {}
 
     private final JdbcClient jdbc;
     private AuditService audit;
+    private NotificationsService notifications;
 
     public TillRateService(JdbcClient jdbc) {
         this.jdbc = jdbc;
@@ -64,6 +79,12 @@ public class TillRateService {
     @Autowired(required = false)
     void setAudit(AuditService audit) {
         this.audit = audit;
+    }
+
+    /** Tells who may approve that a rate waits (setter: the constructor stays as tests build it). */
+    @Autowired(required = false)
+    void setNotifications(NotificationsService notifications) {
+        this.notifications = notifications;
     }
 
     static boolean isTillType(Object rateType) {
@@ -76,24 +97,37 @@ public class TillRateService {
                 + " context = ?").params(org(), CONTEXT).query(Boolean.class).optional().orElse(true);
     }
 
+    /** By how many percent a new rate may differ from the one in force without being confirmed. */
+    public BigDecimal largeChangePct() {
+        return jdbc.sql("SELECT coalesce(\"statedRateTolerancePct\", ?) FROM \"FxRatePolicy\" WHERE \"organizationId\" = ?"
+                + " AND context = ?").params(LARGE_CHANGE_PCT, org(), CONTEXT).query(BigDecimal.class).optional()
+                .orElse(LARGE_CHANGE_PCT);
+    }
+
     /** The company's till-rate policy. */
     @Transactional(readOnly = true)
     public Map<String, Object> policy() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("context", CONTEXT);
         out.put("requireApproval", approvalRequired());
+        out.put("largeChangePct", num(largeChangePct()));
         return out;
     }
 
-    /** Store whether a till rate needs a second person. */
+    /**
+     * Store whether a till rate needs a second person, and from which change on it has to be confirmed
+     * ({@code largeChangePct}; {@code null} keeps what is stored).
+     */
     @Transactional
-    public Map<String, Object> savePolicy(boolean requireApproval) {
+    public Map<String, Object> savePolicy(boolean requireApproval, BigDecimal largeChangePct) {
         jdbc.sql("INSERT INTO \"FxRatePolicy\" (id, \"organizationId\", context, \"rateType\", \"requireApprovedRate\","
-                        + " \"allowStatedRate\", \"updatedBy\") VALUES (?, ?, ?, ?, ?, false, ?) ON CONFLICT"
-                        + " (\"organizationId\", context) DO UPDATE SET \"requireApprovedRate\" ="
-                        + " EXCLUDED.\"requireApprovedRate\", \"updatedBy\" = EXCLUDED.\"updatedBy\", \"updatedAt\" = ?")
-                .params(UUID.randomUUID().toString(), org(), CONTEXT, BUY, requireApproval, TenantContext.userId(),
-                        ts(Instant.now()))
+                        + " \"statedRateTolerancePct\", \"allowStatedRate\", \"updatedBy\") VALUES (?, ?, ?, ?, ?, ?, false, ?)"
+                        + " ON CONFLICT (\"organizationId\", context) DO UPDATE SET \"requireApprovedRate\" ="
+                        + " EXCLUDED.\"requireApprovedRate\", \"statedRateTolerancePct\" ="
+                        + " coalesce(EXCLUDED.\"statedRateTolerancePct\", \"FxRatePolicy\".\"statedRateTolerancePct\"),"
+                        + " \"updatedBy\" = EXCLUDED.\"updatedBy\", \"updatedAt\" = ?")
+                .params(UUID.randomUUID().toString(), org(), CONTEXT, BUY, requireApproval, largeChangePct,
+                        TenantContext.userId(), ts(Instant.now()))
                 .update();
         Map<String, Object> out = policy();
         audited("FxRatePolicy", CONTEXT, "update", new LinkedHashMap<>(out));
@@ -102,8 +136,8 @@ public class TillRateService {
 
     /**
      * Enter a new rate for {@code e.currencyCode()}. It replaces nothing: the rows before it stay as they were. The
-     * rate waits as {@code pending} when the company's policy asks for a second person, and is in force from its
-     * stated time or its approval, whichever is later.
+     * rate waits as {@code pending} when the company's policy asks for a second person, who is told so, and is in force
+     * from its stated time or its approval, whichever is later. A rate far from the one in force has to be confirmed.
      */
     @Transactional
     public Map<String, Object> enter(Entry e, boolean singleRate) {
@@ -153,6 +187,9 @@ public class TillRateService {
             from = from.plusMillis(1);
         }
         Pair before = inForce(code, now, singleRate);
+        if (!e.confirmLargeChange()) {
+            assertSmallChange(code, buy, sell, before);
+        }
         boolean pending = approvalRequired();
         String status = pending ? "pending" : "approved";
         String buyId = insert(org, code, base, from, now, buy, BUY, status, reason,
@@ -168,7 +205,87 @@ public class TillRateService {
         out.put("reason", reason);
         out.put("buy", side(buyId, buy, before == null ? null : before.buy().rate()));
         out.put("sell", sell == null ? null : side(sellId, sell, before == null ? null : before.sell().rate()));
+        if (pending) {
+            tellApprovers(org, code, base, buyId, buy, sell, before, reason);
+        }
         return out;
+    }
+
+    /**
+     * Refuses a rate further from the one in force than {@link #largeChangePct()}, naming both, so that the person who
+     * enters it can look again. The first rate of a currency replaces none; its two sides are held against each other.
+     */
+    private void assertSmallChange(String code, BigDecimal buy, BigDecimal sell, Pair before) {
+        BigDecimal limit = largeChangePct();
+        List<Map<String, Object>> large = new ArrayList<>();
+        List<String> said = new ArrayList<>();
+        if (before != null && change(before.buy().rate(), buy).abs().compareTo(limit) > 0) {
+            large.add(largeChange("buy", buy, "inForce", before.buy().rate()));
+            said.add("The new " + code + " rate " + plain(buy) + " is " + apart(before.buy().rate(), buy) + " the one in"
+                    + " force (" + plain(before.buy().rate()) + ")");
+        }
+        if (sell != null) {
+            BigDecimal other = before != null ? before.sell().rate() : buy;
+            if (change(other, sell).abs().compareTo(limit) > 0) {
+                large.add(largeChange("sell", sell, before != null ? "inForce" : "buyRate", other));
+                said.add("The new " + code + " rate for giving change " + plain(sell) + " is " + apart(other, sell)
+                        + (before != null ? " the one in force (" : " the rate for taking payment (") + plain(other) + ")");
+            }
+        }
+        if (!large.isEmpty()) {
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("code", "TILL_RATE_LARGE_CHANGE");
+            extra.put("limitPct", num(limit));
+            extra.put("changes", large);
+            throw new ApiException(HttpStatus.CONFLICT, String.join(". ", said) + ". Check it, and confirm it if it is"
+                    + " right", extra);
+        }
+    }
+
+    private static Map<String, Object> largeChange(String side, BigDecimal rate, String against, BigDecimal other) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("side", side);
+        m.put("rate", num(rate));
+        m.put("comparedWith", against);
+        m.put("other", num(other));
+        m.put("changePct", num(change(other, rate).setScale(1, RoundingMode.HALF_UP)));
+        return m;
+    }
+
+    /** From {@code old} to {@code now} in percent of {@code old}. */
+    private static BigDecimal change(BigDecimal old, BigDecimal now) {
+        return now.subtract(old).multiply(HUNDRED).divide(old, 6, RoundingMode.HALF_UP);
+    }
+
+    private static String apart(BigDecimal old, BigDecimal now) {
+        BigDecimal pct = change(old, now).setScale(1, RoundingMode.HALF_UP);
+        return plain(pct.abs()) + (pct.signum() < 0 ? " % below" : " % above");
+    }
+
+    /** A notice to everybody who may approve the rate; who entered it cannot, and gets none. */
+    private void tellApprovers(String org, String code, String base, String rateId, BigDecimal buy, BigDecimal sell,
+            Pair before, String reason) {
+        if (notifications == null) {
+            return;
+        }
+        StringBuilder body = new StringBuilder("1 " + code + " = " + plain(buy) + " " + base);
+        if (sell != null) {
+            body.append(", for change ").append(plain(sell));
+        }
+        if (before != null) {
+            body.append(". Now in force: ").append(plain(before.buy().rate()));
+            if (sell != null) {
+                body.append(", for change ").append(plain(before.sell().rate()));
+            }
+        }
+        body.append(". Reason: ").append(reason);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("kind", "till_rate_pending");
+        payload.put("rateId", rateId);
+        payload.put("currencyCode", code);
+        payload.put("href", "/currency");
+        notifications.sendToOthersWith(org, Permissions.CURRENCY__APPROVE, TenantContext.userId(), "accounting",
+                "The new " + code + " rate of the tills waits for approval", body.toString(), payload);
     }
 
     /**

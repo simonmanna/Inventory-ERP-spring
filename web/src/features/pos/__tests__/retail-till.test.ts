@@ -237,7 +237,8 @@ describe('only the part paid in cash is rounded', () => {
     expect(cashRuleFor(null, { increment: 100 }, true)).toEqual(rule);
     expect(cashRuleFor(null, { increment: 100 }, false)).toBeUndefined();
     expect(cashRuleFor({ cashTotal: 12833, increment: 0, mode: 'nearest' }, { increment: 100 }, false)).toBeUndefined(); // off by now
-    expect(cashRuleFor({ cashTotal: 12800, increment: 100, mode: 'nearest', appliesTo: 'all' }, undefined, false)).toBeUndefined();
+    // where every total is rounded the rule is only for the cash next to money in another currency (till-rounding.test.ts)
+    expect(cashRuleFor({ cashTotal: 12800, increment: 100, mode: 'nearest', appliesTo: 'all' }, undefined, false)).toEqual({ ...rule, everyTotal: true });
     expect(cashRuleFor({ cashTotal: 12800, increment: 100 }, { increment: 100 }, false)).toBeUndefined(); // a server that rounds the whole bill
   });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { useAuthStore } from '@/stores/auth.store';
 import {
   closingCounts, counterpartsOf, countedOf, drawerDifference, drawersOffline, drawersOfRegister, drawersOfShift,
   openingFloats,
@@ -192,9 +193,23 @@ describe('the closing statement', () => {
       [{ currency: 'USD', expected: '47', counted: '46', difference: '-1' }],
     );
     expect(rows).toEqual([{
-      currency: 'USD', openingFloat: '0', cashCollected: '110', changeGiven: '76', cashRefunds: '22',
+      currency: 'USD', openingFloat: '0', cashCollected: '110', changeGiven: '76', cashRefunds: '22', cashIn: 0, cashOut: 0,
       expected: '47', counted: '46', difference: '-1',
     }]);
+  });
+
+  it('adds up: what was put in and taken out by hand is on the paper too', () => {
+    const [usd] = statementCurrencies([{
+      currency: 'USD', openingFloat: '10', cashCollected: '673', changeGiven: '133', cashRefunds: '45',
+      payInsTotal: '5', payOutsTotal: '200', adjustments: '-2', closingExpected: '308', closingCounted: '308', closingDifference: '0',
+    }], null);
+    expect(usd).toMatchObject({ cashIn: 5, cashOut: 202 });
+    const text = buildClosingStatementText({ openingFloat: 0, counted: 0, expected: 0, difference: 0, currencies: [usd] });
+    expect(text).toMatch(/Cash in\s+USD 5/);
+    expect(text).toMatch(/Cash out\s+-USD 202/);
+    const n = (x: unknown) => Number(x);
+    expect(n(usd.openingFloat) + n(usd.cashCollected) - n(usd.changeGiven) - n(usd.cashRefunds) + n(usd.cashIn) - n(usd.cashOut))
+      .toBe(n(usd.expected));
   });
 
   it('falls back to what the close answered', () => {
@@ -214,6 +229,27 @@ describe('the closing statement', () => {
     expect(text).toMatch(/Difference\s+USD -1/);
     const plain = buildClosingStatementText({ openingFloat: 0, counted: 1, expected: 1, difference: 0 });
     expect(plain).not.toContain('DRAWER');
+  });
+
+  it('shows how the drawer of the company adds up when other money was taken', () => {
+    useAuthStore.setState({ organization: { id: 'o', name: 'Corner Shop', currencyCode: 'UGX' } as any });
+    // 20 USD (78,000) on a bill of 45,000, change in UGX, and a bill of 45,000 in UGX: 90,000 of cash sales, 12,000 more in it
+    const shift = {
+      openingFloat: 592276, counted: 604276, expected: 604276, difference: 0,
+      totals: { salesTotal: 90000, saleCount: 2, cashCollected: '45000', cashRefunds: '0', payInsTotal: '0', payOutsTotal: '0', changeForOtherCurrencies: '33000' },
+      byMethod: [{ method: 'cash', count: 2, total: '90000' }],
+      currencies: [{ currency: 'USD', openingFloat: 294, cashCollected: 20, expected: 314, counted: 314, difference: 0 }],
+    };
+    const text = buildClosingStatementText(shift);
+    const own = text.slice(text.indexOf('UGX DRAWER'), text.indexOf('USD DRAWER'));
+    expect(own).toMatch(/Opening Float\s+UGX 592,276\nCash received\s+UGX 45,000\nChange given\s+-UGX 33,000\nCash Expected\s+UGX 604,276\nCash Counted\s+UGX 604,276\nDifference\s+UGX 0/);
+    expect(text.match(/Cash Expected/g)).toHaveLength(2);
+    // money put in and taken out, a supplier paid from the drawer and a correction are part of the sum
+    const more = buildClosingStatementText({ ...shift, expected: 600776, totals: { ...shift.totals, cashRefunds: '1000', payInsTotal: '500', payOutsTotal: '2000', supplierPayouts: '1500', adjustments: '500' } });
+    expect(more).toMatch(/Refunds\s+-UGX 1,000\nCash in\s+UGX 1,000\nCash out\s+-UGX 3,500\nCash Expected\s+UGX 600,776/);
+    // the figures of a shift that is still blind are not made up
+    expect(buildClosingStatementText({ ...shift, totals: { ...shift.totals, cashCollected: null } })).not.toContain('UGX DRAWER');
+    useAuthStore.setState({ organization: null });
   });
 
   it('leads from the float to the cash expected: cash after refunds, cash in and cash out', () => {

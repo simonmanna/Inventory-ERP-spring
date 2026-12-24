@@ -387,6 +387,35 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun `an op the server is still working on is asked for again soon and never given up`() = runBlocking {
+        queueOp("busy", 1)
+        api.reject["busy"] = Rejection(409, "This operation is still being processed", "OPERATION_PENDING", true)
+        repeat(SyncRepository.MAX_AUTO_RETRIES + 2) {
+            db.openHelper.writableDatabase.execSQL("UPDATE op_queue SET nextAttemptAt = 0")
+            repo().pushAll()
+        }
+        assertEquals(SyncRepository.MAX_AUTO_RETRIES + 2, api.pushed.size)
+        val op = db.opQueueDao().byId("busy")!!
+        assertEquals("queued", op.status)
+        assertTrue(op.nextAttemptAt <= System.currentTimeMillis() + 30_000)
+        assertTrue(repo().serverBusy())
+
+        api.reject.clear()
+        db.openHelper.writableDatabase.execSQL("UPDATE op_queue SET nextAttemptAt = 0")
+        repo().pushAll()
+        assertTrue(db.opQueueDao().unpushed().isEmpty())
+        assertFalse(repo().serverBusy())
+    }
+
+    @Test
+    fun `a long queue goes out in small requests, in the order of the till`() = runBlocking {
+        repeat(45) { queueOp("op-$it", it + 1L) }
+        repo().pushAll()
+        assertEquals(listOf(20, 20, 5), api.pushed.map { it.ops.size })
+        assertEquals((0 until 45).map { "op-$it" }, api.pushed.flatMap { it.ops }.map { it.opId })
+    }
+
+    @Test
     fun `an op re-keyed by an older build keeps going out under the key the server knows`() = runBlocking {
         db.opQueueDao().enqueue(
             OpQueueEntity("local", 1, "sale.checkout", "u1", 0L, "{}", "queued", 1, null, wireOpId = "wire-2"),

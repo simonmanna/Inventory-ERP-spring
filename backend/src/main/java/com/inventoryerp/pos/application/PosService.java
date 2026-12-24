@@ -55,7 +55,8 @@ public class PosService {
     private final PosReceiptsService receipts;
     private final PosSettingsService settings;
     private final PricingPolicy pricing;
-    private final TransactionTemplate tx;
+    /** Only waits for the lock of the order or table a sale is about, so its commit is no sign of a booking. */
+    private final TransactionTemplate lock;
     private final DetachedWrites detached;
     private final AuditService audit;
 
@@ -73,7 +74,8 @@ public class PosService {
         this.receipts = receipts;
         this.settings = settings;
         this.pricing = pricing;
-        this.tx = new TransactionTemplate(txm);
+        this.lock = new TransactionTemplate(txm);
+        this.lock.setName(BusinessOutcome.RETRY_SAFE_TX);
         this.detached = detached;
     }
 
@@ -247,7 +249,7 @@ public class PosService {
         if (!(replacesOrderId instanceof String id) || id.isBlank()) {
             return;
         }
-        tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+        lock.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(id, orgId).query().listOfRows());
         jdbc.sql("SELECT i.\"invoiceNumber\" FROM \"Order\" o JOIN \"Invoice\" i ON i.id = o.\"invoiceId\""
                 + " AND i.\"organizationId\" = o.\"organizationId\" WHERE o.id = ? AND o.\"organizationId\" = ?")
@@ -293,10 +295,10 @@ public class PosService {
         }
     }
 
-    private static Map<String, Object> invoiceDto(Map<String, Object> input) {
+    private Map<String, Object> invoiceDto(Map<String, Object> input) {
         Map<String, Object> d = new LinkedHashMap<>();
         // R-series: the invoice takes the total rounded for what of it is paid in cash.
-        d.put("paid", PosRounding.paid(input));
+        d.put("paid", billing.paidBy(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
                 "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "belowCostReason",
                 "expectedTotal", "expectedVersion", "occurredAt")) {
@@ -741,7 +743,7 @@ public class PosService {
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
         billing.preflightTill(input); // ADR-S106: before the first lock, so that a refusal can simply be sent again
-        tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+        lock.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(tableId, orgId).query().listOfRows());
         String recovery = recoveryOrderId();
         Map<String, Object> order = recovery != null ? orders.getOrder(recovery) : orders.getOpenOrderForTable(tableId);
@@ -765,7 +767,7 @@ public class PosService {
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
         billing.preflightTill(input); // ADR-S106: before the first lock, so that a refusal can simply be sent again
-        tx.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+        lock.executeWithoutResult(st -> jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
                 .params(orderId, orgId).query().listOfRows());
         Map<String, Object> order = orders.getOrder(orderId);
         if (order.get("invoiceId") != null && !orderId.equals(recoveryOrderId())) {
@@ -842,9 +844,11 @@ public class PosService {
         if (order.get("invoiceId") == null) {
             billing.preflightOrderPayment(order, input);
         }
+        Map<String, Object> bill = invoiceDto(input);
+        bill.put(PosInvoiceService.NOT_BILLED_YET, order.get("invoiceId") == null);
         Map<String, Object> invoice;
         try {
-            invoice = billing.generatePosInvoice(orderId, invoiceDto(input), false);
+            invoice = billing.generatePosInvoice(orderId, bill, false);
         } catch (RuntimeException e) {
             log.error("[settle] invoice generation failed for order {}: {}", orderId, e.getMessage());
             throw e;

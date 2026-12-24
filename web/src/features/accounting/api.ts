@@ -1110,8 +1110,12 @@ export interface CurrencyRate {
   rateType?: string;
   status?: 'pending' | 'approved' | 'rejected';
   createdBy?: string | null;
+  createdByName?: string | null;
   approvedBy?: string | null;
   shared?: boolean;
+  /** The rate in force when this one was entered, and why it was entered (known for the rates of the tills). */
+  previousRate?: number | string | null;
+  reason?: string | null;
 }
 
 export function useCurrencies() {
@@ -1165,10 +1169,11 @@ export interface FxRatePolicy {
 }
 
 /** FX-2 B: rates waiting for a second person's approval. */
-export function usePendingRates() {
+export function usePendingRates(options: { enabled?: boolean; refetchInterval?: number } = {}) {
   return useQuery({
     queryKey: ['currency-rates', 'pending'],
     queryFn: async () => (await api.get<CurrencyRate[]>('/currencies/rates', { params: { status: 'pending' } })).data,
+    ...options,
   });
 }
 
@@ -1177,7 +1182,13 @@ export function useDecideRate() {
   return useMutation({
     mutationFn: async ({ id, approve }: { id: string; approve: boolean }) =>
       (await api.post(`/currencies/rates/${id}/${approve ? 'approve' : 'reject'}`)).data,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['currency-rates'] }); notify.success(tx('Saved')); },
+    onSuccess: () => {
+      // A rate of the tills is decided here too: their set-up screen and the payment window read it again.
+      for (const key of ['currency-rates', 'pos-till-rates', 'pos-till-currency-setup', 'pos-till-currencies']) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+      notify.success(tx('Saved'));
+    },
     onError: (e: any) => notify.error(tx('Failed'), e?.response?.data?.message ?? e.message),
   });
 }

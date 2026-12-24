@@ -93,23 +93,34 @@ With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:
 - **A sale.** Only what is paid in cash is rounded. 12,833 is 12,800 in cash and 12,833 by mobile money, card, credit or
   store credit. Paid 5,025 by mobile money, the other 7,808 are 7,800 in cash and the bill is 12,825. Before, the bill was
   rounded as a whole once any cash was in it, which left 7,775 to pay in coins. An amount is never rounded down to nothing.
-- **A refund.** What goes back in cash is rounded the same way, on each cash payment of the bill; mobile money goes back to
+- **A refund.** What goes back in cash is rounded the same way, once for the whole refund; mobile money goes back to
   the shilling, store credit too. The last goods of a bill take exactly what is left of it, so a sale taken back whole
   gives back what was paid. A return without a receipt paid in cash is rounded as well.
 - **The rounding line is no item.** A return that names every item gets the rounding of the bill with the last of them.
   A bill rounded down could not be refunded whole at all ("Refund exceeds remaining invoice value"), one rounded up stayed
   open for the difference unless the line was named, and *Return everything* could not restock.
   `GET /returns/invoices/{id}` → `lines[].lineKind` (`rounding`, `service_charge`; left out for goods) lets the screen
-  leave it out.
+  leave it out. Things that were free and goods worth less than the rounding do not hold the refund of the others up either
+  (2026-12-24; [pos.md](pos.md), "On the server, for the web till and the return screen as well").
 - **The ledger.** The difference is on "Rounding Differences" in the entry of the sale or the refund, untaxed. The bill,
   its payment, the drawer, the X and Z report and the ledger carry the same amounts. The revenue taken back by a refund
   (X/Z report, sales summary, till-to-ledger reconciliation) includes what it was rounded by, as the revenue of a sale
   does; a partly returned bill showed a difference of up to one unit there.
 - **On the till** the payment window shows the rounded amount as the total due while *Cash* is chosen, the exact amount for
   the other ways to pay, and below it the bill, its cash and what is rounded. The receipt has a row for it.
-- **Without a connection** the till rounds by the setting. A device that does not round (the Android till) is booked at the
-  cash it took: no price difference is noted, and nothing is left owing.
-- Not rounded: the shares of a split bill, a later payment of a sale on account, and the change for another currency.
+- **Without a connection** the till rounds by the setting. A device that does not round (an Android till of before
+  2026-12-24) is booked at the cash it took: no price difference is noted, and nothing is left owing. An Android till that
+  rounds says by which rule, and its sales and refunds are booked by it when the company has changed the setting since
+  ([sync.md](sync.md), `cashRounding`).
+- **Money in another currency** counts at its value, like mobile money; the cash next to it, the change and a refund in the
+  company's currency are rounded (all refunds of a bill together to no more than its cash, rounded once), and so are the
+  shares of a split bill
+  ([pos.md](pos.md), "Cash rounding next to another currency").
+- **A later payment of a sale on account.** The bill was posted to the shilling. The cash that closes it is a round amount
+  (39,285 is closed with 39,300), and the difference goes to "Rounding Differences" with the payment. The exact amount is
+  still taken, and a part of the bill is any amount ([pos.md](pos.md), "The report of other currencies, and old credit
+  bills").
+- Not rounded: payments on a customer tab and of a repair.
 
 ## Selling below cost (owner decision 2026-12-23; needs `retail.belowCostRequiresApproval`)
 A line that brings in less than its goods cost is sold only with a manager's approval **and** a reason, and the sale
@@ -443,6 +454,39 @@ checked against the ledger. The points below came out of it. No migration, no ne
 29. **Customers are found without a connection.** The till keeps the active customers (500, by name) and looks in them until
     the server answers; the search asked the server only, and said "No customers found". Archived customers and suppliers
     are not offered any more. A phone number is found however it is written.
+30. **A refused sale does not hide, and does not go round for good** (2026-12-24). Whatever refusal the server keeps under
+    the key of a sale (`safeToRetry`), a conflict (409) too, brings the sale to the review; a conflict was sent again every
+    15 seconds with the same answer. The close of the shift names such a sale with the ones not sent yet: it was finished
+    at the till, so its money is in the drawer. Before, only a refusal without `safeToRetry` was named there.
+31. **The next payment on a credit bill is a payment of its own** (2026-12-24). When the first part got no answer and was
+    sent in the background, the till still held its key, and the next part was answered with the result of the first:
+    "received", and never booked. In a window that stayed open the same amounts still are the same payment; other amounts
+    are refused with "The payment before this one has been saved in the meantime. Look at what is still owed, then take the
+    next one." A window opened later asks first: a payment that is over is forgotten; one still without an answer is shown
+    with its amount and time, and only *Recover original collection* is offered until it has one. No page sends such a
+    payment in the background outside the till, so the next part of the same amount would have gone out under its key.
+32. **A refused sale frees the till** (2026-12-24). A table or a saved order is locked before it is settled, and the
+    payment is checked, in transactions that write nothing; each of them counted as something booked. A refusal after them
+    (the order was changed or paid on another till, too little stock, no credit) did not say `safeToRetry`, so the café
+    till kept its cart locked, asked for the payment every ten seconds, and served nobody else. The refusal says now that
+    nothing was booked. When a table or a saved order was paid on another till the café till says so, clears the cart and
+    goes back to its tables, as the retail till did already; the items of a cancelled order without a table are kept.
+    Two tills that charge one table or order at the same moment: the one that writes the bill takes its payment, the other
+    is refused with "This order is already billed; collect against its existing invoice". As in Nest, it went on with the
+    bill of the first one, and paid it or was told that it is fully paid (`PosRefusedSaleIT`). A till that had a table open
+    before reads it again when it is opened once more; it showed the order as it was, so a table a colleague had served
+    looked empty.
+    An order without a table that was paid on another till does not come back as a new order when this till saves the next
+    item: the paid items leave the cart, only what the order did not have yet stays. They started a new order before, and
+    were sold twice. The payment window of a table closes with it when its bill turns out to be paid elsewhere.
+    A payment the till asks for again, and that is then refused for good without the word that nothing was booked, moves to
+    *Rejected offline sales* with its reason, and the till goes on with an empty cart (both tills): it went back into the
+    queue each time, and the till stayed locked. A refused payment that its cart or its window has back is not in that list
+    as well, where it could be taken a second time. After a server error the windows for a split bill and for a credit bill
+    say what they say after a lost answer: it may already be saved, and trying again never books it twice.
+    A cashier whose session ends while they press *Settle* (their password was changed, their sign-in was ended) is told
+    that the payment was not saved; the cart is there after they sign in, and free. It came back locked, with "The original
+    operation is missing. Ask a manager to review the payment", although nothing was booked.
 
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
 flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and
