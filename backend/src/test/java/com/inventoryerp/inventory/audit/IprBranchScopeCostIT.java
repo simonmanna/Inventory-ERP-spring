@@ -3,6 +3,7 @@ package com.inventoryerp.inventory.audit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.kernel.security.Permissions;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -27,6 +29,11 @@ import tools.jackson.databind.JsonNode;
 class IprBranchScopeCostIT extends InventoryAuditSupport {
 
     private static final String PASSWORD = "Scope@12345";
+
+    @Autowired
+    private org.flywaydb.core.Flyway flyway;
+    @Autowired
+    private com.inventoryerp.kernel.auth.PasswordService passwords;
 
     String third;
     String product;
@@ -229,5 +236,225 @@ class IprBranchScopeCostIT extends InventoryAuditSupport {
         }
         assertIntegrityGreen();
         assertGlTieOut();
+    }
+
+    @Test
+    @DisplayName("S-2 writes: creating, posting and cancelling stock documents answers no cost without the permission")
+    void costHiddenOnWriteAnswers() {
+        List<String> leaks = new ArrayList<>();
+        Map<String, Object> line = Map.of("productId", product, "qty", 1);
+        for (String doc : List.of("waste", "stock-outs")) {
+            String base = "/inventory/" + doc;
+            Map<String, Object> body = Map.of("locationId", main, "responsibleById", auditUserId, "approvedById",
+                    auditUserId, "category", "waste".equals(doc) ? "spoiled" : "sample", "items", List.of(line));
+            JsonNode posted = written(noCostToken, base, body, leaks);
+            written(noCostToken, base + "/" + posted.get("id").asString() + "/approve", null, leaks);
+            written(noCostToken, base + "/" + posted.get("id").asString() + "/reverse", Map.of("reason", "test"), leaks);
+            JsonNode dropped = written(noCostToken, base, body, leaks);
+            written(noCostToken, base + "/" + dropped.get("id").asString() + "/cancel", null, leaks);
+        }
+        JsonNode adj = written(noCostToken, "/inventory/adjustments", Map.of("locationId", main, "responsibleById",
+                auditUserId, "approvedById", auditUserId, "reason", "found", "items", List.of(Map.of("productId", product, "qtyActual", 5))), leaks);
+        written(noCostToken, "/inventory/adjustments/" + adj.get("id").asString() + "/approve", null, leaks);
+        written(noCostToken, "/inventory/adjustments/" + adj.get("id").asString() + "/reverse", Map.of("reason", "test"),
+                leaks);
+        written(noCostToken, "/inventory/direct-stock/in", withPin(direct(main, List.of(Map.of("productId", product,
+                "quantity", 1)))), leaks);
+        written(noCostToken, "/inventory/direct-stock/out", withPin(direct(main, List.of(Map.of("productId", product,
+                "quantity", 1)))), leaks);
+        assertThat(leaks).as("cost fields answered to a user without inventory_valuation:read").isEmpty();
+
+        JsonNode seen = okA(200, "POST", "/inventory/direct-stock/in", direct(main, List.of(item(product, 1, 2))));
+        assertThat(num(seen.get("totalValue"))).isEqualByComparingTo("2");
+        okA(200, "POST", "/inventory/direct-stock/out", direct(main, List.of(Map.of("productId", product, "quantity",
+                1))));
+        assertIntegrityGreen();
+        assertGlTieOut();
+    }
+
+    /** The named approver is someone else than the caller, so their PIN proves the approval. */
+    private Map<String, Object> withPin(Map<String, Object> body) {
+        jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ? WHERE id = ?").params(passwords.hash("2468"), auditUserId).update();
+        Map<String, Object> out = new java.util.LinkedHashMap<>(body);
+        out.put("approverPin", "2468");
+        return out;
+    }
+
+    /** POST as {@code token}, expect success, and note every non-null cost field anywhere in the answer. */
+    private JsonNode written(String token, String path, Object body, List<String> leaks) {
+        Res r = call("POST", path, body, token);
+        assertThat(r.status()).as("POST " + path + " → " + r.raw().body()).isBetween(200, 201);
+        for (String key : com.inventoryerp.inventory.application.CostVisibility.DOCUMENT_COST_KEYS) {
+            for (JsonNode v : r.body().findValues(key)) {
+                if (!v.isNull() && !v.isContainer()) {
+                    leaks.add("POST " + path + " → " + key + " = " + v);
+                }
+            }
+        }
+        return r.body();
+    }
+
+    // ------------------------------------------------------------------ INV-prod A10
+
+    String quietLocation(String name) {
+        return location("IP-" + UUID.randomUUID().toString().substring(0, 5), name, "warehouse");
+    }
+
+    /** Gives a product's ledger rows one timestamp (rows written in the same millisecond), as the schema owner. */
+    private void writtenAtOnce(String productId) throws java.sql.SQLException {
+        try (java.sql.Connection c = flyway.getConfiguration().getDataSource().getConnection();
+                java.sql.Statement st = c.createStatement()) {
+            c.setAutoCommit(false);
+            st.execute("ALTER TABLE \"InventoryLedger\" DISABLE TRIGGER USER");
+            st.execute("UPDATE \"InventoryLedger\" SET \"createdAt\" = '2026-01-05T10:00:00Z' WHERE \"productId\" = '"
+                    + productId + "'");
+            st.execute("ALTER TABLE \"InventoryLedger\" ENABLE TRIGGER USER");
+            c.commit();
+        }
+    }
+
+    @Test
+    @DisplayName("INV-prod A10: ledger pages neither repeat nor miss rows written at the same moment")
+    void ledgerPagesAreStable() throws Exception {
+        String p = product("IP-PAGE");
+        String loc = quietLocation("Paging store");
+        for (int i = 0; i < 12; i++) {
+            receive(p, loc, 1, 2, null);
+        }
+        writtenAtOnce(p);
+        List<String> codes = new ArrayList<>();
+        for (int page = 1; page <= 4; page++) {
+            for (JsonNode r : ok(auditToken, "/inventory/ledger?productId=" + p + "&pageSize=3&page=" + page)
+                    .get("data")) {
+                codes.add(r.get("ledgerCode").asString());
+            }
+        }
+        assertThat(codes).hasSize(12).doesNotHaveDuplicates();
+        List<String> newestFirst = jdbc.sql("SELECT \"ledgerCode\" FROM \"InventoryLedger\" WHERE \"organizationId\" = ?"
+                + " AND \"productId\" = ? ORDER BY seq DESC").params(org, p).query(String.class).list();
+        assertThat(codes).as("newest first, by the ledger's own order").isEqualTo(newestFirst);
+    }
+
+    @Test
+    @DisplayName("INV-prod A10: a branch user's count list is not emptied by the other branches' newer counts")
+    void countListIsFilteredBeforeItIsCut() {
+        String mine = quietLocation("Quiet store");
+        String token = scopedUser(List.of(mine), Permissions.ALL.toArray(String[]::new));
+        String busy = quietLocation("Busy store");
+        String id = insert("InventoryCountSession", countRow(mine, Instant.parse("2026-01-01T08:00:00Z")));
+        for (int i = 0; i < 101; i++) {
+            insert("InventoryCountSession", countRow(busy, Instant.parse("2026-02-01T08:00:00Z").plusSeconds(i)));
+        }
+        List<String> listed = new ArrayList<>();
+        ok(token, "/inventory/counts").forEach(c -> listed.add(c.get("id").asString()));
+        assertThat(listed).containsExactly(id);
+    }
+
+    private Map<String, Object> countRow(String loc, Instant startedAt) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("organizationId", org);
+        m.put("countCode", "IPC-" + UUID.randomUUID().toString().substring(0, 10));
+        m.put("name", "Count");
+        m.put("locationId", loc);
+        m.put("countType", "cycle");
+        m.put("status", "cancelled");
+        m.put("startedAt", java.sql.Timestamp.from(startedAt));
+        m.put("updatedAt", now());
+        return m;
+    }
+
+    @Test
+    @DisplayName("INV-prod A10: approving another branch's adjustment is refused before an approval request is raised")
+    void adjustmentScopeBeforeTheApprovalGate() {
+        String p = product("IP-ADJ", Map.of("costPrice", 2));
+        receive(p, alt, 5, 2, null);
+        String adj = okA(200, "POST", "/inventory/adjustments", Map.of("locationId", alt, "responsibleById", auditUserId,
+                "approvedById", auditUserId, "reason", "found", "items", List.of(Map.of("productId", p, "qtyActual", 4))))
+                .get("id").asString();
+        String wf = okA(201, "POST", "/approval-workflows", Map.of("name", "IP adj " + UUID.randomUUID(), "entityType",
+                "stock_adjustment", "steps", List.of(Map.of("stepOrder", 1, "name", "Checker", "approverPermissions",
+                        List.of(Permissions.INVENTORY_DOC__APPROVE), "requiredCount", 1)))).get("id").asString();
+        try {
+            Res r = call("POST", "/inventory/adjustments/" + adj + "/approve", null, oneToken);
+            assertThat(r.status()).as(r.raw().body()).isEqualTo(403);
+            long requests = asOrg(() -> count("SELECT count(*) FROM \"ApprovalRequest\" WHERE \"entityId\" = ?", adj));
+            assertThat(requests).as("no approval request for a document outside the user's branches").isZero();
+        } finally {
+            okA(200, "DELETE", "/approval-workflows/" + wf, null);
+        }
+    }
+
+    @Test
+    @DisplayName("INV-prod A10: reversing a transfer takes stock out of its destination, so both ends must be in scope")
+    void transferReversalNeedsBothEnds() {
+        String p = product("IP-TRF", Map.of("costPrice", 2));
+        receive(p, main, 5, 2, null);
+        String id = okA(200, "POST", "/inventory/transfers", Map.of("fromLocationId", main, "toLocationId", alt,
+                "responsibleById", auditUserId, "approvedById", auditUserId, "items", List.of(Map.of("productId", p,
+                        "qtyRequested", 2)))).get("id").asString();
+        okA(200, "POST", "/inventory/transfers/" + id + "/approve", null);
+        assertThat(onHand(p, alt)).isEqualByComparingTo("2");
+        Res r = call("POST", "/inventory/transfers/" + id + "/reverse", Map.of("reason", "test"), oneToken);
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(403);
+        assertThat(onHand(p, alt)).isEqualByComparingTo("2");
+        Res both = call("POST", "/inventory/transfers/" + id + "/reverse", Map.of("reason", "test"), twoToken);
+        assertThat(both.status()).as(both.raw().body()).isEqualTo(200);
+        assertThat(onHand(p, alt)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("INV-prod A10: creating a warehouse task, pick order or wave twice with one key makes one")
+    void warehouseCreatesAreIdempotent() {
+        String p = product("IP-IDEM", Map.of("costPrice", 2));
+        receive(p, main, 10, 2, null);
+        Map<String, Object> task = Map.of("locationId", main, "type", "putaway", "productId", p, "quantity", 1,
+                "toBinId", okA(201, "POST", "/warehouse/bins", Map.of("locationId", main, "code", "IP-"
+                        + UUID.randomUUID().toString().substring(0, 6))).get("id").asString());
+        Map<String, Object> pick = Map.of("locationId", main, "lines", List.of(Map.of("productId", p, "quantity", 1)));
+        String first = twice("/warehouse/tasks", task);
+        assertThat(first).isNotBlank();
+        String order = twice("/warehouse/pick-orders", pick);
+        twice("/warehouse/waves", Map.of("locationId", main, "pickOrderIds", List.of(order)));
+    }
+
+    /** POST twice with one idempotency key; both answers must name the same document. */
+    private String twice(String path, Map<String, Object> body) {
+        Map<String, String> h = Map.of("Authorization", "Bearer " + auditToken, "Idempotency-Key", UUID.randomUUID()
+                .toString());
+        Res a = call("POST", path, body, h);
+        assertThat(a.status()).as(path + " → " + a.raw().body()).isEqualTo(201);
+        Res b = call("POST", path, body, h);
+        assertThat(b.status()).as(path + " again → " + b.raw().body()).isEqualTo(201);
+        assertThat(b.body().get("id").asString()).as(path + " replayed").isEqualTo(a.body().get("id").asString());
+        return a.body().get("id").asString();
+    }
+
+    // ------------------------------------------------------------------ INV-prod B3
+
+    @Test
+    @DisplayName("INV-prod B3: a count line says when its product is tracked by serial number")
+    void countLinesSaySerialTracked() {
+        String serial = product("IP-SER", Map.of("serialTracking", true));
+        String plain = product("IP-PLAIN");
+        String loc = quietLocation("Serial store");
+        receive(serial, loc, 2, 5, m -> m.serialNumbers =
+                List.of("SN-" + UUID.randomUUID(), "SN-" + UUID.randomUUID()));
+        receive(plain, loc, 2, 5, null);
+        Map<String, Object> start = Map.of("locationId", loc, "countType", "cycle", "scopeProductIds", List.of(serial, plain));
+        JsonNode preview = ok(auditToken, "/inventory/counts/preview?locationId=" + loc + "&countType=cycle&scopeProductIds="
+                + serial + "," + plain);
+        assertSerialFlags(preview, serial, plain);
+        JsonNode session = okA(201, "POST", "/inventory/counts/start", start);
+        assertSerialFlags(session, serial, plain);
+        assertSerialFlags(ok(auditToken, "/inventory/counts/" + session.get("id").asString()), serial, plain);
+    }
+
+    private static void assertSerialFlags(JsonNode sheet, String serial, String plain) {
+        assertThat(sheet.get("lines").size()).as(sheet.toString()).isEqualTo(2);
+        for (JsonNode l : sheet.get("lines")) {
+            assertThat(l.path("serialTracked").asBoolean()).as(l.toString())
+                    .isEqualTo(serial.equals(l.get("productId").asString()));
+        }
+        assertThat(plain).isNotNull();
     }
 }

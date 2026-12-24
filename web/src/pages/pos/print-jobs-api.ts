@@ -139,6 +139,16 @@ export function useDeletePrinter() {
   });
 }
 
+/**
+ * A kitchen ticket the kitchen printer has printed, or keeps in its queue. Null where no kitchen printer took it: then
+ * this computer prints it. Printed by both, the kitchen would cook it twice.
+ */
+export function kitchenPrinterHas(result: any): 'printed' | 'waiting' | null {
+  const status: string | undefined = result?.printStatus;
+  if (status ? status === 'unrouted' : result?.backend === 'console') return null;
+  return status === 'queued' || status === 'failed' || result?.ok === false ? 'waiting' : 'printed';
+}
+
 /** One line for a KOT print result: what the cashier should know, or null when it printed. */
 export function describeKotResult(result: any): { level: 'error' | 'warning'; text: string } | null {
   const status: string | undefined = result?.printStatus;

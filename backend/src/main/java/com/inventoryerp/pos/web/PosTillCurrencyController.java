@@ -9,6 +9,8 @@ import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.shared.validation.OneOf;
 import com.inventoryerp.shared.web.ApiException;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -48,17 +50,27 @@ public class PosTillCurrencyController {
     /** The account that holds a register's cash of one till currency. */
     public record DrawerRequest(@NotBlank(message = "should not be empty") String accountId) {}
 
-    /** A new till rate; {@code sellRate} is left out by a company that uses one rate for both directions. */
+    /**
+     * A new till rate; {@code sellRate} is left out by a company that uses one rate for both directions. A rate far from
+     * the one in force is refused (409 {@code TILL_RATE_LARGE_CHANGE}) until it is sent with {@code confirmLargeChange}.
+     */
     public record TillRateRequest(
             @NotBlank(message = "should not be empty") String currencyCode,
             @NotNull(message = "buyRate must be a number conforming to the specified constraints") BigDecimal buyRate,
             BigDecimal sellRate,
             String effectiveAt,
-            @NotBlank(message = "should not be empty") String reason) {}
+            @NotBlank(message = "should not be empty") String reason,
+            Boolean confirmLargeChange) {}
 
-    /** Whether a till rate waits for a second person. */
+    /**
+     * Whether a till rate waits for a second person, and by how many percent it may differ from the one in force without
+     * being confirmed (left out: as it is).
+     */
     public record RatePolicyRequest(
-            @NotNull(message = "requireApproval must be a boolean value") Boolean requireApproval) {}
+            @NotNull(message = "requireApproval must be a boolean value") Boolean requireApproval,
+            @DecimalMin(value = "0", message = "largeChangePct must not be less than 0")
+            @DecimalMax(value = "1000", message = "largeChangePct must not be greater than 1000")
+            BigDecimal largeChangePct) {}
 
     /** One note or coin. */
     public record DenominationRequest(
@@ -117,7 +129,7 @@ public class PosTillCurrencyController {
     @RequirePermissions(Permissions.CURRENCY__UPDATE)
     public Map<String, Object> enterRate(@Valid @RequestBody TillRateRequest dto) {
         return till.enterRate(new TillRateService.Entry(dto.currencyCode(), dto.buyRate(), dto.sellRate(),
-                instant(dto.effectiveAt()), dto.reason()));
+                instant(dto.effectiveAt()), dto.reason(), Boolean.TRUE.equals(dto.confirmLargeChange())));
     }
 
     /** {@code effectiveAt}: left out or empty means "from now"; otherwise an ISO-8601 date-time. */
@@ -148,7 +160,7 @@ public class PosTillCurrencyController {
     @PutMapping("/till-rates/policy")
     @RequirePermissions(Permissions.CURRENCY__POLICY)
     public Map<String, Object> saveRatePolicy(@Valid @RequestBody RatePolicyRequest dto) {
-        return rates.savePolicy(dto.requireApproval());
+        return rates.savePolicy(dto.requireApproval(), dto.largeChangePct());
     }
 
     @GetMapping("/denominations/{code}")

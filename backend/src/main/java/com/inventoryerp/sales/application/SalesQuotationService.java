@@ -29,6 +29,7 @@ import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.orders.application.OrdersService;
 import com.inventoryerp.shared.events.DomainEvents;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -290,25 +291,53 @@ public class SalesQuotationService {
         return out;
     }
 
-    /** Customer credit position: limit, hold, open receivables (posted, unpaid sales invoices) and headroom. */
+    /**
+     * Customer credit position: limit, hold, open receivables (posted, unpaid sales invoices) and headroom. Old debts that
+     * wait for the end of the move from other books (ADR-S108) come beside them in {@code oldDebts} (company currency),
+     * only when there are any: they do not count against the limit yet.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> credit(String partnerId, BigDecimal extra) {
+        return credit(partnerId, extra, false);
+    }
+
+    /** The same for a page about the customer: what is open and overdue is then all they owe, old debts included. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> creditOfCustomer(String partnerId) {
+        return credit(partnerId, BigDecimal.ZERO, true);
+    }
+
+    private Map<String, Object> credit(String partnerId, BigDecimal extra, boolean allOwed) {
         Map<String, Object> p = db.row("SELECT \"creditLimit\", \"creditHold\" FROM \"Partner\" WHERE id = ? AND"
                 + " \"organizationId\" = ?", partnerId, org());
         if (p == null) {
             return null;
         }
-        Map<String, Object> ar = db.row("SELECT COALESCE(sum(\"amountResidual\"), 0) AS open, COALESCE(sum("
-                + "\"amountResidual\") FILTER (WHERE company_day(\"dueDate\") < company_today()), 0) AS overdue FROM \"Document\" WHERE"
-                + " \"organizationId\" = ? AND \"partnerId\" = ? AND \"documentType\"::text = 'sales_invoice' AND"
-                + " status::text NOT IN ('draft', 'cancelled', 'rejected') AND \"amountResidual\" > 0", org(), partnerId);
+        Map<String, Object> ar = db.row("""
+                SELECT COALESCE(sum(x.left) FILTER (WHERE NOT x.waits), 0) AS open,
+                       COALESCE(sum(x.left) FILTER (WHERE x.late AND NOT x.waits), 0) AS overdue,
+                       COALESCE(sum(x.left), 0) AS "allOpen",
+                       COALESCE(sum(x.left) FILTER (WHERE x.late), 0) AS "allOverdue",
+                       COALESCE(sum(x.left * x.rate) FILTER (WHERE x.waits), 0) AS old
+                  FROM (SELECT d."amountResidual" AS left, company_day(d."dueDate") < company_today() AS late,
+                               COALESCE(NULLIF(d."exchangeRate", 0), 1) AS rate, {waits} AS waits
+                          FROM "Document" d
+                         WHERE d."organizationId" = ? AND d."partnerId" = ? AND d."documentType"::text = 'sales_invoice'
+                           AND d.status::text NOT IN ('draft', 'cancelled', 'rejected') AND d."amountResidual" > 0) x"""
+                .replace("{waits}", OpeningDocument.waits("d")), org(), partnerId);
         BigDecimal limit = dec(p.get("creditLimit"));
         BigDecimal open = dec(ar.get("open"));
         BigDecimal exposure = open.add(extra);
         boolean exceeded = limit.signum() > 0 && exposure.compareTo(limit) > 0;
-        return Obj.of("creditLimit", JsNumbers.js(limit), "creditHold", Boolean.TRUE.equals(p.get("creditHold")),
-                "openReceivables", JsNumbers.js(open), "overdueReceivables", ar.get("overdue"), "headroom",
-                limit.signum() > 0 ? JsNumbers.js(limit.subtract(open)) : null, "exceeded", exceeded);
+        Map<String, Object> out = Obj.of("creditLimit", JsNumbers.js(limit), "creditHold",
+                Boolean.TRUE.equals(p.get("creditHold")), "openReceivables", JsNumbers.js(allOwed
+                        ? dec(ar.get("allOpen")) : open), "overdueReceivables", ar.get(allOwed ? "allOverdue"
+                                : "overdue"), "headroom", limit.signum() > 0 ? JsNumbers.js(limit.subtract(open))
+                                        : null, "exceeded", exceeded);
+        if (dec(ar.get("old")).signum() > 0) {
+            out.put("oldDebts", JsNumbers.js(dec(ar.get("old"))));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ create / edit

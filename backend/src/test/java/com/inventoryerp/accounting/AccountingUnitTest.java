@@ -144,6 +144,10 @@ class AccountingUnitTest {
             assertThat(MoneyActivityTaxonomy.classify("something_new", List.of(line("bank", 0, 700))))
                     .containsEntry("category", "other").containsEntry("categoryLabel", "Other").containsEntry("direction", "out");
             assertThat(MoneyActivityTaxonomy.categoryOf(null)).isEqualTo("other");
+            assertThat(MoneyActivityTaxonomy.categoryOf("customer_deposit")).isEqualTo("customer_receipts");
+            assertThat(MoneyActivityTaxonomy.categoryOf("payroll_payment")).isEqualTo("payroll");
+            assertThat(MoneyActivityTaxonomy.classify("petty_cash_replenish", List.of(line("bank", 0, 900),
+                    line("petty", 900, 0))).get("direction")).isEqualTo("internal");
         }
 
         @Test

@@ -5,6 +5,8 @@ import static com.inventoryerp.pos.application.PosSql.org;
 
 import com.inventoryerp.core.domain.Product;
 import com.inventoryerp.inventory.domain.StockItem;
+import com.inventoryerp.kernel.audit.AuditService;
+import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.domain.MenuItem;
@@ -26,6 +28,8 @@ public class PosSettingsService {
 
     private final JdbcClient jdbc;
     private final PricingPolicy pricing;
+    private final ReceiptHeader receiptHeader;
+    private final AuditService audit;
     private com.inventoryerp.core.application.UomConversionService uom;
 
     /** R-series: pack quantities in the sales unit (setter: keeps the constructor unchanged). */
@@ -34,9 +38,11 @@ public class PosSettingsService {
         this.uom = uom;
     }
 
-    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing) {
+    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing, ReceiptHeader receiptHeader, AuditService audit) {
+        this.audit = audit;
         this.jdbc = jdbc;
         this.pricing = pricing;
+        this.receiptHeader = receiptHeader;
     }
 
     /** Finance accounts a POS tender may land in (cash, bank, mobile money + the card clearing account). */
@@ -294,6 +300,16 @@ public class PosSettingsService {
         return out;
     }
 
+    /**
+     * What a till reads when it starts: the settings, and the head and foot of its receipts, which it prints itself while
+     * the server cannot be reached.
+     */
+    public Map<String, Object> getTillSettings() {
+        Map<String, Object> out = getPosSettings();
+        out.put("receipt", receiptHeader.forTill());
+        return out;
+    }
+
     /** ADR-S098: this organisation's resolved POS capabilities. */
     public Map<String, Boolean> capabilities() {
         // #111: read on every order save — resolve from the module config only, not the whole settings payload.
@@ -331,12 +347,41 @@ public class PosSettingsService {
                 Boolean.FALSE.equals(config.get("showClosingAmounts")));
     }
 
+    /** The organisation's tills are a counter shop's ({@link PosCapabilities#counterShop}). */
+    public boolean counterShop(String organizationId) {
+        Map<String, Object> config = moduleConfig(organizationId);
+        return config != null && PosCapabilities.counterShop(config.get("posMode"));
+    }
+
     /** {@code getPosSettings().sharedDrawer === true}. */
     public boolean sharedDrawer() {
         return Boolean.TRUE.equals(getPosSettings().get("sharedDrawer"));
     }
 
+    /** The settings a save changed, old and new, in the audit trail: they decide what a till may do without a manager. */
+    private void auditChange(String orgId, Map<String, Object> before, Map<String, Object> after) {
+        Map<String, Object> old = new LinkedHashMap<>();
+        Map<String, Object> now = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : after.entrySet()) {
+            Object was = before.get(e.getKey());
+            if (!same(was, e.getValue())) {
+                old.put(e.getKey(), was);
+                now.put(e.getKey(), e.getValue());
+            }
+        }
+        if (!now.isEmpty()) {
+            audit.recordWithCommand(AuditInput.of("PosSettings", orgId, "update", old, now));
+        }
+    }
+
+    private static boolean same(Object a, Object b) {
+        String x = EntityJson.toJson(a);
+        String y = EntityJson.toJson(b);
+        return java.util.Objects.equals(x == null ? null : EntityJson.tree(x), y == null ? null : EntityJson.tree(y));
+    }
+
     /** Merge {@code dto} into the module config; mirror {@code posMode} as the {@code pos.mode} setting. */
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> updatePosSettings(Map<String, Object> dto) {
         String orgId = org();
         Map<String, Object> existing = moduleConfig(orgId);
@@ -372,6 +417,11 @@ public class PosSettingsService {
                     merged.put(e.getKey(), e.getValue());
                 }
             }
+            List<Map<String, Object>> earlier = RetailSettings.of(config.get("retail"))
+                    .earlierThan(RetailSettings.of(merged).cashRounding());
+            if (!earlier.isEmpty()) {
+                merged.put(RetailSettings.EARLIER_CASH_ROUNDING, earlier);
+            }
             patch.put("retail", merged);
         }
         if (patch.get("multiCurrency") instanceof Map<?, ?> mc) {
@@ -390,6 +440,7 @@ public class PosSettingsService {
                         + " \"enabledAt\") VALUES (?, ?, 'pos', true, ?::jsonb, " + NOW + ") ON CONFLICT (\"organizationId\","
                         + " \"moduleName\") DO UPDATE SET config = EXCLUDED.config")
                 .params(UUID.randomUUID().toString(), orgId, json).update();
+        auditChange(orgId, existing == null ? Map.of() : existing, config);
         Object posMode = dto.get("posMode");
         if (PosSql.truthy(posMode)) {
             String value = EntityJson.toJson(posMode);

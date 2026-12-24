@@ -1,12 +1,13 @@
 import { idempotentPost } from '@/lib/idempotent-request';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PaginatedResult } from '@erp/shared';
+import type { OldDocument } from '@/features/finance/api';
 import { api } from '@/lib/api';
 
 export type InvoiceDiscountType = 'percentage' | 'fixed_amount';
 export type InvoiceDiscountSource = 'manual' | 'promotion' | 'loyalty' | 'coupon';
 
-export interface Invoice {
+export interface Invoice extends OldDocument {
   id: string;
   documentNumber: string;
   partnerId: string;
@@ -52,6 +53,8 @@ export interface Invoice {
   currencyId?: string | null;
   exchangeRate?: string | number | null;
   documentType?: string;
+  /** `opening_balance`: a debt taken over from other books, not an invoice of this company. */
+  sourceType?: string | null;
   reversedDocumentId?: string | null;
   cancelledAt?: string | null;
   cancelledBy?: string | null;
@@ -182,6 +185,14 @@ export function useInvoices(params: {
 }
 
 /**
+ * The day a document is due. Without a due date an ordinary invoice is due on its own date; an old debt is due on no known
+ * day (null), because its date is only the day it was entered here.
+ */
+export function dueDay(d: Pick<Invoice, 'dueDate' | 'issueDate' | 'sourceType'>): string | null {
+  return d.dueDate ?? (d.sourceType === 'opening_balance' ? null : d.issueDate);
+}
+
+/**
  * Every posted invoice a customer still owes on, oldest due first, for recording one receipt over several invoices.
  * `/invoices` is paged newest first, so all pages are read: stopping at the first would hide the oldest debts. POS
  * sales are returned apart (`pos`): they are settled on the sale itself, which also closes the till order.
@@ -202,7 +213,7 @@ export function useOpenCustomerInvoices(partnerId: string) {
         }
       }
       const open = [...rows.values()].filter((d) => Number(d.amountResidual) > 0);
-      const due = (d: Invoice) => String(d.dueDate ?? d.issueDate);
+      const due = (d: Invoice) => String(d.dueDate ?? d.oldDate ?? d.issueDate);
       return {
         invoices: open.filter((d) => d.source !== 'pos').sort((a, b) => due(a).localeCompare(due(b))),
         pos: open.filter((d) => d.source === 'pos'),
@@ -329,11 +340,11 @@ export interface AgingBuckets {
   d90_plus: string;
 }
 
-export interface AgingRow {
+export interface AgingRow extends OldDocument {
   documentId: string;
   documentNumber: string;
   partnerName: string;
-  dueDate: string;
+  dueDate: string | null;
   daysOverdue: number;
   residual: string;
   bucket: string;
@@ -691,8 +702,8 @@ export interface PaymentScheduleRow {
   plannedAmount: string | null;
   onHold: boolean;
   notes: string | null;
-  /** Planned date, else the due date. */
-  paymentDate: string;
+  /** Planned date, else the due date; none for an old balance without a due date. */
+  paymentDate: string | null;
   scheduledAmount: string;
   daysOverdue: number;
   bucket: 'overdue' | 'next_7_days' | 'next_30_days' | 'later' | 'on_hold';

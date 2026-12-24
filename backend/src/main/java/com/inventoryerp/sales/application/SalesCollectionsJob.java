@@ -59,7 +59,11 @@ public class SalesCollectionsJob {
         for (String orgId : orgs) {
             try {
                 TenantContext.run(TenantContext.TenantStore.organization(orgId), () -> {
-                    collections.statementRun(BusinessZone.today());
+                    Object oldDebts = collections.statementRun(BusinessZone.today()).get("oldDebts");
+                    if (oldDebts != null) {
+                        log.info("Monthly statements of {}: {} customers left out, their old debts wait", orgId,
+                                oldDebts);
+                    }
                 });
             } catch (RuntimeException e) {
                 log.warn("Statement run failed for {}: {}", orgId, e.toString());

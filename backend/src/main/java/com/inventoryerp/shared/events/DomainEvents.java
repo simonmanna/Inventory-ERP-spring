@@ -23,6 +23,7 @@ public final class DomainEvents {
     public static final String INVOICE_POSTED = "invoice.posted";
     public static final String INVOICE_PAID = "invoice.paid";
     public static final String INVOICE_CANCELLED = "invoice.cancelled";
+    public static final String OPENING_BALANCE_POSTED = "opening_balance.posted";
     public static final String CREDIT_NOTE_ISSUED = "creditnote.issued";
     public static final String CREDIT_NOTE_REVERSED = "creditnote.reversed";
     public static final String PAYMENT_RECEIVED = "payment.received";

@@ -33,8 +33,8 @@ public class PosCustomerStatementController {
 
     @GetMapping("/customers/{partnerId}/credit")
     @RequirePermissions(Permissions.POS__READ)
-    public Map<String, Object> credit(@PathVariable String partnerId) {
-        return service.creditStatus(partnerId);
+    public Map<String, Object> credit(@PathVariable String partnerId, @RequestParam(required = false) String orderId) {
+        return service.creditStatus(partnerId, orderId);
     }
 
     @GetMapping("/credit/open")

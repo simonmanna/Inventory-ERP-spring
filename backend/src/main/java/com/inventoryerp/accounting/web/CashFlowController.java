@@ -230,12 +230,15 @@ public class CashFlowController {
     @RequirePermissions(Permissions.ACCOUNT__READ)
     public Map<String, Object> transactions(@PathVariable String id, @RequestParam MultiValueMap<String, String> query) {
         List<String> errors = new ArrayList<>();
-        whitelist(query, errors, "page", "pageSize", "type", "search");
+        whitelist(query, errors, "page", "pageSize", "type", "search", "from", "to");
+        isoDate(query, "from", errors);
+        isoDate(query, "to", errors);
         oneOf(query, "type", List.of("deposit", "withdrawal", "transfer"), errors);
         if (!errors.isEmpty()) {
             throw QueryParams.validation(errors);
         }
-        return cashFlow.getTransactions(id, (int) number(query, "page", 1), (int) number(query, "pageSize", 25));
+        return cashFlow.getTransactions(id, (int) number(query, "page", 1), (int) number(query, "pageSize", 25),
+                query.getFirst("from"), query.getFirst("to"));
     }
 
     @PostMapping("/deposit")

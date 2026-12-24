@@ -20,6 +20,7 @@ import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportPeriod;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -415,7 +416,8 @@ public class ManagementReports implements ReportProvider {
                 + " d.\"documentType\"::text = 'credit_note' THEN -1 ELSE 1 END * dl.subtotal AS net FROM \"DocumentLine\""
                 + " dl JOIN \"Document\" d ON d.id = dl.\"documentId\" WHERE d.\"organizationId\" = ? AND d.\"issueDate\""
                 + " >= ? AND d.\"issueDate\" < ? AND d.status::text IN ('posted', 'paid') AND d.\"documentType\"::text IN"
-                + " ('sales_invoice', 'debit_note', 'credit_note')" + df + " UNION ALL SELECT i.\"partnerId\","
+                + " ('sales_invoice', 'debit_note', 'credit_note') AND " + OpeningDocument.not("d") + df
+                + " UNION ALL SELECT i.\"partnerId\","
                 + " i.\"branchId\", i.\"issueDate\", ii.\"productId\", ii.description, ii.quantity *"
                 + " coalesce(ii.\"uomFactor\", 1), ii.subtotal FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id ="
                 + " ii.\"invoiceId\" WHERE i.\"organizationId\" = ? AND i.\"issueDate\" >= ? AND i.\"issueDate\" < ? AND"

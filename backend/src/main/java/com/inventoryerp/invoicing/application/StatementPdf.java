@@ -142,6 +142,11 @@ final class StatementPdf {
             bf.setColspan(6);
             lines.addCell(bf);
             lines.addCell(cell(money(st.get("openingBalance")), BOLD, Element.ALIGN_RIGHT, SHADE));
+            if (st.get("oldBalances") instanceof Map<?, ?> old) {
+                for (Map<String, Object> l : (List<Map<String, Object>>) old.get("lines")) {
+                    ofWhich(lines, oldInvoice(l, ar, zone), l.get("amount"));
+                }
+            }
             List<Map<String, Object>> rows = (List<Map<String, Object>>) st.get("lines");
             for (Map<String, Object> l : rows) {
                 lines.addCell(cell(day(l.get("date"), zone), BODY, Element.ALIGN_LEFT, null));
@@ -178,6 +183,11 @@ final class StatementPdf {
                 start.setColspan(5);
                 dt.addCell(start);
                 dt.addCell(cell(money(deposits.get("openingBalance")), BOLD, Element.ALIGN_RIGHT, SHADE));
+                if (deposits.get("oldBalances") instanceof List<?> advances) {
+                    for (Map<String, Object> l : (List<Map<String, Object>>) advances) {
+                        ofWhich(dt, l.get("reference") + ", " + l.get("description"), l.get("amount"));
+                    }
+                }
                 for (Map<String, Object> l : (List<Map<String, Object>>) deposits.get("lines")) {
                     dt.addCell(cell(day(l.get("date"), zone), BODY, Element.ALIGN_LEFT, null));
                     dt.addCell(cell(str(l.get("reference")), BODY, Element.ALIGN_LEFT, null));
@@ -205,8 +215,11 @@ final class StatementPdf {
                 header(ot, 3, "Document", "Issued", "Due", "Days overdue", "Amount", "Open");
                 for (Map<String, Object> d : docs) {
                     long late = d.get("daysOverdue") instanceof Number n ? n.longValue() : 0;
-                    ot.addCell(cell(str(d.get("documentNumber")), BODY, Element.ALIGN_LEFT, null));
-                    ot.addCell(cell(day(d.get("issueDate"), zone), BODY, Element.ALIGN_LEFT, null));
+                    // a balance from other books: the number and date the partner knows, not those of the entry here
+                    ot.addCell(cell(d.get("oldNumber") == null ? str(d.get("documentNumber")) : d.get("oldNumber")
+                            + " (" + d.get("documentNumber") + ")", BODY, Element.ALIGN_LEFT, null));
+                    ot.addCell(cell(day(d.get(d.get("oldDate") == null ? "issueDate" : "oldDate"), zone), BODY,
+                            Element.ALIGN_LEFT, null));
                     ot.addCell(cell(day(d.get("dueDate"), zone), BODY, Element.ALIGN_LEFT, null));
                     ot.addCell(cell(late > 0 ? String.valueOf(late) : "-", late > 0 ? LATE_FONT : BODY,
                             Element.ALIGN_RIGHT, null));
@@ -273,6 +286,21 @@ final class StatementPdf {
         } catch (NumberFormatException e) {
             return BigDecimal.ZERO;
         }
+    }
+
+    /** A row under an opening balance: a part of it, with its amount in small print so that nobody adds it up again. */
+    private static void ofWhich(PdfPTable t, String what, Object amount) {
+        PdfPCell c = cell("of which " + what, SMALL, Element.ALIGN_LEFT, null);
+        c.setColspan(t.getNumberOfColumns() - 1);
+        t.addCell(c);
+        t.addCell(cell(money(amount), SMALL, Element.ALIGN_RIGHT, null));
+    }
+
+    private static String oldInvoice(Map<String, Object> l, boolean ar, ZoneId zone) {
+        String what = l.get("oldNumber") == null ? "old balance " + str(l.get("reference"))
+                : (ar ? "old invoice " : "old bill ") + l.get("oldNumber");
+        return what + (l.get("oldDate") == null ? "" : " of " + day(l.get("oldDate"), zone))
+                + (l.get("dueDate") == null ? "" : ", due " + day(l.get("dueDate"), zone));
     }
 
     private static String blankZero(Object v) {

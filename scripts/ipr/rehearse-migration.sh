@@ -81,10 +81,14 @@ cleanup() {
 trap cleanup EXIT
 
 psql_copy() { docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U owner -d erp "$@"; }
+# A version may have a second part: V879_1 is 879.1 for Flyway, after 879 and before 880.
+VERSIONED="version ~ '^[0-9]+([.][0-9]+)*$'"
 flyway_head() {
-  psql_copy -At -c "SELECT coalesce(max(version::int), 0) FROM flyway_schema_history
-                    WHERE success AND version ~ '^[0-9]+$'"
+  psql_copy -At -c "SELECT coalesce((SELECT version FROM flyway_schema_history WHERE success AND $VERSIONED
+                    ORDER BY string_to_array(version, '.')::int[] DESC LIMIT 1), '0')"
 }
+# is $1 a later version than $2
+later() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]; }
 row_counts() {
   psql_copy -At -F ' ' <<'SQL'
 CREATE TEMP TABLE c (t text, n bigint);
@@ -111,7 +115,7 @@ app_env() {
     FLYWAY_USER=owner FLYWAY_PASSWORD=owner
     SPRING_FLYWAY_ENABLED=$flyway
     DB_BACKUP_USER="" DB_BACKUP_PASSWORD="" PGUSER=owner PGPASSWORD=owner PGHOST=127.0.0.1 PGPORT=$DB_PORT
-    APP_JOBS_ENABLED=false BACKUP_CRON_ENABLED=false
+    APP_JOBS_ENABLED=false BACKUP_CRON_ENABLED=false APP_CRM_MARKETING_SENDING=false
     BACKUP_DIR=$WORK_DIR/backups STORAGE_LOCAL_DIR=$WORK_DIR/storage
     SMTP_HOST="" TWILIO_ACCOUNT_SID="" TWILIO_AUTH_TOKEN="" SUPERSET_URL="" SUPERSET_PUBLIC_URL=""
     METRICS_TOKEN=rehearsal
@@ -184,8 +188,8 @@ mkdir -p "$WORK_DIR/migrations"
 NEW=()
 while read -r entry; do
   f=$(basename "$entry")
-  v=$(sed -n 's/^V\([0-9]*\)__.*/\1/p' <<< "$f")
-  [[ -n "$v" && "$v" -gt "$H0" ]] || continue
+  v=$(sed -n 's/^V\([0-9_]*[0-9]\)__.*/\1/p' <<< "$f" | tr _ .)
+  [[ -n "$v" ]] && later "$v" "$H0" || continue
   unzip -p "$CANDIDATE_JAR" "$entry" > "$WORK_DIR/migrations/$f"
   NEW+=("$f")
 done < <(unzip -Z1 "$CANDIDATE_JAR" 'BOOT-INF/classes/db/migration/V*.sql' 2>/dev/null | sort -V)
@@ -222,8 +226,9 @@ failed=$(psql_copy -At -c "SELECT count(*) FROM flyway_schema_history WHERE NOT 
 [[ "$failed" == 0 ]] || die "4 $failed failed flyway_schema_history row(s)"
 H1=$(flyway_head)
 psql_copy -At -F ' | ' -c "SELECT version, description, installed_on, execution_time || ' ms' FROM flyway_schema_history
-                           WHERE version ~ '^[0-9]+$' AND version::int > $H0 ORDER BY installed_rank" > "$WORK_DIR/4-applied.txt"
-(( H1 >= H0 )) || die "4 flyway head went backwards (V$H0 -> V$H1)"
+                           WHERE $VERSIONED AND string_to_array(version, '.')::int[] > string_to_array('$H0', '.')::int[]
+                           ORDER BY installed_rank" > "$WORK_DIR/4-applied.txt"
+[[ "$H1" == "$H0" ]] || later "$H1" "$H0" || die "4 flyway head went backwards (V$H0 -> V$H1)"
 pass "4 candidate migrate-only: V$H0 -> V$H1, $(wc -l < "$WORK_DIR/4-applied.txt") migration(s) applied, none failed"
 
 # 5. candidate API on the migrated copy

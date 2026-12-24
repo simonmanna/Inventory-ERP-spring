@@ -749,8 +749,9 @@ public class DocumentBuilderService implements RecurringDocumentWriter, Counterp
         }
         String id = UUID.randomUUID().toString();
         // Sales readiness INV-11 (owner decision 2026-11-26): a sales invoice or credit note is a draft reference until
-        // it is posted; the legal, gap-free number is taken then ({@link #numberAtPost}).
-        String number = GAPLESS_TYPES.contains(documentType)
+        // it is posted; the legal, gap-free number is taken then ({@link #numberAtPost}). An old balance never takes one:
+        // it gets the number of its opening balance entry (ADR-S108).
+        String number = GAPLESS_TYPES.contains(documentType) || source instanceof SourceRef.OpeningBalance
                 ? DRAFT_PREFIX + ("credit_note".equals(documentType) ? "CN-" : "INV-") + id.substring(0, 8).toUpperCase()
                 : sequence.next(key, prefix, 6);
         jdbc.sql("INSERT INTO \"Document\" (id, \"organizationId\", \"documentNumber\", \"documentType\", \"documentTypeId\","

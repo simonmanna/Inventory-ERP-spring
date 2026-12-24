@@ -199,6 +199,37 @@ public class InventoryValuationService {
                 + " 'stock_in_transit'").param(org).query(String.class).optional().orElse(null);
     }
 
+    /**
+     * The organisation's costing key, as inventory's stock moves hold it (shared, from their start to their commit) and
+     * its cost policy activation takes it (exclusively): {@code StockService.costingLockKey(org, null)}.
+     */
+    public static String organisationCostingLockKey(String org) {
+        return "costing:" + org;
+    }
+
+    /**
+     * Refuse pointing {@code stock_in_transit} at another account while goods are in transit under transit accounting
+     * (INV-prod A9): their value was posted to the old account and their receipt would credit the new one. The check
+     * holds the organisation's costing key exclusively, so a stock move in flight finishes first (its goods in transit
+     * are counted) and one started meanwhile waits and posts to the new account.
+     */
+    void assertTransitAccountFree(String accountId) {
+        String org = TenantContext.organizationId();
+        if (settings == null || org == null || java.util.Objects.equals(accountId, transitAccountId())
+                || !settings.resolveBool("inventory.transitGlSeparation",
+                        com.inventoryerp.kernel.settings.SettingResolverService.SettingContext.EMPTY)) {
+            return;
+        }
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?)::bigint)").param(organisationCostingLockKey(org)).query()
+                .listOfRows();
+        if (jdbc.sql("SELECT count(*) FROM \"StockItem\" s JOIN \"InventoryLocation\" l ON l.id = s.\"locationId\""
+                + " WHERE s.\"organizationId\" = ? AND l.type::text = 'transit' AND s.quantity <> 0").param(org)
+                .query(Long.class).single() > 0) {
+            throw ApiException.badRequest("Stock is in transit. Receive or recall the open transfers before changing the"
+                    + " account that holds it");
+        }
+    }
+
     /** Whether {@code locationId} is a {@code transit} location of this organisation. */
     public boolean isTransitLocation(String locationId) {
         return locationId != null && jdbc.sql("SELECT count(*) FROM \"InventoryLocation\" WHERE id = ? AND"

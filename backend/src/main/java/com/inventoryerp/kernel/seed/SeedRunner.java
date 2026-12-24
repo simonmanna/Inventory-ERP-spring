@@ -72,7 +72,7 @@ public class SeedRunner implements ApplicationRunner {
             "inventory_count:read", "inventory_count:count", "inventory_count:submit",
             "inventory:read", "inventory:move", "inventory_location:read",
             "inventory_doc:read", "inventory_doc:create", "inventory_doc:approve",
-            "product:read", "products.view", "partner:read",
+            "product:read", "products.view", "product_category:read", "partner:read",
             "pos:read", "pos:reports", "pos:kds",
             "tables:split",
             "pos:void",

@@ -97,6 +97,19 @@ public class SalesAccess {
         }
     }
 
+    /** Refuse taking goods from a warehouse outside the caller's scope (null: no warehouse named). */
+    public void assertWarehouse(String locationId) {
+        if (locationId != null && !locationId.isEmpty() && !scope().allowsLocation(locationId)) {
+            throw ApiException.forbidden("This warehouse is outside your data access");
+        }
+    }
+
+    /** {@code locationId} when the caller may use it, else null: a copied document does not carry a foreign warehouse. */
+    public String warehouseOrNone(Object locationId) {
+        String id = locationId == null ? null : locationId.toString();
+        return id == null || id.isEmpty() || !scope().allowsLocation(id) ? null : id;
+    }
+
     /** Refuse an organization-wide figure or action for a restricted user. */
     public void assertAllBranches() {
         if (scope().restricted()) {
