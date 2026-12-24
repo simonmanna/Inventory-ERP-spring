@@ -2688,7 +2688,7 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   Decision Register (draft → submitted → approved → implemented → reviewed; approvals inbox when a `decision` workflow
   exists; baseline frozen at approval; actuals from the books; review-due alert `decision_review_due`);
   `/decision/actions`, `/decision/analysis`, `/decision/decisions`. Tests `GoalSeekEngineTest`,
-  `MonteCarloEngineTest`, `AllocationEngineTest`, `DcActionRulesTest`, `DecisionRegisterIT`, `AlertsIT`. Awaiting gate
+  `MonteCarloEngineTest`, `CapitalSplitEngineTest`, `DcActionRulesTest`, `DecisionRegisterIT`, `AlertsIT`. Awaiting gate
   review
 - [x] POST /api/v1/decision/analysis/goal-seek, POST /api/v1/decision/analysis/sensitivity, GET|POST
   /api/v1/decision/analysis/monte-carlo, POST /api/v1/decision/analysis/allocation — DecisionAnalysisController
