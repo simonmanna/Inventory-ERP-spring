@@ -541,6 +541,8 @@ export interface CreditStatus {
   creditHold: boolean;
   /** Whether a customer without a limit may buy on account (absent on an older server). */
   allowUnlimited?: boolean;
+  /** Owed from before the company moved to this ERP and not in `outstanding` until that move is finished; absent without any. */
+  oldDebts?: number;
 }
 
 /* ============== Order → Invoice → Receipt (DDD split) ============== */

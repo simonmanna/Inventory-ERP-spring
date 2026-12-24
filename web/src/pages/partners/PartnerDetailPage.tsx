@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { money, date, dateTime } from '@/lib/format';
 import { api } from '@/lib/api';
 import type { PaginatedResult } from '@erp/shared';
@@ -441,6 +442,7 @@ interface CreditExposure {
   headroom: number | null;
   creditHold: boolean;
   overdue: { amount: number; maxDays: number };
+  oldDebts?: { amount: number };
 }
 
 function ArStatementView({ partner }: { partner: Partner }) {
@@ -464,6 +466,7 @@ function ArStatementView({ partner }: { partner: Partner }) {
           <span className="text-muted-foreground">{tx('Credit limit')}: <span className="font-medium text-foreground">{credit.effectiveLimit > 0 ? money(credit.effectiveLimit) : tx('No limit')}</span></span>
           <span className="text-muted-foreground">{tx('Available')}: <span className="font-medium text-foreground">{credit.headroom == null ? '—' : money(credit.headroom)}</span></span>
           {credit.overdue.amount > 0 && <span className="text-muted-foreground">{tx('Overdue')}: <span className="font-medium text-rose-600 dark:text-rose-400">{money(credit.overdue.amount)} ({credit.overdue.maxDays}d)</span></span>}
+          <OldDebtsNote amount={credit.oldDebts?.amount} className="basis-full" />
         </div>
       ) : null}
       {hasPermission(PERMISSIONS.pos.read) ? <PosOpenInvoices partnerId={partner.id} /> : null}
@@ -557,6 +560,7 @@ function PosStatementView({ partnerId }: { partnerId: string }) {
           </CardContent>
         </Card>
       </div>
+      <OldDebtsNote amount={data.oldDebts} />
 
       <PosOpenInvoices partnerId={partnerId} />
       <Card>

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
@@ -116,6 +117,7 @@ export function CustomerSummary({ partnerId }: { partnerId: string }) {
         {cell(tx('Overdue'), e.overdue.amount > 0 ? `${money(e.overdue.amount, cur)}${e.overdue.maxDays > 0 ? ` · ${e.overdue.maxDays} ${tx('days')}` : ''}` : '—', e.overdue.amount > 0 ? 'text-rose-700' : undefined)}
       </dl>
       {over && <p className="mt-1 text-xs text-rose-700">{tx('Over the credit limit: confirming follows the credit policy (hold, approval or block).')}</p>}
+      <OldDebtsNote amount={e.oldDebts?.amount} format={(v) => money(v, cur)} className="mt-1" />
     </div>
   );
 }

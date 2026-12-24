@@ -459,6 +459,8 @@ export interface CreditExposure {
   exposure: number;
   headroom: number | null;
   overdue: { amount: number; maxDays: number };
+  /** Owed from before the company moved to this ERP and in no other figure until that move is finished; absent without any. */
+  oldDebts?: { amount: number; overdue: number; maxDays: number };
   creditHold: boolean;
   riskCategory: string | null;
   group: { parentId: string; limit: number; exposure: number } | null;

@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { ChangeLegInput, PaymentMethod, PaymentTender } from './types';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { tx } from '@/lib/i18n/tx';
 import { settleWithTip, tipMethodsFor, tipPayload, type TipInput, type TipMethod } from '@/features/pos/tips';
 import { giftCardCodeValid, giftCardTenderDefault, giftCardUsed, type GiftCard } from '@/features/pos/retail-extras';
@@ -102,7 +103,7 @@ interface Props {
   /** Selected customer's display name, shown on the credit panel. */
   customerName?: string;
   /** Selected customer's credit standing (GET /pos/customers/:id/credit). */
-  creditInfo?: (CreditStanding & { outstanding: number }) | null;
+  creditInfo?: (CreditStanding & { outstanding: number; oldDebts?: number }) | null;
   /** Opens the customer picker — the credit tile is useless without a customer. */
   onPickCustomer?: () => void;
   /**
@@ -714,6 +715,7 @@ export const PaymentDialog: React.FC<Props> = ({
                       <span className="text-slate-500">{tx('Already owing')}</span>
                       <span className="font-mono">{creditInfo ? fmt(creditInfo.outstanding) : '—'}</span>
                     </div>
+                    <OldDebtsNote amount={creditInfo?.oldDebts} format={fmt} />
                     {creditInfo?.available != null ? (
                       <div className="flex justify-between">
                         <span className="text-slate-500">{tx('Available')}</span>
