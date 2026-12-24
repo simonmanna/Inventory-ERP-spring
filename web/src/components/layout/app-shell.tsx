@@ -341,11 +341,12 @@ const POS_REPORT_TAB_IDS = REPORT_CATALOG.filter((r) => r.route === '/pos/report
 const flagEnabled = (flag?: string): boolean =>
   !flag || (import.meta.env as Record<string, string | undefined>)[flag] === 'true';
 
-/** Sub-headings of the Sales section; `tx` literals so the phrase scanner collects them. */
+/** Sub-headings of the Sales section, in menu order (owner 2026-12-24: billing above delivery); `tx` literals so the
+ *  phrase scanner collects them. */
 const SALES_GROUPS = {
   selling: tx('Selling'),
-  delivery: tx('Delivery & Returns'),
   billing: tx('Billing & Receipts'),
+  delivery: tx('Delivery & Returns'),
   reporting: tx('Reporting'),
   configuration: tx('Configuration'),
 };
@@ -406,12 +407,6 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/direct', label: tx('Direct Sales'), icon: Banknote, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
       { to: '/sales/field', label: tx('Field sales'), icon: Smartphone, permission: PERMISSIONS.sales.orderWrite, group: SALES_GROUPS.selling },
       { to: '/sales/offline-review', label: tx('Offline sales review'), icon: ShieldAlert, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
-      { to: '/fleet/delivery-orders', label: tx('Delivery Orders'), icon: ClipboardList, permission: PERMISSIONS.fleetDispatch.read, feature: 'fleet', group: SALES_GROUPS.delivery },
-      { to: '/sales/deliveries', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.sales.deliveryRead, group: SALES_GROUPS.delivery },
-      { to: '/sales/backorders', label: tx('Backorders'), icon: PackageX, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.delivery },
-      { to: '/sales/returns', label: tx('Returns'), icon: Undo2, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
-      { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
-      { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead, group: SALES_GROUPS.delivery },
       { to: '/invoices', label: tx('Invoices'), icon: Receipt, permission: PERMISSIONS.invoice.read, group: SALES_GROUPS.billing },
       // Also under Cash and Banks: the same page, where salespeople and AR staff look for it.
       { to: '/payments', label: tx('Customer Receipts'), icon: HandCoins, permission: PERMISSIONS.payment.read, group: SALES_GROUPS.billing },
@@ -419,6 +414,12 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/sales/credit-notes', label: tx('Credit Notes'), icon: Receipt, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.billing },
       { to: '/sales/collections', label: tx('Collections'), icon: HandCoins, permission: PERMISSIONS.sales.collectionsRead, group: SALES_GROUPS.billing },
       { to: '/sales/statements', label: tx('Customer Statements'), icon: FileText, permission: PERMISSIONS.sales.collectionsRead, group: SALES_GROUPS.billing },
+      { to: '/fleet/delivery-orders', label: tx('Delivery Orders'), icon: ClipboardList, permission: PERMISSIONS.fleetDispatch.read, feature: 'fleet', group: SALES_GROUPS.delivery },
+      { to: '/sales/deliveries', label: tx('Deliveries'), icon: Truck, permission: PERMISSIONS.sales.deliveryRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/backorders', label: tx('Backorders'), icon: PackageX, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/returns', label: tx('Returns'), icon: Undo2, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/quarantine', label: tx('Rejected goods'), icon: ShieldAlert, permission: PERMISSIONS.sales.returnRead, group: SALES_GROUPS.delivery },
+      { to: '/sales/complaints', label: tx('Complaints'), icon: MessageSquareWarning, permission: PERMISSIONS.sales.complaintRead, group: SALES_GROUPS.delivery },
       // The report pages (/sales/reports/:page) open from the cards of Sales Reports, not from the sidebar.
       { to: '/sales/reports', label: tx('Sales Reports'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.reporting },
       { to: '/sales/analytics', label: tx('Sales Analytics'), icon: LineChart, permission: PERMISSIONS.sales.reportRead, group: SALES_GROUPS.reporting },
@@ -456,13 +457,14 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/orders', label: tx('Orders'), icon: ClipboardList },
       { to: '/pos/cash-registers', label: tx('Cash Register'), icon: Banknote, permission: PERMISSIONS.cashSession.read },
       { to: '/pos/receipts', label: tx('POS Receipts'), icon: ScrollText, permission: PERMISSIONS.pos.read },
-      { to: '/pos/fiscal-queue', label: tx('Fiscal queue'), icon: ListChecks, permission: PERMISSIONS.pos.read, group: 'Reporting' },
-      { to: '/returns', label: tx('POS Returns'), icon: ListRestart, permission: PERMISSIONS.pos.read },
-      { to: '/pos/receivables', label: tx('Receivables'), icon: HandCoins, permission: PERMISSIONS.pos.read },
-      { to: '/pos/kds', label: tx('Kitchen Display'), icon: ChefHat, permission: PERMISSIONS.pos.kds, posVisibility: 'showKitchenDisplay' },
+      // One Reporting block, in the owner's order (2026-12-24); a link without a group in between would repeat the heading.
       { to: '/pos/reports', label: tx('POS Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: POS_REPORT_TAB_IDS, group: 'Reporting' },
       { to: '/pos/kds-reports', label: tx('Kitchen Reports'), icon: BarChart3, permission: PERMISSIONS.pos.reports, reportId: 'pos.kds', posVisibility: 'showKitchenReports', group: 'Reporting', posModes: ['cafe'] },
       { to: '/inventory/posting-monitor', label: tx('Posting monitor'), icon: ListChecks, permission: PERMISSIONS.pos.reports, group: 'Reporting' },
+      { to: '/pos/fiscal-queue', label: tx('Fiscal queue'), icon: ListChecks, permission: PERMISSIONS.pos.read, group: 'Reporting' },
+      { to: '/returns', label: tx('POS Returns'), icon: ListRestart, permission: PERMISSIONS.pos.read, group: 'Reporting' },
+      { to: '/pos/receivables', label: tx('Receivables'), icon: HandCoins, permission: PERMISSIONS.pos.read, group: 'Reporting' },
+      { to: '/pos/kds', label: tx('Kitchen Display'), icon: ChefHat, permission: PERMISSIONS.pos.kds, posVisibility: 'showKitchenDisplay', group: 'Reporting' },
       // F13 — combo authoring hidden while combo selling is paused (the POS
       // checkout guard rejects combo lines). Route kept for when it is finished.
       { to: '/menu', label: tx('Menu'), icon: Coffee, permission: PERMISSIONS.menu.view, group: 'Configuration', posModes: ['cafe'] },

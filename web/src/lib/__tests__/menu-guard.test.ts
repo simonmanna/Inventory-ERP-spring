@@ -13,6 +13,9 @@ const SRC = join(__dirname, '../..');
 /** Sections already regrouped, with the module switch that hides them. Add a section here when its turn comes. */
 const DONE: Record<string, string> = { 'Fleet and Transport': 'fleet' };
 
+/** Parents that still show a sub-heading twice, until their turn comes. Take a parent out once it is put in order. */
+const UNSORTED = ['Expenses'];
+
 /** Pages two jobs share on purpose. */
 const SHARED = ['/fleet/delivery-orders'];
 
@@ -28,7 +31,7 @@ const menu: Parent[] = shell
     zone: /^ {4}zone: '([^']+)'/m.exec(block)?.[1] ?? '',
     title: /^ {4}title: '([^']+)'/m.exec(block)?.[1] ?? '',
     links: [...block.matchAll(/\{ to: '([^']+)', label: tx\('([^']+)'\)(.*)\}/g)].map(([, to, label, rest]) => ({
-      to, label, group: /group: '([^']+)'/.exec(rest)?.[1], feature: /feature: '([^']+)'/.exec(rest)?.[1],
+      to, label, group: /group: (?:SALES_GROUPS\.|')([^',]+)/.exec(rest)?.[1], feature: /feature: '([^']+)'/.exec(rest)?.[1],
     })),
   }));
 const links = menu.flatMap((p) => p.links);
@@ -50,6 +53,11 @@ describe('side menu', () => {
     expect(repeated(runs(menu.map((p) => p.zone)))).toEqual([]);
   });
 
+  it('shows each sub-heading once within a parent', () => {
+    const twice = menu.filter((p) => repeated(runs(p.links.map((l) => l.group))).length > 0);
+    expect(twice.map((p) => p.title)).toEqual(UNSORTED);
+  });
+
   describe.each(Object.entries(DONE))('%s', (zone, feature) => {
     const parents = menu.filter((p) => p.zone === zone);
     const own = parents.flatMap((p) => p.links);
@@ -64,10 +72,6 @@ describe('side menu', () => {
     it('lists every page once and gives no two pages the same name', () => {
       expect(own.filter((l) => links.filter((o) => o.to === l.to).length !== (SHARED.includes(l.to) ? 2 : 1))).toEqual([]);
       expect(own.filter((l) => links.some((o) => o.label === l.label && o.to !== l.to))).toEqual([]);
-    });
-
-    it('repeats no sub-heading within a parent', () => {
-      parents.forEach((p) => expect(repeated(runs(p.links.map((l) => l.group))), p.title).toEqual([]));
     });
 
     it('is hidden as a whole by its module switch and by the licence', () => {
