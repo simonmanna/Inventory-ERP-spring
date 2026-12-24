@@ -193,10 +193,26 @@ public class NotificationsService {
         return sendToPermission(organizationId, permission, category, title, body, payload, dedupeKey, null);
     }
 
+    /**
+     * {@link #sendToPermission} for something that waits for a second person: {@code userId}, who asks for it, may hold
+     * the permission too but cannot decide it, and gets no notification. Returns the number of notifications written.
+     */
+    public int sendToOthersWith(String organizationId, String permission, String userId, String category, String title,
+            String body, Map<String, Object> payload) {
+        List<String> others = permissionHolders(organizationId, permission).stream().filter(u -> !u.equals(userId))
+                .toList();
+        return sendTo(others, organizationId, permission, category, title, body, payload, null, null).size();
+    }
+
     /** The fan-out behind {@link #sendToPermissionIds}; {@code notified} collects the users written to, when given. */
     private List<String> sendToPermission(String organizationId, String permission, String category, String title,
             String body, Map<String, Object> payload, String dedupeKey, List<String> notified) {
-        List<String> users = permissionHolders(organizationId, permission);
+        return sendTo(permissionHolders(organizationId, permission), organizationId, permission, category, title, body,
+                payload, dedupeKey, notified);
+    }
+
+    private List<String> sendTo(List<String> users, String organizationId, String permission, String category,
+            String title, String body, Map<String, Object> payload, String dedupeKey, List<String> notified) {
         if (users.isEmpty()) {
             log.warn("No active user of org {} holds {}: notification \"{}\" reached nobody", organizationId,
                     permission, title);

@@ -278,4 +278,33 @@ class ReplenishmentMrpIT extends MfgTestSupport {
         assertThat(s.get("locationId").isNull()).isTrue();
         assertThat(s.get("horizonDays").asInt()).isEqualTo(14);
     }
+
+    @Test
+    @DisplayName("INV-prod A7: an alert answered by production opens again once the planned orders have ended")
+    void finishedProductionReopensTheAlert() {
+        String flour = product("RTPF");
+        String bread = product("RTPB");
+        bom(bread, flour, 1, 2, Map.of());
+        String shop = location("warehouse");
+        rule(bread, shop, Map.of("route", "manufacture"));
+        requisition(shop);
+        drainOutboxFully();
+        String requestId = liveAlert(shop).get("documentId").asString();
+        // A plan takes every open request of the company: set aside the ones other tests left (some have no recipe).
+        jdbc.sql("UPDATE \"ProductionRequest\" SET status = 'cancelled' WHERE \"organizationId\" = ? AND id <> ?"
+                + " AND status IN ('submitted', 'approved')").params(demoOrg, requestId).update();
+        String plan = ok(201, "POST", "/manufacturing/plans", Map.of("fromOpenRequests", true, "locationId", bakery))
+                .get("id").asString();
+        JsonNode confirmed = ok(201, "POST", "/manufacturing/plans/" + plan + "/confirm", null);
+        assertThat(ok(200, "GET", "/manufacturing/requests/" + requestId, null).get("status").asString())
+                .isEqualTo("planned");
+        ok(201, "POST", R + "/scan", null);
+        assertThat(liveAlert(shop).get("status").asString()).as("its order is still open").isEqualTo("requisitioned");
+        for (JsonNode line : confirmed.get("lines")) {
+            jdbc.sql("UPDATE \"ProductionOrder\" SET status = 'cancelled' WHERE id = ?").param(line.get("generatedOrderId")
+                    .asString()).update();
+        }
+        ok(201, "POST", R + "/scan", null);
+        assertThat(liveAlert(shop).get("status").asString()).isEqualTo("open");
+    }
 }

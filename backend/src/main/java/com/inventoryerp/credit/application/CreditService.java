@@ -16,6 +16,7 @@ import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -41,7 +42,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>Exposure</b> {@code = undelivered + delivered-not-invoiced + receivables + other − deposits − credits}
  * (deposits only when the policy says so), summed over the {@link CreditExposureContributor}s: sales, orders, fleet,
  * invoicing, pos. Each commercial event sits in exactly one bucket. {@code headroom = effective limit − exposure},
- * where the effective limit adds active customer override grants that the current user did not grant.
+ * where the effective limit adds active customer override grants that the current user did not grant. Debts from before
+ * the company moved to this ERP are in no bucket until that move is finished (ADR-S108): {@code oldDebts} shows them
+ * beside the exposure, and neither a check nor the daily hold looks at them.
  *
  * <p><b>Decisions.</b> {@link #check} locks the customer row (the reservation: a concurrent check waits until this
  * transaction commits its document) and records an immutable {@code CreditDecision}: {@code blocked} for a hard hold
@@ -128,6 +131,11 @@ public class CreditService {
         out.put("exposure", JsNumbers.js(exposure));
         out.put("headroom", amount.signum() > 0 ? JsNumbers.js(effective.subtract(exposure)) : null);
         out.put("overdue", Obj.of("amount", JsNumbers.js(c.overdueAmount()), "maxDays", c.overdueDays()));
+        CreditExposureContributor.OldDebts old = c.oldDebts();
+        if (old.amount().signum() > 0) {
+            out.put("oldDebts", Obj.of("amount", JsNumbers.js(old.amount()), "overdue", JsNumbers.js(old.overdue()),
+                    "maxDays", old.overdueDays()));
+        }
         out.put("creditHold", Boolean.TRUE.equals(partner.get("creditHold")));
         out.put("riskCategory", partner.get("creditRiskCategory") != null ? partner.get("creditRiskCategory")
                 : limit.get("riskCategory"));
@@ -149,6 +157,32 @@ public class CreditService {
             }
         }
         return out;
+    }
+
+    /**
+     * A customer's standing in figures, for a channel that asks and answers in its own words (the till).
+     *
+     * @param exposure everything the customer owes or has on order; negative when they are in credit
+     * @param effectiveLimit the limit that applies with the extra room granted; 0 = no limit set
+     * @param blocked no new credit: on hold without a grant that covers it, or their credit risk is blocked
+     * @param oldDebts owed from before the company moved to this ERP and not in the exposure yet; mostly 0
+     */
+    public record Standing(BigDecimal exposure, BigDecimal effectiveLimit, boolean blocked, BigDecimal oldDebts) {}
+
+    /** {@link #exposure(String, String, String)} as {@link Standing}. */
+    @Transactional(readOnly = true)
+    @SuppressWarnings("unchecked")
+    public Standing standing(String partnerId, String branchId, String excludeDocumentId) {
+        Map<String, Object> e = exposure(partnerId, branchId, excludeDocumentId);
+        boolean holdCovered = Boolean.TRUE.equals(((Map<String, Object>) e.get("grants")).get("coversHold"));
+        return new Standing(dec(e.get("exposure")), dec(e.get("effectiveLimit")),
+                Boolean.TRUE.equals(e.get("creditHold")) && !holdCovered || "blocked".equals(e.get("riskCategory")),
+                oldDebts(e));
+    }
+
+    /** The old debts beside an {@link #exposure}; 0 when there are none. */
+    public static BigDecimal oldDebts(Map<String, Object> exposure) {
+        return exposure.get("oldDebts") instanceof Map<?, ?> old ? dec(old.get("amount")) : BigDecimal.ZERO;
     }
 
     private Map<String, Object> partner(String partnerId) {
@@ -303,7 +337,9 @@ public class CreditService {
             }
             if (p.get("creditPeriodDays") != null && db.row("SELECT 1 AS x FROM \"Document\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND"
                     + " \"documentType\"::text = 'sales_invoice' AND status::text = 'posted' AND \"amountResidual\" > 0 AND"
-                    + " company_day(\"issueDate\") < company_today() - ?::int LIMIT 1", org(), partnerId, ((Number) p.get("creditPeriodDays")).intValue()) != null) {
+                    + " company_day(\"issueDate\") < company_today() - ?::int AND NOT "
+                    + OpeningDocument.waits("\"Document\"") + " LIMIT 1", org(), partnerId,
+                    ((Number) p.get("creditPeriodDays")).intValue()) != null) {
                 reasons.add("An invoice is older than the customer's credit period");
                 result = max(result, "hold");
             }
@@ -394,7 +430,8 @@ public class CreditService {
                 + " AND pa.\"isCustomer\" AND pa.\"deletedAt\" IS NULL AND (pa.\"creditHold\" OR pa.\"creditLimit\" > 0 OR"
                 + " EXISTS (SELECT 1 FROM \"CreditLimit\" l WHERE l.\"partnerId\" = pa.id) OR EXISTS (SELECT 1 FROM"
                 + " \"Document\" d WHERE d.\"partnerId\" = pa.id AND d.\"organizationId\" = pa.\"organizationId\" AND"
-                + " d.\"amountResidual\" > 0 AND company_day(d.\"dueDate\") < company_today() - ?::int)) LIMIT 500", org(),
+                + " d.\"amountResidual\" > 0 AND company_day(d.\"dueDate\") < company_today() - ?::int AND NOT "
+                + OpeningDocument.waits("d") + ")) LIMIT 500", org(),
                 ((Number) policy.get("overdueDays")).intValue())) {
             Map<String, Object> e = exposure(str(p.get("id")));
             BigDecimal limit = dec(e.get("limit"));
@@ -642,7 +679,8 @@ public class CreditService {
             BigDecimal legacyTotal = dec(legacy.get("total"));
             Map<String, Object> row = new LinkedHashMap<>(e);
             row.put("legacyExposure", JsNumbers.js(legacyTotal));
-            row.put("difference", JsNumbers.js(dec(e.get("exposure")).subtract(legacyTotal)));
+            // that formula counted every open invoice; an old debt that waits is explained by its own figure
+            row.put("difference", JsNumbers.js(dec(e.get("exposure")).add(oldDebts(e)).subtract(legacyTotal)));
             row.put("migration", db.row("SELECT \"partnerLimit\", \"salesLimit\", \"resultLimit\", note, \"createdAt\""
                     + " FROM \"CreditMigrationLog\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? ORDER BY"
                     + " \"createdAt\" DESC LIMIT 1", org(), id));
@@ -751,7 +789,8 @@ public class CreditService {
         for (Map<String, Object> p : db.rows("SELECT DISTINCT d.\"partnerId\" AS id FROM \"Document\" d JOIN \"Partner\""
                 + " pa ON pa.id = d.\"partnerId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text ="
                 + " 'sales_invoice' AND d.status::text NOT IN ('draft', 'cancelled', 'rejected') AND d.\"amountResidual\" > 0"
-                + " AND company_day(d.\"dueDate\") < company_today() - ?::int AND NOT pa.\"creditHold\"", org(),
+                + " AND company_day(d.\"dueDate\") < company_today() - ?::int AND NOT pa.\"creditHold\" AND NOT "
+                + OpeningDocument.waits("d"), org(),
                 ((Number) policy.get("overdueDays")).intValue())) {
             String id = str(p.get("id"));
             db.update("UPDATE \"Partner\" SET \"creditHold\" = true, \"updatedAt\" = " + CreditDb.NOW + " WHERE id = ?", id);

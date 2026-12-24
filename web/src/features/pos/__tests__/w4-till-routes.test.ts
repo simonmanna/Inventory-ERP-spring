@@ -18,6 +18,7 @@ const TILL_SCREENS = [
   'pages/pos/ShiftOpenDialog.tsx',
   'pages/pos/ShiftCloseDialog.tsx',
   'pages/pos/HandoverDialog.tsx',
+  'pages/pos/HandoverSlip.tsx',
   'pages/pos/ProductVariantDialog.tsx',
   'pages/pos/RetailExtrasDialogs.tsx',
   'pages/pos/RetailLineDialogs.tsx',

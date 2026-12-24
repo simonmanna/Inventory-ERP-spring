@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -62,10 +63,11 @@ public class BranchPerformanceService {
         String docs = range("\"issueDate\"", start, end);
         for (String table : List.of("Document", "Invoice")) {
             String type = "Document".equals(table) ? " AND \"documentType\"::text = 'sales_invoice'" : "";
+            String sold = "Document".equals(table) ? " AND " + OpeningDocument.not("\"Document\"") : "";
             List<Object> params = params(org, start, end);
             for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT COALESCE(\"branchId\", '" + UNASSIGNED + "') AS b,"
                     + " COALESCE(sum(\"totalAmount\"), 0) AS amount, count(*) AS n FROM \"" + table + "\" WHERE"
-                    + " \"organizationId\" = ?" + type + " AND status::text IN ('posted', 'paid')" + docs
+                    + " \"organizationId\" = ?" + type + sold + " AND status::text IN ('posted', 'paid')" + docs
                     + " GROUP BY 1").params(params))) {
                 add(m, r, "salesAmount", "amount");
                 add(m, r, "salesCount", "n");

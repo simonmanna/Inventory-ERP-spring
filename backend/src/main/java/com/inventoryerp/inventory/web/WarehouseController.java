@@ -340,6 +340,7 @@ public class WarehouseController {
         return tasks.tasks(locationId, type, status, waveId);
     }
 
+    @Idempotent(keepStatus = true)
     @PostMapping("/tasks")
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.WAREHOUSE__OPERATE)
@@ -372,6 +373,7 @@ public class WarehouseController {
         return outbound.list(locationId, status, waveId);
     }
 
+    @Idempotent(keepStatus = true)
     @PostMapping("/pick-orders")
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.WAREHOUSE__OPERATE)
@@ -427,6 +429,7 @@ public class WarehouseController {
         return outbound.waves(locationId);
     }
 
+    @Idempotent(keepStatus = true)
     @PostMapping("/waves")
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.WAREHOUSE__OPERATE)

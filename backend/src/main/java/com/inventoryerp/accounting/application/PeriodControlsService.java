@@ -39,6 +39,12 @@ public class PeriodControlsService {
     /** Setting: create next year's periods automatically. */
     public static final String AUTO_CREATE_SETTING = "accounting.autoCreatePeriods";
 
+    /**
+     * ADR-S108: holds the company's row against a change of these controls. Unlike FOR UPDATE it does not hold up the
+     * other work of the company, whose rows refer to this one.
+     */
+    private static final String HOLD = " FOR NO KEY UPDATE";
+
     /** The full set of controls; {@code booksLockDate} null = the books are not locked. */
     public record Controls(String booksLockDate, boolean requireFiscalPeriod, boolean autoCreatePeriods,
             int futurePostingLimitDays) {}
@@ -68,9 +74,9 @@ public class PeriodControlsService {
         return TenantContext.organizationId();
     }
 
-    private OrgRow orgRow(boolean forUpdate) {
+    private OrgRow orgRow(String rowLock) {
         return jdbc.sql("SELECT \"booksLockDate\", \"requireFiscalPeriod\" FROM \"Organization\" WHERE id = ?"
-                        + (forUpdate ? " FOR UPDATE" : ""))
+                        + rowLock)
                 .param(org())
                 .query((rs, n) -> new OrgRow(rs.getTimestamp("booksLockDate"), rs.getBoolean("requireFiscalPeriod")))
                 .optional()
@@ -80,7 +86,7 @@ public class PeriodControlsService {
     /** The controls, with how far the fiscal periods reach. */
     @Transactional(readOnly = true)
     public Map<String, Object> get() {
-        return view(orgRow(false));
+        return view(orgRow(""));
     }
 
     /**
@@ -90,7 +96,7 @@ public class PeriodControlsService {
      */
     @Transactional
     public Map<String, Object> update(Controls in) {
-        OrgRow before = orgRow(true);
+        OrgRow before = orgRow(" FOR UPDATE");
         ZoneId zone = AccountingDay.zone(jdbc);
         LocalDate today = AccountingDay.of(Instant.now(), zone);
         LocalDate lock = parseDay(in.booksLockDate());
@@ -103,22 +109,11 @@ public class PeriodControlsService {
             if (loosens && !TenantContext.has(Permissions.FISCAL_PERIOD__REOPEN)) {
                 throw ApiException.forbidden("Missing required permission(s): " + Permissions.FISCAL_PERIOD__REOPEN);
             }
+            assertOldBooksStayLocked(lock);
             if (lock != null) {
-                if (!lock.isBefore(today)) {
-                    throw ApiException.badRequest("The books lock date must be before today (" + today + ")");
-                }
-                long drafts = jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
-                                + " AND status::text = 'draft' AND \"postingDate\" <= ?")
-                        .params(org(), FiscalPeriodControl.ts(AccountingDay.endInclusive(lock, zone)))
-                        .query(Long.class).single();
-                if (drafts > 0) {
-                    throw ApiException.badRequest(drafts + " draft journal " + (drafts == 1 ? "entry is" : "entries are")
-                            + " dated on or before " + lock + "; post or delete "
-                            + (drafts == 1 ? "it" : "them") + " before locking the books");
-                }
+                assertLockable(lock, today, zone);
             }
-            jdbc.sql("UPDATE \"Organization\" SET \"booksLockDate\" = ?, \"updatedAt\" = now() WHERE id = ?")
-                    .params(lockTs, org()).update();
+            writeLock(lockTs);
             oldValues.put("booksLockDate", was == null ? null : was.toString());
             newValues.put("booksLockDate", lock == null ? null : lock.toString());
         }
@@ -142,7 +137,72 @@ public class PeriodControlsService {
         if (in.futurePostingLimitDays() != control.futurePostingLimitDays()) {
             settings.set(FiscalPeriodControl.FUTURE_LIMIT_SETTING, in.futurePostingLimitDays(), null, null);
         }
-        return view(orgRow(false));
+        return view(orgRow(""));
+    }
+
+    /**
+     * ADR-S108: lock the books through {@code day}, with the checks and the audit of {@link #update}. Forward only: a
+     * lock that already covers the day stays as it is.
+     */
+    @Transactional
+    public void lockThrough(LocalDate day) {
+        OrgRow before = orgRow(HOLD);
+        Timestamp lockTs = WallClockDays.endTs(day);
+        if (before.booksLockDate() != null && !lockTs.after(before.booksLockDate())) {
+            return;
+        }
+        ZoneId zone = AccountingDay.zone(jdbc);
+        assertLockable(day, AccountingDay.of(Instant.now(), zone), zone);
+        writeLock(lockTs);
+        LocalDate was = before.lockDay();
+        Map<String, Object> oldValues = new LinkedHashMap<>();
+        oldValues.put("booksLockDate", was == null ? null : was.toString());
+        audit.recordInTx(AuditInput.of("Organization", org(), "update", oldValues,
+                new LinkedHashMap<>(Map.of("booksLockDate", day.toString()))));
+    }
+
+    /**
+     * ADR-S108: what lies before the cut-off date is in the balances brought from the old books. As long as one of them
+     * stands, nothing else may be dated there, so the lock cannot go back behind that day.
+     */
+    private void assertOldBooksStayLocked(LocalDate lock) {
+        LocalDate cutOff = jdbc.sql("SELECT m.\"cutOffDate\" FROM \"OpeningBalanceMigration\" m WHERE"
+                        + " m.\"organizationId\" = ? AND EXISTS (SELECT 1 FROM \"JournalEntry\" e WHERE"
+                        + " e.\"organizationId\" = m.\"organizationId\" AND " + OpeningEntries.STANDING + ")")
+                .param(org()).query(LocalDate.class).optional().orElse(null);
+        if (cutOff != null && (lock == null || lock.isBefore(cutOff.minusDays(1)))) {
+            throw ApiException.conflict("Balances from the old books are posted for the cut-off date " + cutOff
+                    + ". As long as they stand, the books stay locked through " + cutOff.minusDays(1) + ".");
+        }
+    }
+
+    /**
+     * ADR-S108: nobody changes the controls until the transaction ends; for a caller that will {@link #lockThrough}.
+     */
+    @Transactional
+    public void holdLocks() {
+        orgRow(HOLD);
+    }
+
+    /** A lock lies before today and leaves no draft journal entry on or before it. */
+    private void assertLockable(LocalDate lock, LocalDate today, ZoneId zone) {
+        if (!lock.isBefore(today)) {
+            throw ApiException.badRequest("The books lock date must be before today (" + today + ")");
+        }
+        long drafts = jdbc.sql("SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
+                        + " AND status::text = 'draft' AND \"postingDate\" <= ?")
+                .params(org(), FiscalPeriodControl.ts(AccountingDay.endInclusive(lock, zone)))
+                .query(Long.class).single();
+        if (drafts > 0) {
+            throw ApiException.badRequest(drafts + " draft journal " + (drafts == 1 ? "entry is" : "entries are")
+                    + " dated on or before " + lock + "; post or delete "
+                    + (drafts == 1 ? "it" : "them") + " before locking the books");
+        }
+    }
+
+    private void writeLock(Timestamp lockTs) {
+        jdbc.sql("UPDATE \"Organization\" SET \"booksLockDate\" = ?, \"updatedAt\" = now() WHERE id = ?")
+                .params(lockTs, org()).update();
     }
 
     private static LocalDate parseDay(String value) {

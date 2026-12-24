@@ -142,7 +142,9 @@ no go-live path for existing assets, and no correction path.
      imported is refused (400), and so is one whose file, categories or accounts changed since the preview (409).
    - The import creates the assets (on the books, in service) with one `opening` ledger row each. Unless
      `costAlreadyPosted` is set, it also posts one journal at the balance date: Dr cost and Cr accumulated
-     depreciation per account and branch, and Cr retained earnings for the net book value.
+     depreciation per account and branch, and Cr retained earnings for the net book value. In a company that has set a
+     cut-off date ([ADR-S108](ADR-S108-opening-balances-and-migration.md)) the credit goes to Opening Balance Equity
+     instead, the entry carries the balance date, and the opening date cannot lie before the cut-off date.
    - `GET /fixed-assets/import/batches` lists the imports.
 10. **Foreign currency.** An acquisition may be in a foreign currency, with `currencyId` and `exchangeRate` (base
     units per unit). Its costs are converted at that rate; the ledger and depreciation are in the base currency.

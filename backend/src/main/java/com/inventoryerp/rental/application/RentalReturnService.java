@@ -16,6 +16,7 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -170,11 +171,21 @@ public class RentalReturnService {
                         (String) line.get("unitId"), (String) retLine.get("id"));
             }
         }
-        Set<Object> returned = new HashSet<>();
+        // Deviation from Nest (docs/spec/rental.md): the agreement is returned when nothing is still out, or when this
+        // return names every line and what is still out was reported missing on it. Nest only looked at which lines were
+        // named, so returning 3 of 5 units closed the agreement and the other 2 could never come back. Missing units
+        // reported otherwise keep it partially returned, so a later return can still bring them back (settling closes
+        // it from either status).
+        Map<Object, BigDecimal> missingNow = new HashMap<>();
         for (Map<String, Object> i : items) {
-            returned.add(i.get("agreementLineId"));
+            BigDecimal missing = RentalRows.dec(RentalRows.numOr(i, "quantityMissing", 0)).max(BigDecimal.ZERO);
+            missingNow.merge(i.get("agreementLineId"), missing, BigDecimal::add);
         }
-        boolean allBack = agreementLines.stream().allMatch(l -> returned.contains(l.get("id")));
+        Map<Object, BigDecimal> out = new HashMap<>();
+        agreementLines.forEach(l -> out.put(l.get("id"), stillOut(l)));
+        boolean allBack = out.values().stream().allMatch(q -> q.signum() <= 0)
+                || out.entrySet().stream().allMatch(e -> missingNow.containsKey(e.getKey())
+                        && e.getValue().compareTo(missingNow.get(e.getKey())) <= 0);
         String to = allBack ? "returned" : "partially_returned";
         db.update(RentalAgreement.class, Obj.of("status", to), BY_ID, agreementId, orgId);
         lifecycle.transition(RentalLifecycles.AGREEMENT, "rental_agreement", agreementId, status, to,
@@ -218,6 +229,7 @@ public class RentalReturnService {
             if (line.get("inspectedAt") != null) {
                 throw ApiException.badRequest("Return line " + line.get("id") + " has already been inspected");
             }
+            line.put("inspectedAt", Instant.now()); // the same line twice in one request: refused above, not moved twice
             Object grade = item.get("conditionGrade") != null ? item.get("conditionGrade")
                     : line.get("conditionGrade") != null ? line.get("conditionGrade") : "good";
             List<Map<String, Object>> damages = RentalRows.optLines(item, "damages");

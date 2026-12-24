@@ -10,12 +10,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ListPageHeader } from '@/components/list';
 import { OverrideDialog } from '@/pages/pos/OverrideDialog';
-import { money, date, useOrgCurrency } from '@/lib/format';
-import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
+import { money, currencyDecimals, date, useOrgCurrency } from '@/lib/format';
+import { notifyPayout, notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
 import { usePosSettings } from '@/features/pos/api';
-import { ccyAmount } from '@/features/pos/till-currency';
+import { cashRuleFor, refundTotal } from '@/features/pos/retail-money';
 import type { RefundPolicy } from '@/features/pos/till-currency-api';
 import {
   CHANNEL_LABEL, useCreateReturn, useOpenRegisters, useReturnableInvoice, useReturnableInvoices,
@@ -36,12 +36,20 @@ const DISPOSITIONS: Array<{ value: StockDisposition; label: string; hint: string
 const num = (v: string | number | null | undefined) => Number(v ?? 0);
 const fmtQty = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 3 });
 
-function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
+export function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
   const currency = useOrgCurrency();
   const [search, setSearch] = useState('');
   const debounced = useDebouncedValue(search, 300);
-  const { data, isLoading } = useReturnableInvoices(debounced.trim());
-  const rows = data ?? [];
+  const { data, isLoading, isFetching } = useReturnableInvoices(debounced.trim());
+  const rows = useMemo(() => data ?? [], [data]);
+  /** The number scanned or typed with Enter: its sale opens as soon as the list has it. */
+  const [wanted, setWanted] = useState('');
+  useEffect(() => {
+    if (!wanted || isFetching || debounced.trim() !== wanted) return;
+    setWanted('');
+    const hit = rows.find((r) => r.invoiceNumber.toLowerCase() === wanted.toLowerCase()) ?? (rows.length === 1 ? rows[0] : undefined);
+    if (hit) onPick(hit.id);
+  }, [wanted, isFetching, debounced, rows, onPick]);
 
   return (
     <Card>
@@ -54,7 +62,8 @@ function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
           <Input
             autoFocus
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setWanted(''); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setWanted(search.trim()); } }}
             placeholder={tx('Scan or type receipt # / customer name…')}
             className="pl-9"
           />
@@ -78,9 +87,9 @@ function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
                 </div>
               </div>
               <div className="text-right">
-                <div className="tabular-nums font-semibold">{money(r.totalAmount, currency)}</div>
+                <div className="tabular-nums font-semibold">{money(r.totalAmount, currency, currencyDecimals(currency))}</div>
                 {num(r.amountRefunded) > 0 && (
-                  <div className="text-xs tabular-nums text-rose-600">{money(r.amountRefunded, currency)} {tx('returned')}</div>
+                  <div className="text-xs tabular-nums text-rose-600">{money(r.amountRefunded, currency, currencyDecimals(currency))} {tx('returned')}</div>
                 )}
               </div>
             </button>
@@ -91,7 +100,14 @@ function InvoicePicker({ onPick }: { onPick: (id: string) => void }) {
   );
 }
 
-function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onChangeSale: () => void }) {
+export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
+  invoice: ReturnableInvoice;
+  onChangeSale: () => void;
+  /** At the till: cash goes back out of this shift's drawer. */
+  tillSessionId?: string;
+  /** At the till: called with the return recorded, in place of opening its page. */
+  onDone?: (refundId: string) => void;
+}) {
   const navigate = useNavigate();
   const currency = useOrgCurrency();
   const create = useCreateReturn();
@@ -106,7 +122,7 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
   const storeCreditOffered = posSettings?.retail?.refundToStoreCredit === true && !!invoice.partner;
   const [refundTo, setRefundTo] = useState<'original' | 'store_credit'>('original');
   // ADR-S106: asked only when the sale was paid in another currency and the company allows more than one way.
-  const multi = ((posSettings as any)?.multiCurrency ?? {}) as { refundPolicies?: RefundPolicy[]; defaultRefundPolicy?: RefundPolicy };
+  const multi = posSettings?.multiCurrency ?? {};
   const policies = multi.refundPolicies ?? [];
   const paidIn = invoice.tenderCurrencies ?? [];
   const policyOffered = paidIn.length > 0 && policies.length > 1 && refundTo !== 'store_credit';
@@ -120,15 +136,27 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
   const paidCash = refundTo !== 'store_credit'
     && invoice.tenders.some((t) => t.paymentMethod === 'cash' && num(t.amount) - num(t.refundedAmount) > 0);
   useEffect(() => {
-    if (!cashSessionId && registers.length === 1) setCashSessionId(registers[0].id);
-  }, [registers, cashSessionId]);
+    if (cashSessionId) return;
+    if (tillSessionId && registers.some((r) => r.id === tillSessionId)) setCashSessionId(tillSessionId);
+    else if (registers.length === 1) setCashSessionId(registers[0].id);
+  }, [registers, cashSessionId, tillSessionId]);
 
-  const selections = invoice.lines
+  // What the bill was rounded by is no item: the server gives it back with the last goods.
+  const lines = invoice.lines.filter((l) => l.lineKind !== 'rounding');
+  const selections = lines
     .map((l) => ({ line: l, q: Math.min(num(qty[l.id]), num(l.remaining)) }))
     .filter((s) => s.q > 0);
-  const total = selections.reduce((s, x) => s + x.q * num(x.line.unitRefund), 0);
-  const canRestock = selections.every((s) => s.line.productId || s.line.menuItemId);
-  const nothingLeft = invoice.lines.every((l) => num(l.remaining) <= 0);
+  const value = selections.reduce((s, x) => s + x.q * num(x.line.unitRefund), 0);
+  const total = selections.length === 0 ? 0 : refundTotal({
+    value, left: num(invoice.totalAmount) - num(invoice.amountRefunded), decimals: currencyDecimals(currency),
+    everything: lines.every((l) => l.lineKind || num(l.remaining) <= 0 || num(qty[l.id]) >= num(l.remaining)),
+    // Notes of another currency go back as they are; only what no note covers is rounded, which the server does.
+    allCash: refundTo !== 'store_credit' && num(invoice.amountResidual) <= 0 && (paidIn.length === 0 || chosenPolicy === 'base_original')
+      && invoice.tenders.every((t) => t.paymentMethod === 'cash' || num(t.amount) - num(t.refundedAmount) <= 0),
+    rule: cashRuleFor(undefined, posSettings?.retail?.cashRounding, true),
+  });
+  const canRestock = selections.every((s) => s.line.productId || s.line.menuItemId || s.line.lineKind);
+  const nothingLeft = lines.every((l) => num(l.remaining) <= 0);
 
   const blocker = useMemo(() => {
     if (!invoice.postingReady) return tx('This legacy sale must be reconciled before it can take a return.');
@@ -141,7 +169,7 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
   }, [invoice.postingReady, nothingLeft, selections.length, reason, disposition, canRestock, paidCash, cashSessionId]);
 
   const returnAll = () =>
-    setQty(Object.fromEntries(invoice.lines.filter((l) => num(l.remaining) > 0).map((l) => [l.id, String(num(l.remaining))])));
+    setQty(Object.fromEntries(lines.filter((l) => num(l.remaining) > 0).map((l) => [l.id, String(num(l.remaining))])));
 
   const submit = async (managerId: string, pin?: string) => {
     try {
@@ -157,12 +185,11 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
         ...(posSettings?.retail ? { refundTo } : {}),
         ...(policyOffered ? { refundPolicy: chosenPolicy } : {}),
       });
-      toast.success(`${tx('Return recorded')} · ${money(res.amount, currency)}`);
-      if ((res.payoutLines ?? []).length > 0) {
-        toast.info(tx('Hand back {{amounts}}', { amounts: res.payoutLines!.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ') }), { duration: 15000 });
-      }
-      notifyRefundTips(res.tips, (v) => money(v, currency));
-      navigate(`/returns/${res.refundId}`, { replace: true });
+      toast.success(`${tx('Return recorded')} · ${money(res.amount, currency, currencyDecimals(currency))}`);
+      notifyPayout(res.payoutLines);
+      notifyRefundTips(res.tips, (v) => money(v, currency, currencyDecimals(currency)));
+      if (onDone) onDone(res.refundId);
+      else navigate(`/returns/${res.refundId}`, { replace: true });
     } catch (e: any) {
       if (e?.response?.status === 409) {
         toast.info(tx('This return is already being processed.'));
@@ -180,8 +207,8 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
             <CardTitle className="text-base">{invoice.invoiceNumber}</CardTitle>
             <p className="text-sm text-muted-foreground">
               {date(invoice.issueDate)} · {invoice.partner?.name ?? tx('Walk-in')} · {CHANNEL_LABEL[invoice.channel]} ·{' '}
-              {tx('Total')} {money(invoice.totalAmount, currency)}
-              {num(invoice.amountRefunded) > 0 && <> · <span className="text-rose-600">{money(invoice.amountRefunded, currency)} {tx('already returned')}</span></>}
+              {tx('Total')} {money(invoice.totalAmount, currency, currencyDecimals(currency))}
+              {num(invoice.amountRefunded) > 0 && <> · <span className="text-rose-600">{money(invoice.amountRefunded, currency, currencyDecimals(currency))} {tx('already returned')}</span></>}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={onChangeSale}>{tx('Change sale')}</Button>
@@ -202,7 +229,7 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
               </TableRow>
             </TableHeader>
             <TableBody>
-              {invoice.lines.map((l) => {
+              {lines.map((l) => {
                 const remaining = num(l.remaining);
                 const over = num(qty[l.id]) > remaining;
                 return (
@@ -213,7 +240,7 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{fmtQty(num(l.quantity))}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtQty(remaining)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{money(l.unitRefund, currency)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{money(l.unitRefund, currency, currencyDecimals(currency))}</TableCell>
                     <TableCell className="text-right">
                       <Input
                         type="number"
@@ -345,7 +372,7 @@ function ReturnForm({ invoice, onChangeSale }: { invoice: ReturnableInvoice; onC
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <div>
               <div className="text-xs uppercase tracking-wide text-muted-foreground">{tx('Return total')}</div>
-              <div className="text-2xl font-semibold tabular-nums text-rose-600">{money(total, currency)}</div>
+              <div className="text-2xl font-semibold tabular-nums text-rose-600">{money(total, currency, currencyDecimals(currency))}</div>
               <div className="text-xs text-muted-foreground">{refundTo === 'store_credit'
                 ? tx('Added to the customer\'s store credit.')
                 : tx('Refunded over the original payment methods; unpaid balance is reduced first.')}</div>

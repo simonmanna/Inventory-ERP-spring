@@ -33,6 +33,7 @@ import com.inventoryerp.kernel.idempotency.BusinessOutcome;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.workflow.WorkflowService;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
@@ -740,8 +741,7 @@ public class PaymentService {
                 // a tender in another currency took nothing in, so its functional change is a movement of its own.
                 BigDecimal baseOut = till.baseLegTotal();
                 if ("inbound".equals(direction) && till.tender() == null) {
-                    cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "sale",
-                            amount.add(till.foreignLegValue()));
+                    cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId, "sale", till.ownCashIn(amount));
                 } else if (baseOut.signum() > 0) {
                     cashSessions.recordSaleOrRefund(dto.cashSessionId(), paymentId,
                             "inbound".equals(direction) ? "change" : "refund", baseOut);
@@ -769,7 +769,8 @@ public class PaymentService {
      * ADR-S106 rule 7: the journal lines of a till payment with a currency side. Money in another currency comes in at
      * the buy rate; each leg in another currency leaves at the drawer's carrying value, counted after this payment's own
      * inflow, and the difference to the value given is realised exchange gain or loss. A leg in the functional currency
-     * is netted on the functional cash line when that is where the money came in, and is its own credit otherwise.
+     * is netted on the functional cash line when that is where the money came in, and is its own credit otherwise. What
+     * that leg was rounded by has a line of its own, so that the cash line is what the drawer took in or gave out.
      */
     private List<Line> tillLines(TillTenderService.Side till, String direction, String cashAccount,
             String counterAccount, BigDecimal amount, String partnerId, String org, List<TillPosted> posted) {
@@ -780,7 +781,7 @@ public class PaymentService {
             lines.add(tender != null
                     ? Line.debit(cashAccount, JsNumbers.dec(tender.value()), null).inCurrency(tender.currency(),
                             JsNumbers.dec(tender.amount()))
-                    : Line.debit(cashAccount, JsNumbers.dec(amount.add(till.foreignLegValue())), null));
+                    : Line.debit(cashAccount, JsNumbers.dec(till.ownCashIn(amount)), null));
             lines.add(new Line(counterAccount, null, JsNumbers.dec(amount), partnerId, null, null, null, null));
         } else {
             lines.add(new Line(counterAccount, JsNumbers.dec(amount), null, partnerId, null, null, null, null));
@@ -800,7 +801,7 @@ public class PaymentService {
             if (inbound && tender != null && leg.accountId().equals(cashAccount)) {
                 held = new ForeignCash.Balance(held.foreign().add(tender.amount()), held.base().add(tender.value()));
             }
-            if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            if (!com.inventoryerp.kernel.common.KeptPayment.moneyMoved()) {
                 ForeignCash.assertFunds(held, leg.amount(), "The " + leg.currency() + " drawer", leg.currency());
             }
             BigDecimal relieved = ForeignCash.relieve(held, leg.amount(), leg.rate());
@@ -813,6 +814,13 @@ public class PaymentService {
             lines.add(Line.credit(determination.mapped("fx_gain"), JsNumbers.dec(fx), "Realised FX · till"));
         } else if (fx.signum() < 0) {
             lines.add(Line.debit(determination.mapped("fx_loss"), JsNumbers.dec(fx.negate()), "Realised FX · till"));
+        }
+        if (till.rounding().signum() > 0) {
+            lines.add(Line.debit(till.roundingAccountId(), JsNumbers.dec(till.rounding()),
+                    TillTenderService.ROUNDING_LINE));
+        } else if (till.rounding().signum() < 0) {
+            lines.add(Line.credit(till.roundingAccountId(), JsNumbers.dec(till.rounding().negate()),
+                    TillTenderService.ROUNDING_LINE));
         }
         return lines;
     }
@@ -1013,8 +1021,9 @@ public class PaymentService {
                     .orElseThrow(() -> ApiException.badRequest("The payment's receivable / payable line was not found"));
             String amount = JsNumbers.dec(fxTotal.abs());
             String label = "Realised FX · advance " + p.get("paymentNumber") + " allocated";
-            // inbound gain: the advance (credit) exceeded the invoices' carrying value → Dr AR; payable mirror-image
-            boolean debitCounter = "inbound".equals(direction) == (fxTotal.signum() > 0);
+            // A gain is what stays on the receivable or payable as a credit: the advance exceeded the invoices' carrying
+            // value, or fell short of the bills'. So a gain always debits that account, and a loss credits it.
+            boolean debitCounter = fxTotal.signum() > 0;
             Line counterLine = new Line(counter, debitCounter ? amount : null, debitCounter ? null : amount, partnerId,
                     label, null, null, null).inCurrency(payCurrency, "0");
             Line fxLine = fxTotal.signum() > 0 ? Line.credit(determination.mapped("fx_gain"), amount, label)
@@ -1245,6 +1254,14 @@ public class PaymentService {
         this.reversals = reversals;
     }
 
+    private org.springframework.beans.factory.ObjectProvider<OpeningBalanceEntryService> openingEntries;
+
+    /** ADR-S108: an advance to a supplier from the old books belongs to a line of an opening balance entry. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpeningEntries(org.springframework.beans.factory.ObjectProvider<OpeningBalanceEntryService> openingEntries) {
+        this.openingEntries = openingEntries;
+    }
+
     /**
      * Payment document reversal (void; hardened by the owner decision 2026-11-17): with a reason, behind the
      * {@code payment_void} approval gate and the {@code document_reversal} separation-of-duties pair; refused while the
@@ -1284,6 +1301,10 @@ public class PaymentService {
         String number = (String) payment.get("paymentNumber");
         reversals.requireApproval("payment_void", id, "payment " + number, Money.dec(payment.get("amount")));
         reversals.assertSeparated("Payment", id, java.util.Arrays.asList((String) payment.get("createdBy")));
+        boolean oldAdvance = OpeningDocument.PAYMENT_METHOD.equals(voidMethod);
+        if (oldAdvance) {
+            openingEntries.getObject().beforeAdvanceVoided(id);
+        }
         jdbc.sql("SELECT id FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
                 .query().listOfRows();
         // Bank-reconciled cash is not silently un-reconciled: unmatch the statement line first (POST
@@ -1301,6 +1322,9 @@ public class PaymentService {
         payload.put("reason", reason.trim());
         payload.put("correctionSessionId", correctionSessionId);
         workflow.transition("payment", id, "void", payload, payment);
+        if (oldAdvance) {
+            openingEntries.getObject().advanceVoided(id);
+        }
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("payment", id,
                 number, (String) payment.get("partnerId"), reason.trim(), "Payment", List.of("payment"), List.of(),
                 voidedAllocations(id)));

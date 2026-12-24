@@ -6,9 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { api } from '@/lib/api';
-import { useIdempotencyKey } from '@/lib/idempotency';
+import { idempotentPost } from '@/lib/idempotent-request';
 import { apiMessage, notify } from '@/lib/notify';
-import { apiErrorMessage } from '@/lib/api-error';
+import { apiErrorMessage, notifyApiError } from '@/lib/api-error';
 import { dateTime, money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
@@ -100,8 +100,6 @@ export function OpeningStockImportPage() {
   const [fileErrors, setFileErrors] = useState<string[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
-  const importKey = useIdempotencyKey();
-  const retryKey = useIdempotencyKey();
 
   const runs = useQuery({
     queryKey: ['opening-stock-runs'],
@@ -131,11 +129,10 @@ export function OpeningStockImportPage() {
   });
 
   const importMut = useMutation({
-    mutationFn: async () => (await api.post<Run>(`${BASE}/import`, {
+    mutationFn: () => idempotentPost<Run>(`${BASE}/import`, {
       rows, previewToken: preview?.previewToken, approve: true, fileName,
-    }, importKey.config())).data,
+    }),
     onSuccess: (r) => {
-      importKey.settle();
       notify.success(tx('Opening stock imported'), `${r.runCode} · ${tx(runStatusLabel(r.status).label)}`);
       setPreview(null);
       setRows([]);
@@ -143,24 +140,20 @@ export function OpeningStockImportPage() {
       refreshRun();
     },
     onError: (e) => {
-      importKey.settle(e);
-      notify.error(apiMessage(e, tx('Import failed')));
+      notifyApiError(e, tx('Import failed'));
       if ((e as { response?: { status?: number } })?.response?.status === 409) setPreview(null);
     },
   });
 
   const retryMut = useMutation({
-    mutationFn: async ({ batchId, batchToken }: { batchId: string; batchToken?: string | null }) => (await api.post<Run>(
-      `${BASE}/runs/${selectedRun}/batches/${batchId}/retry`, { approve: true, batchToken: batchToken ?? null },
-      retryKey.config())).data,
+    mutationFn: ({ batchId, batchToken }: { batchId: string; batchToken?: string | null }) => idempotentPost<Run>(
+      `${BASE}/runs/${selectedRun}/batches/${batchId}/retry`, { approve: true, batchToken: batchToken ?? null }),
     onSuccess: () => {
-      retryKey.settle();
       notify.success(tx('Batch posted'));
       refreshRun();
     },
     onError: (e) => {
-      retryKey.settle(e);
-      notify.error(apiMessage(e, tx('Retry failed')));
+      notifyApiError(e, tx('Retry failed'));
       refreshRun();
     },
   });
@@ -272,6 +265,9 @@ export function OpeningStockImportPage() {
                 <CheckCircle2 className="mr-1 h-4 w-4" />{tx('Approve and import')}
               </Button>
             )}
+            <p className="text-xs text-muted-foreground">
+              {tx('If your company separates duties, a second person opens the same file here, previews it and imports it.')}
+            </p>
           </CardContent>
         </Card>
       )}

@@ -45,12 +45,16 @@ public class PosOverridesService {
     public static final Map<String, String> APPROVER_PERMISSION = Map.of(
             "discount", "pos:discount",
             "price_change", "pos:price_override",
+            // R-series: a sale below cost (retail.belowCostRequiresApproval), the same authority over prices
+            "below_cost", "pos:price_override",
             "void", "pos:void",
             "manual_refund", "pos:refund",
             "write_off", "pos:write_off",
             "shift_handover", "pos:override",
             // R-series: a no-sale drawer opening (retail.noSaleRequiresApproval)
-            "no_sale", "pos:override");
+            "no_sale", "pos:override",
+            // Cash taken out of the drawer at the till: the right the cash movement itself asks the approver for
+            "cash_out", "cash_session:cash_out");
 
     private static final String PIN_ONLY_SENTINEL = "pin-only-override";
     private static final SecureRandom RANDOM = new SecureRandom();

@@ -158,6 +158,11 @@ export function FollowupPanel({ partnerId, canManage }: { partnerId: string; can
               <FieldRow label={tx('Oldest Due Date')}>
                 <ReadValue>{data.oldestDueDate ? <span>{date(data.oldestDueDate)} <span className="text-muted-foreground">· {data.daysOverdue} {tx('days overdue')}</span></span> : null}</ReadValue>
               </FieldRow>
+              {Number(data.oldDebts) > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {tx('Old debts of {{v1}} wait: no reminders and no fees until the move from the old books is finished.', { v1: money(Number(data.oldDebts)) })}
+                </p>
+              )}
             </FormSection>
 
             <FormSection title={tx('Promise to Pay')}>
@@ -206,7 +211,8 @@ export function FollowupPanel({ partnerId, canManage }: { partnerId: string; can
                   <TableRow key={l.id} className="cursor-pointer hover:bg-muted/50" onClick={() => navigate(`/invoices/${l.id}`)}>
                     <TableCell className="text-sm">{date(l.issueDate)}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{l.company ?? '—'}</TableCell>
-                    <TableCell className="font-mono text-xs font-medium">{l.documentNumber}</TableCell>
+                    <TableCell className="font-mono text-xs font-medium">{l.documentNumber}
+                      {l.oldDebt && <span className="block font-sans font-normal text-muted-foreground">{tx('Old debt')}</span>}</TableCell>
                     <TableCell className={cn('text-sm', overdue && 'text-rose-600 font-medium')}>{l.dueDate ? date(l.dueDate) : '—'}</TableCell>
                     <TableCell className={cn('text-right tabular-nums', Number(l.balance) < 0 && 'text-muted-foreground')}>{money(l.balance)}</TableCell>
                   </TableRow>

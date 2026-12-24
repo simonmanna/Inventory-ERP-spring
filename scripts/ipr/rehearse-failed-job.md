@@ -32,6 +32,7 @@ How the engine guarantees it (code references are for the reviewer):
      DB_USER=erp_app DB_PASSWORD=rehearsal-app FLYWAY_USER=owner FLYWAY_PASSWORD=owner SPRING_FLYWAY_ENABLED=true
      DB_BACKUP_USER= DB_BACKUP_PASSWORD= PGUSER=owner PGPASSWORD=owner PGHOST=127.0.0.1 PGPORT=5711
      APP_JOBS_ENABLED=true BACKUP_CRON_ENABLED=false BACKUP_DIR=$WORK/backups STORAGE_LOCAL_DIR=$WORK/storage
+     APP_CRM_MARKETING_SENDING=false
      SMTP_HOST= TWILIO_ACCOUNT_SID= TWILIO_AUTH_TOKEN= SUPERSET_URL= SUPERSET_PUBLIC_URL= METRICS_TOKEN=rehearsal
      set +a; exec /opt/inventory-erp/jdk/bin/java -Xmx1536m -jar /opt/inventory-erp/dist/inventory-erp.jar
    ) > "$WORK/api.log" 2>&1 &

@@ -159,11 +159,23 @@ export const RetailSettingsCard: React.FC<{
           </section>
 
           <section className="space-y-2">
+            <h3 className="text-sm font-semibold">{tx('Prices')}</h3>
+            <Check checked={f.belowCostRequiresApproval} onChange={(v) => set({ belowCostRequiresApproval: v })}
+              label={tx('Selling below cost needs a manager PIN and a reason')} />
+            <p className="ps-7 text-xs text-slate-500">
+              {tx('Judged for each item after every discount. The sales are listed under POS Reports → Sales Below Cost.')}
+            </p>
+          </section>
+
+          <section className="space-y-2">
             <h3 className="text-sm font-semibold">{tx('Drawer, receipts and tax')}</h3>
             <Check checked={f.noSaleRequiresApproval} onChange={(v) => set({ noSaleRequiresApproval: v })}
               label={tx('Opening the drawer without a sale needs a manager PIN')} />
             <Check checked={f.autoPrintReceipt} onChange={(v) => set({ autoPrintReceipt: v })}
               label={tx('Print the receipt as soon as a sale is paid')} />
+            <p className="ps-7 text-xs text-slate-500">
+              {tx('On the shop’s network printer, or on this computer’s own printer through the browser.')}
+            </p>
             <Check checked={f.taxExemptCustomers} onChange={(v) => set({ taxExemptCustomers: v })}
               label={tx('Customers marked tax exempt buy without VAT')} />
           </section>

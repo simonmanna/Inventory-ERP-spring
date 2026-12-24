@@ -77,7 +77,32 @@ public class LedgerQueries {
             + " AND NOT (coalesce(e.\"sourceType\", '') = 'reversal' AND EXISTS (SELECT 1 FROM \"JournalEntry\" ce"
             + " WHERE ce.id = e.\"reversalOfId\" AND ce.\"sourceType\" IN ('period_close', 'fiscal_year_close')))";
 
-    /** accountId → [Σ baseDebit, Σ baseCredit] with optional {@code postingDate >= from} / {@code <= to} / {@code < before}. */
+    /**
+     * The rule of the two dates (ADR-S108), for journal entry {@code e} in a figure over a period. An opening entry has
+     * a balance date: it says where a company started and was only posted in this period. So it is never a movement, no
+     * receipt, no sale, no VAT of the month. It counts in the opening figure ({@link #OLD_BALANCES}), and opening plus
+     * movement is still the ledger by posting date. A balance at a day takes every entry and needs neither.
+     */
+    public static final String MOVEMENTS = movements("e");
+
+    /** {@link #MOVEMENTS} for a journal entry with another alias. */
+    public static String movements(String entry) {
+        return " AND " + entry + ".\"balanceDate\" IS NULL";
+    }
+
+    /**
+     * The other half of {@link #MOVEMENTS}, for entry {@code e} of line {@code l}: the old balances posted in the
+     * period, shown apart in its opening figure. They are few and have an index of their own, which starts with the
+     * organization.
+     */
+    public static final String OLD_BALANCES = " AND e.\"balanceDate\" IS NOT NULL"
+            + " AND e.\"organizationId\" = l.\"organizationId\"";
+
+    /**
+     * accountId → [Σ baseDebit, Σ baseCredit] with optional {@code postingDate >= from} / {@code <= to} /
+     * {@code < before}. With {@code from} it is what happened in a period, so without old balances ({@link
+     * #MOVEMENTS}).
+     */
     public Map<String, BigDecimal[]> balances(String organizationId, Instant from, Instant to, Instant before) {
         return balances(organizationId, from, to, before, false);
     }
@@ -85,9 +110,25 @@ public class LedgerQueries {
     /** As {@link #balances(String, Instant, Instant, Instant)}; {@code excludeClosing} drops the closing entries. */
     public Map<String, BigDecimal[]> balances(String organizationId, Instant from, Instant to, Instant before,
             boolean excludeClosing) {
+        return balances(organizationId, from, to, before, (excludeClosing ? CLOSING_FILTER : "")
+                + (from == null ? "" : MOVEMENTS));
+    }
+
+    /**
+     * accountId → [Σ baseDebit, Σ baseCredit] of the old balances posted from {@code from} to {@code to}, both
+     * optional: only accounts where they add up to something.
+     */
+    public Map<String, BigDecimal[]> oldBalances(String organizationId, Instant from, Instant to) {
+        Map<String, BigDecimal[]> out = balances(organizationId, from, to, null, OLD_BALANCES);
+        out.values().removeIf(v -> v[0].compareTo(v[1]) == 0);
+        return out;
+    }
+
+    private Map<String, BigDecimal[]> balances(String organizationId, Instant from, Instant to, Instant before,
+            String entries) {
         StringBuilder sql = new StringBuilder("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c"
                 + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = :org"
-                + " AND e.status::text IN ('posted', 'reversed')" + (excludeClosing ? CLOSING_FILTER : ""));
+                + " AND e.status::text IN ('posted', 'reversed')" + entries);
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("org", organizationId);
         if (from != null) {

@@ -24,7 +24,7 @@
 
     { "tab": "Payables", "name": "Payables outstanding", "viz": "kpi", "dataset": "vendor_bills", "metric": "SUM(\"amountResidual\")", "subheader": "owed to suppliers", "width": 4 },
     { "tab": "Payables", "name": "Payables overdue", "viz": "kpi", "dataset": "vendor_bills", "metric": "SUM(CASE WHEN \"daysOverdue\" > 0 THEN \"amountResidual\" ELSE 0 END)", "subheader": "past due date", "width": 4 },
-    { "tab": "Payables", "name": "Bills", "viz": "kpi", "dataset": "vendor_bills", "metric": "COUNT(*)", "subheader": "vendor bills", "width": 4 },
+    { "tab": "Payables", "name": "Bills", "viz": "kpi", "dataset": "vendor_bills", "metric": "COUNT(*)", "where": "NOT \"isOpeningBalance\"", "subheader": "vendor bills", "width": 4 },
     { "tab": "Payables", "name": "Payables aging", "viz": "bar", "dataset": "vendor_bills", "x": "agingBucket", "metric": "SUM(\"amountResidual\")", "where": "\"amountResidual\" > 0", "order": "x", "vertical": true, "width": 5 },
     { "tab": "Payables", "name": "Owed by supplier", "viz": "bar", "dataset": "vendor_bills", "x": "supplierName", "series": "agingBucket", "metric": "SUM(\"amountResidual\")", "where": "\"amountResidual\" > 0", "width": 7 },
     { "tab": "Payables", "name": "Bills due", "viz": "list", "dataset": "vendor_bills", "columns": ["documentNumber", "supplierName", "issueDate", "dueDate", "daysOverdue", "totalAmount", "amountResidual"], "orderBy": [["dueDate", true]], "where": "\"amountResidual\" > 0", "limit": 100, "width": 12, "height": 55 }

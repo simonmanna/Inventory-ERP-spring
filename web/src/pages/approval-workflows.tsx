@@ -40,6 +40,7 @@ import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { useApprovalTypes } from '@/features/opening-balances/api';
 import { entityTypeLabel } from '@/lib/approval-entity-types';
 import { isHeldForApproval, useBranchChoices, useDepartmentChoices } from '@/features/approval-controls/api';
 import { usePermissionCatalog } from '@/features/staff/api';
@@ -76,6 +77,8 @@ const MODULES: { name: string; types: string[] }[] = [
   },
   { name: tx('Assets'), types: ['asset_acquisition', 'asset_disposal', 'asset_transfer', 'asset_revaluation', 'depreciation_run'] },
   { name: tx('Operations'), types: ['fleet_meter_correction', 'quarry_explosive_issue'] },
+  { name: tx('Cash and Banks'), types: ['bank_reconciliation_reopen'] },
+  { name: tx('Accounting'), types: ['opening_balance'] },
   { name: tx('POS'), types: ['pos_discount', 'pos_refund'] },
   { name: tx('Performance & Goals'), types: ['performance_targets', 'performance_target_change', 'performance_evaluation'] },
   { name: tx('Controls'), types: ['config_change'] },
@@ -301,7 +304,9 @@ export function ApprovalWorkflowsPage() {
   }, [list.data]);
   const known = new Set(MODULES.flatMap((m) => m.types));
   const others = [...counts.keys()].filter((t) => !known.has(t));
-  const modules = others.length ? [...MODULES, { name: tx('Other'), types: others }] : MODULES;
+  const offered = useApprovalTypes([...counts.keys()]);
+  const listed = MODULES.map((m) => ({ ...m, types: m.types.filter(offered) })).filter((m) => m.types.length > 0);
+  const modules = others.length ? [...listed, { name: tx('Other'), types: others }] : listed;
   const moduleOf = modules.find((m) => m.types.includes(entityType))?.name ?? tx('Other');
   const rules = (list.data ?? [])
     .filter((w) => w.entityType === entityType)

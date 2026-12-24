@@ -219,7 +219,7 @@ internal val CRM_PERMISSIONS = arrayOf("crm:activity:read", "crm:lead:write", "c
 private fun sidebarSections(standalone: Boolean, isRetail: Boolean): List<SidebarSection> = listOfNotNull(
     // Mobile app shell: back to the app grid (the till locks; the next cashier unlocks it with a PIN).
     SidebarSection(null, Icons.Outlined.Apps, listOf(route("All apps", Icons.Outlined.Apps, APPS_ROUTE))),
-    SidebarSection(null, Icons.Outlined.Dashboard, listOf(route("Dashboard", Icons.Outlined.Dashboard, "reports", "pos:reports"))),
+    SidebarSection(null, Icons.Outlined.Dashboard, listOf(route("Summary", Icons.Outlined.Dashboard, "reports", "pos:reports"))),
     SidebarSection(
         "Sell", Icons.Outlined.LocalCafe,
         listOfNotNull(

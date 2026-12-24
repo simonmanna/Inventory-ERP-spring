@@ -366,4 +366,56 @@ class IipLockOrderRaceIT extends InventoryAuditSupport {
         assertIntegrityGreen(true, "feature_risk");
         assertGlTieOut();
     }
+
+    // ------------------------------------------------------------------ INV-prod A5 (direct sale vs invoice post)
+
+    @Test
+    @DisplayName("INV-prod A5: registering a direct sale while an invoice of the same product posts, forced to"
+            + " interleave (10 rounds): no deadlock, both succeed")
+    void directSaleVersusInvoicePost() throws Exception {
+        fresh();
+        String customer = partner("Customer", false);
+        String branch = insert("Branch", new LinkedHashMap<>(Map.of("organizationId", org, "code", "B-A5", "name",
+                "Branch A5", "updatedAt", now())));
+        jdbc.sql("UPDATE \"InventoryLocation\" SET \"branchId\" = ? WHERE id = ?").params(branch, main).update();
+        // The invoice names no branch, so it issues from the company's oldest warehouse: make that main. The audit
+        // company's two warehouses can share a millisecond, and the update above can then put the other one first.
+        assertThat(asOrg(() -> jdbc.sql("UPDATE \"InventoryLocation\" SET \"createdAt\" = \"createdAt\" - interval"
+                + " '1 minute' WHERE id = ?").param(main).update())).isEqualTo(1);
+        for (int round = 0; round < ROUNDS; round++) {
+            String item = product("A5-" + round, Map.of("salesPrice", 100));
+            receive(item, main, 20, 5, null);
+            String invoice = okA(200, "POST", "/invoices", Map.of("partnerId", customer, "issueDate",
+                    LocalDate.now().toString(), "lines", List.of(Map.of("productId", item, "quantity", 2, "unitPrice",
+                            100)))).get("id").asString();
+            Map<String, Object> sale = Map.of("branchId", branch, "partnerId", customer, "locationId", main,
+                    "paymentMode", "credit", "lines", List.of(Map.of("productId", item, "quantity", 3, "unitPrice",
+                            100)));
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            Res sold;
+            Res posted;
+            try (Connection c = ownerConnection()) {
+                // The direct sale waits at the item's stock lock (its reservation), before it takes an invoice number.
+                lockQuant(c, org, item, main);
+                Future<Res> a = pool.submit(() -> moneyRes("POST", "/sales/direct-sales", sale));
+                awaitWaiters(c, 1);
+                // The invoice takes its number, then waits at the same stock lock behind the sale.
+                Future<Res> b = pool.submit(() -> moneyRes("POST", "/invoices/" + invoice + "/post", null));
+                awaitWaiters(c, 2);
+                c.rollback();
+                sold = a.get(60, TimeUnit.SECONDS);
+                posted = b.get(60, TimeUnit.SECONDS);
+            } finally {
+                pool.shutdownNow();
+            }
+            assertNoDeadlock("round " + round + " direct sale", sold);
+            assertNoDeadlock("round " + round + " invoice post", posted);
+            assertThat(sold.status()).as("round " + round + " " + sold.raw().body()).isEqualTo(201);
+            assertThat(posted.status()).as("round " + round + " " + posted.raw().body()).isEqualTo(200);
+            assertThat(sold.body().get("directSale").get("stage").asString()).isEqualTo("done");
+            assertThat(onHand(item, main)).as("round " + round).isEqualByComparingTo("15");
+        }
+        assertIntegrityGreen(true, "feature_risk");
+        assertGlTieOut();
+    }
 }

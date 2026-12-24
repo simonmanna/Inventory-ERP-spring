@@ -19,8 +19,8 @@ import { cn } from '@/lib/utils';
 import { companyInstant } from '@/lib/dates';
 
 /** Customer dropdown with type-ahead search (partners search), styled like the order-line product picker. */
-export function PartnerPicker({ value, label, onPick, placeholder, className, pinned, type }: {
-  value: string; label?: string | null; onPick: (id: string, name: string) => void; placeholder?: string; className?: string;
+export function PartnerPicker({ value, label, onPick, placeholder, searchPlaceholder, className, pinned, type }: {
+  value: string; label?: string | null; onPick: (id: string, name: string) => void; placeholder?: string; searchPlaceholder?: string; className?: string;
   /** Only customers (or suppliers): `GET /partners?type=`. */
   type?: 'customer' | 'supplier';
   /** Options always listed first (e.g. the branch walk-in customer), whatever the search. */
@@ -44,7 +44,7 @@ export function PartnerPicker({ value, label, onPick, placeholder, className, pi
       onOpenChange={setOpen}
       loading={isFetching}
       placeholder={placeholder ?? tx('Select a customer…')}
-      searchPlaceholder={tx('Search customers…')}
+      searchPlaceholder={searchPlaceholder ?? tx('Search customers…')}
       clearLabel={tx('Clear')}
       className={className}
     />
@@ -82,6 +82,7 @@ export function OpportunityDialog({ open, onOpenChange, kind, initial, defaults,
       ownerId: initial?.ownerId ?? '',
       teamId: initial?.teamId ?? '',
       sourceId: initial?.sourceId ?? '',
+      campaignId: initial?.campaignId ?? '',
       stageId: initial?.stageId ?? defaults?.stageId ?? '',
       city: initial?.city ?? '',
       country: initial?.country ?? '',
@@ -110,6 +111,7 @@ export function OpportunityDialog({ open, onOpenChange, kind, initial, defaults,
       expectedClose: f.expectedClose || null,
       teamId: f.teamId || null,
       sourceId: f.sourceId || null,
+      campaignId: f.campaignId || null,
       priority,
       tagIds,
     };
@@ -131,6 +133,8 @@ export function OpportunityDialog({ open, onOpenChange, kind, initial, defaults,
   };
 
   const stages = (lk?.stages ?? []).filter((s) => s.isActive);
+  // a campaign that is over takes no new leads, but the one a lead already has stays to be seen
+  const campaigns = (lk?.campaigns ?? []).filter((c) => ['draft', 'active', 'paused'].includes(c.status) || c.id === f.campaignId);
   const opt = (rows: Array<{ id: string; name: string }>) => rows.map((r) => ({ value: r.id, label: r.name }));
 
   return (
@@ -185,6 +189,11 @@ export function OpportunityDialog({ open, onOpenChange, kind, initial, defaults,
           <Field label={tx('Source')}>
             <OptionalSelect value={f.sourceId ?? ''} onChange={(v) => setF((s) => ({ ...s, sourceId: v }))} options={opt((lk?.sources ?? []).filter((s) => s.isActive))} placeholder={tx('Unknown')} noneLabel={tx('Unknown')} />
           </Field>
+          {campaigns.length > 0 && (
+            <Field label={tx('Campaign')}>
+              <OptionalSelect value={f.campaignId ?? ''} onChange={(v) => setF((s) => ({ ...s, campaignId: v }))} options={opt(campaigns)} placeholder={tx('None')} noneLabel={tx('None')} />
+            </Field>
+          )}
           <Field label={tx('Priority')}><div className="flex h-10 items-center"><Stars value={priority} onChange={setPriority} size="md" /></div></Field>
           <Field label={tx('City')}><Input value={f.city ?? ''} onChange={set('city')} /></Field>
           <Field label={tx('Country')}><Input value={f.country ?? ''} onChange={set('country')} /></Field>

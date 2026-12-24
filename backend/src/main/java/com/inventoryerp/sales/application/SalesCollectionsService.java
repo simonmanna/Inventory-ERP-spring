@@ -17,6 +17,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.notifications.NotificationsService;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -44,6 +45,10 @@ import org.springframework.transaction.annotation.Transactional;
  * since the customer last reached it — records an entry, e-mails the reminder with the statement PDF (or marks a letter
  * to print), raises a draft late-fee invoice when the level has a fee, and puts the customer on credit hold when the
  * level says so.
+ *
+ * <p>Old debts wait while the company is still moving from its old books (ADR-S108, {@link OpeningDocument#waits}): no
+ * reminder, fee or hold looks at them, they are not on the worklist, and no statement run writes to such a customer. The
+ * follow-up card shows them, and says that they wait.
  */
 @Service
 public class SalesCollectionsService {
@@ -203,7 +208,8 @@ public class SalesCollectionsService {
      * Overdue customers per currency (sales readiness INV-12): residuals of one currency only, net of the customer's
      * open credit in that currency (posted credit notes not yet used, receipts not yet allocated). A customer whose
      * credit covers what is overdue is not chased. A document without a currency is in the organisation's base currency,
-     * and the entry always carries the code (a base-currency entry must not read as a pre-V679 all-currency one).
+     * and the entry always carries the code (a base-currency entry must not read as a pre-V679 all-currency one). Old
+     * debts that wait are left out.
      */
     private List<Map<String, Object>> overdueCustomers(LocalDate asOf) {
         return db.rows("""
@@ -218,6 +224,7 @@ public class SalesCollectionsService {
                   JOIN "Organization" g ON g.id = d."organizationId"
                  WHERE d."organizationId" = ? AND d."documentType"::text IN ('sales_invoice', 'debit_note')
                    AND d.status::text = 'posted' AND d."amountResidual" > 0 AND company_day(d."dueDate") < ?::date
+                   AND NOT {waits}
                  GROUP BY d."partnerId", upper(COALESCE(NULLIF(d."currencyId", ''), g."currencyCode")), p.name, p.email)
                 SELECT od."partnerId", od.cur AS "currencyCode", od.name, od.email, od."maxDays", od."oldestDue",
                        od.invoices,
@@ -231,7 +238,7 @@ public class SalesCollectionsService {
                            AND y.status::text = 'posted' AND y."unallocatedAmount" > 0
                            AND upper(COALESCE(NULLIF(y."currencyId", ''), (SELECT g."currencyCode" FROM "Organization" g
                                WHERE g.id = y."organizationId"))) = od.cur), 0) AS overdue
-                  FROM od""", asOf, org(), asOf, org(), org()).stream()
+                  FROM od""".replace("{waits}", OpeningDocument.waits("d")), asOf, org(), asOf, org(), org()).stream()
                 .filter(c -> dec(c.get("overdue")).signum() > 0).toList();
     }
 
@@ -252,9 +259,11 @@ public class SalesCollectionsService {
                 error = "No e-mail on file — print the letter";
             } else {
                 // INV-12: the statement is rendered now (same data as the entry) but the e-mail leaves only after the
-                // run commits; its outcome is written back to the entry then.
+                // run commits; its outcome is written back to the entry then. A statement would ask for the old debts
+                // that wait too, so such a customer gets the reminder without it.
                 delivery = "queued";
-                sendAfterCommit(entryId, recipient, subject, body, statements.pdf("ar", partnerId, null, asOf.toString()));
+                sendAfterCommit(entryId, recipient, subject, body, hasOldDebtsThatWait(partnerId) ? null
+                        : statements.pdf("ar", partnerId, null, asOf.toString()));
             }
         } else if ("letter".equals(channel)) {
             delivery = "letter";
@@ -281,15 +290,26 @@ public class SalesCollectionsService {
                 recipient, feeInvoiceId, hold, error, c.get("currencyCode"));
     }
 
-    /** Send a reminder once the run committed, then record sent / logged / failed on its entry (own transaction). */
+    private boolean hasOldDebtsThatWait(String partnerId) {
+        return db.count("SELECT count(*) FROM \"Document\" d WHERE d.\"organizationId\" = ? AND d.\"partnerId\" = ? AND"
+                + " d.status::text = 'posted' AND d.\"amountResidual\" > 0 AND " + OpeningDocument.waits("d"),
+                List.of(org(), partnerId)) > 0;
+    }
+
+    /**
+     * Send a reminder once the run committed, then record sent / logged / failed on its entry (own transaction).
+     *
+     * @param pdf the statement to attach, or null
+     */
     private void sendAfterCommit(String entryId, String to, String subject, String body, byte[] pdf) {
         String orgId = org();
         Runnable send = () -> {
             String delivery;
             String error = null;
             try {
-                delivery = notifications.sendExternalEmail(to, subject, body, new NotificationsService.Attachment(
-                        "statement.pdf", "application/pdf", pdf)) ? "sent" : "logged";
+                delivery = notifications.sendExternalEmail(to, subject, body, pdf == null ? null
+                        : new NotificationsService.Attachment("statement.pdf", "application/pdf", pdf)) ? "sent"
+                                : "logged";
             } catch (RuntimeException e) {
                 delivery = "failed";
                 error = e.getMessage();
@@ -407,7 +427,8 @@ public class SalesCollectionsService {
 
     /**
      * Customers with open receivables by aging bucket, salesperson, last dunning level, open promise, hold. SF-14: in the
-     * company currency (each invoice at its own rate), so foreign and local invoices add up.
+     * company currency (each invoice at its own rate), so foreign and local invoices add up. Old debts that wait are not
+     * for collecting yet, so they are left out.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> worklist(Map<String, String> p) {
@@ -437,7 +458,8 @@ public class SalesCollectionsService {
                           ORDER BY t."promisedDate" LIMIT 1) AS "promisedDate"
                   FROM "Document" d JOIN "Partner" pa ON pa.id = d."partnerId"
                  WHERE d."organizationId" = ? AND d."documentType"::text IN ('sales_invoice', 'debit_note')
-                   AND d.status::text = 'posted' AND d."amountResidual" > 0""" + extra + " " + """
+                   AND d.status::text = 'posted' AND d."amountResidual" > 0 AND NOT\s""" + OpeningDocument.waits("d")
+                + extra + " " + """
                  GROUP BY d."partnerId", pa.name, pa."creditHold", pa."salespersonId"
                  ORDER BY over90 DESC, d90 DESC, d60 DESC, open DESC""", params);
         String bucket = p.get("bucket");
@@ -454,7 +476,9 @@ public class SalesCollectionsService {
 
     /**
      * The customer's follow-up card: status, plan level (stated or suggested by days overdue), next reminder,
-     * responsible, amounts due / overdue, the open promise to pay, exclusion flag and the open receivable lines.
+     * responsible, amounts due / overdue, the open promise to pay, exclusion flag and the open receivable lines. Old debts
+     * that wait are in the amounts and marked in the lines ({@code oldDebts}, only when there are any), but ask for no
+     * action and suggest no level.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> followup(String partnerId) {
@@ -470,42 +494,58 @@ public class SalesCollectionsService {
                 SELECT d.id, d."documentNumber", d."documentType"::text AS "documentType", d."issueDate", d."dueDate",
                        CASE WHEN d."documentType"::text = 'credit_note' THEN -d."amountResidual" ELSE d."amountResidual" END
                            AS balance,
-                       COALESCE(b.name, o.name) AS company
+                       COALESCE(b.name, o.name) AS company, {waits} AS "oldDebt"
                   FROM "Document" d
                   LEFT JOIN "Branch" b ON b.id = d."branchId"
                   LEFT JOIN "Organization" o ON o.id = d."organizationId"
                  WHERE d."organizationId" = ? AND d."partnerId" = ? AND d.status::text = 'posted'
                    AND d."documentType"::text IN ('sales_invoice', 'debit_note', 'credit_note')
-                   AND d."amountResidual" <> 0""" + lineScope + " " + """
+                   AND d."amountResidual" <> 0""".replace("{waits}", OpeningDocument.waits("d")) + lineScope + " " + """
                  ORDER BY d."issueDate" DESC, d."documentNumber" DESC""", lineParams);
         LocalDate today = BusinessZone.today();
         BigDecimal due = BigDecimal.ZERO;
         BigDecimal overdue = BigDecimal.ZERO;
         LocalDate oldest = null;
+        BigDecimal oldDebts = BigDecimal.ZERO;
+        // the same without the old debts that wait: what the customer is reminded of
+        BigDecimal chased = BigDecimal.ZERO;
+        LocalDate chasedSince = null;
         for (Map<String, Object> l : lines) {
             BigDecimal bal = dec(l.get("balance"));
+            boolean waits = Boolean.TRUE.equals(l.get("oldDebt"));
             due = due.add(bal);
+            if (waits) {
+                oldDebts = oldDebts.add(bal);
+            } else {
+                l.remove("oldDebt");
+            }
             LocalDate dd = toDate(l.get("dueDate"));
             if (bal.signum() > 0 && dd != null && dd.isBefore(today)) {
                 overdue = overdue.add(bal);
                 oldest = oldest == null || dd.isBefore(oldest) ? dd : oldest;
+                if (!waits) {
+                    chased = chased.add(bal);
+                    chasedSince = chasedSince == null || dd.isBefore(chasedSince) ? dd : chasedSince;
+                }
             }
         }
         overdue = overdue.min(due.max(BigDecimal.ZERO));
+        chased = chased.min(due.subtract(oldDebts).max(BigDecimal.ZERO));
         int daysOverdue = oldest == null ? 0 : (int) ChronoUnit.DAYS.between(oldest, today);
+        int daysChased = chasedSince == null ? 0 : (int) ChronoUnit.DAYS.between(chasedSince, today);
         List<Map<String, Object>> levels = levels();
         String levelId = str(p.get("followupLevelId"));
         Map<String, Object> level = levelId == null ? null
                 : levels.stream().filter(l -> levelId.equals(l.get("id"))).findFirst().orElse(null);
-        Map<String, Object> suggested = oldest == null ? null : levels.stream()
+        Map<String, Object> suggested = chasedSince == null ? null : levels.stream()
                 .filter(l -> Boolean.TRUE.equals(l.get("isActive"))
-                        && ((Number) l.get("daysOverdue")).intValue() <= daysOverdue)
+                        && ((Number) l.get("daysOverdue")).intValue() <= daysChased)
                 .max(Comparator.comparingInt(l -> ((Number) l.get("daysOverdue")).intValue()))
                 .orElse(null);
         LocalDate next = toDate(p.get("followupNextReminder"));
         boolean excluded = Boolean.TRUE.equals(p.get("followupExcluded"));
         String status;
-        if (overdue.signum() <= 0) {
+        if (chased.signum() <= 0) {
             status = "no_action_needed";
         } else if (!excluded && (next == null || !next.isAfter(today))) {
             status = "in_need_of_action";
@@ -529,6 +569,9 @@ public class SalesCollectionsService {
         out.put("amountOverdue", overdue);
         out.put("oldestDueDate", oldest);
         out.put("daysOverdue", daysOverdue);
+        if (oldDebts.signum() > 0) {
+            out.put("oldDebts", oldDebts);
+        }
         out.put("promise", promise);
         out.put("lines", lines);
         return out;
@@ -536,7 +579,8 @@ public class SalesCollectionsService {
 
     /**
      * Save the follow-up card (only keys present are written). A changed {@code promisedDate} / {@code promiseNote}
-     * replaces the open promise to pay (for the amount due); an empty date cancels it.
+     * replaces the open promise to pay (for the amount due, without old debts that wait unless there is nothing else);
+     * an empty date cancels it.
      */
     @Transactional
     public Map<String, Object> saveFollowup(String partnerId, Map<String, Object> in) {
@@ -592,7 +636,9 @@ public class SalesCollectionsService {
                     cancelPromise(str(open.get("id")));
                 }
                 if (newDate != null) {
-                    BigDecimal amount = dec(before.get("amountDue"));
+                    BigDecimal due = dec(before.get("amountDue"));
+                    BigDecimal asked = due.subtract(dec(before.get("oldDebts")));
+                    BigDecimal amount = asked.signum() > 0 ? asked : due;
                     if (amount.signum() <= 0) {
                         throw ApiException.badRequest("No amount due to promise");
                     }
@@ -640,16 +686,26 @@ public class SalesCollectionsService {
         return BusinessZone.date(v.toString());
     }
 
-    /** E-mail statements to customers with an open balance (and an e-mail). Returns counts. */
+    /**
+     * E-mail statements to customers with an open balance (and an e-mail). Returns counts. Customers with old debts that
+     * wait are skipped: nobody has compared their balance with the old books yet ({@code oldDebts}, how many).
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> statementRun(LocalDate asOfIn) {
         access.assertAllBranches();
         LocalDate asOf = asOfIn == null ? BusinessZone.today() : asOfIn;
         int sent = 0;
         int skipped = 0;
-        for (Map<String, Object> c : db.rows("SELECT DISTINCT d.\"partnerId\", p.email FROM \"Document\" d JOIN \"Partner\" p"
+        int oldDebts = 0;
+        for (Map<String, Object> c : db.rows("SELECT d.\"partnerId\", p.email, bool_or(" + OpeningDocument.waits("d")
+                + ") AS waits FROM \"Document\" d JOIN \"Partner\" p"
                 + " ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice' AND"
-                + " d.status::text = 'posted' AND d.\"amountResidual\" > 0", org())) {
+                + " d.status::text = 'posted' AND d.\"amountResidual\" > 0 GROUP BY d.\"partnerId\", p.email", org())) {
+            if (Boolean.TRUE.equals(c.get("waits"))) {
+                oldDebts++;
+                skipped++;
+                continue;
+            }
             if (blank(str(c.get("email")))) {
                 skipped++;
                 continue;
@@ -662,7 +718,11 @@ public class SalesCollectionsService {
                 skipped++;
             }
         }
-        return Obj.of("sent", sent, "skipped", skipped, "asOf", asOf);
+        Map<String, Object> out = Obj.of("sent", sent, "skipped", skipped, "asOf", asOf);
+        if (oldDebts > 0) {
+            out.put("oldDebts", oldDebts);
+        }
+        return out;
     }
 
 }

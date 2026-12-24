@@ -1,87 +1,86 @@
-/**
- * ADR-S083 O5 — payment reconciliation: what each rep recorded offline per day against what the server applied —
- * received, allocated as asked, allocated in fact, left on account, and payments refused (dead letters).
- */
-import { useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Skeleton } from '@/components/ui/skeleton';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { HandCoins } from 'lucide-react';
+import { PERMISSIONS } from '@erp/shared';
+import { ListPageHeader } from '@/components/list';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
-import { dayFromToday, localDay } from '@/lib/dates';
+import { useAuthStore } from '@/stores/auth.store';
+import { FilterBar, FilterField, PeriodFields, selectCls } from './reports/ReportFilters';
+import { MultiSelect } from '@/components/ui/multi-select';
+import { useReading } from './reports/ReportTable';
+import { FileButtons, ReportBody, ViewToggle, viewOf } from './reports/ReportViewer';
+import { Answer, Freshness } from './reports/ReportStatus';
+import { choices, chosen, useChoices } from './reports/local-report';
+import { listOf } from './reports/report-filters';
+import { rangeOf } from './reports/report-period';
+import { useAddress } from './reports/use-address';
+import { GROUPS, groupPayments, OFFLINE_PERIOD, offlineReport, pickPayments, SHOW, type OfflinePaymentDay } from './offline-payments-view';
 
-interface Row {
-  userId: string | null; userName: string | null; day: string; payments: number; voided: number; received: number;
-  requestedAllocation: number; allocated: number; onAccount: number; refused: number; refusedOpen: number; refusedAmount: number;
-}
-
-
+/**
+ * ADR-S083 O5 — payment reconciliation: what each rep recorded offline per day against what the server applied: received,
+ * allocated as asked, allocated in fact, left on account, and payments refused (dead letters).
+ */
 export function OfflinePaymentsPage() {
-  const [from, setFrom] = useState(dayFromToday(-30));
-  const [to, setTo] = useState(localDay());
-  const q = useQuery({
-    queryKey: ['sync-payment-reconciliation', from, to],
-    queryFn: async (): Promise<Row[]> => (await api.get('/sync/payment-reconciliation', { params: { from, to } })).data,
+  const { state, change, reset } = useAddress();
+  const seesDevices = useAuthStore((s) => s.hasPermission(PERMISSIONS.organization.read));
+  const [from, to] = rangeOf(state, OFFLINE_PERIOD);
+  const query = useQuery({
+    queryKey: ['sync-payment-reconciliation', from, to, state.deviceId ?? ''], placeholderData: keepPreviousData,
+    queryFn: async (): Promise<OfflinePaymentDay[]> => (await api.get('/sync/payment-reconciliation', { params: { from, to, deviceId: state.deviceId || undefined } })).data,
   });
-  const money = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  const totals = (q.data ?? []).reduce((t, r) => ({ received: t.received + r.received, allocated: t.allocated + r.allocated,
-    onAccount: t.onAccount + r.onAccount, refusedAmount: t.refusedAmount + r.refusedAmount }),
-  { received: 0, allocated: 0, onAccount: 0, refusedAmount: 0 });
+  const devices = useQuery({ queryKey: ['pos-devices'], enabled: seesDevices, queryFn: async (): Promise<Array<{ id: string; name: string }>> => (await api.get('/sync/devices')).data });
+  const all = useMemo(() => query.data ?? [], [query.data]);
+  const reps = useChoices(useMemo(() => choices(groupPayments(all, 'rep'), (r) => r.userId ?? 'none', (r) => r.userName ?? tx('Not assigned')), [all]), state.userId);
+  const report = useMemo(() => offlineReport(pickPayments(all, state), state, [from, to], [
+    ...chosen(state, 'userId', 'Rep', reps), ...chosen(state, 'deviceId', 'Device', (devices.data ?? []).map((d) => ({ value: d.id, label: d.name }))),
+    ...chosen(state, 'show', 'Show only', SHOW.map(([value, label]) => ({ value, label }))),
+  ]), [all, state, from, to, reps, devices.data]);
+  const reading = useReading(report);
+  const view = viewOf(state);
+  const active = ['period', 'from', 'to', 'userId', 'deviceId', 'show', 'by'].some((k) => state[k]);
+
   return (
-    <div className="space-y-4 p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{tx('Offline payment reconciliation')}</h1>
-          <p className="text-muted-foreground">{tx('Payments reps recorded offline, per rep and day, against what the server applied.')}</p>
-        </div>
-        <div className="flex gap-3 text-sm">
-          <Link className="underline" to="/sales/offline-review?kind=payment_allocation">{tx('Payments left on account')}</Link>
-          <Link className="underline" to="/settings/devices/rejected">{tx('Refused payments')}</Link>
-        </div>
+    <div className="space-y-4">
+      <ListPageHeader icon={HandCoins} title={tx('Offline payment reconciliation')} description={tx('Payments reps recorded offline, per rep and day, against what the server applied.')} />
+      <div className="flex flex-wrap items-center justify-end gap-2 print:hidden">
+        <span className="me-auto flex flex-wrap gap-4 text-sm">
+          <Link className="text-primary underline-offset-2 hover:underline" to="/sales/offline-review?kind=payment_allocation">{tx('Payments left on account')}</Link>
+          <Link className="text-primary underline-offset-2 hover:underline" to="/settings/devices/rejected">{tx('Refused payments')}</Link>
+        </span>
+        <Freshness at={query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null} busy={query.isFetching} onRefresh={() => query.refetch()} />
+        <ViewToggle view={view} onChange={change} />
+        <FileButtons reading={reading} disabled={!query.data || query.isPlaceholderData} />
       </div>
-      <div className="flex flex-wrap gap-3">
-        <div className="grid gap-1"><Label>{tx('From')}</Label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
-        <div className="grid gap-1"><Label>{tx('To')}</Label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-      </div>
-      <Card><CardContent className="p-0 overflow-x-auto">
-        {q.isLoading ? <div className="p-4"><Skeleton className="h-24 w-full" /></div> : (
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left"><tr>
-              <th className="p-2">{tx('Day')}</th><th className="p-2">{tx('Rep')}</th><th className="p-2 text-right">{tx('Payments')}</th>
-              <th className="p-2 text-right">{tx('Received')}</th><th className="p-2 text-right">{tx('Allocation asked')}</th>
-              <th className="p-2 text-right">{tx('Allocated')}</th><th className="p-2 text-right">{tx('On account')}</th>
-              <th className="p-2 text-right">{tx('Refused')}</th>
-            </tr></thead>
-            <tbody>
-              {(q.data ?? []).map((r) => (
-                <tr key={`${r.userId}|${r.day}`} className="border-t">
-                  <td className="p-2 whitespace-nowrap">{r.day}</td>
-                  <td className="p-2">{r.userName ?? '—'}</td>
-                  <td className="p-2 text-right">{r.payments}{r.voided ? ` (${tx('{{n}} voided', { n: r.voided })})` : ''}</td>
-                  <td className="p-2 text-right">{money(r.received)}</td>
-                  <td className="p-2 text-right">{money(r.requestedAllocation)}</td>
-                  <td className="p-2 text-right">{money(r.allocated)}</td>
-                  <td className={`p-2 text-right ${r.onAccount > 0 ? 'text-amber-700' : ''}`}>{money(r.onAccount)}</td>
-                  <td className={`p-2 text-right ${r.refusedOpen > 0 ? 'text-red-700' : ''}`}>
-                    {r.refused ? `${r.refused} · ${money(r.refusedAmount)}${r.refusedOpen ? ` (${tx('{{n}} open', { n: r.refusedOpen })})` : ''}` : '—'}
-                  </td>
-                </tr>
-              ))}
-              {q.data?.length === 0 && <tr><td colSpan={8} className="p-4 text-muted-foreground">{tx('No offline payments in this period.')}</td></tr>}
-            </tbody>
-            {(q.data?.length ?? 0) > 0 && (
-              <tfoot className="border-t font-semibold"><tr>
-                <td className="p-2" colSpan={3}>{tx('Total')}</td><td className="p-2 text-right">{money(totals.received)}</td>
-                <td className="p-2" /><td className="p-2 text-right">{money(totals.allocated)}</td>
-                <td className="p-2 text-right">{money(totals.onAccount)}</td><td className="p-2 text-right">{money(totals.refusedAmount)}</td>
-              </tr></tfoot>
-            )}
-          </table>
+      <FilterBar active={active} onReset={reset}>
+        <PeriodFields state={state} onChange={change} usual={OFFLINE_PERIOD} />
+        <FilterField label={tx('Rep')}><MultiSelect label={tx('Rep')} values={listOf(state.userId)} options={reps} onChange={(v) => change({ userId: v.join(',') })} /></FilterField>
+        {seesDevices && (
+          <FilterField label={tx('Device')}>
+            <select aria-label={tx('Device')} className={selectCls} value={state.deviceId ?? ''} onChange={(e) => change({ deviceId: e.target.value })}>
+              <option value="">{tx('All devices')}</option>
+              {(devices.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </FilterField>
         )}
-      </CardContent></Card>
+        <FilterField label={tx('Show only')}>
+          <select aria-label={tx('Show only')} className={selectCls} value={state.show ?? ''} onChange={(e) => change({ show: e.target.value })}>
+            <option value="">{tx('Everything')}</option>
+            {SHOW.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </FilterField>
+        <FilterField label={tx('Group by')}>
+          <select aria-label={tx('Group by')} className={selectCls} value={state.by ?? ''} onChange={(e) => change({ by: e.target.value })}>
+            {GROUPS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </FilterField>
+      </FilterBar>
+      <Answer query={query} failed={tx('Could not load the offline payments.')}>
+        {all.length === 0
+          ? <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground shadow-sm">{tx('No offline payments in this period.')}</p>
+          : <ReportBody reading={reading} view={view} onDrill={() => undefined} wide />}
+      </Answer>
     </div>
   );
 }

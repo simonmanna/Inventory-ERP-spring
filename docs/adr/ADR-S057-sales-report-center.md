@@ -38,4 +38,13 @@ export and print. The existing `/sales/analytics/*` endpoints cover four views o
 - New reports are one method plus a `def(...)` line in a `SalesReportSet`; the web picks them up from the catalog.
 - Targets double as the sales budget (company-level targets, else the sum of salesperson targets) until a sales budget
   module exists.
-- Branch data scopes (`BranchScopeService`) are not applied yet — same as the existing sales analytics; follow-up.
+- Branch data scopes were not applied at first. They are since SG-1 (`SalesAccess`); a report that cannot be split by
+  branch refuses a branch-limited user.
+
+## Revision 2026-12-22
+
+- The filter is a set of pickers with several values each, a search and a day of balance, read once by
+  `SalesReportKit.Filter`; every report names in its answer which of them it applied. What the reports count and how
+  periods are compared is recorded in [ADR-S094](ADR-S094-centralized-sales.md) §9.4 "Revision 2026-12-22".
+- The web keeps the filters in the address, asks the server again on every change, dims the old figures until the new
+  ones are there, and uses one filter bar, table and export for all pages of Sales → Reporting.
