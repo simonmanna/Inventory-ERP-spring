@@ -6,6 +6,7 @@ import com.inventoryerp.accounting.application.TillCurrencySwitch;
 import com.inventoryerp.accounting.support.AccountingFixtures;
 import com.inventoryerp.pos.application.PosService;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,6 +61,11 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
 
     /** A company whose till takes two other currencies, with an open shift on a register that has a drawer for each. */
     Till till() {
+        return till(Instant.now());
+    }
+
+    /** The same with a shift that was opened then. */
+    Till till(Instant openedAt) {
         Books b = freshBooks();
         String usd = testCurrency();
         String ugx = testCurrency();
@@ -84,7 +90,8 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
                 "productType", "service", "salesPrice", 100000, "costPrice", 0)).get("id").asString();
         String customerId = okAs(b, 201, "POST", "/partners", Map.of("code", "MC-C-" + s, "name", "Guest " + s,
                 "isCustomer", true)).get("id").asString();
-        Res opened = moneyAs(b, "POST", "/cash-sessions/open", Map.of("cashRegisterId", registerId, "openingFloat", 0));
+        Res opened = moneyAs(b, "POST", "/cash-sessions/open", Map.of("cashRegisterId", registerId, "openingFloat", 0,
+                "occurredAt", openedAt.toString()));
         assertThat(opened.status()).as(opened.raw().body()).isEqualTo(200);
         String sessionId = opened.body().get("id").asString();
         String baseDrawer = inTenant(b.org(), b.ownerId(), () -> jdbc.sql("SELECT coalesce(s.\"drawerAccountId\","
@@ -121,6 +128,15 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
             m.put("rateId", rateId(t, ccy, "buy"));
         }
         return m;
+    }
+
+    /** A payment on a table, a saved order or a bill. */
+    @SafeVarargs
+    final Map<String, Object> paid(Till t, Map<String, Object>... tenders) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("cashSessionId", t.sessionId());
+        body.put("tenders", List.of(tenders));
+        return body;
     }
 
     Map<String, Object> leg(Till t, String ccy, Object amount) {

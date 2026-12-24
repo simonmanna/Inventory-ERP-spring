@@ -800,7 +800,7 @@ public class PaymentService {
             if (inbound && tender != null && leg.accountId().equals(cashAccount)) {
                 held = new ForeignCash.Balance(held.foreign().add(tender.amount()), held.base().add(tender.value()));
             }
-            if (!com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            if (!com.inventoryerp.kernel.common.KeptPayment.moneyMoved()) {
                 ForeignCash.assertFunds(held, leg.amount(), "The " + leg.currency() + " drawer", leg.currency());
             }
             BigDecimal relieved = ForeignCash.relieve(held, leg.amount(), leg.rate());

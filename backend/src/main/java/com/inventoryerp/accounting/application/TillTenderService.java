@@ -1,6 +1,6 @@
 package com.inventoryerp.accounting.application;
 
-import com.inventoryerp.kernel.common.OfflineReplay;
+import com.inventoryerp.kernel.common.KeptPayment;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -101,9 +101,19 @@ public class TillTenderService {
      * currency only; {@code legs} are posted on this payment's journal entry.
      *
      * @param rounding what the customer got more than was due ({@code > 0}) or less, because the functional leg was
-     *        given in the steps of {@link CashSteps}; it goes to {@code roundingAccountId}
+     *        given, or a posted bill was closed, in the steps of {@link CashSteps}; it goes to
+     *        {@code roundingAccountId}
      */
     public record Side(Tender tender, List<Leg> legs, BigDecimal rounding, String roundingAccountId) {
+
+        /**
+         * {@code side} ({@code null}: an ordinary payment in the company's own cash) with {@code more} given to the
+         * customer, or taken from them when negative: a posted bill closed in the steps of {@link CashSteps}.
+         */
+        public static Side roundedBy(Side side, BigDecimal more, String accountId) {
+            return side == null ? new Side(null, List.of(), more, accountId)
+                    : new Side(side.tender(), side.legs(), side.rounding().add(more), accountId);
+        }
 
         /**
          * What the functional drawer took in for a tender in the functional currency that pays {@code amount}: that
@@ -165,15 +175,17 @@ public class TillTenderService {
      * <p>Rules (ADR-S106 4 and 6): a tender in a till currency is worth {@code round(tenderAmount × buy rate)}; the till
      * names the rate row it showed and is refused when that is no longer the rate in force; only one tender may be worth
      * more than it pays, and it must be cash; the legs of the change (other currencies at the sell rate) add up exactly
-     * to the change due; a leg cannot be more than its drawer holds. An offline replay keeps the till's rates, marks a
-     * tender whose rate was not the one in force for review, completes a change short of the amount due in the
-     * functional currency and is not refused for a drawer balance: the money has already changed hands.
+     * to the change due; a leg cannot be more than its drawer holds. A sale made without a connection
+     * ({@link KeptPayment#moneyMoved}) keeps the till's rates, marks a tender whose rate was not the one in force for
+     * review, completes a change short of the amount due in the functional currency and is not refused for a drawer
+     * balance or a currency the tills no longer take: the money has already changed hands.
      *
      * <p>What is given back in the functional currency is given in {@code steps}: 10,375 due is 10,400 where cash is
      * rounded to 100, and 40 is nothing. A till that names the exact amount told the cashier so, and is believed.
      *
      * @param cashTip a cash tip taken out of the cash handed over (functional currency), or zero
-     * @param at      when the payment happened
+     * @param at      when the payment happened, by the till's clock: read for money that has changed hands already. Any
+     *                other payment is made now, at the rate in force now, however wrong that clock is
      * @param lock    lock the drawer accounts the change leaves (inside the payment's transaction)
      */
     public Plan plan(List<TenderIn> tenders, List<LegIn> changeIn, String cashSessionId, BigDecimal cashTip,
@@ -194,9 +206,9 @@ public class TillTenderService {
         for (LegIn l : change) {
             anyForeign |= isForeign(l.currency(), base);
         }
-        boolean offline = OfflineReplay.active();
+        boolean offline = KeptPayment.moneyMoved();
         int baseScale = scale(base);
-        Instant when = at == null ? Instant.now() : at;
+        Instant when = offline && at != null ? at : Instant.now();
         if (anyForeign) {
             gate.requireOn();
         }
@@ -342,13 +354,16 @@ public class TillTenderService {
             throw ApiException.badRequest(code + " amounts take at most " + ccy.decimals() + " decimals");
         }
         TillRateService.InForce buy = rate(org, base, ccy, t.rateId(), true, when, offline);
-        boolean review = false;
-        if (offline) {
-            TillRateService.Pair now = rates.inForce(code, when, ccy.single());
-            review = now == null || !now.buy().rateId().equals(buy.rateId());
-        }
+        // not the rate in force when the money was taken, nor now: the till's clock may be behind a new rate
+        boolean review = offline && !inForce(ccy, buy.rateId(), when) && !inForce(ccy, buy.rateId(), Instant.now());
         return new Tender(code, amount, buy.rate(), buy.rateId(),
                 amount.multiply(buy.rate()).setScale(baseScale, RoundingMode.HALF_UP), review);
+    }
+
+    /** Whether {@code rateId} is the rate {@code ccy} is taken at, at {@code at}. */
+    private boolean inForce(TillCurrency ccy, String rateId, Instant at) {
+        TillRateService.Pair pair = rates.inForce(ccy.code(), at, ccy.single());
+        return pair != null && pair.buy().rateId().equals(rateId);
     }
 
     /**
@@ -481,10 +496,13 @@ public class TillTenderService {
                         + " \"tenderAmount\", \"tenderRate\", \"tenderRateId\", coalesce(\"tenderRefundedAmount\", 0) AS"
                         + " refunded FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(originalPaymentId, org).query().listOfRows().stream().findFirst().orElse(null);
-        if (p == null || p.get("tenderCurrencyId") == null) {
-            return null;
-        }
         String base = ForeignCash.functional(jdbc, org).toUpperCase();
+        if (p == null || p.get("tenderCurrencyId") == null) {
+            // Cash of a sale is a round amount already. That of a credit bill closed in whole steps is not: 39,300 were
+            // handed over for 39,285, and 39,300 go back.
+            return p != null && "cash".equals(p.get("paymentMethod")) && roundedWhenTaken(org, originalPaymentId)
+                    ? ownRefund(org, base, share, cashSessionId, steps, before, lock) : null;
+        }
         int baseScale = scale(base);
         String code = ((String) p.get("tenderCurrencyId")).toUpperCase();
         String method = (String) p.get("paymentMethod");
@@ -555,6 +573,13 @@ public class TillTenderService {
         BigDecimal rounding = given.subtract(rest);
         return new Side(new Tender(code, amount, rate, rateId, value, false), legs, rounding,
                 lock && rounding.signum() != 0 ? steps.account() : null);
+    }
+
+    /** Whether the cash of this payment was not what it paid of its bill ({@link Side#roundedBy}). */
+    private boolean roundedWhenTaken(String org, String paymentId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"Payment\" p JOIN \"JournalLine\" l ON l.\"journalEntryId\" ="
+                        + " p.\"journalEntryId\" WHERE p.id = ? AND p.\"organizationId\" = ? AND l.description = ?)")
+                .params(paymentId, org, ROUNDING_LINE).query(Boolean.class).single();
     }
 
     /** A share that goes back in the functional currency; {@code null} when it is given as it is. */

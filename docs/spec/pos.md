@@ -1450,7 +1450,11 @@ What the server does:
   original rate, whatever the policy.
 - Offline replay: the rate row the till named is kept; `Payment.tenderRateReview` is set and the invoice gets the audit
   entry `offline_till_rate_variance` when it was not the rate in force at that time. Drawer balances do not refuse a
-  replay; change the till did not state is completed in the company's currency.
+  replay; change the till did not state is completed in the company's currency. The same holds for a payment a web till
+  sends again over its own route (`X-Offline-Recorded-At`, `KeptPayment.moneyMoved`): checkout, table, order and split
+  bill, credit bill. Only the first attempt is refused with 409 `TILL_RATE_CHANGED`. `occurredAt` decides which rate was
+  in force for these payments only; it did for every payment, so a till whose clock was behind a new rate had its sale
+  refused after the bill was written.
 - Receipts name the company's currency code (the Nest receipt printed `UGX` for every company), add a line per tender
   in another currency (`USD 100 @ 4,500:` and its value) and the change per currency.
 
@@ -1529,7 +1533,7 @@ Rules:
   `GET /cash-sessions/{id}/movements` gains `currencyMovements[]` with a running total per currency (within one
   sale the money that came in is listed before its change), and
   `GET /cash-sessions/{id}/expected` gains `currencies` (code → amount). All are absent for a shift without such a
-  drawer. A cashier who closes blind gets the amounts as `null`.
+  drawer. A cashier who closes blind gets the amounts as `null`, `totals.changeForOtherCurrencies` too.
 
 Messages: "Count the CCY drawer before closing" (`CURRENCY_NOT_COUNTED`) · "This shift has no CCY drawer" · "The
 closing count names CCY twice" · "The opening float names CCY twice" · "Register R has no CCY drawer. Name its CCY
@@ -1555,6 +1559,9 @@ The same checks as SQL: `docs/audits/2026-12-22-pos-multi-currency-checks.sql`.
 | Route | Permission | What it does |
 |---|---|---|
 | `GET /pos/reports/currency-reconciliation[?cashRegisterId=&days=]` | `pos:reports` | Compares the cash of other currencies with the ledger. `days` is how far back shifts are looked at (default 35, at most 400). Writes nothing |
+
+To a caller who closes blind it gives no amounts of a till with an open shift (`blind: true` on its drawers and on that
+shift, amounts `null`, and an issue without figures); see "The report of other currencies, and old credit bills".
 
 Answer: `asOf`, `baseCurrency`, `days`, `ok`, `issues[]` (one sentence per failure) and five sections. Each section
 that lists rows gives `checked`, `failed`, `truncated` (more than 500 failing rows) and only the failing `rows`.
@@ -1617,13 +1624,15 @@ Screens (`web/src`):
 
 | Screen | What it does with other currencies |
 |---|---|
-| Payment (`pages/pos/PaymentDialog.tsx`; maths in `features/pos/till-currency.ts`) | Currency chips for cash (the company's first), the rate in one line, amount received with its value, quick amounts from the currency's notes, what is still owed, change due, the change the till suggests (all in the company's currency first; then the over-paid currency in whole notes with the rest in the company's; then each other currency allowed as change) and "Other" to type the legs. Only one tender may be more than what is owed and it must be cash. A refused rate (409 `TILL_RATE_CHANGED`) reloads the rates and asks the cashier to check the amount. Mobile money and bank take the currency of the mode's account. Shown only on a till with an open shift: a payment on a customer tab or a receivable stays in the company's currency |
+| Payment (`pages/pos/PaymentDialog.tsx`; maths in `features/pos/till-currency.ts`) | Currency chips for cash (the company's first), the rate in one line, amount received with its value, quick amounts from the currency's notes, what is still owed, change due, the change the till suggests (all in the company's currency first; then the over-paid currency in whole notes with the rest in the company's; then each other currency allowed as change) and "Other" to type the legs. Only one tender may be more than what is owed and it must be cash. After a refused payment with other money the window reads again what the till takes: what was worked out at a rate that moved (409 `TILL_RATE_CHANGED`), or is in a currency no longer offered, comes off the list, and an amount typed in such a currency goes back to the company's (12 dollars are not read as 12 shillings). Mobile money and bank take the currency of the mode's account. Shown only on a till with an open shift: a payment on a customer tab stays in the company's currency |
+| Old credit bill (`pages/pos/RecordCreditPaymentDialog.tsx`; maths in `features/pos/credit-payment.ts`, the parts it shares with the payment window in `pages/pos/TillCurrencyParts.tsx`) | The same currency buttons, rate lines, quick notes and ways to give change; "The report of other currencies, and old credit bills" below |
 | Terminals (`Terminal.tsx`, `RetailTerminal.tsx`, `SplitBillDialog.tsx`, `DisplayPage.tsx`) | Send the tender currency, amount and rate id and the change legs; the message after the sale and the customer display name the change per currency ("USD 76 + SSP 400") |
 | Return (`pages/returns/NewReturnPage.tsx`; the same choice in `CancelOrderDialog.tsx`) | "Cash paid in another currency goes back", on a sale that was paid in one: the pay-out policies the company allows, its default chosen; the message names what to hand back |
 | Open shift (`ShiftOpenDialog.tsx`) | One row per drawer of another currency with what it holds; a currency left empty opens with that. A count that differs is shown as a difference to accept (a shortage with reason and approver, as for the company's drawer) |
-| Close shift, handover, forced close, offline close (`ShiftCloseDialog.tsx`, `HandoverDialog.tsx`, `cash/ShiftCustodyPanels.tsx`, `OfflineShiftCloseDialog.tsx`; rows in `CurrencyDrawerCounts.tsx`, rules in `features/pos/currency-drawers.ts`) | A count per drawer, as a total or note by note, never added to the company's cash. A drawer that should hold money must be counted; with a blind count every drawer must be: the count does not go on to the review before that. The confirmation and the result name each currency; the closing statement prints a block per drawer |
+| Close shift, handover, forced close, offline close (`ShiftCloseDialog.tsx`, `HandoverDialog.tsx`, `cash/ShiftCustodyPanels.tsx`, `OfflineShiftCloseDialog.tsx`; rows in `CurrencyDrawerCounts.tsx`, rules in `features/pos/currency-drawers.ts`) | A count per drawer, as a total or note by note, never added to the company's cash. A drawer that should hold money must be counted; with a blind count every drawer must be: the count does not go on to the review before that. The confirmation and the result name each currency. The closing statement prints every drawer in the same lines (opening float, received, change given, refunds, cash in, cash out, expected, counted, difference), the company's own too when the shift took other money; without other money it is the paper it was. The handover slip names every currency handed over |
 | Cash in and out, safe drop, banking (`cash/TillCashDialogs.tsx`, `cash/CashRegistersPage.tsx`) | A "Drawer" choice per currency. A safe is offered only for the currency it holds; a bank held in the currency takes the cash as it is, a bank in the company's currency asks what it credited. The register page lists each drawer's movements and totals; change given has its own label. Cash in and out of such a drawer offers as counterpart the cash and bank accounts held in that currency and the accounts that hold no money (an expense) |
-| X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency: float, cash collected, change given, refunds, cash in, cash out, expected (and counted and difference on the Z report) |
+| X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency: float, cash collected, change given, refunds, cash in, cash out, expected (and counted and difference on the Z report). The card "Change for other currencies" says what the company's own drawer gave out for them (`totals.changeForOtherCurrencies`) |
+| Shift handovers (`ReportsPage.tsx`) | A column "Other currencies" with the count and the difference of each, when a handover had any; "short" and "over" count every drawer |
 | Register page (`cash/PaymentAccountsPanel.tsx`, `cash/CashRegistersPage.tsx`) | A drawer of another currency is stated in its own currency in the accounts table; its movements are listed with a running total |
 | POS settings (`TillCurrenciesCard.tsx`) | "Till currencies": add a currency, offered at the tills or not, one rate or two, change allowed, new rate (rate for taking payment, rate for giving change, reason, start time), rate history with approve and reject, notes and coins per currency (the company's too), whether a new rate needs a second person, the refund policies. Saves on its own, by the permissions of each route |
 | Registers (`pages/settings/RegistersSettingsPage.tsx`) | "Other currencies": the drawer account of the register per till currency, among the cash accounts held in that currency and not in use |
@@ -1643,8 +1652,9 @@ Choices made in this phase (for the owner):
   for the accounts in the company's currency as before (`SessionReconciliation.trackedTenderAccountIds`); the other
   ones are reconciled in their own currency in Cash and Banks. Counting them in the shift, in their currency, is a
   later step.
-- Other currencies are offered only on a till with an open shift. Payments taken elsewhere (customer tab, credit
-  payment, sales screens) stay in the company's currency, as the ADR's rule 4 says.
+- Other currencies are offered only on a till with an open shift. Payments taken elsewhere (customer tab, sales
+  screens) stay in the company's currency, as the ADR's rule 4 says; a bill sold on credit can be paid in them since
+  2026-12-24.
 - An amount in another currency is written as "USD 76" or "SSP 400", code first, without grouping by locale, so
   that a cashier reads the same text in every language.
 - The notes of the company's own currency come from the server once till currencies are in use; a company that does
@@ -1691,6 +1701,8 @@ app shows "Rates to approve: n" (every minute anew) to whoever has `currency:rea
 somebody else entered: the app shows its notices on no page yet.
 
 **An old rate.** `multiCurrency.rateOldAfterHours`: from this age on the payment window marks the rate. It stops nothing.
+A till reads the rates with each payment window, when a shift opens, and every five minutes in between: a sale without a
+connection is made at the rates read last, which were those of the payment before, and on a new shift yesterday's.
 
 **What a device did is booked** (`OfflineReplay` now covers these sync operations): `cash_session.close` without counts of
 other currencies was refused with `CURRENCY_NOT_COUNTED`, although this file said it is not; `sale.refund` and `sale.void`
@@ -1712,6 +1724,76 @@ refund rules, part refunds, offline sales, split bills, a sale in the company's 
 drawer, the shift and the ledger in agreement), `PosTillCurrencySyncIT`, `RefundPayoutTest`, `TillRateIT`,
 `TillCurrencySetupIT`, `PosCashDrawerIT`; web: `till-rounding.test.ts` (every sale of a sweep over rates, notes and bills can
 be settled, in coins that exist), `bill-text.test.ts`, `pending-rates.test.ts`.
+
+#### The report of other currencies, and old credit bills (2026-12-24, branch `feat/pos-currency-takings`; awaiting owner approval)
+
+ADR-S106, sections 17 and 18. No migration; one route.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /pos/reports/currency-takings[?fromDate=&toDate=&registerId=]` | `pos:reports` | The money the tills took in other currencies, one row per day of the company, till and currency. Writes nothing |
+
+Answer (amounts are text, in the row's currency; keys that end in `Value` are in the company's):
+
+| Key | Meaning |
+|---|---|
+| `rows[]` | `date`, `registerId`, `registerName`, `currency`, `decimals`, `opening`, `taken`, `takenValue`, `changeGiven`, `refunded`, `cashIn`, `cashOut`, `banked`, `countDifference`, `other`, `closing`, `closingValue`, `otherwise`, `otherwiseValue`, `matches`, `problems[]`; the newest day first. A day without movement has no row |
+| `drawers[]` | `registerId`, `registerName`, `currency`, `decimals`, `holds`, `value`: what each drawer holds now, whatever days were asked for |
+| `oldRates[]` | Payments a till took without a connection at a rate that was no longer in force: `paymentId`, `invoiceId`, `invoiceNumber`, `registerName`, `paidAt`, `currency`, `decimals`, `amount`, `rate`, `rateInForce`, `difference` (what the money was worth more, or less, at that rate) |
+
+- `opening` + `taken` − `changeGiven` − `refunded` + `cashIn` − `cashOut` − `banked` + `countDifference` + `other` =
+  `closing`, and `closing` is the balance of the drawer's account in the ledger after everything up to that day.
+- The day is the one of the shift (`CashSession.businessDate`), whatever day its entries are dated: a sale after midnight
+  is dated on the new day, the count and the deposits of the same shift on the old one. A deposit after the close counts on
+  the day it is made. What has no shift counts on the day that starts at 06:00 on the company's clock
+  (`OrgDates.tradingDate`), like the other reports of the POS.
+- `matches` is false with a reason in `problems`: `movements_differ` (the drawer movements are not what their entries put
+  on the account), `entry_without_till` (an entry no till made; its amount is in `other`), `below_zero`.
+- `otherwise` is what a mobile-money or bank account held in the currency received, less refunds. It never was in the
+  drawer.
+- A shift that puts the float in from a safe shows it as `cashIn`; a drawer that opens with more or less than the ledger
+  has shows it as `countDifference`, as the close does.
+- **A blind count stays blind.** For a till with an open shift, a caller who closes blind (`CashSessionService.blindFor`)
+  gets `blind: true` and `null` for `taken`, `changeGiven`, `refunded`, `closing` and their values from the day of that
+  shift on (and for `opening` of the days after it), and for `holds` and `value`. The rest of a row (cash in and out,
+  banking, a count difference) stays. `GET /pos/reports/currency-reconciliation` does the same.
+
+**A bill sold on credit** (`POST /pos/invoices/{id}/payments`, `PosInvoiceService.collect`):
+
+- `tenders[]` and `change[]` in other currencies were taken here since MC-2, without a test. They are now checked before
+  anything is written (`preflightTill`), so a refusal (409 `TILL_RATE_CHANGED`, a drawer without the change) answers
+  `safeToRetry: true`.
+- Cash closes the bill in the steps of `retail.cashRounding`, whatever `appliesTo` says: 39,285 is closed by 39,300, and
+  120,040 by 32 USD at 3,750. The payment is booked for what was open, the drawer for what was handed over, and the
+  difference on "Rounding Differences" in the entry of the payment (`PosRounding.settling`, `Side.roundedBy`). The exact
+  amount closes the bill as before; any other amount above it is refused as before.
+- The receipt of such a bill has "Cash tendered", "Rounding" and "Change"; `GET /pos/receipts/{invoiceId}` has
+  `changeRounding` and `changeGiven`. For a bill paid in several parts "Cash tendered" is what was handed over in all of
+  them, when any of it was rounded or in another currency.
+- A refund of such a bill hands out its cash in whole steps, also when everything comes back (39,300, not 39,285), and
+  answers `payoutLines[]`; nothing stays on "Rounding Differences".
+- Payments the server makes itself through `receivePayment` (tab, split bill, repair) run the code they ran before.
+
+**A tip on a receipt.** The receipt counted a cash tip as change: 26,000 paid out of 40,000 with a tip of 5,000 printed
+"Change 14,000", and 9,000 were given. It has a row "Tip" now and the change that was given; `GET /pos/receipts/{invoiceId}`
+has `tip {amount, method}` (absent without one). The receipt a café till prints without the server has the row too.
+
+Screens: POS Reports → "Other Currencies" (`ReportsPage.tsx`): what the drawers hold now, whether everything matches the
+books and what does not, the rows (a kind of movement that never happened in these days has no column), and the sales
+made at an old rate; CSV and PDF like the other tabs. The window for an old credit bill (receivables, customer, partner,
+and *Register Payment* on the invoice page of a sale from a till) offers the currencies of the open shift's till, fills in
+what closes the bill (rounded in the company's cash), says what stays open, and gives change as the payment window does.
+The invoice page had a second window for such a bill: the exact amount in cash only, no account to choose, and the next
+part answered with the result of the one before. It opens the same window now; there, what reached a bank or mobile-money
+account is recorded without an open shift too, as before.
+
+Tests: `PosCurrencyTakingsIT` (every kind of movement, day after day, a shift past midnight, money that is not in the drawer,
+what does not match, a blind cashier, 401 and 403), `PosCreditBillCurrencyIT` (odd bills in cash, in parts, dollars in part, next to
+shillings and with change, a rest no coin can pay, a changed rate, the receipt, a return; each ends with the drawer, the
+shift and the ledger in agreement), `PosKeptPaymentIT` (a payment the till sends again: the rate changed, the drawers hold
+less, the currency is off, on every payment route; a till whose clock is behind); web: `credit-payment.test.ts` (every old
+bill of a sweep over rates and notes can be closed), `kept-payments.test.ts` (what is sent again and when, what comes to
+the review, what the close names, the parts of a credit bill).
 
 #### MC-5: the check in the browser
 

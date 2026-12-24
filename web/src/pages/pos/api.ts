@@ -35,7 +35,7 @@ import { submitEntitySaleOperation, submitSaleOperation, syncSessionOperations }
  *   /pos/reports/{sales-by-hour,top-items}
  *   /pos/override/{verify,pin}   → Manager PIN flow
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { serverUnreachable } from '@/lib/api';
 import { api } from '@/lib/api';
 import { useCartStore } from '@/features/pos/cart.store';
@@ -44,7 +44,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
-  BelowCostRow, ShiftHandoverRow,
+  BelowCostRow, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -1168,6 +1168,28 @@ export function useShiftHandovers(fromDate: string, toDate: string, filters: Rep
   });
 }
 
+/** ADR-S106: the money the tills took in other currencies on these days, and what their drawers hold now. */
+export function useCurrencyTakings(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { registerId } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'currency-takings', fromDate, toDate, filterKey({ registerId })],
+    queryFn: async () => (await api.get<CurrencyTakingsReport>('/pos/reports/currency-takings', {
+      params: { fromDate, toDate, ...clean({ registerId }) },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** Whether that money agrees with the ledger: every drawer, shift, payment and refund, with a sentence per difference. */
+export function useCurrencyCheck(registerId?: string) {
+  return useQuery({
+    queryKey: ['pos-reports', 'currency-reconciliation', registerId ?? 'all'],
+    queryFn: async () => (await api.get<{ ok: boolean; issues: string[] }>('/pos/reports/currency-reconciliation', {
+      params: { cashRegisterId: registerId || undefined },
+    })).data,
+  });
+}
+
 export function useCashierShiftSummary(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
   const { waiterId, registerId, status } = filters;
   return useQuery({
@@ -1458,26 +1480,28 @@ export function useGenerateInvoice() {
 export function useReceivePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ invoiceId, ...body }: {
+    mutationFn: async ({ invoiceId, own, ...body }: {
       invoiceId: string;
+      /** The key of this very payment when it is tried again; null for a new one (`submitEntitySaleOperation`). */
+      own: string | null;
       tenders?: PaymentTender[];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number; cashSessionId?: string;
+      /** ADR-S106: how the change of a payment in another currency is given. */
+      change?: ChangeLegInput[];
       // When true, tenders summing to LESS than the balance leave the invoice
       // partially settled (table stays held). Default false = settle in full.
       allowPartial?: boolean;
-    }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['pos-tables'] });
-      qc.invalidateQueries({ queryKey: ['pos-reports'] });
-      qc.invalidateQueries({ queryKey: ['pos-credit'] });
-      qc.invalidateQueries({ queryKey: ['customer-statement'] });
-      qc.invalidateQueries({ queryKey: ['invoice'] });
-      qc.invalidateQueries({ queryKey: ['cash-session'] });
-      qc.invalidateQueries({ queryKey: ['cash-session', 'expected'] });
-      qc.invalidateQueries({ queryKey: ['cash-session', 'movements'] });
-    },
+    }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body, own),
+    onSuccess: () => refreshAfterPayment(qc),
   });
+}
+
+/** Everything on screen that a payment on a bill changes; also after one whose answer was lost has been recovered. */
+export function refreshAfterPayment(qc: QueryClient) {
+  for (const key of ['pos-tables', 'pos-reports', 'pos-credit', 'customer-statement', 'invoice', 'cash-session']) {
+    qc.invalidateQueries({ queryKey: [key] });
+  }
 }
 
 /** Settle an invoice on credit (postpaid house account). */

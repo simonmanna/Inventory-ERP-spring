@@ -241,6 +241,8 @@ export interface XReport {
     discountTotal: string;
     /** Cash actually collected into the drawer. */
     cashCollected: string;
+    /** ADR-S106: change given out of the drawer for payments in other currencies (absent without any, null in a blind close). */
+    changeForOtherCurrencies?: string | null;
     overridesTotal: string;
     payInsTotal: string;
     payOutsTotal: string;
@@ -441,6 +443,62 @@ export interface ShiftHandoverRow {
   carriedCash: string;
   carriedOpenOrders: number | null;
   currencies?: Array<{ currency: string; expected?: string | number | null; counted?: string | number | null; difference?: string | number | null }>;
+}
+
+/** ADR-S106: a day of a till in another currency. Amounts are text in `currency`; a `…Value` is in the company's. */
+export interface CurrencyTakingsRow {
+  date: string;
+  registerId: string | null;
+  registerName: string | null;
+  currency: string;
+  decimals: number;
+  /** An open shift the caller closes blind: what it took and what the drawer holds is null. */
+  blind?: boolean;
+  opening: string | null;
+  taken: string | null;
+  takenValue: string | null;
+  changeGiven: string | null;
+  refunded: string | null;
+  cashIn: string;
+  cashOut: string;
+  banked: string;
+  countDifference: string;
+  /** Booked on the drawer's account by no till. */
+  other: string;
+  closing: string | null;
+  closingValue: string | null;
+  /** By card, mobile money or into a bank account in the currency: never in the drawer. */
+  otherwise: string;
+  otherwiseValue: string;
+  matches: boolean;
+  problems: string[];
+}
+
+/** ADR-S106: a payment a till took without a connection at a rate that was no longer in force. */
+export interface OldRateSale {
+  paymentId: string;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  registerName: string | null;
+  paidAt: string;
+  currency: string;
+  decimals: number;
+  amount: string;
+  rate: string;
+  rateInForce: string | null;
+  difference: string | null;
+}
+
+/** `GET /pos/reports/currency-takings`: the money the tills took in other currencies. */
+export interface CurrencyTakingsReport {
+  baseCurrency: string;
+  rows: CurrencyTakingsRow[];
+  /** What each drawer holds now, whatever days were asked for. */
+  drawers: Array<{
+    registerId: string | null; registerName: string | null; currency: string; decimals: number;
+    holds: string | null; value: string | null; blind?: boolean;
+  }>;
+  oldRates: OldRateSale[];
 }
 
 export interface WaiterReportRow {

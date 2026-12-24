@@ -136,6 +136,8 @@ public class PosInvoiceService {
     private final PricingPolicy pricing;
     private final PosStockLocation locations;
     private final TransactionTemplate tx;
+    /** The checks before anything of a payment is written: they lock and read, so their commit is no sign of a booking. */
+    private final TransactionTemplate checks;
 
     private final PriceSnapshotService snapshots;
     private final UomConversionService uom;
@@ -168,6 +170,8 @@ public class PosInvoiceService {
         this.pricing = pricing;
         this.locations = locations;
         this.tx = new TransactionTemplate(txm);
+        this.checks = new TransactionTemplate(txm);
+        this.checks.setName(BusinessOutcome.RETRY_SAFE_TX);
     }
 
     private PosServiceCharge serviceCharge;
@@ -354,7 +358,7 @@ public class PosInvoiceService {
     private void preflightPayment(double total, Map<String, Object> input, String partnerId, String branchId,
             String saleOrderId) {
         if ("credit".equals(input.get("settleMode"))) {
-            tx.executeWithoutResult(st -> assertCreditAllowed(partnerId, PosSql.decOf(total), branchId, saleOrderId));
+            checks.executeWithoutResult(st -> assertCreditAllowed(partnerId, PosSql.decOf(total), branchId, saleOrderId));
             return;
         }
         // Phase I6 (owner decision 1): only an offline replay whose device collected less than the catalog total pays
@@ -375,7 +379,7 @@ public class PosInvoiceService {
                 throw ApiException.badRequest("Cash handed over is invalid for these tenders");
             }
         }
-        tx.executeWithoutResult(st -> {
+        checks.executeWithoutResult(st -> {
             com.inventoryerp.accounting.application.TillTenderService.Plan plan = null;
             if (named) {
                 PosTipsService.Tip tip = PosTipsService.parse(input.get("tip"));
@@ -606,6 +610,19 @@ public class PosInvoiceService {
         return generateInvoice(orderId, dto, external, true);
     }
 
+    /** In the request of a settle that read the order as not billed yet: it means to write the bill itself. */
+    static final String NOT_BILLED_YET = "notBilledYet";
+
+    /**
+     * An order has its bill already. Whoever asks for it gets it; a settle that meant to write it was overtaken by
+     * another till at this very moment. That till takes the payment: this one is refused before it writes anything.
+     */
+    private static void assertNotOvertaken(Map<String, Object> dto) {
+        if (Boolean.TRUE.equals(dto.get(NOT_BILLED_YET))) {
+            throw ApiException.badRequest("This order is already billed; collect against its existing invoice");
+        }
+    }
+
     private Map<String, Object> generateInvoice(String orderId, Map<String, Object> dtoIn, boolean external,
             boolean posSale) {
         Map<String, Object> dto = dtoIn == null ? Map.of() : dtoIn;
@@ -618,6 +635,7 @@ public class PosInvoiceService {
             throw ApiException.badRequest("Cannot bill a cancelled order");
         }
         if (order.get("invoiceId") != null) {
+            assertNotOvertaken(dto);
             return findInvoice((String) order.get("invoiceId"));
         }
         if (dto.get("expectedVersion") != null && num(dto.get("expectedVersion")) != PosSql.intOf(order.get("version"))) {
@@ -719,6 +737,7 @@ public class PosInvoiceService {
             Map<String, Object> locked = SqlRows.one(jdbc.sql("SELECT \"invoiceId\", version FROM \"Order\" WHERE id = ?"
                     + " AND \"organizationId\" = ?").params(orderId, orgId));
             if (locked != null && locked.get("invoiceId") != null) {
+                assertNotOvertaken(dto);
                 return db.first(Invoice.class, "id = ?", locked.get("invoiceId"));
             }
             if (locked == null || PosSql.intOf(locked.get("version")) != PosSql.intOf(order.get("version"))) {
@@ -1311,6 +1330,51 @@ public class PosInvoiceService {
 
     /** Receive one or more payments against an invoice and settle it (one tx, invoice row locked). */
     public Map<String, Object> receivePayment(String invoiceId, Map<String, Object> dto, boolean external) {
+        return receive(invoiceId, dto, external, false);
+    }
+
+    /**
+     * ADR-S106 section 18: a payment a till takes on a bill that was sold on credit. What it says of other currencies
+     * is checked before anything is written, as at a sale ({@link #preflightTill}), so that a refusal may be sent
+     * again. Cash closes the bill in the steps the company's cash changes hands in ({@link PosRounding#settling}); the
+     * exact amount is taken as before.
+     */
+    public Map<String, Object> collect(String invoiceId, Map<String, Object> dto) {
+        preflightTill(dto);
+        return receive(invoiceId, dto, false, true);
+    }
+
+    /**
+     * What {@code dto} pays more ({@code > 0}) or less than {@code open} and still closes the bill, because cash
+     * changes hands in steps; nothing when it pays exactly what is open, a part of it or too much.
+     */
+    private BigDecimal offBySteps(Map<String, Object> dto, BigDecimal open) {
+        if (rounding == null || PosSql.list(dto.get("tenders")).isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        PosRounding.Paid paid = rounding.paid(dto);
+        BigDecimal closing = rounding.settling(open, paid);
+        return paid.sum() != null && paid.sum().compareTo(closing) == 0 ? closing.subtract(open) : BigDecimal.ZERO;
+    }
+
+    /** The tender that carries what the cash was rounded by: the last in own cash, else in another currency. */
+    private int roundedTender(List<Map<String, Object>> tenders) {
+        int other = -1;
+        for (int i = tenders.size() - 1; i >= 0; i--) {
+            boolean foreign = com.inventoryerp.accounting.application.TillTenderService.isForeign(
+                    (String) tenders.get(i).get("tenderCurrency"), posting.baseCurrency());
+            if ("cash".equals(tenders.get(i).get("method")) && !foreign) {
+                return i;
+            }
+            if (foreign && other < 0) {
+                other = i;
+            }
+        }
+        return other;
+    }
+
+    private Map<String, Object> receive(String invoiceId, Map<String, Object> dto, boolean external,
+            boolean cashInSteps) {
         String orgId = org();
         Map<String, Object> result = tx.execute(st -> {
             Object cashSessionId = dto.get("cashSessionId");
@@ -1337,7 +1401,10 @@ public class PosInvoiceService {
                 throw ApiException.badRequest(
                         "Legacy invoice uses a cash/bank posting. Reconcile its original journal before collecting payment.");
             }
-            List<Map<String, Object>> tenders = normalizeTenders(dto, residual, Boolean.TRUE.equals(dto.get("allowPartial")));
+            BigDecimal rounded = cashInSteps ? offBySteps(dto, dec(invoice.get("amountResidual"))) : BigDecimal.ZERO;
+            List<Map<String, Object>> tenders = normalizeTenders(dto, rounded.signum() == 0 ? residual
+                    : PosSql.decOf(residual).add(rounded).doubleValue(), Boolean.TRUE.equals(dto.get("allowPartial")));
+            int roundedIndex = rounded.signum() == 0 ? -1 : roundedTender(tenders);
             BigDecimal tendersSum = tenderSum(tenders);
             // ADR-S100: a tip rides on the payment (never on the invoice); a cash tip comes out of the cash handed over.
             PosTipsService.Tip tip = PosTipsService.parse(dto.get("tip"));
@@ -1354,8 +1421,12 @@ public class PosInvoiceService {
             // is then the sum of what each tender is worth, and the single "cash handed over" figure is not read.
             com.inventoryerp.accounting.application.TillTenderService.Plan plan = !namesTillCurrency(tenders, dto) ? null
                     : till.plan(tenderInputs(tenders), changeInputs(dto.get("change")), (String) cashSessionId, cashTip,
-                            cashSteps(), occurredAt != null ? occurredAt : Instant.now(), true);
+                            cashSteps(), occurredAt, true);
             Object amountTendered = plan != null ? PosSql.js(plan.handed()) : dto.get("amountTendered");
+            if (amountTendered == null && rounded.signum() != 0) {
+                // the payment is booked for what was open; the receipt says what was handed over for it
+                amountTendered = PosSql.js(tendersSum.add(cashTip));
+            }
             if (amountTendered != null) {
                 double h = num(amountTendered);
                 if (!Double.isFinite(h) || PosSql.dec(amountTendered).compareTo(tendersSum.add(cashTip)) < 0
@@ -1385,6 +1456,12 @@ public class PosInvoiceService {
                 BigDecimal amount = dec(t.get("amount"));
                 com.inventoryerp.accounting.application.TillTenderService.Side side = tillSides
                         ? plan.sides().get(index) : null;
+                if (index == roundedIndex) {
+                    // the payment pays what is open on the bill; the drawer has what was handed over
+                    amount = amount.subtract(rounded);
+                    side = com.inventoryerp.accounting.application.TillTenderService.Side.roundedBy(side,
+                            rounded.negate(), rounding.account());
+                }
                 boolean foreignCash = side != null && side.tender() != null && "cash".equals(t.get("method"));
                 PaymentService.PaymentInput receipt = new PaymentService.PaymentInput(
                         (String) invoice.get("partnerId"), paymentDate, amount, (String) t.get("method"),
@@ -1438,7 +1515,11 @@ public class PosInvoiceService {
                 data.put("paymentMode", paymentMode);
             }
             if (settled && amountTendered != null) {
-                data.put("amountTendered", dec(amountTendered));
+                // Of a bill paid in parts the receipt names the rounding or the other currency of any of them: it adds
+                // up with what was handed over in all.
+                BigDecimal earlier = cashInSteps && (tillSides || rounded.signum() != 0)
+                        ? dec(invoice.get("amountPaid")) : BigDecimal.ZERO;
+                data.put("amountTendered", earlier.add(dec(amountTendered)));
             }
             db.update(Invoice.class, data, "id = ?", invoiceId);
             String receiptType = settled ? (wasCredit ? "settlement_receipt" : "payment_receipt") : "partial_payment_receipt";

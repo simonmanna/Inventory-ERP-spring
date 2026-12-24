@@ -832,8 +832,8 @@ public class SessionReconciliation {
     /**
      * POS readiness W2 (2026-12-14): the reconciliation of an open shift as a cashier who closes blind may see it.
      * Every figure that gives away the cash the drawer should hold is blanked ({@code null}): the drawer's ledger
-     * balance, expected cash, cash collected and refunded, the cash row of the tender totals and the drawer account's
-     * own row. Blind close was only a rule of the screen before; the same numbers came back from the API. Orders,
+     * balance, expected cash, cash collected, refunded and given as change for other currencies, the cash row of the
+     * tender totals and the drawer account's own row. Blind close was only a rule of the screen before; the same numbers came back from the API. Orders,
      * issues, non-cash tenders and provider accounts are unchanged (the close needs them). Marks {@code blind: true}.
      *
      * @param hideSales blank the sales totals of the shift as well; the number of sales stays
@@ -873,6 +873,7 @@ public class SessionReconciliation {
                 for (String k : List.of("expectedCash", "cashCollected", "cashRefunds")) {
                     ((Map<String, Object>) totals).put(k, null);
                 }
+                ((Map<String, Object>) totals).replaceAll((k, v) -> "changeForOtherCurrencies".equals(k) ? null : v);
                 if (hideSales) {
                     ((Map<String, Object>) totals).replaceAll((k, v) -> SALES_TOTALS.contains(k) ? null : v);
                 }

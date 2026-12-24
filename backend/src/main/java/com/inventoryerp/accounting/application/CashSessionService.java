@@ -21,8 +21,10 @@ import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1800,6 +1802,22 @@ public class CashSessionService {
     public boolean blindOnRegister(String registerId) {
         return inTx(() -> blindFor(SqlRows.one(jdbc.sql("SELECT * FROM \"CashSession\" WHERE \"organizationId\" = ?"
                 + " AND \"cashRegisterId\" = ? AND status = 'open' LIMIT 1").params(org(), registerId))));
+    }
+
+    /**
+     * The registers with an open shift whose cash the caller must not be told ({@link #blindFor}), each with the day of
+     * its shift; for a report that covers several of them. Empty for a caller who may see it.
+     */
+    public Map<String, LocalDate> blindRegisters() {
+        return inTx(() -> {
+            Map<String, LocalDate> out = new HashMap<>();
+            if (blindFor(Map.of("status", "open"))) {
+                jdbc.sql("SELECT \"cashRegisterId\", min(coalesce(\"businessDate\", company_day(\"openedAt\"))) FROM"
+                                + " \"CashSession\" WHERE \"organizationId\" = ? AND status = 'open' GROUP BY 1").param(org())
+                        .query((rs, n) -> out.put(rs.getString(1), rs.getObject(2, LocalDate.class))).list();
+            }
+            return out;
+        });
     }
 
     /** {@link #expectedCash} for the caller: {@code null} when the caller closes blind ({@link #blindFor}). */

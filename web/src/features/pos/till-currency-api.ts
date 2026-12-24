@@ -12,7 +12,7 @@ import { offlineRead } from './offline-reads';
 import type { TillCurrencies, TillCurrency } from './till-currency';
 
 /** What the till may take and give: `GET /pos/till-currencies`. With a shift it also says what each drawer holds. */
-export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?: string | null, enabled = true) {
+export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?: string | null, enabled = true, every?: number) {
   const org = useAuthStore((s) => s.organization?.id);
   return useQuery({
     queryKey: ['pos-till-currencies', org, cashRegisterId ?? null, cashSessionId ?? null],
@@ -25,7 +25,16 @@ export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?
     // With a shift the answer says what each drawer holds, and every sale changes that: it is read again each time a
     // screen asks. Without a shift it is rates and notes, which change a few times a day.
     staleTime: cashSessionId ? 0 : 30_000,
+    refetchInterval: (query) => (every && query.state.data?.enabled ? every : false),
   });
+}
+
+/**
+ * Keeps the rates of an open till fresh between two payments. A sale without a connection is made at the rates the till
+ * read last: without this at those of the payment window before, and on a new shift at yesterday's.
+ */
+export function useFreshTillRates(cashRegisterId?: string | null, cashSessionId?: string | null) {
+  useTillCurrencies(cashRegisterId, cashSessionId, !!cashSessionId, 5 * 60_000);
 }
 
 export interface TillCurrencySetupRow extends TillCurrency {

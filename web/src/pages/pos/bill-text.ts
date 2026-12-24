@@ -49,11 +49,14 @@ export interface BillPaid {
   rounding?: number;
   /** The change in its currencies when part of it is in another one ("USD 5 + UGX 10,300"). */
   changeText?: string;
+  /** The tip that came with the payment (ADR-S100): no part of the bill, nor of the change. */
+  tip?: number;
 }
 
 /** What the till's own receipt says was paid, for a sale the server has not answered yet. */
 export function billPaid(input: {
   tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number;
+  tip?: { amount: number };
 }, billed: number): BillPaid {
   // ADR-S106: with another currency in the sale the cash handed over is on its tenders; its value is what was paid plus
   // the change due.
@@ -68,6 +71,7 @@ export function billPaid(input: {
     ...(Math.abs(change - due) > 1e-6 ? { rounding: Number((change - due).toFixed(6)) } : {}),
     // only a part in another currency has a rate
     ...(input.change?.some((l) => l.rateId) ? { changeText: changeText({ changeLines: input.change }, String) } : {}),
+    ...(input.tip ? { tip: input.tip.amount } : {}),
   };
 }
 
@@ -226,10 +230,12 @@ export function billText(p: BillInput): string {
   if (p.paid && p.paid.tenders.length > 0) {
     const label = p.methodLabel ?? ((m: string) => m.replace(/_/g, ' '));
     for (const t of p.paid.tenders) out.push(two(`${tx('Paid')}: ${label(t.method)}${t.handed ? ` ${t.handed}` : ''}`, amount(t.amount)));
-    if (p.paid.change > 0 || p.paid.rounding) {
-      out.push(two(tx('Cash tendered'), amount(p.paid.tendered)));
-      if (p.paid.rounding) out.push(two(tx('Rounding'), amount(p.paid.rounding)));
-      out.push(two(tx('Change'), amount(p.paid.change)));
+    const { change, rounding, tip, tendered } = p.paid;
+    if (rounding || tendered > p.paid.tenders.reduce((s, t) => s + t.amount, 0) + 0.001) out.push(two(tx('Cash tendered'), amount(tendered)));
+    if (rounding) out.push(two(tx('Rounding'), amount(rounding)));
+    if (tip) out.push(two(tx('Tip'), amount(tip)));
+    if (change > 0 || rounding) {
+      out.push(two(tx('Change'), amount(change)));
       if (p.paid.changeText) out.push(`  ${p.paid.changeText}`);
     }
   }

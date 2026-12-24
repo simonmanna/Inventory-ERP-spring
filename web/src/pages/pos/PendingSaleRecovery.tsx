@@ -17,11 +17,17 @@ const RETRY_AFTER_MS = 10_000;
  *
  * POS readiness W2b: the confirmed sale is handed to the till (`onRecovered`) so its receipt opens and can be
  * printed. Before, a payment confirmed after a reload only showed a toast and the cashier had to look the receipt up.
+ *
+ * `onSetAside`: the server refused it for good without saying that nothing was booked. It is in the review now and the
+ * cart is empty: the till goes on to the next customer instead of asking for ever.
  */
-export function PendingSaleRecovery({ onRecovered }: { onRecovered?: (sale: RecoveredSale) => void } = {}) {
+export function PendingSaleRecovery({ onRecovered, onSetAside }: {
+  onRecovered?: (sale: RecoveredSale) => void;
+  onSetAside?: () => void;
+} = {}) {
   const pending = useCartStore((s) => s.operationPending);
-  const handler = useRef(onRecovered);
-  handler.current = onRecovered;
+  const handler = useRef({ onRecovered, onSetAside });
+  handler.current = { onRecovered, onSetAside };
   useEffect(() => {
     if (!pending) return;
     let stopped = false;
@@ -37,14 +43,20 @@ export function PendingSaleRecovery({ onRecovered }: { onRecovered?: (sale: Reco
         if (useCartStore.getState().idempotencyKey !== key) return;
         useCartStore.getState().clear();
         const sale = recoveredSale(result);
-        if (sale && handler.current) {
+        if (sale && handler.current.onRecovered) {
           toast.success(tx('Payment confirmed: {{v1}}. Its receipt is open.', { v1: sale.invoiceNumber ?? sale.invoiceId ?? '' }));
-          handler.current(sale);
+          handler.current.onRecovered(sale);
         } else {
           toast.success(tx('Confirmed {{v1}}. Receipt is available in Sales.', { v1: result.invoiceNumber ?? result.invoiceId }));
         }
       } catch (e: any) {
         const cart = useCartStore.getState();
+        if (e?.inReview) {
+          toast.error(tx('The server refused this payment ({{reason}}). It is kept under Rejected offline sales: try it again there, or discard it if no money was taken.',
+            { reason: e.response?.data?.message || e.message }), { duration: 15_000 });
+          handler.current.onSetAside?.();
+          return;
+        }
         // Nothing was booked, or nothing on this device tells what was sent: the cart is free again. Say why, once.
         if (e?.response?.data?.safeToRetry || (cart.idempotencyKey === key && !cart.operationPending)) {
           toast.error(e.response?.data?.message || e.message, { duration: 10_000 });

@@ -348,7 +348,18 @@ export const selectItemCount = (state: CartState): number =>
 function cartStorageKey() {
   const auth = useAuthStore.getState();
   const operator = usePosAuthStore.getState().user?.userId ?? auth.user?.id ?? 'signed-out';
-  return `pos-cart:${auth.organization?.id ?? 'signed-out'}:${operator}`;
+  return cartOf(auth.organization?.id ?? 'signed-out', operator);
+}
+const cartOf = (organizationId: string, operatorId: string) => `pos-cart:${organizationId}:${operatorId}`;
+/**
+ * A cashier was signed out while their payment was on its way, and the server booked nothing of it: the cart that was put
+ * away with them is free when they come back. True when there was one.
+ */
+export function releaseSavedCart({ organizationId, operatorId }: { organizationId: string; operatorId: string }, key: string): boolean {
+  const name = cartOf(organizationId, operatorId), saved = JSON.parse(localStorage.getItem(name) ?? 'null');
+  if (saved?.state?.idempotencyKey !== key) return false;
+  localStorage.setItem(name, JSON.stringify({ ...saved, state: { ...saved.state, idempotencyKey: newLineId(), operationPending: false } }));
+  return true;
 }
 let activeCartOwner = cartStorageKey();
 const restoreOwnerCart = () => {

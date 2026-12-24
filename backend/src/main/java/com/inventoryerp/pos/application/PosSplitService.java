@@ -399,10 +399,12 @@ public class PosSplitService {
                 }
                 BigDecimal paid = PosSql.dec(invoice.get("amountPaid"));
                 BigDecimal tendered = invoice.get("amountTendered") != null ? PosSql.dec(invoice.get("amountTendered")) : paid;
-                Object given = receipts.resolveInvoice((String) bill.get("invoiceId")).get("changeGiven"); // ADR-S106
+                Map<String, Object> receipt = receipts.resolveInvoice((String) bill.get("invoiceId"));
+                Object given = receipt.get("changeGiven"); // ADR-S106
                 return Obj.of("billId", billId, "invoiceId", bill.get("invoiceId"), "invoiceNumber", invoice.get("invoiceNumber"),
                         "settlementStatus", "settled", "change", given != null ? given
-                                : PosSql.js(Money.max(BigDecimal.ZERO, tendered.subtract(paid))), "tableClosed", false,
+                                : PosSql.js(Money.max(BigDecimal.ZERO, tendered.subtract(paid)
+                                        .subtract(PosReceiptsService.cashTip(receipt)))), "tableClosed", false,
                         "alreadySettled", true);
             }
             Object[] tab = loadOpenTab((String) bill.get("tableId"));

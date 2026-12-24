@@ -6,9 +6,7 @@ import {
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
 import {
-  amountCovering, amountWithin, canGiveChangeIn, ccyAmount, changeFromAmounts, changeGiven, changePayload, changeShortIn,
-  faces, quickTenderAmounts, rateIsOld,
-  rateText, suggestChange, tillCurrenciesOn, valueAt, type ChangeLeg, type TillCurrency,
+  amountCovering, amountWithin, ccyAmount, faces, quickTenderAmounts, takesCurrency, tillCurrenciesOn, valueAt, type TillCurrency,
 } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
 // Multi-tender payment dialog. Maps directly to POST /pos/checkout with `tenders`.
@@ -35,10 +33,10 @@ import {
   creditProblem, overrideOffered, paymentErrorMessage, referenceMissing, type CreditStanding,
 } from '@/features/pos/payment-rules';
 import { ScanGuard, errorBeep, keyTime } from '@/features/pos/retail-scan';
-import { currencyDecimals, dateAs, timeOfDay } from '@/lib/format';
 import { usePosSettings } from '@/features/pos/api';
 import { tillUserCan } from './api';
 import type { OverrideResult } from './OverrideDialog';
+import { CashCurrencyButtons, cashCurrenciesOf, ChangeOptions, fmt, fmtWhole, TenderRateLines, useChangeChoice } from './TillCurrencyParts';
 
 /** The pay panel offers the tender kinds PLUS a non-tender "settle on account"
  *  mode (credit_settlement) that books the sale to the customer's AR instead of
@@ -61,11 +59,6 @@ const KIND_ICON: Record<string, React.ReactNode> = {
   store_credit: <Gift className="h-4 w-4" />,
   gift_card: <Ticket className="h-4 w-4" />,
 };
-
-const fmt = (n: number | string) =>
-  `${orgCur()} ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: currencyDecimals(orgCur()) })}`;
-/** The same amount for running text: it stays in one piece where the line wraps ("UGX -25"). */
-const fmtWhole = (n: number | string) => fmt(n).replace(/\s/g, '\u00a0');
 
 interface Props {
   open: boolean;
@@ -129,10 +122,6 @@ interface Props {
 
 const EPS = 0.000001;
 
-/** Since when a rate holds: the time for one of today, else the day and the time. */
-const rateSince = (at: string): string => (localDayOf(at) === localDayOf(new Date().toISOString()) ? timeOfDay(at)
-  : dateAs(at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
-
 /** One payment as it is recorded, what was handed over for it, and what the cashier picked. */
 interface Entered {
   tender: PaymentTender;
@@ -157,9 +146,6 @@ export const PaymentDialog: React.FC<Props> = ({
   const { data: posSettings } = usePosSettings();
   /** The currency of the cash being entered; '' is the company's own. */
   const [cashCcy, setCashCcy] = useState('');
-  /** How the change is given: '' all in the company's currency, a currency code its suggestion, 'other' typed. */
-  const [changeKey, setChangeKey] = useState('');
-  const [changeAmounts, setChangeAmounts] = useState<Record<string, string>>({});
   /** Configured method chosen within the active kind (the "provider" step). */
   const [methodId, setMethodId] = useState('');
   const [tenders, setTenders] = useState<PaymentTender[]>([]);
@@ -209,8 +195,7 @@ export const PaymentDialog: React.FC<Props> = ({
     setGiftCode('');
     setGiftCard(null);
     setCashCcy('');
-    setChangeKey('');
-    setChangeAmounts({});
+    changeChoice.reset();
     // Reset only when the dialog opens: a total that moves while it is open (a fresh quote) re-validates the tenders
     // already entered instead of wiping them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -258,7 +243,7 @@ export const PaymentDialog: React.FC<Props> = ({
   const payName = (kindMethods.length > 1 ? selectedMethod?.label : undefined) ?? activeTile?.label ?? '';
   const isCredit = activeKind === 'credit_settlement';
   /** The currencies cash may be taken in: each one this register has a drawer for. */
-  const cashCurrencies = useMemo(() => (till ? till.currencies.filter((c) => c.hasDrawer !== false && !!c.buy?.rateId) : []), [till]);
+  const cashCurrencies = useMemo(() => cashCurrenciesOf(till), [till]);
   /** A mobile-money or bank account is held in one currency: the tender is in it, the cashier does not choose. */
   const accountCcy = (activeKind === 'mobile_money' || activeKind === 'bank') ? selectedMethod?.accountCurrency || '' : '';
   /** The other currency this tender is in (undefined: the company's own). */
@@ -290,6 +275,15 @@ export const PaymentDialog: React.FC<Props> = ({
     const most = kind === 'store_credit' ? Math.min(left, storeCreditBalance - sum(list.filter((t) => t.method === 'store_credit'))) : left;
     return most > EPS ? String(Number(most.toFixed(baseDecimals))) : '';
   };
+
+  // The currency of the cash is no longer taken (switched off while the dialog is open): the box goes back to the
+  // company's own, or 12 dollars would be read as 12 shillings.
+  const ccyGone = activeKind === 'cash' && !!cashCcy && !tenderCcy;
+  useEffect(() => {
+    if (!open || !ccyGone) return;
+    setCashCcy(''); setTendered(restFor('cash', tenders)); setTyped(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, ccyGone]);
 
   // A new total with nothing entered yet: keep the amount box on the amount due.
   useEffect(() => {
@@ -476,33 +470,12 @@ export const PaymentDialog: React.FC<Props> = ({
   /** The tenders worth more than they pay. The server takes one, and it must be cash. */
   const overIndexes = list.map((t, i) => ((listRaw[i] ?? t.amount) > t.amount + EPS ? i : -1)).filter((i) => i >= 0);
   const overTender = overIndexes.length > 0 ? list[overIndexes[overIndexes.length - 1]] : undefined;
-  const changeCurrencies = useMemo(() => (till ? till.currencies.filter(canGiveChangeIn) : []), [till]);
   /** Part of the sale is paid in another currency: its change in the company's own is given in round amounts. */
   const paidInOther = list.some((t) => !!t.tenderCurrency);
-  const changeOptions = useMemo(
-    () => (till && change > 0 && (changeCurrencies.length > 0 || paidInOther)
-      ? suggestChange({ changeDue: change, till, overCurrency: overTender?.tenderCurrency, cashIn, rule: cashRule, paidInOther }) : []),
-    [till, change, changeCurrencies, overTender?.tenderCurrency, cashIn, cashRule, paidInOther],
-  );
-  const typedChange = till && change > 0 && changeKey === 'other'
-    ? changeFromAmounts({ changeDue: change, till, amounts: changeAmounts, cashIn, rule: cashRule, paidInOther }) : null;
-  const pickedChange = changeOptions.find((o) => o.key === changeKey) ?? changeOptions[0];
-  const changeLegs: ChangeLeg[] = typedChange ? typedChange.legs : pickedChange?.legs ?? [];
-  /** What is handed over as change, and by how much that is more (or less) than the change due. */
-  const given = changeOptions.length === 0 || typedChange?.error ? change : changeGiven(changeLegs, baseDecimals);
-  const changeRounding = Number((given - change).toFixed(baseDecimals));
-  /** The till knows a drawer cannot give this change: said before the server has to refuse the sale. */
-  const changeShort = paidInOther || changeLegs.some((l) => l.currency !== baseCode)
-    ? changeShortIn(changeLegs, till, cashInAll) : null;
-  const changeError = !typedChange?.error
-    ? (changeShort ? tx('The {{ccy}} drawer does not hold that much.', { ccy: changeShort }) : null)
-    : typedChange.error.code === 'over' ? tx('This is worth more than the change due.')
-      : typedChange.error.code === 'short' ? tx('The {{ccy}} drawer does not hold that much.', { ccy: typedChange.error.currency })
-        : tx('{{ccy}} amounts take at most {{n}} decimals.', {
-          ccy: typedChange.error.currency, n: till?.currencies.find((c) => c.currencyCode === typedChange.error!.currency)?.decimals ?? 0,
-        });
-  /** The change as the settle routes take it; undefined when the whole sale is in the company's currency. */
-  const changeOut = change > 0 ? changePayload(changeLegs, baseCode, paidInOther) : undefined;
+  const changeChoice = useChangeChoice({
+    changeDue: change, till, overCurrency: overTender?.tenderCurrency, cashIn, cashInAll, rule: cashRule, paidInOther, baseCode, baseDecimals,
+  });
+  const { given, rounding: changeRounding, error: changeError, out: changeOut } = changeChoice;
   /** A tender or part of the change is in another currency: the request names what was handed over on each tender. */
   const named = paidInOther || !!changeOut;
   const cashTip = tip?.method === 'cash' ? tip.amount : 0;
@@ -585,18 +558,22 @@ export const PaymentDialog: React.FC<Props> = ({
         tip,
       });
     } catch (e: any) {
-      const refusal = e?.response?.data;
-      if (refusal?.code === 'TILL_RATE_CHANGED') {
-        // The rate moved while the dialog was open: amounts in that currency were worked out at the old one.
-        const code = String(refusal.currency ?? '');
-        const keep = tenders.map((t) => t.tenderCurrency !== code);
-        setTenders((prev) => prev.filter((_, i) => keep[i]));
-        setTenderRaw((prev) => prev.filter((_, i) => keep[i]));
-        setTenderLabels((prev) => prev.filter((_, i) => keep[i]));
-        setChangeKey(''); setChangeAmounts({});
-        void refetchTill();
-      }
       setError(paymentErrorMessage(e, tx('Payment failed')));
+      const refusal = e?.response?.data;
+      if (named && refusal) {
+        // What the till takes may have changed while the dialog was open. What was worked out at a rate that moved, or is
+        // in a currency no longer taken, comes off the list.
+        const moved = refusal.code === 'TILL_RATE_CHANGED' ? String(refusal.currency ?? '') : '';
+        const now = (await refetchTill()).data;
+        const keep = tenders.map((t) => !t.tenderCurrency
+          || (t.tenderCurrency !== moved && takesCurrency(now, t.method, t.tenderCurrency)));
+        if (moved || keep.includes(false)) {
+          setTenders((prev) => prev.filter((_, i) => keep[i]));
+          setTenderRaw((prev) => prev.filter((_, i) => keep[i]));
+          setTenderLabels((prev) => prev.filter((_, i) => keep[i]));
+          changeChoice.reset();
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -855,23 +832,7 @@ export const PaymentDialog: React.FC<Props> = ({
             ) : null}
             {/* ADR-S106: the currency of the cash, the company's own first. One tap; no rate to type. */}
             {activeKind === 'cash' && cashCurrencies.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5" data-testid="tender-currencies" role="group" aria-label={tx('Currency of the cash')}>
-                {[{ code: '', label: baseCode }, ...cashCurrencies.map((c) => ({ code: c.currencyCode, label: c.currencyCode }))].map((c) => {
-                  const picked = cashCcy === c.code;
-                  return (
-                    <button
-                      key={c.label}
-                      type="button"
-                      aria-pressed={picked}
-                      onClick={() => pickCashCcy(c.code)}
-                      className={`min-w-[64px] rounded-lg border-2 px-3 py-2 text-sm font-extrabold transition-all ${picked
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`}
-                    >
-                      {c.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <CashCurrencyButtons baseCode={baseCode} currencies={cashCurrencies} picked={cashCcy} onPick={pickCashCcy} />
             ) : null}
             <div>
               <Label>
@@ -905,23 +866,8 @@ export const PaymentDialog: React.FC<Props> = ({
                 }}
               />
               {tenderCcy ? (
-                <p className="mt-1 text-xs font-semibold text-slate-600" data-testid="tender-rate-line" dir="ltr">
-                  {ccyAmount(tenderValid ? tenderNum : 0, tenderCcy.currencyCode, tenderCcy.decimals)} = {fmt(tenderValid ? tenderValue : 0)}
-                  <span className="font-normal text-slate-500"> · 1 {tenderCcy.currencyCode} = {baseCode} {rateText(tenderCcy.buy!.rate)}</span>
-                </p>
-              ) : null}
-              {/* Since when the rate holds; an old one is said, never refused: the drawer takes what the manager set. */}
-              {tenderCcy?.buy?.inForceSince ? (
-                rateIsOld(tenderCcy.buy.inForceSince, posSettings?.multiCurrency?.rateOldAfterHours) ? (
-                  <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amber-700" data-testid="tender-rate-old">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    {tx('This rate is from {{when}}. Ask a manager whether it still holds.', { when: rateSince(tenderCcy.buy.inForceSince) })}
-                  </p>
-                ) : (
-                  <p className="mt-0.5 text-[11px] text-slate-500" data-testid="tender-rate-since">
-                    {tx('Rate since {{when}}', { when: rateSince(tenderCcy.buy.inForceSince) })}
-                  </p>
-                )
+                <TenderRateLines currency={tenderCcy} amount={tenderValid ? tenderNum : 0} value={tenderValid ? tenderValue : 0}
+                  baseCode={baseCode} rateOldAfterHours={posSettings?.multiCurrency?.rateOldAfterHours} />
               ) : null}
               {quickCash.length > 0 && !unconfigured ? (
                 <div className="flex flex-wrap gap-1.5 mt-2" data-testid="quick-cash">
@@ -1019,61 +965,7 @@ export const PaymentDialog: React.FC<Props> = ({
               ) : null}
             </div>
             {/* ADR-S106: how the change is given. The first choice (all in the company's currency) is already picked. */}
-            {change > 0 && changeCurrencies.length > 0 && changeOptions.some((o) => o.legs.length > 0) ? (
-              <div className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 space-y-1.5" data-testid="change-options">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800">{tx('Give the change as')}</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {changeOptions.map((o) => {
-                    const picked = changeKey !== 'other' && pickedChange?.key === o.key;
-                    return (
-                      <button
-                        key={o.key}
-                        type="button"
-                        dir="ltr"
-                        aria-pressed={picked}
-                        onClick={() => setChangeKey(o.key === baseCode ? '' : o.key)}
-                        className={`rounded-md border-2 px-2 py-1.5 text-xs font-bold ${picked
-                          ? 'border-amber-600 bg-white text-amber-800' : 'border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-400'}`}
-                      >
-                        {o.legs.map((l) => ccyAmount(l.amount, l.currency, l.currency === baseCode ? baseDecimals
-                          : till?.currencies.find((c) => c.currencyCode === l.currency)?.decimals ?? 2)).join(' + ')}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    aria-pressed={changeKey === 'other'}
-                    onClick={() => setChangeKey('other')}
-                    className={`rounded-md border-2 px-2 py-1.5 text-xs font-bold ${changeKey === 'other'
-                      ? 'border-amber-600 bg-white text-amber-800' : 'border-amber-200 bg-amber-50 text-amber-700 hover:border-amber-400'}`}
-                  >
-                    {tx('Other')}
-                  </button>
-                </div>
-                {changeKey === 'other' ? (
-                  <div className="space-y-1">
-                    {changeCurrencies.map((c) => (
-                      <div key={c.currencyCode} className="flex items-center gap-1.5">
-                        <span className="w-10 text-xs font-bold text-amber-800">{c.currencyCode}</span>
-                        <Input
-                          type="number" min={0} inputMode="decimal" className="h-8 text-sm text-right font-mono" placeholder="0"
-                          aria-label={tx('Change in {{ccy}}', { ccy: c.currencyCode })}
-                          value={changeAmounts[c.currencyCode] ?? ''}
-                          onChange={(e) => setChangeAmounts((prev) => ({ ...prev, [c.currencyCode]: e.target.value }))}
-                        />
-                      </div>
-                    ))}
-                    {!changeError ? (
-                      <div className="flex justify-between text-xs font-semibold text-amber-800" dir="ltr">
-                        <span>{tx('Rest in {{ccy}}', { ccy: baseCode })}</span>
-                        <span className="font-mono">{fmt(changeLegs.find((l) => l.currency === baseCode)?.amount ?? 0)}</span>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                {changeError ? <p className="text-xs font-semibold text-rose-600">{changeError}</p> : null}
-              </div>
-            ) : null}
+            {change > 0 ? <ChangeOptions choice={changeChoice} /> : null}
             {tooManyOver ? (
               <p className="mt-2 text-xs font-semibold text-rose-600">{tx('Only one payment may be more than what is owed. Remove a payment and enter it again.')}</p>
             ) : null}
