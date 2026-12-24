@@ -91,6 +91,13 @@ class DecisionIntelligenceIT extends SaleTestBase {
         pay(customer, i1, 300, today.minusDays(80)); // 10 days late
         pay(customer, i2, 200, today.minusDays(60)); // on time
         pay(customer, i3, 500, today.minusDays(10)); // 20 days late
+        // a second customer bought 2 and returned 1: its sales are 100, the return lowers them
+        String returner = customer();
+        String i5 = invoice(returner, p, 2, today.minusDays(30), today);
+        String cn = ok(200, "POST", "/credit-notes", Map.of("partnerId", returner, "issueDate", today.minusDays(20)
+                .toString(), "reversedDocumentId", i5, "lines", List.of(Map.of("productId", p, "quantity", 1,
+                        "unitPrice", 100)))).get("id").asString();
+        ok(200, "POST", "/credit-notes/" + cn + "/post", null);
         long books = booksRows();
         score();
         assertThat(booksRows()).as("DC-RULE-1: scoring writes no ledger, stock or payment rows").isEqualTo(books);
@@ -125,6 +132,9 @@ class DecisionIntelligenceIT extends SaleTestBase {
         BigDecimal exposure = asTenant(() -> new BigDecimal(String.valueOf(credit.exposure(customer).get(
                 "exposure"))));
         assertThat(dec(c.get("exposure"))).isEqualByComparingTo(exposure);
+
+        assertThat(dec(ok(200, "GET", "/decision/customers/" + returner, null).get("revenue12m")))
+                .as("a credit note lowers a customer's sales").isEqualByComparingTo("100");
 
         JsonNode list = ok(200, "GET", "/decision/customers?band=medium", null);
         assertThat(list.get("customers")).anySatisfy(x -> assertThat(x.get("partnerId").asString())
