@@ -14,13 +14,16 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -180,13 +183,27 @@ public class SalesStatementService {
                 "sentTo", sentTo, "delivered", delivered, "error", error, "createdById", user()));
     }
 
-    /** Statements to many customers: {@code partnerIds}, or everyone with an open balance. Never stops at one failure. */
+    /**
+     * Statements to many customers: {@code partnerIds}, or everyone with an open balance. Never stops at one failure.
+     * "Everyone" leaves out who has old debts that wait for the end of the move from other books (ADR-S108): nobody has
+     * compared their balance with the old books yet. {@code oldDebts} says how many, only when there are any.
+     */
     @Transactional
     @SuppressWarnings("unchecked")
     public Map<String, Object> sendBulk(Map<String, Object> in) {
         access.assertAllBranches();
-        List<String> ids = in.get("partnerIds") instanceof List<?> l && !l.isEmpty() ? (List<String>) l : outstanding(Map.of()).stream()
-                .map(r -> str(r.get("partnerId"))).toList();
+        List<String> ids;
+        int oldDebts = 0;
+        if (in.get("partnerIds") instanceof List<?> l && !l.isEmpty()) {
+            ids = (List<String>) l;
+        } else {
+            List<String> all = outstanding(Map.of()).stream().map(r -> str(r.get("partnerId"))).toList();
+            Set<String> waiting = new HashSet<>(db.jdbc().sql("SELECT d.\"partnerId\" FROM \"Document\" d WHERE"
+                    + " d.\"organizationId\" = ? AND d.status::text = 'posted' AND d.\"amountResidual\" > 0 AND "
+                    + OpeningDocument.waits("d")).param(org()).query(String.class).list());
+            ids = all.stream().filter(id -> !waiting.contains(id)).toList();
+            oldDebts = all.size() - ids.size();
+        }
         int sent = 0;
         int failed = 0;
         List<Map<String, Object>> results = new ArrayList<>();
@@ -199,7 +216,11 @@ public class SalesStatementService {
             }
             results.add(log);
         }
-        return Obj.of("total", ids.size(), "sent", sent, "failed", failed, "results", results);
+        Map<String, Object> out = Obj.of("total", ids.size(), "sent", sent, "failed", failed, "results", results);
+        if (oldDebts > 0) {
+            out.put("oldDebts", oldDebts);
+        }
+        return out;
     }
 
     /** Customers with an open balance, in base currency, oldest debt first. */

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
@@ -107,6 +108,7 @@ export function CustomerSummary({ partnerId, compact }: { partnerId: string; com
     </>
   );
   const overNote = over && <p className="mt-1 text-xs text-rose-700">{tx('Over the credit limit: confirming follows the credit policy (hold, approval or block).')}</p>;
+  const oldDebtsNote = <OldDebtsNote amount={e.oldDebts?.amount} format={(v) => money(v, cur)} className="mt-1" />;
   const tone = warn ? 'border-rose-300 bg-rose-50/60 dark:bg-transparent' : 'bg-muted/30';
   if (compact) {
     const item = (label: string, value: ReactNode, cls?: string) => (
@@ -121,6 +123,7 @@ export function CustomerSummary({ partnerId, compact }: { partnerId: string; com
           {item(tx('Receivables'), money(e.components.receivables, cur))}
         </div>
         {overNote}
+        {oldDebtsNote}
       </div>
     );
   }
@@ -143,6 +146,7 @@ export function CustomerSummary({ partnerId, compact }: { partnerId: string; com
         {cell(tx('Overdue'), overdueText, e.overdue.amount > 0 ? 'text-rose-700' : undefined)}
       </dl>
       {overNote}
+      {oldDebtsNote}
     </div>
   );
 }

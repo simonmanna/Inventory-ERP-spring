@@ -56,7 +56,8 @@ export interface PresentationData {
     topOpen: Array<{ id: string; name: string; customer: string | null; stage: string; amount: number; probability: number; expectedClose: string | null; owner: string | null }>;
   };
   lostBusiness: Array<{ kind: 'order' | 'quotation'; number: string; customer: string | null; value: number; reason: string | null; date: string | null }>;
-  receivables: { total: number; overdue: number; overdueCustomers: number; aging: Array<{ bucket: string; amount: number }> };
+  /** `overdueWaiting`: overdue debts from the old books nobody is asked for yet; only when there are any. */
+  receivables: { total: number; overdue: number; overdueWaiting?: number; overdueCustomers: number; aging: Array<{ bucket: string; amount: number }> };
   activities: null | { counts: Record<string, number>; highlights: ActivityRow[]; upcoming: ActivityRow[] };
   /** `conversionRate` is a percent; `invoiced` is what the running month already has, and part of `expected`. */
   forecast: { conversionRate: number; months: Array<{ month: string; runRate: number; invoiced: number; openOrders: number; weightedQuotations: number; agreements: number; expected: number }> };

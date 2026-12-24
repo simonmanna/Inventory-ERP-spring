@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import type { OldBalanceLine, OldDocument } from '@/features/finance/api';
-import { date } from '@/lib/format';
+import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { cn } from '@/lib/utils';
 
 /**
  * Balances taken over from other books (ADR-S108) in lists and reports. They are part of an opening figure and never business
@@ -30,6 +31,23 @@ export function oldBalanceText(l: OldBalanceLine, bill = false): string {
 /** The line below an opening figure that says how much of it was entered in this period; undefined when nothing was. */
 export function ofWhichOld(amount: string | number | null | undefined, format: (v: string | number) => string): string | undefined {
   return Number(amount ?? 0) === 0 ? undefined : tx('of which old balances entered in this period: {{v1}}', { v1: format(amount!) });
+}
+
+/** Old debts count against no credit limit until the move from the old books is finished; undefined when there are none. */
+export function oldDebtsText(amount: number | null | undefined, format: (v: number) => string): string | undefined {
+  if (!(Number(amount) > 0)) return undefined;
+  return tx('Old debts of {{v1}} do not count yet: the move from the old books is not finished.', { v1: format(Number(amount)) });
+}
+
+/** How many customers got no statement because of such debts; undefined when nobody was left out. */
+export function leftOutText(customers: number | undefined): string | undefined {
+  return customers ? tx('{{v1}} left out until the move from the old books is finished', { v1: customers }) : undefined;
+}
+
+/** That line beside a credit figure. `format` prints an amount where the page has its own way of doing so. */
+export function OldDebtsNote({ amount, format = money, className }: { amount?: number | null; format?: (v: number) => string; className?: string }) {
+  const text = oldDebtsText(amount, format);
+  return text ? <p className={cn('text-xs text-muted-foreground', className)}>{text}</p> : null;
 }
 
 /** Block below a report of movements only: the old balances entered in the period, which its figures leave out. */

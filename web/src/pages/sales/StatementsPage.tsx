@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ListPageHeader } from '@/components/list';
-import { oldBalanceText } from '@/components/accounting/old-balances';
+import { leftOutText, oldBalanceText } from '@/components/accounting/old-balances';
 import type { OldBalanceLine } from '@/features/finance/api';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -41,7 +41,7 @@ export function StatementsPage() {
   const [tab, setTab] = useState('outstanding');
   const outstanding = useQuery({ queryKey: ['sales', 'statements', 'outstanding'], queryFn: async () => (await api.get<Outstanding[]>('/sales/statements/outstanding')).data });
   const open = (o: Outstanding) => { setPartnerId(o.partnerId); setPartnerName(o.partnerName); setTab('statement'); };
-  const bulk = (partnerIds?: string[]) => api.post('/sales/statements/send-bulk', { partnerIds }).then((r) => toast.success(`${r.data.sent} ${tx('sent')}, ${r.data.failed} ${tx('failed')}`)).catch(fail);
+  const bulk = (partnerIds?: string[]) => api.post('/sales/statements/send-bulk', { partnerIds }).then((r) => toast.success([`${r.data.sent} ${tx('sent')}`, `${r.data.failed} ${tx('failed')}`, leftOutText(r.data.oldDebts)].filter(Boolean).join(', '))).catch(fail);
   const picked = Object.keys(selected).filter((k) => selected[k]);
   const { ask, dialog } = useAsk();
   return (

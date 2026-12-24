@@ -554,10 +554,22 @@ public class ReceivablesPayablesReports implements ReportProvider {
         return t.build();
     }
 
+    /**
+     * What each customer owes against their limit. Old debts that wait for the end of the move from other books are
+     * owed, but use no credit yet (ADR-S108): they stand in a column of their own, only there when there are any.
+     */
     ReportBody creditUtilization(ReportContext ctx) {
         Map<String, BigDecimal> exposure = new LinkedHashMap<>();
+        Map<String, BigDecimal> old = new LinkedHashMap<>();
+        Set<String> waiting = Set.copyOf(jdbc.sql("SELECT l.\"documentId\" FROM \"OpeningBalanceLine\" l WHERE"
+                + " l.\"organizationId\" = ? AND l.\"documentId\" IS NOT NULL AND " + OpeningDocument.waitsById(
+                "l.\"documentId\"")).param(ctx.organizationId()).query(String.class).list());
         for (Item i : open.at(ctx, "AR", ctx.asOf())) {
-            exposure.merge(i.partnerId() == null ? "" : i.partnerId(), i.baseResidual(), BigDecimal::add);
+            String customer = i.partnerId() == null ? "" : i.partnerId();
+            exposure.merge(customer, i.baseResidual(), BigDecimal::add);
+            if (waiting.contains(i.id())) {
+                old.merge(customer, i.baseResidual(), BigDecimal::add);
+            }
         }
         open.unapplied(ctx, "inbound", ctx.asOf()).forEach((k, v) -> exposure.merge(k, v.negate(), BigDecimal::add));
         List<Object> p = new ArrayList<>(List.of(ctx.asOf(), ctx.asOf(), ctx.organizationId()));
@@ -572,9 +584,13 @@ public class ReceivablesPayablesReports implements ReportProvider {
                 + " ORDER BY cl.\"createdAt\" DESC LIMIT 1), pt.\"creditLimit\") AS \"creditLimit\", pt.\"creditHold\","
                 + " pt.\"creditRiskCategory\" AS risk FROM \"Partner\" pt WHERE pt.\"organizationId\" = ? AND"
                 + " pt.\"deletedAt\" IS NULL AND pt.\"isCustomer\"" + f + " ORDER BY pt.name").params(p));
-        Tables.Builder t = new Tables.Builder(ctx.zone(), text("partner", "Customer"), text("risk", "Risk"),
+        List<Column> cols = new ArrayList<>(List.of(text("partner", "Customer"), text("risk", "Risk"),
                 money("creditLimit", "Credit limit"), money("outstanding", "Outstanding"), money("available",
-                        "Available"), pct("utilization", "Utilisation %"), text("hold", "On hold"));
+                        "Available"), pct("utilization", "Utilisation %"), text("hold", "On hold")));
+        if (!old.isEmpty()) {
+            cols.add(4, money("oldDebts", "Old debt"));
+        }
+        Tables.Builder t = new Tables.Builder(ctx.zone(), cols);
         int over = 0;
         for (Map<String, Object> r : rows) {
             BigDecimal limit = r.get("creditLimit") == null ? null : SqlRows.dec(r, "creditLimit");
@@ -582,13 +598,16 @@ public class ReceivablesPayablesReports implements ReportProvider {
             if ((limit == null || limit.signum() == 0) && out.signum() == 0) {
                 continue;
             }
-            BigDecimal avail = limit == null ? null : limit.subtract(out);
+            BigDecimal waits = old.getOrDefault((String) r.get("id"), BigDecimal.ZERO);
+            BigDecimal used = out.subtract(waits);
+            BigDecimal avail = limit == null ? null : limit.subtract(used);
             if (avail != null && avail.signum() < 0) {
                 over++;
             }
             t.line(Obj.of("_id", r.get("id"), "partnerId", r.get("id"), "partner", r.get("partner"), "risk",
-                    r.get("risk"), "creditLimit", limit, "outstanding", out, "available", avail, "utilization",
-                    Tables.pctOf(out, limit), "hold", Boolean.TRUE.equals(r.get("creditHold")) ? "yes" : "no"),
+                    r.get("risk"), "creditLimit", limit, "outstanding", out, "oldDebts", waits, "available", avail,
+                    "utilization", Tables.pctOf(used, limit), "hold", Boolean.TRUE.equals(r.get("creditHold")) ? "yes"
+                            : "no"),
                     Map.of("outstanding", Drill.report("ar.aging-detail", Obj.of("asOf", ctx.asOf().toString(),
                             "partnerIds", List.of(r.get("id"))))));
         }

@@ -130,7 +130,12 @@ The credit module is the only credit authority for every channel.
 - **Till**: a sale on account asks `CreditService.standing` (exposure, limit with grants, blocked) and keeps the till's
   own refusals and its rule that a customer without a limit may not buy on account; no `CreditDecision` is recorded. See
   [pos.md](pos.md), "Sales on account: one limit for the till and the office".
+- **Old debts that wait** ([ADR-S108](../adr/ADR-S108-opening-balances-and-migration.md), section 12): while a company
+  is still moving from its old books, a debt entered for that move is in no bucket, in no check, not in the daily hold
+  and not in the review queue. The exposure, `/credit-control`, the till and the quotation show it beside the other
+  figures as `oldDebts`, only when there is any; reports on the use of the limit leave it out.
+  `GET /credit/reconciliation` adds it before it compares with the retired formula, which counted every open invoice.
 - **Reservation**: `check` locks the customer row until the caller's transaction commits its document.
 - **Overrides**: per document (`credit:override`) and per customer grant (`PartnerCreditOverride`, SoD, audited).
 - **Routes added**: `GET /credit/reconciliation` (`credit:read`).
-- **Tests**: `CentralCreditIT`, `CreditIT`, `CreditControlIT`, `PosCreditLimitIT` (the till).
+- **Tests**: `CentralCreditIT`, `CreditIT`, `CreditControlIT`, `PosCreditLimitIT` (the till), `OldDebtsWaitIT`.
