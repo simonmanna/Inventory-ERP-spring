@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.shared.web.ApiException;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -137,8 +138,18 @@ class StrictApprovalsIT extends ApiTestSupport {
         return jdbc.sql("SELECT status::text FROM \"ApprovalRequest\" WHERE id = ?").param(id).query(String.class).single();
     }
 
+    /**
+     * Today in the company these tests work in. It is not DEMO and keeps its own zone (UTC), so from 21:00 to 24:00
+     * UTC its day is one behind DEMO's (Africa/Kampala): a delegation dated by {@code demoToday()} would start
+     * tomorrow there and would not be in force yet.
+     */
+    LocalDate companyToday() {
+        return LocalDate.now(ZoneId.of(jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(otherOrg)
+                .query(String.class).single()));
+    }
+
     JsonNode delegate(User by, User from, User to, String... types) {
-        LocalDate today = demoToday();
+        LocalDate today = companyToday();
         return okAs(by, 201, "POST", "/approvals/delegations", body("userId", from.id(), "delegateId", to.id(),
                 "startDate", today.toString(), "endDate", today.plusDays(6).toString(), "entityTypes", List.of(types),
                 "reason", "Annual leave"));
@@ -339,7 +350,7 @@ class StrictApprovalsIT extends ApiTestSupport {
         rule(type, step(1, "user", "approverUserIds", List.of(ana.id())));
         rule(otherType, step(1, "user", "approverUserIds", List.of(ana.id())));
         String id = request(maker, type);
-        LocalDate today = demoToday();
+        LocalDate today = companyToday();
         String d = okAs(ana, 201, "POST", "/approvals/delegations", body("delegateId", ben.id(), "startDate",
                 today.plusDays(1).toString(), "endDate", today.plusDays(3).toString(), "entityTypes", List.of(type), "reason",
                 "Trip")).get("id").asString();
@@ -443,7 +454,7 @@ class StrictApprovalsIT extends ApiTestSupport {
         User ana = person("Abel", null);
         User ben = person("Bix", null);
         String type = type(16);
-        LocalDate today = demoToday();
+        LocalDate today = companyToday();
         Map<String, Object> forAna = body("userId", ana.id(), "delegateId", ben.id(), "startDate", today.toString(),
                 "endDate", today.toString(), "entityTypes", List.of(type), "reason", "Ill");
         assertThat(call("POST", "/approvals/delegations", forAna, ben.token()).status()).isEqualTo(403);
@@ -470,7 +481,7 @@ class StrictApprovalsIT extends ApiTestSupport {
         User ana = person("Arno", null);
         User ben = person("Bela", null);
         String type = type(17);
-        LocalDate today = demoToday();
+        LocalDate today = companyToday();
         Map<String, Object> ok = body("delegateId", ben.id(), "startDate", today.toString(), "endDate",
                 today.plusDays(89).toString(), "entityTypes", List.of(type), "reason", "Leave");
         okAs(ana, 201, "POST", "/approvals/delegations", ok);

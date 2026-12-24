@@ -1,5 +1,6 @@
 package com.inventoryerp.fixedasset.application;
 
+import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
@@ -45,7 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
  * ADR-S103: go-live import of fixed assets a legacy system already depreciated. Each row brings an asset with its cost,
  * the depreciation accumulated through {@code depreciatedThrough} and the months (or units) of useful life used. The
  * import creates the assets (capitalised, in service), writes each one's {@code opening} ledger row and posts one
- * opening journal (Dr each cost account / Cr each accumulated depreciation account / Cr retained earnings for the net
+ * opening journal (Dr each cost account / Cr each accumulated depreciation account / Cr opening equity for the net
  * book value), unless {@code costAlreadyPosted}: the opening trial balance already carries those balances, so only the
  * register is written (the fixed-asset reconciliation then shows whether the two agree).
  *
@@ -87,8 +88,12 @@ public class AssetImportService {
     }
 
     /** The validated file. */
-    private record Checks(LocalDate openingDate, YearMonth through, boolean costAlreadyPosted, String equity,
-            List<Checked> rows, List<String> errors) {
+    private record Checks(LocalDate openingDate, YearMonth through, boolean costAlreadyPosted,
+            OpeningEntries.Target opening, List<Checked> rows, List<String> errors) {
+
+        String equity() {
+            return opening == null ? null : opening.equityAccountId();
+        }
 
         boolean valid() {
             return errors.isEmpty() && rows.stream().allMatch(r -> r.errors().isEmpty());
@@ -102,10 +107,12 @@ public class AssetImportService {
     private final AssetService assets;
     private final AssetBookService book;
     private final PostingService posting;
+    private final OpeningEntries openings;
     private final AuditService audit;
 
     public AssetImportService(EntityManager em, JdbcClient jdbc, EventBus events, SequenceService sequence,
-            AssetService assets, AssetBookService book, PostingService posting, AuditService audit) {
+            AssetService assets, AssetBookService book, PostingService posting, OpeningEntries openings,
+            AuditService audit) {
         this.em = em;
         this.jdbc = jdbc;
         this.events = events;
@@ -113,6 +120,7 @@ public class AssetImportService {
         this.assets = assets;
         this.book = book;
         this.posting = posting;
+        this.openings = openings;
         this.audit = audit;
     }
 
@@ -223,9 +231,9 @@ public class AssetImportService {
         String je = null;
         String entryNumber = null;
         if (!c.costAlreadyPosted()) {
-            Map<String, Object> entry = posting.post(new PostingRequest("GEN", book.at(c.openingDate()),
-                    "Fixed asset opening balances (" + c.rows().size() + " assets)", null, null, SOURCE, token, null,
-                    SOURCE + ":" + token, null, null, null, lines(c)));
+            Map<String, Object> entry = openings.post(c.opening(), new PostingRequest(c.opening().journalCode(),
+                    book.at(c.openingDate()), "Fixed asset opening balances (" + c.rows().size() + " assets)", null,
+                    null, SOURCE, token, null, SOURCE + ":" + token, null, null, null, lines(c)));
             je = entry == null ? null : (String) entry.get("id");
             entryNumber = entry == null ? null : java.util.Objects.toString(entry.get("entryNumber"), null);
         }
@@ -289,7 +297,7 @@ public class AssetImportService {
         return a;
     }
 
-    /** Dr cost / Cr accumulated depreciation per account and branch; Cr retained earnings for the book value. */
+    /** Dr cost / Cr accumulated depreciation per account and branch; Cr opening equity for the book value. */
     private List<Line> lines(Checks c) {
         Map<String, BigDecimal[]> by = new LinkedHashMap<>();
         BigDecimal net = BigDecimal.ZERO;
@@ -435,13 +443,16 @@ public class AssetImportService {
             errors.add("depreciatedThrough cannot be after the opening date's month");
         }
         boolean already = in != null && Boolean.TRUE.equals(in.costAlreadyPosted());
-        String equity = null;
+        OpeningEntries.Target target = null;
         if (!already) {
             try {
-                equity = book.mapped("retained_earnings");
+                target = openings.target("GEN");
             } catch (ApiException e) {
                 errors.add(e.getMessage());
             }
+        }
+        if (target != null && target.migration() != null) {
+            checkCutOff(target.migration().cutOffDate(), opening, through, errors);
         }
         Map<String, AssetCategory> byId = new HashMap<>();
         Map<String, List<AssetCategory>> byName = new HashMap<>();
@@ -459,7 +470,19 @@ public class AssetImportService {
             line++;
             out.add(checkRow(line, r, opening, through, byId, byName, codes, branches));
         }
-        return new Checks(opening, through, already, equity, out, errors);
+        return new Checks(opening, through, already, target, out, errors);
+    }
+
+    /**
+     * ADR-S108: in a migration the file describes the assets at the start of the cut-off date, not a later position.
+     */
+    private static void checkCutOff(LocalDate cutOff, LocalDate opening, YearMonth through, List<String> errors) {
+        if (opening != null && opening.isBefore(cutOff)) {
+            errors.add("openingDate cannot be before the cut-off date " + cutOff);
+        }
+        if (through != null && !through.atEndOfMonth().isBefore(cutOff)) {
+            errors.add("depreciatedThrough must be a month that ended before the cut-off date " + cutOff);
+        }
     }
 
     private Checked checkRow(int line, Row r, LocalDate opening, YearMonth through, Map<String, AssetCategory> byId,

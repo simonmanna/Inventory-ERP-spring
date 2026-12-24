@@ -4,14 +4,17 @@ import com.poscafe.pos.data.ApiBase
 import com.poscafe.pos.data.repo.SaleRepository
 import com.poscafe.pos.data.repo.SaleRepository.Tender
 import com.poscafe.pos.data.repo.SaleRepository.Tip
+import com.poscafe.pos.data.repo.TillPayment
 import com.poscafe.pos.ui.components.Money
 import com.poscafe.pos.ui.screens.quickCashAmounts
 import com.poscafe.pos.ui.screens.splitShare
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.math.BigDecimal
 
 /** Android review A4/A5 fixes: tips (M2), currency-aware money (M1) and request re-rooting (L6). */
 class ReviewA4FixesTest {
@@ -24,7 +27,10 @@ class ReviewA4FixesTest {
         val bill = SaleRepository.withoutTip(legs, Tip(4_000.0, "card"))
         assertEquals(listOf(Tender("cash", 5_000.0), Tender("card", 26_000.0, accountId = "acc")), bill)
         // Kept on the leg locally, so expected card takings include the tip like the server's books.
-        assertEquals(legs, SaleRepository.withTipOnLeg(bill, Tip(4_000.0, "card"), legs))
+        assertEquals("cash null 5000 + 0, card acc 26000 + 4000", kept(bill, Tip(4_000.0, "card"), legs))
+        // The server is told that account: without it the tip would go to the default one, or the sale be refused.
+        assertEquals("acc", SaleRepository.tipAccount(legs, Tip(4_000.0, "card")))
+        assertNull("the drawer of the shift", SaleRepository.tipAccount(legs, Tip(500.0, "cash")))
     }
 
     @Test
@@ -41,7 +47,28 @@ class ReviewA4FixesTest {
         val onlyTip = listOf(Tender("cash", 10_000.0), Tender("mobile_money", 500.0))
         val bill = SaleRepository.withoutTip(onlyTip, Tip(500.0, "mobile_money"))
         assertEquals(listOf(Tender("cash", 10_000.0)), bill)
-        assertEquals(onlyTip, SaleRepository.withTipOnLeg(bill, Tip(500.0, "mobile_money"), onlyTip))
+        assertEquals("cash null 10000 + 0, mobile_money null 0 + 500", kept(bill, Tip(500.0, "mobile_money"), onlyTip))
+    }
+
+    @Test
+    fun `a tip stays on the wallet it was sent to, also when another one paid the bill`() {
+        val tip = Tip(2_000.0, "mobile_money")
+        val legs = listOf(Tender("mobile_money", 35_000.0, accountId = "airtel"), Tender("mobile_money", 2_000.0, accountId = "mtn"))
+        val bill = SaleRepository.withoutTip(legs, tip)
+        assertEquals("the bill is paid on the first", listOf(legs[0]), bill)
+        assertEquals("mobile_money airtel 35000 + 0, mobile_money mtn 0 + 2000", kept(bill, tip, legs))
+        assertEquals("mtn", SaleRepository.tipAccount(legs, tip))
+        // the same wallet twice is one account: the tip joins what it holds
+        val same = listOf(Tender("mobile_money", 35_000.0, accountId = "mtn"), Tender("mobile_money", 2_000.0, accountId = "mtn"))
+        assertEquals("mobile_money mtn 35000 + 2000", kept(SaleRepository.withoutTip(same, tip), tip, same))
+    }
+
+    /** The phone's own copy of the payments: what each paid of the bill, and the tip in it. */
+    private fun kept(bill: List<Tender>, tip: Tip, taken: List<Tender>): String {
+        val legs = bill.map { t -> BigDecimal.valueOf(t.amount).let { TillPayment.Leg(t, it, it) } }
+        val stored = TillPayment.tendersOf(TillPayment.tendersJson(TillPayment.withTip(legs, tip, taken), named = false, own = true).toString())
+        assertEquals("read back from it", tip, TillPayment.tipOf(stored))
+        return stored.joinToString { "${it.method} ${it.accountId} ${it.ofBill.toPlainString()} + ${it.tip.toPlainString()}" }
     }
 
     @Test

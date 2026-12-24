@@ -4,6 +4,7 @@ import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.CurrencyService;
 import com.inventoryerp.accounting.application.ForeignCash;
+import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
@@ -42,7 +43,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>down-payment invoice posted (lines on the deposit account) — Dr AR / Cr Customer Deposits (+ VAT) (P3); the
  *       deposit is registered when the invoice posts;</li>
  *   <li>application to an invoice — a deposit-backed receipt allocated to it: Dr Customer Deposits / Cr AR (P9);</li>
- *   <li>refund — Dr Customer Deposits / Cr tender (P10).</li>
+ *   <li>refund — Dr Customer Deposits / Cr tender (P10);</li>
+ *   <li>paid before the cut-off date, brought from the old books — Dr Opening Balance Equity / Cr Customer Deposits
+ *       (ADR-S108).</li>
  * </ul>
  * The deposit subledger (amount − applied − refunded of open deposits) equals the deposit account balance.
  */
@@ -63,12 +66,14 @@ public class CustomerDepositService {
     private final CurrencyService currency;
     private final DocumentFxRates fxRates;
     private final DepositApprovalGate approvals;
+    private final OpeningEntries openings;
 
     public CustomerDepositService(JdbcClient jdbc, PostingService posting, PaymentService payments,
             AccountResolverService accounts, AccountDeterminationService determination, SequenceService sequence,
             AuditService audit, WorkflowService workflow, ObjectProvider<DepositReceiptBranding> branding,
-            CurrencyService currency, DocumentFxRates fxRates, DepositApprovalGate approvals) {
+            CurrencyService currency, DocumentFxRates fxRates, DepositApprovalGate approvals, OpeningEntries openings) {
         this.approvals = approvals;
+        this.openings = openings;
         this.currency = currency;
         this.fxRates = fxRates;
         this.workflow = workflow;
@@ -126,6 +131,11 @@ public class CustomerDepositService {
     /** The customer-deposit liability account (created on first use, mapping {@code customer_deposit}). */
     public String depositAccount() {
         return accounts.ensureByCode("2350", "Customer Deposits", "current_liability", "customer_deposit");
+    }
+
+    /** ADR-S108: the account {@link #depositAccount} will use, or null as long as the company has none. */
+    String depositAccountIfAny() {
+        return accounts.existingByCode("2350", "Customer Deposits", "current_liability", "customer_deposit");
     }
 
     /** FX-2 D: the refundable-deposit liability account (created on first use, mapping customer_refundable_deposit). */
@@ -291,6 +301,97 @@ public class CustomerDepositService {
         return get(id);
     }
 
+    // ------------------------------------------------------------------ advances from the old books (ADR-S108)
+
+    /**
+     * An advance a customer paid before the cut-off date.
+     *
+     * @param number its number in the opening balance entry
+     * @param amount what becomes the deposit, in {@code currencyCode} (null = the company's currency); VAT that was
+     *     declared already is not part of it
+     * @param at the posting time of the entry
+     */
+    record OldAdvance(OpeningEntries.Target target, String number, String partnerId, BigDecimal amount,
+            String currencyCode, BigDecimal exchangeRate, Instant at, String reference, String notes,
+            String branchId) {}
+
+    /**
+     * Dr Opening Balance Equity / Cr Customer Deposits. No money moves: it came in before this system. From then on it
+     * is a deposit like any other. Called with the posting of its opening balance entry; returns the deposit's id and
+     * {@code journalEntryId}.
+     */
+    Map<String, Object> openFromOldBooks(OldAdvance in) {
+        String base = fxRates.base();
+        String cur = in.currencyCode() == null ? base : in.currencyCode();
+        boolean foreign = !cur.equals(base);
+        BigDecimal rate = foreign ? in.exchangeRate() : BigDecimal.ONE;
+        BigDecimal baseAmount = r6(in.amount().multiply(rate));
+        String id = UUID.randomUUID().toString();
+        String text = OpeningInvoiceService.text(in.number(), in.reference());
+        Line equity = new Line(in.target().equityAccountId(), baseAmount, null, in.partnerId(), text, null, null, null);
+        Line liability = new Line(depositAccount(), null, baseAmount, in.partnerId(), text, null, null, null);
+        String fx = JsNumbers.dec(in.amount());
+        Map<String, Object> entry = openings.post(in.target(), PostingRequest.of(in.target().journalCode(), in.at(),
+                text, "customer_deposit", id, "customer_deposit:" + id, foreign ? List.of(equity.inCurrency(cur, fx),
+                        liability.inCurrency(cur, fx)) : List.of(equity, liability)));
+        jdbc.sql("INSERT INTO \"CustomerDeposit\" (id, \"organizationId\", number, \"partnerId\", source, amount,"
+                + " \"receivedDate\", \"journalEntryId\", reference, notes, \"createdById\", \"branchId\","
+                + " \"currencyCode\", \"exchangeRate\", \"rateSource\", kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                + " ?, ?, ?, ?, 'advance')")
+                .params(id, org(), in.number(), in.partnerId(), OpeningBalanceService.SOURCE, in.amount(),
+                        java.sql.Date.valueOf(BusinessZone.day(in.at())), entry.get("id"), in.reference(), in.notes(),
+                        TenantContext.userId(), in.branchId(), foreign ? cur : null, rate, foreign ? "document" : null)
+                .update();
+        audit.recordInTx(AuditInput.of("CustomerDeposit", id, "create", null, Obj.of("number", in.number(), "amount",
+                in.amount(), "currencyCode", cur, "exchangeRate", rate, "source", OpeningBalanceService.SOURCE)));
+        return Obj.of("id", id, "journalEntryId", entry.get("id"));
+    }
+
+    /**
+     * Undo {@link #openFromOldBooks} with the reversal of its opening balance entry, while the advance is untouched.
+     */
+    void reverseFromOldBooks(String depositId, String reason) {
+        Map<String, Object> d = lock(depositId);
+        String number = (String) d.get("number");
+        BigDecimal used = SqlRows.dec(d, "appliedAmount").add(SqlRows.dec(d, "refundedAmount"));
+        if (used.signum() > 0) {
+            throw ApiException.badRequest("Advance " + number + " cannot be reversed: " + JsNumbers.dec(used)
+                    + " of it was already used or refunded. Take that back first.");
+        }
+        if (!"open".equals(d.get("status"))) {
+            throw ApiException.badRequest("Advance " + number + " is " + d.get("status"));
+        }
+        if ("refundable".equals(d.get("kind"))) {
+            throw ApiException.badRequest("Advance " + number + " was classified as a refundable deposit since;"
+                    + " classify it as an advance again before reversing it");
+        }
+        posting.reverse((String) d.get("journalEntryId"), null, "Reversal of opening balance " + number + ": "
+                + reason);
+        jdbc.sql("UPDATE \"CustomerDeposit\" SET status = 'void', notes = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")
+                .params(reason, depositId).update();
+        audit.recordInTx(AuditInput.of("CustomerDeposit", depositId, "cancel", null, Obj.of("reason", reason)));
+    }
+
+    /**
+     * An advance from the old books is used once it is known where its VAT stands. One whose VAT was declared already
+     * is deducted on the final invoice with that VAT: using it like a payment would charge the VAT a second time.
+     */
+    private void assertVatSettled(Map<String, Object> d) {
+        if (!OpeningBalanceService.SOURCE.equals(d.get("source"))) {
+            return;
+        }
+        String vat = jdbc.sql("SELECT \"vatStatus\" FROM \"OpeningBalanceLine\" WHERE \"depositId\" = ? AND"
+                + " \"organizationId\" = ?").params(d.get("id"), org()).query(String.class).optional().orElse(null);
+        if ("unknown".equals(vat)) {
+            throw ApiException.badRequest("Advance " + d.get("number") + " cannot be used yet: it is not known whether"
+                    + " its VAT was already declared. Someone who approves opening balances has to decide that first.");
+        }
+        if ("declared".equals(vat)) {
+            throw ApiException.badRequest("The VAT on advance " + d.get("number") + " was already declared: it is"
+                    + " deducted on the final invoice together with its VAT, not used like a payment");
+        }
+    }
+
     // ------------------------------------------------------------------ application / refund
 
     /** Apply part of a deposit to a posted invoice of the same customer (P9). */
@@ -320,6 +421,7 @@ public class CustomerDepositService {
             throw ApiException.badRequest("Deposit " + d.get("number") + " is a down payment invoiced with VAT; it is"
                     + " deducted on the final invoice of its sales order, not applied");
         }
+        assertVatSettled(d);
         Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT id, \"partnerId\", \"amountResidual\", status::text AS status,"
                 + " data->>'downPaymentFor' AS dp, \"currencyId\", \"documentNumber\" FROM \"Document\" WHERE id = ? AND"
                 + " \"organizationId\" = ? AND \"documentType\" = 'sales_invoice'").params(documentId, org()));
@@ -391,6 +493,7 @@ public class CustomerDepositService {
             throw ApiException.badRequest("Deposit " + d.get("number") + " is a down payment invoiced with VAT; refund it"
                     + " with a credit note on its down-payment invoice " + d.get("reference"));
         }
+        assertVatSettled(d);
         BigDecimal available = available(d);
         if ("down_payment_invoice".equals(d.get("source")) && d.get("documentId") != null) {
             // SF-11: the deposit of a down-payment invoice exists from posting, but only what the customer paid on
@@ -507,6 +610,10 @@ public class CustomerDepositService {
     @Transactional
     public Map<String, Object> voidDeposit(String depositId, String reason) {
         Map<String, Object> d = lock(depositId);
+        if (OpeningBalanceService.SOURCE.equals(d.get("source"))) {
+            throw ApiException.badRequest("Advance " + d.get("number") + " comes from the old books: reverse it in its"
+                    + " opening balance entry");
+        }
         if (!"open".equals(d.get("status")) || SqlRows.dec(d, "appliedAmount").signum() > 0
                 || SqlRows.dec(d, "refundedAmount").signum() > 0 || !"receipt".equals(d.get("source"))) {
             throw ApiException.badRequest("Only an unused deposit receipt can be voided");

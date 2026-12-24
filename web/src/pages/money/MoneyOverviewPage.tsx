@@ -11,7 +11,7 @@ import { useMoneyOverview } from '@/features/money/api';
 import { usePosPaymentMethodConfig } from '@/features/accounting/api';
 import { MoneyActivityList } from '@/components/money/MoneyActivityList';
 import { MoneyOperationDialog, type MoneyOperationMode } from '@/components/money/MoneyOperationDialog';
-import { AccountTypeIcon, LoadError, MoneyAmount, MoneyPage, StatCard } from '@/components/money/money-ui';
+import { AccountTypeIcon, LoadError, MoneyAmount, MoneyPage, StatCard, formatAmount } from '@/components/money/money-ui';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
@@ -154,7 +154,7 @@ export function MoneyOverviewPage() {
               </div>
               {data.foreignCurrencyAccounts.length ? (
                 <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
-                  {tx('Not included (different currency):')} {data.foreignCurrencyAccounts.map((a) => `${a.name} (${a.currencyId})`).join(', ')}.
+                  {tx('Not included (different currency):')} {data.foreignCurrencyAccounts.map((a) => (a.foreignBalance != null ? `${a.name} (${formatAmount(a.foreignBalance, a.currencyId)})` : `${a.name} (${a.currencyId})`)).join(', ')}.
                 </p>
               ) : null}
             </div>

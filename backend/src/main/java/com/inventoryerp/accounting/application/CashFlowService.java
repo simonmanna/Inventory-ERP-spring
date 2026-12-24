@@ -104,7 +104,8 @@ public class CashFlowService {
         Map<String, Object> lastActivity = new HashMap<>();
         for (Map<String, Object> g : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c,"
                 + " max(l.\"createdAt\") AS last FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                + " WHERE l.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed') GROUP BY l.\"accountId\"").param(orgId))) {
+                + " WHERE l.\"organizationId\" = ? AND l.\"accountId\" IN (" + MONEY_ACCOUNT_IDS + ") AND e.status::text IN"
+                + " ('posted', 'reversed') GROUP BY l.\"accountId\"").params(orgId, orgId))) {
             balance.put((String) g.get("accountId"), SqlRows.dec(g, "d").subtract(SqlRows.dec(g, "c")));
             lastActivity.put((String) g.get("accountId"), g.get("last"));
         }
@@ -114,8 +115,11 @@ public class CashFlowService {
         Map<String, BigDecimal[]> todayMap = new HashMap<>();
         for (Map<String, Object> t : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c"
                 + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
+                + " AND l.\"accountId\" IN (" + MONEY_ACCOUNT_IDS + ")"
                 + " AND e.status::text IN ('posted', 'reversed') AND e.\"postingDate\" >= ? AND e.\"postingDate\" < ?"
-                + " GROUP BY l.\"accountId\"").params(orgId, FiscalPeriodControl.ts(today[0]), FiscalPeriodControl.ts(today[1])))) {
+                + LedgerQueries.MOVEMENTS + " GROUP BY l.\"accountId\"").params(orgId, orgId,
+                FiscalPeriodControl.ts(today[0]),
+                        FiscalPeriodControl.ts(today[1])))) {
             todayMap.put((String) t.get("accountId"), new BigDecimal[] {SqlRows.dec(t, "d"), SqlRows.dec(t, "c")});
         }
         Map<String, List<Map<String, Object>>> methodsOf = new HashMap<>();
@@ -129,15 +133,22 @@ public class CashFlowService {
         Set<String> openDrawerIds = new HashSet<>(jdbc.sql("SELECT \"drawerAccountId\" FROM \"CashSession\" WHERE \"organizationId\" = ?"
                 + " AND status = 'open' AND \"drawerAccountId\" IS NOT NULL").param(orgId).query(String.class).list());
         Object baseCurrency = org == null ? null : org.get("currencyCode");
+        Map<String, List<Map<String, Object>>> registersOf = new HashMap<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT id, name, code, \"isActive\", \"defaultAccountId\" FROM"
+                + " \"CashRegister\" WHERE \"organizationId\" = ? AND \"defaultAccountId\" IS NOT NULL AND \"deletedAt\" IS NULL"
+                + " ORDER BY name ASC, id ASC").param(orgId))) {
+            registersOf.computeIfAbsent((String) r.remove("defaultAccountId"), k -> new ArrayList<>()).add(r);
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> a : rows) {
             String id = (String) a.get("id");
-            List<Map<String, Object>> registers = SqlRows.list(jdbc.sql("SELECT id, name, code, \"isActive\" FROM \"CashRegister\""
-                    + " WHERE \"defaultAccountId\" = ? AND \"deletedAt\" IS NULL").param(id));
+            List<Map<String, Object>> registers = registersOf.getOrDefault(id, List.of());
             boolean isDrawer = !registers.isEmpty() || openDrawerIds.contains(id);
             BigDecimal[] t = todayMap.get(id);
             BigDecimal bal = balance.get(id);
-            ForeignCash.Denomination fx = ForeignCash.of(jdbc, orgId, id);
+            // only an account with a currency of its own can be foreign
+            ForeignCash.Denomination fx = a.get("currencyId") == null || a.get("currencyId").equals(baseCurrency) ? null
+                    : ForeignCash.of(jdbc, orgId, id);
             Map<String, Object> row = body("id", id, "code", a.get("code"), "name", a.get("name"), "accountType", a.get("cat_key"),
                     "currencyId", a.get("currencyId"), "currencyCode", a.get("currencyId") != null ? a.get("currencyId") : baseCurrency,
                     "baseCurrency", baseCurrency, "bankName", a.get("bankName"), "accountNumber", a.get("accountNumber"),
@@ -153,6 +164,34 @@ public class CashFlowService {
             out.add(row);
         }
         return out;
+    }
+
+    /** Ids of the company's money accounts, so balances never sum the rest of the ledger; takes the organisation id. */
+    private static final String MONEY_ACCOUNT_IDS = "SELECT ma.id FROM \"Account\" ma JOIN \"AccountCategory\" mc ON mc.id ="
+            + " ma.\"categoryId\" WHERE ma.\"organizationId\" = ? AND mc.\"isCashEquivalent\"";
+
+    /** The stored code of a known currency; an unknown one would leave the account unusable for posting. */
+    private String knownCurrency(Object currency) {
+        if (currency == null || String.valueOf(currency).isBlank()) {
+            return null;
+        }
+        return jdbc.sql("SELECT code FROM \"Currency\" WHERE upper(code) = upper(?) LIMIT 1").param(String.valueOf(currency)
+                .trim()).query(String.class).optional().orElseThrow(() -> ApiException.badRequest("Currency "
+                        + currency + " is not known"));
+    }
+
+    /** What the audit trail keeps of a money account; of its bank account number only the last four characters. */
+    private static Map<String, Object> auditView(Map<String, Object> a) {
+        Object number = a.get("accountNumber");
+        String text = number == null ? null : number.toString();
+        return body("code", a.get("code"), "name", a.get("name"), "currencyId", a.get("currencyId"), "bankName",
+                a.get("bankName"), "accountNumber", text == null ? null
+                        : "•••" + (text.length() > 4 ? text.substring(text.length() - 4) : ""),
+                "isDefault", a.get("isDefault"));
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     /** Create a payment account under its payment category. */
@@ -187,17 +226,23 @@ public class CashFlowService {
         jdbc.sql("INSERT INTO \"Account\" (id, \"organizationId\", code, name, \"categoryId\", \"normalBalance\", \"currencyId\","
                         + " \"bankName\", \"accountNumber\", \"isDefault\", \"cashFlowCategory\", \"updatedAt\")"
                         + " VALUES (?, ?, ?, ?, ?, ?::\"NormalBalance\", ?, ?, ?, ?, 'operating', now())")
-                .params(id, orgId, code, name, category.get("id"), category.get("nb"), currencyId, bankName, accountNumber,
-                        Boolean.TRUE.equals(isDefault))
+                .params(id, orgId, code, name, category.get("id"), category.get("nb"), knownCurrency(currencyId),
+                        blankToNull(bankName), blankToNull(accountNumber), Boolean.TRUE.equals(isDefault))
                 .update();
         accounts.invalidate(orgId);
-        return accountRow(id);
+        Map<String, Object> created = accountRow(id);
+        audit.recordInTx(AuditInput.of("Account", id, "create", null, auditView(created)));
+        return created;
     }
 
     private Map<String, Object> accountRow(String id) {
         return SqlRows.one(jdbc.sql("SELECT * FROM \"Account\" WHERE id = ?").param(id));
     }
 
+    /**
+     * Change a payment account; a field that is absent (null) stays. Bank readiness (2026-12-22): an empty bank name or
+     * number clears it, and the change is audited, since these details decide where money is paid.
+     */
     @Transactional
     public Map<String, Object> update(String id, Map<String, Object> dto) {
         String orgId = TenantContext.organizationId();
@@ -208,6 +253,8 @@ public class CashFlowService {
         }
         if (dto.get("currencyId") != null) {
             ForeignCash.assertCurrencyChangeable(jdbc, orgId, id, String.valueOf(dto.get("currencyId")));
+            dto = new LinkedHashMap<>(dto);
+            dto.put("currencyId", knownCurrency(dto.get("currencyId")));
         }
         if (Boolean.TRUE.equals(dto.get("isDefault"))) {
             jdbc.sql("SELECT id FROM \"AccountCategory\" WHERE id = ? FOR UPDATE").param(account.get("categoryId")).query(String.class).list();
@@ -217,12 +264,16 @@ public class CashFlowService {
         }
         for (String f : List.of("name", "currencyId", "bankName", "accountNumber", "isDefault")) {
             if (dto.get(f) != null) {
-                jdbc.sql("UPDATE \"Account\" SET \"" + f + "\" = ?, \"updatedAt\" = now() WHERE id = ?").params(dto.get(f), id).update();
+                Object value = "bankName".equals(f) || "accountNumber".equals(f) ? blankToNull((String) dto.get(f)) : dto.get(f);
+                jdbc.sql("UPDATE \"Account\" SET \"" + f + "\" = ?, \"updatedAt\" = now() WHERE id = ? AND \"organizationId\" = ?")
+                        .params(value, id, orgId).update();
             }
         }
         jdbc.sql("UPDATE \"Account\" SET \"updatedAt\" = now() WHERE id = ?").param(id).update();
         accounts.invalidate(orgId);
-        return accountRow(id);
+        Map<String, Object> changed = accountRow(id);
+        audit.recordInTx(AuditInput.of("Account", id, "update", auditView(account), auditView(changed)));
+        return changed;
     }
 
     @Transactional
@@ -246,6 +297,7 @@ public class CashFlowService {
         // Finance readiness audit B5: the checks of DELETE /accounts/:id too, so an account with history, children or a
         // mapping is never soft-deleted out of the reports (Nest deletes it here without them).
         accountService.assertDeletable(id);
+        audit.recordInTx(AuditInput.of("Account", id, "delete", auditView(accountRow(id)), null));
         jdbc.sql("UPDATE \"Account\" SET \"deletedAt\" = now(), \"isActive\" = false, \"updatedAt\" = now() WHERE id = ?")
                 .param(id).update();
         accounts.invalidate(orgId);
@@ -409,9 +461,21 @@ public class CashFlowService {
     /** FX-2 F: operations whose counterpart is a loan liability held in the account's currency. */
     private static final java.util.Set<String> LOAN_OPERATIONS = java.util.Set.of("loan_received", "loan_repayment");
 
-    /** One account's lines (newest first) with authoritative running balances. */
+    /** One account's lines, newest posting date first, with running balances. */
     @Transactional(readOnly = true)
     public Map<String, Object> getTransactions(String accountId, int page, int pageSize) {
+        return getTransactions(accountId, page, pageSize, null, null);
+    }
+
+    /**
+     * One account's lines between two days of the company's calendar (either may be null), newest posting date first.
+     * Bank readiness (2026-12-22): the order is the posting date's, as on a bank statement, so a back-dated entry stands
+     * on its day and the running balance is the balance after that line.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getTransactions(String accountId, int pageIn, int pageSizeIn, String from, String to) {
+        int page = page(pageIn);
+        int pageSize = pageSize(pageSizeIn);
         String orgId = TenantContext.organizationId();
         Map<String, Object> account = SqlRows.one(jdbc.sql("SELECT a.*, c.key AS cat_key FROM \"Account\" a LEFT JOIN \"AccountCategory\" c"
                 + " ON c.id = a.\"categoryId\" WHERE a.id = ? AND a.\"organizationId\" = ? AND a.\"deletedAt\" IS NULL").params(accountId, orgId));
@@ -422,19 +486,45 @@ public class CashFlowService {
                 + " WHERE \"defaultAccountId\" = ? AND \"deletedAt\" IS NULL").param(accountId));
         String base = " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ?"
                 + " AND l.\"accountId\" = ? AND e.status::text IN ('posted', 'reversed')";
-        long total = jdbc.sql("SELECT count(*)" + base).params(orgId, accountId).query(Long.class).single();
+        ZoneId zone = OrgDates.orgTimezone(jdbc, orgId);
+        Instant start = OrgDates.orgDateBound(from, "from", zone, true);
+        Instant end = OrgDates.orgDateBound(to, "to", zone, false);
+        if (start != null && end != null && start.isAfter(end)) {
+            throw ApiException.badRequest("`from` must be on or before `to`");
+        }
+        List<Object> through = new ArrayList<>(List.of(orgId, accountId));
+        String throughSql = base;
+        if (end != null) {
+            throughSql += " AND e.\"postingDate\" <= ?";
+            through.add(FiscalPeriodControl.ts(end));
+        }
+        List<Object> within = new ArrayList<>(through);
+        String withinSql = throughSql;
+        if (start != null) {
+            withinSql += " AND e.\"postingDate\" >= ?";
+            within.add(FiscalPeriodControl.ts(start));
+        }
+        String newestFirst = " ORDER BY e.\"postingDate\" DESC, l.\"createdAt\" DESC, l.id DESC LIMIT ?";
+        long total = jdbc.sql("SELECT count(*)" + withinSql).params(within).query(Long.class).single();
         List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT l.*, e.\"entryNumber\" AS e_number, e.\"postingDate\" AS e_date,"
-                        + " e.description AS e_description, e.\"sourceType\" AS e_source, e.\"sourceId\" AS e_source_id" + base
-                        + " ORDER BY l.\"createdAt\" DESC, l.id DESC LIMIT ? OFFSET ?")
-                .params(orgId, accountId, pageSize, (page - 1) * pageSize));
-        BigDecimal currentBalance = jdbc.sql("SELECT coalesce(sum(l.\"baseDebit\"), 0) - coalesce(sum(l.\"baseCredit\"), 0)" + base)
-                .params(orgId, accountId).query(BigDecimal.class).single();
-        int offset = (page - 1) * pageSize;
+                        + " e.description AS e_description, e.\"sourceType\" AS e_source, e.\"sourceId\" AS e_source_id"
+                        + withinSql + newestFirst + " OFFSET ?").params(plus(within, pageSize, (page - 1L) * pageSize)));
+        // a designated foreign account also runs in its own currency; revaluations move only its book value
+        ForeignCash.Denomination fx = ForeignCash.of(jdbc, orgId, accountId);
+        String ownCurrency = fx != null && fx.designated() ? fx.currency() : null;
+        String sums = "SELECT coalesce(sum(l.\"baseDebit\" - l.\"baseCredit\"), 0) AS book, coalesce(sum(CASE WHEN"
+                + " upper(l.\"currencyId\") = ? THEN l.debit - l.credit ELSE 0 END), 0) AS own";
+        Running current = running(sums + base, first(ownCurrency, List.of(orgId, accountId)));
+        BigDecimal currentBalance = current.book();
+        Running closing = end == null ? current : running(sums + throughSql, first(ownCurrency, through));
+        long offset = (page - 1L) * pageSize;
         BigDecimal newerDelta = BigDecimal.ZERO;
+        BigDecimal newerOwn = BigDecimal.ZERO;
         if (offset > 0) {
-            newerDelta = jdbc.sql("SELECT COALESCE(SUM(x.\"baseDebit\" - x.\"baseCredit\"), 0) FROM (SELECT l.\"baseDebit\", l.\"baseCredit\""
-                            + base + " ORDER BY l.\"createdAt\" DESC, l.id DESC LIMIT ?) x")
-                    .params(orgId, accountId, offset).query(BigDecimal.class).single();
+            Running newer = running(sums + " FROM (SELECT l.*" + withinSql + newestFirst + ") l", first(ownCurrency,
+                    plus(within, offset)));
+            newerDelta = newer.book();
+            newerOwn = newer.own();
         }
         Map<String, String[]> paymentOf = paymentsOf(orgId, lines.stream().filter(l -> "payment".equals(l.get("e_source"))
                 && l.get("e_source_id") != null).map(l -> (String) l.get("e_source_id")).toList());
@@ -443,7 +533,11 @@ public class CashFlowService {
             String[] p = paymentOf.get((String) l.get("e_source_id"));
             String effective = MoneyActivityTaxonomy.effectiveSourceType((String) l.get("e_source"), p == null ? null : p[0],
                     p == null ? null : p[1], p != null);
-            BigDecimal running = currentBalance.subtract(newerDelta);
+            BigDecimal running = closing.book().subtract(newerDelta);
+            BigDecimal own = ownCurrency == null ? null : ownCurrency.equalsIgnoreCase((String) l.get("currencyId"))
+                    ? SqlRows.dec(l, "debit").subtract(SqlRows.dec(l, "credit")) : BigDecimal.ZERO;
+            String ownRunning = own == null ? null : plain(closing.own().subtract(newerOwn));
+            newerOwn = own == null ? newerOwn : newerOwn.add(own);
             newerDelta = newerDelta.add(SqlRows.dec(l, "baseDebit").subtract(SqlRows.dec(l, "baseCredit")));
             String category = MoneyActivityTaxonomy.categoryOf(effective);
             rows.add(body("id", l.get("id"), "journalEntryId", l.get("journalEntryId"), "entryNumber", l.get("e_number"),
@@ -452,9 +546,9 @@ public class CashFlowService {
                     "categoryLabel", MoneyActivityTaxonomy.CATEGORY_LABEL.getOrDefault(category, "Other"),
                     "debit", plain(SqlRows.dec(l, "debit")), "credit", plain(SqlRows.dec(l, "credit")),
                     "baseDebit", plain(SqlRows.dec(l, "baseDebit")), "baseCredit", plain(SqlRows.dec(l, "baseCredit")),
-                    "runningBalance", plain(running), "currencyId", l.get("currencyId")));
+                    "runningBalance", plain(running), "currencyId", l.get("currencyId"), "foreignAmount",
+                    own == null ? null : plain(own), "foreignRunningBalance", ownRunning));
         }
-        ForeignCash.Denomination fx = ForeignCash.of(jdbc, orgId, accountId);
         ForeignCash.Balance fxBal = fx == null ? null : ForeignCash.balance(jdbc, orgId, accountId, fx.currency());
         return body("data", rows, "total", total, "page", page, "pageSize", pageSize,
                 "totalPages", (long) Math.ceil(total / (double) pageSize),
@@ -465,6 +559,36 @@ public class CashFlowService {
                         "registers", registers, "foreignBalance", fxBal == null ? null : plain(fxBal.foreign()),
                         "carryingValue", fxBal == null ? null : plain(fxBal.base()), "currencyState", fx == null
                                 ? "functional" : fx.designated() ? "designated" : "undesignated"));
+    }
+
+    /** A balance in the books and, for a foreign account, in its own currency. */
+    private record Running(BigDecimal book, BigDecimal own) {}
+
+    private Running running(String sql, List<Object> params) {
+        return jdbc.sql(sql).params(params).query((rs, n) -> new Running(rs.getBigDecimal("book"), rs.getBigDecimal("own")))
+                .single();
+    }
+
+    private static List<Object> first(String currency, List<Object> rest) {
+        List<Object> out = new ArrayList<>();
+        out.add(currency == null ? "" : currency.toUpperCase(java.util.Locale.ROOT));
+        out.addAll(rest);
+        return out;
+    }
+
+    private static List<Object> plus(List<Object> params, Object... more) {
+        List<Object> out = new ArrayList<>(params);
+        out.addAll(List.of(more));
+        return out;
+    }
+
+    /** Page numbers start at 1; anything below (or not a number, which reads as 0) is the first page. */
+    private static int page(int page) {
+        return Math.max(1, page);
+    }
+
+    private static int pageSize(int pageSize) {
+        return pageSize < 1 ? 25 : Math.min(200, pageSize);
     }
 
     private Map<String, String[]> paymentsOf(String orgId, List<String> ids) {
@@ -478,16 +602,21 @@ public class CashFlowService {
         return out;
     }
 
-    /** Org-wide movement log: every entry touching a cash-equivalent account, classified by the shared taxonomy. */
+    /**
+     * Org-wide movement log: every entry touching a cash-equivalent account, classified by the shared taxonomy. Money
+     * that was there already at the cut-off date (ADR-S108) did not move.
+     */
     @Transactional(readOnly = true)
-    public Map<String, Object> getAllTransactions(int page, int pageSize, String type, String search) {
+    public Map<String, Object> getAllTransactions(int pageIn, int pageSizeIn, String type, String search) {
+        int page = page(pageIn);
+        int pageSize = pageSize(pageSizeIn);
         String orgId = TenantContext.organizationId();
         Set<String> cashIds = new HashSet<>(accounts.cashEquivalentIds());
         String typeSource = "deposit".equals(type) ? "cash_flow_deposit" : "withdrawal".equals(type) ? "cash_flow_withdrawal"
                 : "transfer".equals(type) ? "treasury_transfer" : null;
         String q = search == null ? null : search.trim();
         StringBuilder where = new StringBuilder(" FROM \"JournalEntry\" je WHERE je.\"organizationId\" = :org"
-                + " AND je.status::text IN ('posted', 'reversed')"
+                + " AND je.status::text IN ('posted', 'reversed')" + LedgerQueries.movements("je")
                 + " AND EXISTS (SELECT 1 FROM \"JournalLine\" l WHERE l.\"journalEntryId\" = je.id AND l.\"accountId\" IN (:cash))");
         if (typeSource != null) {
             where.append(" AND je.\"sourceType\" = :src");
@@ -500,7 +629,7 @@ public class CashFlowService {
         List<String> cash = cashIds.isEmpty() ? List.of("") : List.copyOf(cashIds);
         var count = jdbc.sql("SELECT count(*)" + where).param("org", orgId).param("cash", cash);
         var list = jdbc.sql("SELECT je.*" + where + " ORDER BY je.\"postingDate\" DESC, je.\"createdAt\" DESC LIMIT :lim OFFSET :off")
-                .param("org", orgId).param("cash", cash).param("lim", pageSize).param("off", (page - 1) * pageSize);
+                .param("org", orgId).param("cash", cash).param("lim", pageSize).param("off", (page - 1L) * pageSize);
         if (typeSource != null) {
             count = count.param("src", typeSource);
             list = list.param("src", typeSource);

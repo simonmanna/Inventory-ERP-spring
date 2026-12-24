@@ -31,6 +31,15 @@ export interface ReportColumn<T> {
   className?: string;
 }
 
+/** Set for a shop: its reports have no tables or order types, and nobody there is a waiter. */
+export const ShopReports = React.createContext(false);
+
+function shopColumns<T>(columns: Array<ReportColumn<T>>): Array<ReportColumn<T>> {
+  const names: Record<string, string> = { waiter: tx('Sold by'), servedBy: tx('Rung up by'), server: tx('Rung up by') };
+  return columns.filter((c) => c.key !== 'table' && c.key !== 'type')
+    .map((c) => (names[c.key] ? { ...c, header: names[c.key] } : c));
+}
+
 interface Props<T> {
   title: string;
   rows: T[];
@@ -53,7 +62,7 @@ interface Props<T> {
 export function ReportTable<T>({
   title,
   rows,
-  columns,
+  columns: allColumns,
   exportName,
   exportTitle,
   loading,
@@ -64,6 +73,8 @@ export function ReportTable<T>({
   children,
   note,
 }: Props<T>) {
+  const shop = React.useContext(ShopReports);
+  const columns = React.useMemo(() => (shop ? shopColumns(allColumns) : allColumns), [shop, allColumns]);
   const accessors = React.useMemo(() => {
     const map: Record<string, (row: T) => string | number | null | undefined> = {};
     for (const c of columns) if (c.sort) map[c.key] = c.sort;
@@ -100,9 +111,8 @@ export function ReportTable<T>({
 
       {children}
 
-      {loading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-      {rows.length === 0 && !loading ? (
-        <p className="text-sm text-slate-500">{emptyMessage}</p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-slate-500">{loading ? tx('Loading…') : emptyMessage}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -145,7 +155,7 @@ export function ReportTable<T>({
               <tfoot>
                 <tr className="border-t-2 border-slate-300 font-bold text-slate-800">
                   {columns.map((c) => (
-                    <td key={c.key} className={`py-2 pr-3 ${alignClass(c.align)}`}>
+                    <td key={c.key} className={`py-2 pr-3 ${alignClass(c.align)} ${c.className ?? ''}`}>
                       {c.footer ? c.footer(sorted) : null}
                     </td>
                   ))}

@@ -152,7 +152,7 @@ class SalesCentralReportingIT extends SaleTestBase {
         JsonNode tx = run("invoice-lines", "productId=" + posProduct).get("rows");
         assertThat(tx.size()).isEqualTo(2);
         for (JsonNode t : tx) {
-            assertThat(t.get("_route").asString()).isEqualTo("/pos/receipts");
+            assertThat(t.get("_route").asString()).as("opens the sale itself").isEqualTo("/pos/receipts/" + posInvoice);
         }
     }
 

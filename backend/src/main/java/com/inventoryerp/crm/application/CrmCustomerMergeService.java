@@ -31,7 +31,8 @@ public class CrmCustomerMergeService {
 
     /** References re-pointed by a merge: table → partner column. Anything else blocks the merge. */
     private static final Map<String, String> MOVABLE = Map.of("Deal", "partnerId", "Activity", "partnerId", "CrmCase",
-            "partnerId", "Contact", "partnerId", "SalesQuotation", "partnerId");
+            "partnerId", "Contact", "partnerId", "SalesQuotation", "partnerId", "CrmMarketingDelivery", "partnerId",
+            "CrmContactPreference", "partnerId");
     /** Partner-like column names checked even where no foreign key is declared. */
     private static final Set<String> PARTNER_COLUMNS = Set.of("partnerId", "customerId", "supplierId", "vendorId",
             "payerId", "billToId", "shipToId");

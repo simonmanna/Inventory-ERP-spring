@@ -1,214 +1,214 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { PERMISSIONS } from '@erp/shared';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, Info, LineChart, Lightbulb } from 'lucide-react';
-import { Input } from '@/components/ui/input';
+import type { UseQueryResult } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router';
+import { AlertTriangle, Info, Lightbulb, LineChart } from 'lucide-react';
 import { ListPageHeader } from '@/components/list';
-import { api } from '@/lib/api';
-import { money } from '@/lib/format';
+import {
+  useAdvice, useAnalysis, useCustomerKpis, useForecast, useProfitability, useSalesFigures, type Advice, type TopCustomer,
+} from '@/features/sales/analytics-api';
+import { useReportCatalog, type AppliedFilter, type ReportDef, type ReportParams, type ReportResult } from '@/features/sales/report-center-api';
+import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
-import { KpiCard } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
-import { companyClock, localDay } from '@/lib/dates';
+import { ANALYSIS, analysisReport, FORECAST, forecastReport, OVERVIEW, PROFITABILITY, profitReport } from './analytics/analytics-view';
+import { FigureCard, Segment, TopList, type Open } from './reports/ReportCards';
+import { ReportChart } from './reports/ReportChart';
+import { FilterField, ReportFilters, selectCls } from './reports/ReportFilters';
+import { drillState, patched, PICKERS, reportRequest } from './reports/report-filters';
+import { formatCell } from './reports/report-format';
+import { reportHref } from './reports/report-pages';
+import { periodOf } from './reports/report-period';
+import { Answer, Freshness } from './reports/ReportStatus';
+import { useReading } from './reports/ReportTable';
+import { FileButtons, hasChart, KpiTiles, ReportBody, useDrill, ViewToggle, viewOf, type Tile } from './reports/ReportViewer';
+import { useAddress } from './reports/use-address';
 
-// ---- Types (ADR-S011 S10) ----
+interface TabProps { state: ReportParams; onChange: (patch: ReportParams) => void; onReset: () => void }
 
-interface Dashboard {
-  revenueThisMonth: number; revenueLastMonth: number; growthPercent: number | null;
-  quotationsPending: { count: number; total: number }; ordersToDeliver: { count: number; total: number };
-  ordersToInvoice: number; overdueReceivables: { customers: number; total: number };
-  chart: Array<{ month: string; revenue: number; margin: number }>;
-  topCustomers: Array<{ partnerId: string; name: string; revenue: number }>;
-}
-interface AnalysisRow { key: string; label: string; quantity: number; revenue: number; cost: number; margin: number; marginPercent: number | null; documents: number }
-interface Analysis { rows: AnalysisRow[]; totals: { revenue: number; cost: number; margin: number; marginPercent: number | null } }
-interface ProfitRow { partnerId: string; name: string; revenue: number; cost: number; grossMargin: number; freight: number; rebates: number; commissions: number; netContribution: number; netPercent: number | null }
-interface Forecast { conversionRate: number; months: Array<{ month: string; runRate: number; openOrders: number; weightedQuotations: number; agreements: number; expected: number }> }
-interface Advice { kind: string; severity: 'info' | 'warning' | 'critical'; title: string; detail: string; entityType: string; entityId: string; partnerId: string | null }
-
-type Tab = 'overview' | 'analysis' | 'profitability' | 'forecast';
-const th = 'px-3 py-2';
-const monthStart = (back: number) => { const d = companyClock(); return localDay(new Date(d.getFullYear(), d.getMonth() - back, 1)); };
-
-/** Sales analytics: dashboard, analysis, profitability, forecast and the advisor. */
+/** Sales → Reporting → Sales Analytics: overview, analysis, profitability and forecast. The tab and its filters live in the address. */
 export function AnalyticsPage() {
-  const [tab, setTab] = useState<Tab>('overview');
+  const { state, write, change, reset } = useAddress();
   const seesCost = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.costRead));
-  const TABS: Array<[Tab, string]> = [['overview', tx('Overview')], ['analysis', tx('Analysis')], ...(seesCost ? [['profitability', tx('Customer profitability')] as [Tab, string]] : []), ['forecast', tx('Forecast')]];
+  const tabs: Array<[string, string]> = [
+    ['overview', tx('Overview')], ['analysis', tx('Analysis')], ...(seesCost ? [['profitability', tx('Customer profitability')] as [string, string]] : []), ['forecast', tx('Forecast')],
+  ];
+  const tab = tabs.some(([k]) => k === state.tab) ? state.tab : 'overview';
+  const props: TabProps = { state, onChange: change, onReset: reset };
   return (
     <div className="space-y-4">
-      <ListPageHeader icon={LineChart} title={tx('Sales analytics')} description={tx('Net invoiced revenue and margin, customer profitability, forecast and advisories.')} />
-      <div className="flex flex-wrap rounded-lg border bg-card p-0.5">
-        {TABS.map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={cn('rounded-md px-3 py-1.5 text-sm', tab === k ? 'bg-primary text-primary-foreground' : 'hover:bg-muted')}>{l}</button>)}
+      <ListPageHeader icon={LineChart} title={tx('Sales analytics')} description={tx('Net sales and margin, customer profitability, forecast and advisories. The figures are those of the sales reports.')} />
+      <div role="tablist" aria-label={tx('Sales analytics')} className="flex flex-wrap rounded-lg border bg-card p-0.5 print:hidden">
+        {tabs.map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => write((now) => patched(now, { tab: k === 'overview' ? '' : k }), true)}
+            className={cn('rounded-md px-3 py-1.5 text-sm', tab === k ? 'bg-primary text-primary-foreground' : 'hover:bg-muted')}>{l}</button>
+        ))}
       </div>
-      {tab === 'overview' && <><CustomerKpis /><Overview /></>}
-      {tab === 'analysis' && <AnalysisTab />}
-      {tab === 'profitability' && <Profitability />}
-      {tab === 'forecast' && <ForecastTab />}
+      {tab === 'overview' && <Overview {...props} />}
+      {tab === 'analysis' && <AnalysisTab {...props} />}
+      {tab === 'profitability' && <ProfitabilityTab {...props} />}
+      {tab === 'forecast' && <ForecastTab {...props} />}
     </div>
   );
 }
 
-function Overview() {
-  const { data: d } = useQuery({ queryKey: ['sales', 'analytics', 'dashboard'], queryFn: async () => (await api.get<Dashboard>('/sales/analytics/dashboard')).data });
-  const { data: advice } = useQuery({ queryKey: ['sales', 'advisor'], queryFn: async () => (await api.get<Advice[]>('/sales/advisor')).data });
-  if (!d) return null;
+const readAt = (q: Pick<UseQueryResult, 'data' | 'dataUpdatedAt' | 'isPlaceholderData'>) => (q.data && !q.isPlaceholderData ? new Date(q.dataUpdatedAt) : null);
+
+// ------------------------------------------------------------------ overview
+
+function notUsed(filters: string[] | undefined): string | null {
+  if (!filters?.length) return null;
+  return `${tx('Not filtered by:')} ${filters.map((f) => PICKERS.find((p) => p.filter === f)?.label ?? f).join(', ')}`;
+}
+const words = (...parts: Array<string | null | false>) => parts.filter(Boolean).join(' · ') || null;
+
+function Overview({ state, onChange, onReset }: TabProps) {
+  const params = useMemo(() => reportRequest(OVERVIEW, state), [state]);
+  // this month, the work waiting today and the twelve months are what they are, whatever the period
+  const picks = useMemo(() => Object.fromEntries(Object.entries(params).filter(([k]) => k !== 'from' && k !== 'to')), [params]);
+  const customers = useCustomerKpis(params);
+  const figures = useSalesFigures(picks);
+  const { data: catalog } = useReportCatalog();
+  const navigate = useNavigate();
+  const [year, setYear] = useState(false);
+  const k = customers.data;
+  const d = figures.data;
+  const open: Open = (key, extra = {}) => navigate(reportHref(catalog, key, drillState({ ...state, period: periodOf(state) }, extra)));
+  const tile = (key: string, label: string, value: number | null, type: Tile['type'], hint: string | null, more: Partial<Tile> = {}): Tile => ({ key, label, value, type, hint, ...more });
+  const now = { badge: tx('Now'), title: tx('Open today, whatever the period.') };
+
+  const period: Tile[] = !k ? [] : [
+    tile('revenue', tx('Net sales'), k.revenue, 'money', null, { onClick: () => open('sales-summary') }),
+    ...(k.grossProfit === undefined ? [] : [tile('grossProfit', tx('Gross profit'), k.grossProfit, 'money', null, { onClick: () => open('gross-profit') })]),
+    tile('invoices', tx('Invoices'), k.invoices, 'count', null, { onClick: () => open('invoice-lines') }),
+    tile('aov', tx('Average order value'), k.averageOrderValue, 'money', null, { onClick: () => open('sales-summary') }),
+    tile('active', tx('Customers who bought'), k.activeCustomers, 'count', null, { onClick: () => open('customer-summary') }),
+    tile('new', tx('New customers'), k.newCustomers, 'count', notUsed(k.ignores.newCustomers) ?? tx('First sale in the period'), { onClick: () => open('customer-acquisition') }),
+    tile('lost', tx('Customers lost'), k.lostCustomers, 'count', words(k.churnPercent !== null && `${formatCell(k.churnPercent, 'percent')} ${tx('churn')}`, `${tx('vs')} ${date(k.compared.from)} – ${date(k.compared.to)}`),
+      { title: tx('Customers of the period before who did not buy in this one.'), onClick: () => open('customer-retention') }),
+    tile('lifetime', tx('Customer lifetime value'), k.lifetimeValue, 'money', tx('Average per customer since the first sale')),
+    tile('badDebt', tx('Bad debt written off'), k.badDebt, 'money', notUsed(k.ignores.badDebt)),
+  ];
+  const today: Tile[] = !d ? [] : [
+    tile('month', tx('Net sales this month'), d.revenueThisMonth, 'money', d.growthPercent === null ? tx('No sales in the same days of last month')
+      : `${d.growthPercent > 0 ? '+' : ''}${formatCell(d.growthPercent, 'percent')} ${tx('vs the same days of last month')}`,
+      { title: `${tx('Same days of last month')}: ${formatCell(d.revenueLastMonthToDate, 'money')} · ${tx('Whole last month')}: ${formatCell(d.revenueLastMonth, 'money')}`, onClick: () => open('sales-summary', { period: 'this_month' }) }),
+    tile('quotations', tx('Quotations pending'), d.quotationsPending.count, 'count', words(formatCell(d.quotationsPending.total, 'money'), notUsed(d.ignores.quotationsPending)), { ...now, onClick: () => open('pending-quotations') }),
+    tile('deliver', tx('Orders to deliver'), d.ordersToDeliver.count, 'count', words(formatCell(d.ordersToDeliver.total, 'money'), notUsed(d.ignores.ordersToDeliver)), { ...now, onClick: () => open('pending-deliveries') }),
+    tile('invoice', tx('Orders to invoice'), d.ordersToInvoice, 'count', words(formatCell(d.ordersToInvoiceValue, 'money'), notUsed(d.ignores.ordersToInvoice)), { ...now, onClick: () => open('orders-to-invoice') }),
+    tile('overdue', tx('Overdue receivables'), d.overdueReceivables.total, 'money', words(`${d.overdueReceivables.customers} ${d.overdueReceivables.customers === 1 ? tx('customer') : tx('customers')}`, notUsed(d.ignores.overdueReceivables)), { ...now, onClick: () => open('overdue-invoices') }),
+  ];
+  const margin = !!d?.chart.some((m) => m.margin !== undefined);
+  const top = ((year ? d?.topCustomers12Months : d?.topCustomers) ?? []).map((c: TopCustomer) => ({
+    label: c.partnerId === null ? '(none)' : c.name, revenue: c.revenue,
+    _drill: { report: 'customer-history', params: { partnerId: c.partnerId ?? 'none', period: year ? 'last_12_months' : 'this_month' } },
+  }));
+
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <KpiCard label={tx('Revenue this month')} value={money(d.revenueThisMonth)} sub={d.growthPercent == null ? tx('no revenue last month') : `${d.growthPercent > 0 ? '+' : ''}${d.growthPercent}% ${tx('vs last month')}`} tone={d.growthPercent != null && d.growthPercent < 0 ? 'danger' : 'success'} />
-        <KpiCard label={tx('Quotations pending')} value={d.quotationsPending.count} sub={money(d.quotationsPending.total)} />
-        <KpiCard label={tx('Orders to deliver')} value={d.ordersToDeliver.count} sub={money(d.ordersToDeliver.total)} />
-        <KpiCard label={tx('Orders to invoice')} value={d.ordersToInvoice} />
-        <KpiCard label={tx('Overdue receivables')} value={money(d.overdueReceivables.total)} sub={`${d.overdueReceivables.customers} ${tx('customers')}`} tone={Number(d.overdueReceivables.total) > 0 ? 'danger' : undefined} />
+      <ReportFilters def={OVERVIEW} state={state} onChange={onChange} onReset={onReset} applied={k?.applied ?? d?.applied} tour="sales.analytics.filters" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{tx('In the period')}{k && <span className="ms-2 text-xs font-normal text-muted-foreground">{date(k.from)} – {date(k.to)}</span>}</h2>
+        <Freshness at={readAt(customers)} busy={customers.isFetching || figures.isFetching} onRefresh={() => { void customers.refetch(); void figures.refetch(); }} />
       </div>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="h-72 rounded-xl border bg-card p-3 shadow-sm">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={d.chart}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="month" fontSize={11} />
-              <YAxis fontSize={11} width={70} tickFormatter={(v: number) => Intl.NumberFormat(undefined, { notation: 'compact' }).format(v)} />
-              <Tooltip formatter={(v: number) => money(v)} />
-              <Legend />
-              <Bar dataKey="revenue" name={tx('Revenue')} fill="hsl(var(--primary))" />
-              <Bar dataKey="margin" name={tx('Margin')} fill="hsl(142 60% 45%)" />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-        <div className="rounded-xl border bg-card p-3 shadow-sm">
-          <h3 className="mb-2 text-sm font-semibold">{tx('Top customers this month')}</h3>
-          <ul className="space-y-1 text-sm">{d.topCustomers.map((c) => <li key={c.partnerId} className="flex justify-between"><span>{c.name}</span><span className="tabular-nums">{money(c.revenue)}</span></li>)}
-            {d.topCustomers.length === 0 && <li className="text-muted-foreground">{tx('No sales yet this month.')}</li>}</ul>
-        </div>
-      </div>
-      <div className="rounded-xl border bg-card p-3 shadow-sm">
-        <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><Lightbulb className="h-4 w-4" />{tx('Advisor')} <span className="text-xs font-normal text-muted-foreground">{tx('read-only suggestions from your sales and receivables')}</span></h3>
-        <ul className="space-y-2">
-          {(advice ?? []).map((a, i) => (
-            <li key={i} className="flex gap-2 text-sm">
-              {a.severity === 'info' ? <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
-              <div><p className="font-medium">{a.title}</p><p className="text-muted-foreground">{a.detail}</p>{adviceLink(a)}</div>
-            </li>
-          ))}
-          {advice && advice.length === 0 && <li className="text-sm text-muted-foreground">{tx('Nothing needs attention.')}</li>}
-        </ul>
-      </div>
+      <Answer query={customers} failed={tx('The sales figures could not be loaded.')}><KpiTiles kpis={period} wide /></Answer>
+      {!(customers.isError && figures.isError) && (
+        <>
+          <h2 className="text-sm font-semibold">{tx('This month and now')}</h2>
+          <Answer query={figures} failed={tx('The sales figures could not be loaded.')}>
+            <div className="space-y-4">
+              <KpiTiles kpis={today} wide />
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <FigureCard title={tx('Net sales, last 12 months')} action={tx('Trend analysis')} onOpen={() => open('sales-trend', { period: 'last_12_months' })}>
+                  <ReportChart spec={{ kind: 'combo', x: 'month', stacked: false, series: [{ key: 'revenue', label: 'Net sales', kind: 'bar' }, ...(margin ? [{ key: 'margin', label: 'Gross profit', kind: 'line' as const }] : [])] }}
+                    rows={d?.chart ?? []} columns={[{ key: 'revenue', label: 'Net sales', type: 'money' }, { key: 'margin', label: 'Gross profit', type: 'money' }]} height={280} />
+                </FigureCard>
+                <TopList title={tx('Top 5 customers')} rows={top} report="top-customers" onOpen={(key, extra) => open(key, { period: year ? 'last_12_months' : 'this_month', ...extra })}
+                  extra={<Segment label={tx('Period')} options={[['', tx('This month')], ['year', tx('12 months')]]} value={year ? 'year' : ''} onChange={(v) => setYear(v === 'year')} />} />
+              </div>
+            </div>
+          </Answer>
+          <Advisor />
+        </>
+      )}
     </div>
   );
 }
 
-function adviceLink(a: Advice) {
-  const to = a.entityType === 'sales_order' ? `/sales/orders/${a.entityId}` : a.entityType === 'sales_quotation' ? `/sales/quotations/${a.entityId}`
-    : a.entityType === 'document' ? `/invoices/${a.entityId}` : a.entityType === 'sales_agreement' ? '/sales/agreements' : a.partnerId ? '/partners' : null;
+function Advisor() {
+  const { data: advice, isError } = useAdvice();
+  if (isError || !advice) return null;
+  return (
+    <div className="rounded-xl border bg-card p-4 shadow-sm">
+      <h2 className="mb-2 flex flex-wrap items-center gap-2 text-sm font-semibold"><Lightbulb className="h-4 w-4" />{tx('Advisor')}
+        <span className="text-xs font-normal text-muted-foreground">{tx('Suggestions from the sales and receivables of the whole company; the filters do not apply.')}</span></h2>
+      <ul className="space-y-2">
+        {advice.map((a) => (
+          <li key={`${a.kind}|${a.entityType}|${a.entityId}`} className="flex gap-2 text-sm">
+            {a.severity === 'info' ? <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" /> : <AlertTriangle className={cn('mt-0.5 h-4 w-4 shrink-0', a.severity === 'critical' ? 'text-rose-600' : 'text-amber-600')} />}
+            <div className="min-w-0"><p className="font-medium">{a.title}</p><p className="text-muted-foreground">{a.detail}</p><AdviceLink advice={a} /></div>
+          </li>
+        ))}
+        {advice.length === 0 && <li className="text-sm text-muted-foreground">{tx('Nothing needs attention.')}</li>}
+      </ul>
+    </div>
+  );
+}
+
+const PAGE_OF: Record<string, (id: string) => string> = {
+  sales_order: (id) => `/sales/orders/${id}`, sales_quotation: (id) => `/sales/quotations/${id}`, document: (id) => `/invoices/${id}`, sales_agreement: () => '/sales/agreements',
+};
+
+function AdviceLink({ advice: a }: { advice: Advice }) {
+  const to = PAGE_OF[a.entityType]?.(a.entityId) ?? (a.partnerId ? `/customers/${a.partnerId}` : null);
   return to ? <Link to={to} className="text-xs text-primary hover:underline">{tx('Open')}</Link> : null;
 }
 
-function Range({ from, to, onChange }: { from: string; to: string; onChange: (f: string, t: string) => void }) {
+// ------------------------------------------------------------------ analysis, profitability, forecast
+
+/** A tab whose answer reads as a report. */
+function ReportTab<T extends { applied: AppliedFilter[] }>({ def, query, view, state, onChange, onReset, children }: TabProps & {
+  def: ReportDef; query: UseQueryResult<T>; view: (data: T) => ReportResult; children?: React.ReactNode;
+}) {
+  const report = useMemo(() => (query.data ? view(query.data) : undefined), [query.data, view]);
+  const reading = useReading(report);
+  const drill = useDrill({ ...state, period: periodOf(state) });
   return (
-    <div className="flex gap-2">
-      <Input type="date" className="w-40" value={from} onChange={(e) => onChange(e.target.value, to)} />
-      <Input type="date" className="w-40" value={to} onChange={(e) => onChange(from, e.target.value)} />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 print:hidden">
+        <Freshness at={readAt(query)} busy={query.isFetching} onRefresh={() => { void query.refetch(); }} />
+        {hasChart(report) && <ViewToggle view={viewOf(state)} onChange={onChange} />}
+        <FileButtons reading={reading} disabled={query.isPlaceholderData} />
+      </div>
+      <ReportFilters def={def} state={state} onChange={onChange} onReset={onReset} applied={query.data?.applied} tour="sales.analytics.filters">{children}</ReportFilters>
+      <Answer query={query}><ReportBody reading={reading} view={viewOf(state)} onDrill={drill} wide /></Answer>
     </div>
   );
 }
 
-/** Average order value, lifetime value, churn and bad debt, this month. */
-function CustomerKpis() {
-  const { data: k } = useQuery({ queryKey: ['sales', 'analytics', 'kpis'], queryFn: async () => (await api.get<{ averageOrderValue: number; lifetimeValue: number; activeCustomers: number; newCustomers: number; churnPercent: number | null; lostCustomers: number; badDebt: number }>('/sales/analytics/kpis')).data, retry: false });
-  if (!k) return null;
-  return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-      <KpiCard label={tx('Average order value')} value={money(k.averageOrderValue)} />
-      <KpiCard label={tx('Customer lifetime value')} value={money(k.lifetimeValue)} />
-      <KpiCard label={tx('New customers')} value={k.newCustomers} sub={`${k.activeCustomers} ${tx('active')}`} />
-      <KpiCard label={tx('Churn')} value={k.churnPercent == null ? '—' : `${k.churnPercent}%`} sub={`${k.lostCustomers} ${tx('lost')}`} />
-      <KpiCard label={tx('Bad debt written off')} value={money(k.badDebt)} />
-    </div>
-  );
+function AnalysisTab(props: TabProps) {
+  const params = useMemo(() => reportRequest(ANALYSIS, props.state), [props.state]);
+  return <ReportTab {...props} def={ANALYSIS} query={useAnalysis(params)} view={analysisReport} />;
 }
 
-function AnalysisTab() {
-  const seesCost = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.costRead));
-  const [groupBy, setGroupBy] = useState('product');
-  const [from, setFrom] = useState(monthStart(2));
-  const [to, setTo] = useState(localDay());
-  const { data } = useQuery({ queryKey: ['sales', 'analytics', 'analysis', groupBy, from, to], queryFn: async () => (await api.get<Analysis>('/sales/analytics/analysis', { params: { groupBy, from, to } })).data });
-  const DIMS: Array<[string, string]> = [['product', tx('Product')], ['productCategory', tx('Product category')], ['customer', tx('Customer')], ['customerCategory', tx('Customer category')], ['branch', tx('Branch')], ['salesperson', tx('Salesperson')], ['month', tx('Month')]];
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <select className="h-9 rounded-md border bg-background px-2 text-sm" value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>{DIMS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <Range from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} />
-      </div>
-      <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-        <table className="w-full min-w-[720px] text-sm">
-          <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>
-            <th className={th}>{DIMS.find(([k]) => k === groupBy)?.[1]}</th><th className={cn(th, 'text-right')}>{tx('Qty')}</th><th className={cn(th, 'text-right')}>{tx('Revenue')}</th>
-            {seesCost && <><th className={cn(th, 'text-right')}>{tx('Cost')}</th><th className={cn(th, 'text-right')}>{tx('Margin')}</th><th className={cn(th, 'text-right')}>{tx('Margin %')}</th></>}</tr></thead>
-          <tbody>
-            {(data?.rows ?? []).map((r) => (
-              <tr key={r.key ?? 'none'} className="border-t"><td className={th}>{r.label}</td><td className={cn(th, 'text-right tabular-nums')}>{r.quantity}</td>
-                <td className={cn(th, 'text-right tabular-nums')}>{money(r.revenue)}</td>{seesCost && <><td className={cn(th, 'text-right tabular-nums')}>{money(r.cost)}</td>
-                <td className={cn(th, 'text-right tabular-nums', Number(r.margin) < 0 && 'text-rose-600')}>{money(r.margin)}</td><td className={cn(th, 'text-right')}>{r.marginPercent ?? '—'}%</td></>}</tr>
-            ))}
-            {data && <tr className="border-t bg-muted/30 font-semibold"><td className={th}>{tx('Total')}</td><td /><td className={cn(th, 'text-right tabular-nums')}>{money(data.totals.revenue)}</td>
-              {seesCost && <><td className={cn(th, 'text-right tabular-nums')}>{money(data.totals.cost)}</td><td className={cn(th, 'text-right tabular-nums')}>{money(data.totals.margin)}</td><td className={cn(th, 'text-right')}>{data.totals.marginPercent ?? '—'}%</td></>}</tr>}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-muted-foreground">{tx('Revenue = posted invoices minus credit notes, net of tax; cost = current product cost.')}</p>
-    </div>
-  );
+function ProfitabilityTab(props: TabProps) {
+  const params = useMemo(() => reportRequest(PROFITABILITY, props.state), [props.state]);
+  return <ReportTab {...props} def={PROFITABILITY} query={useProfitability(params)} view={profitReport} />;
 }
 
-function Profitability() {
-  const [from, setFrom] = useState(monthStart(2));
-  const [to, setTo] = useState(localDay());
-  const { data } = useQuery({ queryKey: ['sales', 'analytics', 'profit', from, to], queryFn: async () => (await api.get<{ rows: ProfitRow[] }>('/sales/analytics/profitability', { params: { from, to } })).data });
-  return (
-    <div className="space-y-2">
-      <Range from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} />
-      <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-        <table className="w-full min-w-[900px] text-sm">
-          <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>
-            <th className={th}>{tx('Customer')}</th>{[tx('Revenue'), tx('Cost'), tx('Gross margin'), tx('Freight'), tx('Rebates'), tx('Commissions'), tx('Net contribution'), '%'].map((h) => <th key={h} className={cn(th, 'text-right')}>{h}</th>)}</tr></thead>
-          <tbody>
-            {(data?.rows ?? []).map((r) => (
-              <tr key={r.partnerId} className="border-t"><td className={th}>{r.name}</td>
-                {[r.revenue, r.cost, r.grossMargin, r.freight, r.rebates, r.commissions].map((v, i) => <td key={i} className={cn(th, 'text-right tabular-nums')}>{money(v)}</td>)}
-                <td className={cn(th, 'text-right font-medium tabular-nums', Number(r.netContribution) < 0 && 'text-rose-600')}>{money(r.netContribution)}</td><td className={cn(th, 'text-right')}>{r.netPercent ?? '—'}%</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
+const HORIZONS = ['3', '6', '12'];
 
-function ForecastTab() {
-  const [months, setMonths] = useState(3);
-  const { data } = useQuery({ queryKey: ['sales', 'analytics', 'forecast', months], queryFn: async () => (await api.get<Forecast>('/sales/analytics/forecast', { params: { months } })).data });
+function ForecastTab(props: TabProps) {
+  const months = HORIZONS.includes(props.state.months) ? props.state.months : HORIZONS[0];
+  const params = useMemo(() => ({ ...reportRequest(FORECAST, props.state), months }), [props.state, months]);
   return (
-    <div className="space-y-2">
-      <select className="h-9 rounded-md border bg-background px-2 text-sm" value={months} onChange={(e) => setMonths(Number(e.target.value))}>{[3, 6, 12].map((m) => <option key={m} value={m}>{m} {tx('months')}</option>)}</select>
-      <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-        <table className="w-full min-w-[720px] text-sm">
-          <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>
-            <th className={th}>{tx('Month')}</th>{[tx('Run rate'), tx('Open orders'), tx('Quotations (weighted)'), tx('Agreements'), tx('Expected')].map((h) => <th key={h} className={cn(th, 'text-right')}>{h}</th>)}</tr></thead>
-          <tbody>
-            {(data?.months ?? []).map((m) => (
-              <tr key={m.month} className="border-t"><td className={th}>{m.month}</td>
-                {[m.runRate, m.openOrders, m.weightedQuotations, m.agreements].map((v, i) => <td key={i} className={cn(th, 'text-right tabular-nums')}>{money(v)}</td>)}
-                <td className={cn(th, 'text-right font-semibold tabular-nums')}>{money(m.expected)}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {data && <p className="text-xs text-muted-foreground">{tx('Quotations weighted by the 90-day conversion rate of')} {data.conversionRate}%. {tx('Expected = the larger of the run rate and orders + quotations + agreements.')}</p>}
-    </div>
+    <ReportTab {...props} def={FORECAST} query={useForecast(params)} view={forecastReport}>
+      <FilterField label={tx('Months ahead')}>
+        <select aria-label={tx('Months ahead')} className={selectCls} value={months} onChange={(e) => props.onChange({ months: e.target.value === HORIZONS[0] ? '' : e.target.value })}>
+          {HORIZONS.map((m) => <option key={m} value={m}>{m} {tx('months')}</option>)}
+        </select>
+      </FilterField>
+    </ReportTab>
   );
 }

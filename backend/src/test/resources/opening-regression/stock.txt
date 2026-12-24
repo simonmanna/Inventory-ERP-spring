@@ -1,0 +1,263 @@
+# Journal entries
+
+ADJ/{Y}/00001  journal ADJ  <now>  posted
+    description: Stock adjustment · Rice · STK/000001
+    sourceType: stock_adjustment
+    sourceId: ADJ-00001
+    postingType: primary
+    postedBy: <checker>
+    controlAdjustment: false
+  1400 Inventory / Stock Valuation  Dr 40000  Cr 0  description=Inventory ADJUSTMENT_GAIN  exchangeRate=1  baseDebit=40000  baseCredit=0  lineNumber=1  dimensions={"inventoryProductId": "<rice>", "inventoryLocationId": "<store>"}
+  3100 Retained Earnings  Dr 0  Cr 40000  description=Opening stock  exchangeRate=1  baseDebit=0  baseCredit=40000  lineNumber=2
+
+ADJ/{Y}/00002  journal ADJ  <now>  posted
+    description: Stock adjustment · Rice · STK/000002
+    sourceType: stock_adjustment
+    sourceId: ADJ-00002
+    postingType: primary
+    postedBy: <checker>
+    controlAdjustment: false
+  1400 Inventory / Stock Valuation  Dr 8000  Cr 0  description=Inventory ADJUSTMENT_GAIN  exchangeRate=1  baseDebit=8000  baseCredit=0  lineNumber=1  dimensions={"inventoryProductId": "<rice>", "inventoryLocationId": "<store>"}
+  4200 Stock Adjustment Income  Dr 0  Cr 8000  description=Inventory ADJUSTMENT_GAIN  exchangeRate=1  baseDebit=0  baseCredit=8000  lineNumber=2
+
+ADJ/{Y}/00003  journal ADJ  <now>  posted
+    description: Stock adjustment · Rice · STK/000003
+    sourceType: stock_adjustment
+    sourceId: ADJ-00003
+    postingType: primary
+    postedBy: <checker>
+    controlAdjustment: false
+  5300 Stock Adjustment Expense  Dr 12000  Cr 0  description=Inventory ADJUSTMENT_LOSS  exchangeRate=1  baseDebit=12000  baseCredit=0  lineNumber=1
+  1400 Inventory / Stock Valuation  Dr 0  Cr 12000  description=Inventory ADJUSTMENT_LOSS  exchangeRate=1  baseDebit=0  baseCredit=12000  lineNumber=2  dimensions={"inventoryProductId": "<rice>", "inventoryLocationId": "<store>"}
+
+INV/{Y}/00001  journal INV  <now>  posted
+    description: Opening stock OSI-00001 · batch 1 · Shop
+    sourceType: opening_stock_import
+    sourceId: <id 1>
+    postingType: primary
+    postingKey: inventory:opening_stock_import:<company>:<id 1>
+    postedBy: <checker>
+    controlAdjustment: false
+  1400 Inventory / Stock Valuation  Dr 68000  Cr 0  description=Opening stock · Sugar  exchangeRate=1  baseDebit=68000  baseCredit=0  lineNumber=1  dimensions={"inventoryProductId": "<sugar>", "inventoryLocationId": "<shop>"}
+  1400 Inventory / Stock Valuation  Dr 31000  Cr 0  description=Opening stock · Cooking oil  exchangeRate=1  baseDebit=31000  baseCredit=0  lineNumber=2  dimensions={"inventoryProductId": "<cooking oil>", "inventoryLocationId": "<shop>"}
+  3100 Retained Earnings  Dr 0  Cr 99000  description=Opening stock  exchangeRate=1  baseDebit=0  baseCredit=99000  lineNumber=3
+
+# Documents
+
+# Payments
+
+# Customer deposits
+
+# Stock ledger
+product=OIL  location=SHOP  type=opening_balance  at=<now>  quantityChange=5  unitCost=6200  totalValue=31000  referenceType=opening_stock_import
+product=RICE  location=STORE  type=adjustment_in  at=<now>  quantityChange=10  unitCost=4000  totalValue=40000  referenceType=stock_adjustment
+product=RICE  location=STORE  type=adjustment_in  at=<now>  quantityChange=2  unitCost=4000  totalValue=8000  referenceType=stock_adjustment
+product=RICE  location=STORE  type=adjustment_out  at=<now>  quantityChange=-3  unitCost=4000  totalValue=12000  referenceType=stock_adjustment
+product=SUGAR  location=SHOP  type=opening_balance  at=<now>  quantityChange=20  unitCost=3400  totalValue=68000  referenceType=opening_stock_import
+
+# Asset ledger
+
+# Events
+event=journal.posted  times=4
+event=stock.adjusted  times=3
+event=stock.received  times=2
+event=user.logged_in  times=2
+
+# Audit
+entity=InventoryCountSession  action=update  times=3
+entity=OpeningStockImportBatch  action=post  times=1
+entity=OpeningStockImportRun  action=create  times=1
+entity=SodCheck  action=approve  times=4
+entity=StockItem  action=adjust  times=3
+entity=StockItem  action=receive  times=2
+entity=User  action=login  times=2
+
+# Added to the set-up
+
+# Removed from the set-up
+
+# Answers
+
+## Preview the import
+status 200
+{
+  "valid" : true,
+  "previewToken" : "<hash 1>",
+  "rowCount" : 2,
+  "errorCount" : 0,
+  "globalErrors" : [ ],
+  "rows" : [ {
+    "rowNo" : 1,
+    "productId" : "<sugar>",
+    "productCode" : "SUGAR",
+    "productName" : "Sugar",
+    "variantId" : null,
+    "variantName" : null,
+    "locationId" : "<shop>",
+    "locationCode" : "SHOP",
+    "locationName" : "Shop",
+    "quantity" : "20",
+    "unitCost" : "3400",
+    "costSource" : "file",
+    "value" : "68000",
+    "batchNumber" : null,
+    "expiryDate" : null,
+    "serialNumbers" : [ ],
+    "errors" : [ ]
+  }, {
+    "rowNo" : 2,
+    "productId" : "<cooking oil>",
+    "productCode" : "OIL",
+    "productName" : "Cooking oil",
+    "variantId" : null,
+    "variantName" : null,
+    "locationId" : "<shop>",
+    "locationCode" : "SHOP",
+    "locationName" : "Shop",
+    "quantity" : "5",
+    "unitCost" : "6200",
+    "costSource" : "file",
+    "value" : "31000",
+    "batchNumber" : null,
+    "expiryDate" : null,
+    "serialNumbers" : [ ],
+    "errors" : [ ]
+  } ],
+  "errors" : [ ],
+  "batches" : [ {
+    "batchNo" : 1,
+    "locationId" : "<shop>",
+    "locationName" : "Shop",
+    "rowCount" : 2,
+    "totalValue" : "99000",
+    "batchToken" : "<hash 2>",
+    "journal" : {
+      "lines" : [ {
+        "accountId" : "<id 2>",
+        "accountCode" : "1400",
+        "accountName" : "Inventory / Stock Valuation",
+        "debit" : "68000",
+        "credit" : "0",
+        "productId" : "<sugar>",
+        "productName" : "Sugar"
+      }, {
+        "accountId" : "<id 2>",
+        "accountCode" : "1400",
+        "accountName" : "Inventory / Stock Valuation",
+        "debit" : "31000",
+        "credit" : "0",
+        "productId" : "<cooking oil>",
+        "productName" : "Cooking oil"
+      }, {
+        "accountId" : "<id 3>",
+        "accountCode" : "3100",
+        "accountName" : "Retained Earnings",
+        "debit" : "0",
+        "credit" : "99000",
+        "productId" : null,
+        "productName" : null
+      } ],
+      "totalDebit" : "99000",
+      "totalCredit" : "99000"
+    }
+  } ],
+  "totalValue" : "99000",
+  "journal" : {
+    "journalCode" : "INV",
+    "sourceType" : "opening_stock_import",
+    "description" : "Opening stock (one entry per batch)",
+    "lines" : [ {
+      "accountId" : "<id 2>",
+      "accountCode" : "1400",
+      "accountName" : "Inventory / Stock Valuation",
+      "debit" : "99000",
+      "credit" : "0",
+      "productId" : null,
+      "productName" : null
+    }, {
+      "accountId" : "<id 3>",
+      "accountCode" : "3100",
+      "accountName" : "Retained Earnings",
+      "debit" : "0",
+      "credit" : "99000",
+      "productId" : null,
+      "productName" : null
+    } ],
+    "totalDebit" : "99000",
+    "totalCredit" : "99000"
+  }
+}
+
+## Import
+status 200
+{
+  "id" : "<id 4>",
+  "runCode" : "OSI-00001",
+  "status" : "completed",
+  "previewToken" : "<hash 1>",
+  "fileName" : "opening.csv",
+  "notes" : null,
+  "rowCount" : 2,
+  "batchCount" : 1,
+  "totalValue" : "99000",
+  "approvalRequestId" : null,
+  "approvedById" : "<checker>",
+  "approvedAt" : "<now>",
+  "completedAt" : "<now>",
+  "createdBy" : "<checker>",
+  "createdAt" : "<now>",
+  "updatedAt" : "<now>",
+  "batches" : [ {
+    "id" : "<id 1>",
+    "batchNo" : 1,
+    "locationId" : "<shop>",
+    "locationName" : "Shop",
+    "status" : "posted",
+    "rowCount" : 2,
+    "totalValue" : "99000",
+    "ledgerValue" : "99000",
+    "journalEntryId" : "<id 5>",
+    "attempts" : 1,
+    "error" : null,
+    "postedAt" : "<now>"
+  } ]
+}
+
+## Import the file again
+status 409
+{
+  "message" : "This file was already imported (run OSI-00001)",
+  "error" : "Conflict",
+  "statusCode" : 409
+}
+
+## Reconciliation of the import
+status 200
+{
+  "runId" : "<id 4>",
+  "runCode" : "OSI-00001",
+  "status" : "completed",
+  "complete" : true,
+  "reconciled" : true,
+  "tolerance" : "0.01",
+  "previewedValue" : "99000",
+  "ledgerValue" : "99000",
+  "journalAmount" : "99000",
+  "equityCredit" : "99000",
+  "valuationDelta" : "99000",
+  "batches" : [ {
+    "batchId" : "<id 1>",
+    "batchNo" : 1,
+    "locationId" : "<shop>",
+    "status" : "posted",
+    "previewedValue" : "99000",
+    "ledgerValue" : "99000",
+    "ledgerQuantity" : "25",
+    "ledgerRows" : 2,
+    "journalAmount" : "99000",
+    "equityCredit" : "99000",
+    "journalEntries" : 1,
+    "valuationDelta" : "99000",
+    "ok" : true
+  } ]
+}

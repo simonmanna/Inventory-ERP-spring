@@ -51,13 +51,18 @@ public class CrmLeadFormService {
     private static final Pattern ORIGIN = Pattern.compile("^https?://[a-z0-9.-]+(:[0-9]{1,5})?$");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SELECT = "SELECT f.*, s.name AS \"sourceName\", t.name AS \"teamName\","
+            + " c.name AS \"campaignName\", c.code AS \"campaignCode\","
             + " COALESCE(NULLIF(trim(concat_ws(' ', u.\"firstName\", u.\"lastName\")), ''), u.email) AS \"ownerName\""
             + " FROM \"CrmLeadForm\" f LEFT JOIN \"CrmSource\" s ON s.id = f.\"sourceId\" LEFT JOIN \"CrmTeam\" t ON"
-            + " t.id = f.\"teamId\" LEFT JOIN \"User\" u ON u.id = f.\"ownerId\"";
+            + " t.id = f.\"teamId\" LEFT JOIN \"User\" u ON u.id = f.\"ownerId\" LEFT JOIN \"CrmCampaign\" c ON c.id ="
+            + " f.\"campaignId\"";
 
     private final CrmDb db;
     private final CrmConfigService config;
     private final CrmPipelineService pipeline;
+    private final CrmCampaignService campaigns;
+    private final CrmMarketingSettingsService marketing;
+    private final CrmMarketingPreferenceService preferences;
     private final NotificationsService notifications;
     private final AuditService audit;
     private final TransactionTemplate tx;
@@ -70,12 +75,16 @@ public class CrmLeadFormService {
     static final long TOKEN_TTL_MS = 24 * 3_600_000L;
 
     public CrmLeadFormService(CrmDb db, CrmConfigService config, CrmPipelineService pipeline,
+            CrmCampaignService campaigns, CrmMarketingSettingsService marketing, CrmMarketingPreferenceService preferences,
             NotificationsService notifications, AuditService audit, PlatformTransactionManager transactions,
             @Value("${app.jwt.access-secret}") String secret,
             @Value("${app.crm.web-lead-org-daily-limit:1000}") int orgDailyLimit) {
         this.db = db;
         this.config = config;
         this.pipeline = pipeline;
+        this.campaigns = campaigns;
+        this.marketing = marketing;
+        this.preferences = preferences;
         this.notifications = notifications;
         this.audit = audit;
         this.tx = new TransactionTemplate(transactions);
@@ -141,6 +150,7 @@ public class CrmLeadFormService {
         }
         ref(in, d, "sourceId", "CrmSource", "Source not found");
         ref(in, d, "teamId", "CrmTeam", "Team not found");
+        ref(in, d, "campaignId", "CrmCampaign", CrmCampaignService.NOT_FOUND);
         if (in.containsKey("ownerId")) {
             String owner = str(in.get("ownerId"));
             d.put("ownerId", blank(owner) ? null : config.requireUser(owner));
@@ -180,8 +190,10 @@ public class CrmLeadFormService {
             }
             d.put("thankYouMessage", blank(t) ? null : t.trim());
         }
-        if (in.containsKey("isActive")) {
-            d.put("isActive", Boolean.TRUE.equals(in.get("isActive")));
+        for (String k : List.of("isActive", "askConsent")) {
+            if (in.containsKey(k)) {
+                d.put(k, Boolean.TRUE.equals(in.get(k)));
+            }
         }
         if (in.containsKey("dailyLimit")) {
             Integer limit = CrmDb.intOf(in.get("dailyLimit"), "dailyLimit");
@@ -215,13 +227,15 @@ public class CrmLeadFormService {
     public Map<String, Object> publicInfo(String key) {
         Map<String, Object> f = resolve(key);
         return Obj.of("name", f.get("name"), "company", f.get("company"), "thankYouMessage", thanks(f), "submitToken",
-                issueToken(str(f.get("id")), System.currentTimeMillis()));
+                issueToken(str(f.get("id")), System.currentTimeMillis()), "askConsent", f.get("askConsent"));
     }
 
     /**
      * A website submission: {@code name} (required), {@code email} and/or {@code phone}, optional {@code company},
-     * {@code subject}, {@code message}, {@code pageUrl}. {@code origin} is the browser's Origin header and
-     * {@code host} the request host (the hosted form page is always allowed).
+     * {@code subject}, {@code message}, {@code pageUrl}, {@code campaign} (the code of a marketing campaign, from the
+     * link the visitor followed; an unknown one is ignored) and {@code consent} (true: the visitor ticked that they may
+     * be sent news). {@code origin} is the browser's Origin header and {@code host} the request host (the hosted form
+     * page is always allowed).
      */
     public Map<String, Object> submit(String key, Map<String, Object> in, String origin, String host) {
         Map<String, Object> f = resolve(key);
@@ -248,6 +262,8 @@ public class CrmLeadFormService {
         String subject = text(in, "subject", 200);
         String message = text(in, "message", 5000);
         String page = text(in, "pageUrl", 500);
+        // it comes from the address of the page: whatever it holds must not cost the company an enquiry
+        String campaign = in.get("campaign") instanceof String c && c.length() <= 100 ? c : null;
         if (name == null) {
             throw ApiException.badRequest("Please enter your name");
         }
@@ -279,6 +295,8 @@ public class CrmLeadFormService {
                     .append('"').append(page == null ? "" : " on " + page).append('.');
             lead.put("notes", notes.toString());
             lead.put("sourceId", f.get("sourceId"));
+            String campaignId = campaigns.idOfCode(campaign);
+            lead.put("campaignId", campaignId != null ? campaignId : f.get("campaignId"));
             lead.put("teamId", f.get("teamId"));
             lead.put("tagIds", strings(f.get("tagIds")));
             if (f.get("ownerId") != null) {
@@ -286,6 +304,9 @@ public class CrmLeadFormService {
             }
             lead.values().removeIf(v -> v == null);
             Map<String, Object> made = pipeline.create(lead);
+            if (Boolean.TRUE.equals(f.get("askConsent")) && Boolean.TRUE.equals(in.get("consent"))) {
+                consent(email, phone, "Website form \"" + f.get("name") + "\"");
+            }
             db.update("UPDATE \"CrmLeadForm\" SET submissions = submissions + 1, \"lastSubmittedAt\" = " + CrmDb.NOW
                     + " WHERE id = ?", formId);
             String owner = str(made.get("ownerId"));
@@ -301,6 +322,21 @@ public class CrmLeadFormService {
             return made;
         }));
         return ok;
+    }
+
+    /**
+     * Records that the visitor wants news. Somebody who opted out stays opted out: anybody can type their address here,
+     * only they themselves can take it back.
+     */
+    private void consent(String email, String phone, String note) {
+        String country = marketing.rules().country();
+        for (String channel : CrmMarketingSettingsService.CHANNELS) {
+            String address = MarketingText.address(channel, CrmMarketingSettingsService.EMAIL.equals(channel) ? email : phone,
+                    country);
+            if (address != null && preferences.of(channel, address) == null) {
+                preferences.set(channel, address, "opted_in", "form", note, null, null);
+            }
+        }
     }
 
     /**
@@ -409,7 +445,8 @@ public class CrmLeadFormService {
             throw ApiException.notFound(NOT_FOUND);
         }
         Map<String, Object> f = TenantContext.unscoped(() -> db.jdbc().sql("SELECT f.id, f.\"organizationId\", f.name,"
-                + " f.\"sourceId\", f.\"teamId\", f.\"ownerId\", f.\"tagIds\", f.\"allowedOrigins\","
+                + " f.\"sourceId\", f.\"campaignId\", f.\"askConsent\", f.\"teamId\", f.\"ownerId\", f.\"tagIds\","
+                + " f.\"allowedOrigins\","
                 + " f.\"thankYouMessage\", o.name AS company FROM \"CrmLeadForm\" f JOIN \"Organization\" o ON o.id ="
                 + " f.\"organizationId\" WHERE f.\"publicKey\" = ? AND f.\"isActive\"").param(key).query().listOfRows()
                 .stream().findFirst().map(CrmDb::json).orElse(null));

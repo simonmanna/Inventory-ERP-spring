@@ -54,7 +54,7 @@ PDF, columns that would break a figure, a date or a word of their head take the 
 | 10 Budgeting | `mgmt.budget-vs-actual` (scope P&L / capex / all), `mgmt.budget-monthly`, `mgmt.commitments` |
 | 11 Analysis | `mgmt.ratios` (liquidity, leverage, returns, margins, DSO, DIO, DPO, CCC), `mgmt.break-even`, `mgmt.revenue-analysis`, `mgmt.product-profitability`, `mgmt.customer-profitability`, `mgmt.expense-analysis`, `mgmt.monthly-pl`, `mgmt.project-pl` |
 | 12 Consolidation | `branch.trial-balance`, `branch.profit-and-loss`, `branch.balance-sheet`, `fx.currency-balances`, `fx.gain-loss`, `fx.rate-history` |
-| 13 Audit | `audit.trail`, `audit.pending-approvals`, `audit.approval-history`, `audit.unposted`, `audit.backdated`, `audit.reversals`, `audit.manual-journals`, `audit.closed-period-postings`, `audit.segregation`, `audit.duplicate-bills`, `audit.duplicate-payments`, `audit.anomalies`, `audit.suspense`, `audit.period-status` |
+| 13 Audit | `audit.trail`, `audit.pending-approvals`, `audit.approval-history`, `audit.unposted`, `audit.backdated`, `audit.reversals`, `audit.manual-journals`, `audit.closed-period-postings`, `audit.segregation`, `audit.duplicate-bills`, `audit.duplicate-payments`, `audit.anomalies`, `audit.suspense`, `audit.reconciliation-reopenings`, `audit.period-status` |
 | 14 Advanced | `adv.accruals`, `adv.prepayments`, `adv.deferred-revenue`, `adv.provisions`, `adv.ecl`, `adv.retained-earnings`, `adv.post-closing` |
 | 15 Quarry | `quarry.site-pl`, `quarry.extraction-cost`, `quarry.crusher-cost`, `quarry.cost-per-unit` (t and m³), `quarry.production-vs-sales`, `quarry.yield-loss`, `quarry.capacity`, `quarry.material-margin` |
 | 16 Performance & goals | `perf.target-vs-actual`, `perf.scorecard-summary`, `perf.missed-targets`, `perf.corrective-actions`, `perf.trend` ([performance.md](performance.md) REP-1 to REP-5) |
@@ -100,8 +100,17 @@ current liabilities, capital expenditure, borrowings, equity; reconciles opening
 ## Deviations and limits
 
 - Ledger reports read posted lines; subledger reports read documents, payments, stock and asset tables read-only.
-- AR / AP aging before today rebuilds residuals from payment allocations and deposit applications by date;
-  receipt-voucher payables are always current.
+- **Open amounts at a past day (2026-12-23).** AR / AP aging, open documents, statements of the tie-out and the
+  month-end checklist take the stored open amount and undo what changed it after the day (`OpenAmountChanges`):
+  payments, credit applied to invoices, credit paid out, supplier bill write-offs, debit notes, settled supplier claims,
+  and at the till goods of a credit sale brought back and write-offs. A void, reversal or cancellation counts from the
+  date of its reversing entry, so nothing done after a month was closed changes what a customer or supplier owed at its
+  end, and the list equals the ledger of that day. An allocation counts from the later of the payment's (or credit
+  note's) and the document's date, whenever it was made; before that date the payment shows as not yet used. Applying an
+  advance of last month to an invoice of last month today therefore takes both off last month's list, and the balance of
+  the customer stays. Before, refunds of credit notes and credit applied to invoices were missing, an invoice paid from
+  a deposit was reduced twice, and a voided payment or a document cancelled later was forgotten. Receipt-voucher
+  payables are always current. Test: `OpenItemsAtPastDayIT`.
 - EFRIS reconciliation reads the fiscal fields of POS invoices; sales documents outside the POS are matched against the
   EFRIS portal export (no import yet).
 - Not built (no data in the system): IFRS 16 leases (owner to decide), contingent liabilities, subsequent events,

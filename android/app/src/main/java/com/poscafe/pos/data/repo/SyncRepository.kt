@@ -217,8 +217,9 @@ class SyncRepository @Inject constructor(
     /**
      * A manager gives up on a rejected op (e.g. its idempotency key is burned
      * server-side, so no retry can ever succeed). The server keeps its own
-     * dead-letter row; locally the op and its sale/refund/expense row become
-     * 'discarded', drop out of shift totals and stop blocking shift close.
+     * dead-letter row; locally the op and its sale/refund/expense/drawer row
+     * (and the tip that came or went back with it) become 'discarded', drop out
+     * of shift totals and stop blocking shift close.
      * Returns false when the op was not (or no longer) rejected.
      */
     suspend fun discardRejected(opId: String, approverName: String): Boolean = lock.withLock {
@@ -227,8 +228,10 @@ class SyncRepository @Inject constructor(
         val note = "Discarded by $approverName — ${op.lastError ?: "rejected"}"
         if (dao.discard(opId, note) == 0) return@withLock false
         val row = op.rowId ?: opId
+        val tip = db.saleDao().byId(row)?.let { SaleRepository.tipReason(it.provisionalNumber) }
         db.saleDao().markSync(row, "discarded", null, null, note)
         db.refundDao().markSync(row, "discarded", null, note)
+        db.cashSessionDao().discardMovements(row, tip)
         db.messageDao().markState(row, "failed", note)
         db.expenseDao().markSync(row, "discarded", note)
         db.purchaseDao().markSync(row, "discarded")
@@ -446,7 +449,7 @@ class SyncRepository @Inject constructor(
     }
 
     /**
-     * Drain the whole queue, one 100-op batch at a time. A till that sold
+     * Drain the whole queue, one batch of [BATCH] ops at a time. A till that sold
      * offline all day can have hundreds of ops; a single [push] would leave
      * the rest waiting for the next periodic run. Stops as soon as a batch
      * makes no progress (server returned fewer results than sent).
@@ -463,6 +466,9 @@ class SyncRepository @Inject constructor(
         }
         rejected
     }
+
+    /** Whether the server was still working on something this device sent when it last answered. */
+    suspend fun serverBusy(): Boolean = db.opQueueDao().busyAtServer() > 0
 
     /** @return number of ops that remain queued or failed after this push. */
     suspend fun push(): Int = guarded { pushLocked() }
@@ -510,9 +516,12 @@ class SyncRepository @Inject constructor(
                 else -> {
                     unresolved += 1
                     if (isRetryable(result)) {
-                        if (op.attempts + 1 < MAX_AUTO_RETRIES) {
+                        // The server is still at this op or at one before it: no failed attempt, ask again soon.
+                        val busy = result.code == "OPERATION_PENDING"
+                        if (busy || op.attempts + 1 < MAX_AUTO_RETRIES) {
                             // ADR-S083 S1: the same opId goes again after a backoff; nothing is marked failed yet.
-                            db.opQueueDao().markRetry(op.opId, result.error, result.code, now + backoffMs(op.attempts))
+                            val wait = backoffMs(op.attempts).coerceAtMost(if (busy) BUSY_WAIT_MS else Long.MAX_VALUE)
+                            db.opQueueDao().markRetry(op.opId, result.error, result.code, now + wait)
                             continue
                         }
                         db.opQueueDao().markParked(op.opId, result.error, result.code)
@@ -1211,6 +1220,7 @@ class SyncRepository @Inject constructor(
                     requiresReference = row.bool("requiresReference") ?: false,
                     trackInShift = row.bool("trackInShift") ?: false,
                     sortOrder = row.int("sortOrder") ?: 0,
+                    accountCurrency = row.str("accountCurrency"),
                 )
             },
         )
@@ -1364,7 +1374,10 @@ class SyncRepository @Inject constructor(
 
         /** Automatic re-sends of a retryable op before it is parked for a person (who may retry, same opId). */
         const val MAX_AUTO_RETRIES = 8
-        private const val BATCH = 100
+        /** Longest wait before asking again for an op the server is still working on. */
+        private const val BUSY_WAIT_MS = 30_000L
+        /** A sale takes the server a second or two, and this app waits 60 s for the answer to a batch. */
+        private const val BATCH = 20
 
         const val PROBLEM_TOKEN_EXPIRED = "token_expired"
         /** A 401 that is not a revocation (Android review H8): the till keeps selling; sync is held until it clears. */

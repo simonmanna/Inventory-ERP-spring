@@ -246,6 +246,42 @@ public class StockService {
                         : quantity;
     }
 
+    /**
+     * What {@code quantity} base units would cost if they were issued from {@code locationId} now, by the figures an
+     * issue books: named serial units and a named lot at their own cost, a standard-costed product at its governing
+     * standard, anything else at the location's running average, else its last receipt, else the (variant's) cost
+     * price. A read only: nothing is reserved or locked. {@code locationId} may be null (the product's own cost);
+     * zero = no cost is known.
+     */
+    public BigDecimal currentCostOf(String productId, String variantId, String locationId, BigDecimal quantity,
+            List<String> serialNumbers, String lotId) {
+        StandardCostService std = standards.getIfAvailable();
+        BigDecimal standard = std == null || !"STANDARD".equals(str(lookups.product(productId), "costingMethod")) ? null
+                : std.governingStandard(productId).orElse(null);
+        if (standard != null) {
+            return standard.multiply(quantity);
+        }
+        String org = TenantContext.organizationId();
+        BigDecimal cost = Money.ZERO;
+        BigDecimal rest = quantity;
+        if (serialNumbers != null && !serialNumbers.isEmpty()) {
+            for (BigDecimal own : jdbc.sql("SELECT \"unitCost\" FROM \"InventorySerial\" WHERE \"organizationId\" = ?"
+                            + " AND \"productId\" = ? AND \"unitCost\" > 0 AND \"serialNumber\" = ANY(?::text[])")
+                    .params(org, productId, serialNumbers.toArray(String[]::new)).query(BigDecimal.class).list()) {
+                cost = cost.add(own);
+                rest = rest.subtract(BigDecimal.ONE);
+            }
+        } else if (lotId != null) {
+            BigDecimal own = jdbc.sql("SELECT \"unitCost\" FROM \"InventoryBatch\" WHERE id = ? AND \"organizationId\" = ?"
+                            + " AND \"productId\" = ? AND \"unitCost\" > 0").params(lotId, org, productId)
+                    .query(BigDecimal.class).optional().orElse(null);
+            if (own != null) {
+                return own.multiply(quantity);
+            }
+        }
+        return rest.signum() > 0 ? cost.add(rest.multiply(resolveCurrentCost(productId, variantId, locationId))) : cost;
+    }
+
     /** Location running average when positive, else the last positive receipt cost, else the (variant's) cost. */
     private BigDecimal resolveCurrentCost(String productId, String variantId, String locationId) {
         Map<String, Object> product = withVariantCost(lookups.product(productId), variantId);

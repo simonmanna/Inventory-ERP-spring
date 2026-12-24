@@ -1040,7 +1040,8 @@ class RentalIT extends ApiTestSupport {
         jdbc.sql("UPDATE \"RentalAgreement\" SET \"returnedAt\" = now() - interval '15 days' WHERE id = ?").param(yId)
                 .update();
 
-        // two-line agreement returned line by line: each return only sees its own items → stays partially_returned
+        // two-line agreement returned line by line: returned once nothing is still out (INV-prod A8, deviation from Nest,
+        // where each return only saw its own items and the agreement stayed partially_returned for good)
         JsonNode x = ok(201, "POST", "/rental/agreements", Map.of("partnerId", renter, "startAt", s, "dueAt", e,
                 "lines", List.of(Map.of("productId", p, "unitId", u.get(0), "unitRate", 20),
                         Map.of("productId", p, "unitId", u.get(1), "unitRate", 20))));
@@ -1049,11 +1050,12 @@ class RentalIT extends ApiTestSupport {
         paid("/rental/agreements/" + xId + "/checkout", Map.of("depositAmount", 0));
         assertThat(dec(ok(200, "GET", "/rental/agreements/" + xId + "/deposit", null).get("totalCollected")))
                 .isEqualByComparingTo("0");
-        for (JsonNode l : x.get("lines")) {
+        List<String> after = List.of("partially_returned", "returned");
+        for (int i = 0; i < 2; i++) {
             ok(201, "POST", "/rental/returns", Map.of("agreementId", xId, "items", List.of(Map.of("agreementLineId",
-                    l.get("id").asString()))));
+                    x.get("lines").get(i).get("id").asString()))));
             assertThat(ok(200, "GET", "/rental/agreements/" + xId, null).get("status").asString())
-                    .isEqualTo("partially_returned");
+                    .isEqualTo(after.get(i));
         }
 
         new RentalCronWorker(rentalRows, reservationService, depositService).runForOrg(demoOrg);

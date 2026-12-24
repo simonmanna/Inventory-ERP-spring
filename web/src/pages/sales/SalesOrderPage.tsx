@@ -636,7 +636,6 @@ export function SalesOrderPage() {
           )}
         </div>
       ) : <span className="font-medium">{o?.partnerName}</span>}
-      {editable && partnerId && <CustomerSummary partnerId={partnerId} />}
     </InlineField>
   );
   const totals = (
@@ -703,7 +702,8 @@ export function SalesOrderPage() {
     </InlineField>
   )];
   const headerFields: Array<[string, ReactNode]> = [
-    ['customer', customerField],
+    // the credit line goes below the row, not beside the label: it needs the whole width of the column to stay one line
+    ['customer', <>{customerField}{editable && partnerId && <CustomerSummary partnerId={partnerId} compact />}</>],
     ['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />],
     salesperson,
     ['payment', <OrderHeaderFields key="payment" only={['payment']} {...headerProps} />],

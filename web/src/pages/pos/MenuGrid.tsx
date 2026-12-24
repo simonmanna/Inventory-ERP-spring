@@ -3,7 +3,7 @@ import { orgCur } from '@/features/pos/currency';
 // clear pricing, and one-tap "Add item" action. Column count is set
 // explicitly in pos-pro.css (2 → 3 → 4 → 5 as the pane widens) so you
 // reliably get 4–5 cards per row instead of leaving it to auto-fill.
-import React from 'react';
+import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { getFoodEmoji } from './food-images';
 import { monogram, softTint } from './retail-tiles';
@@ -28,6 +28,16 @@ const StockPill: React.FC<{ available: number | undefined }> = ({ available }) =
 };
 
 const fmt = (n: number | string | null) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
+
+/**
+ * The picture of a tile, or `children` (letters, an emoji) when it has none or it could not be loaded. A new address of
+ * the picture is tried again: a tile that failed once used to stay empty until the page was loaded again.
+ */
+export const TilePicture: React.FC<{ src?: string | null; alt?: string; className?: string; children: React.ReactNode }> = ({ src, alt = '', className, children }) => {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return <>{children}</>;
+  return <img src={src} alt={alt} className={className} loading="lazy" onError={() => setFailed(src)} />;
+};
 
 const TILE_GRADIENTS = [
   'linear-gradient(135deg, #FDE9C8 0%, #FBCB8B 100%)',
@@ -85,22 +95,9 @@ export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant, s
                   {tx('🍱 COMBO')}
                 </span>
               ) : null}
-              {p.image ? (
-                <img
-                  src={p.image}
-                  alt={p.name}
-                  className="pos-menu-photo-pro"
-                  loading="lazy"
-                  // If the signed URL fails, fall back to the emoji tile.
-                  onError={(e) => {
-                    const img = e.currentTarget as HTMLImageElement;
-                    img.style.display = 'none';
-                    const fallback = img.nextElementSibling as HTMLElement | null;
-                    if (fallback) fallback.style.display = '';
-                  }}
-                />
-              ) : null}
-              <span className="pos-menu-emoji-pro" style={{ display: p.image ? 'none' : undefined }}>{emoji}</span>
+              <TilePicture src={p.image} alt={p.name} className="pos-menu-photo-pro">
+                <span className="pos-menu-emoji-pro">{emoji}</span>
+              </TilePicture>
               {!isCombo && stockOf ? <StockPill available={stockOf(p)} /> : null}
             </div>
             <div className="pos-menu-info-pro">
@@ -127,14 +124,6 @@ export const MenuGrid: React.FC<Props> = ({ products, locked, onPick, variant, s
   );
 };
 
-/** Hide a failed photo and show the monogram that follows it. */
-const showFallback = (e: React.SyntheticEvent<HTMLImageElement>) => {
-  const img = e.currentTarget;
-  img.style.display = 'none';
-  const fallback = img.nextElementSibling as HTMLElement | null;
-  if (fallback) fallback.style.display = '';
-};
-
 const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick, stockOf }) => (
   <div className="pos-menus-grid-pro pos-rgrid">
     {products.map((p) => {
@@ -151,10 +140,9 @@ const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick
         >
           {isCombo ? <span className="pos-rcard-badge">{tx('Combo')}</span> : null}
           <span className="pos-rcard-media" style={p.image ? undefined : { background: tint.bg }}>
-            {p.image ? <img src={p.image} alt="" loading="lazy" onError={showFallback} /> : null}
-            <span className="pos-rcard-mono" style={{ color: tint.fg, display: p.image ? 'none' : undefined }}>
-              {monogram(p.name)}
-            </span>
+            <TilePicture src={p.image}>
+              <span className="pos-rcard-mono" style={{ color: tint.fg }}>{monogram(p.name)}</span>
+            </TilePicture>
             {!isCombo && stockOf ? <StockPill available={stockOf(p)} /> : null}
           </span>
           <span className="pos-rcard-name">{p.name}</span>

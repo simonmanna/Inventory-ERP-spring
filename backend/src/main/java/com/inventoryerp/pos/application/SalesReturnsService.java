@@ -168,10 +168,15 @@ public class SalesReturnsService {
         nestPartner(inv);
         List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT ii.id, ii.description, ii.\"variantName\","
                 + " ii.\"productId\", ii.\"menuItemId\", ii.quantity, ii.\"refundedQty\","
-                + " ii.quantity - ii.\"refundedQty\" AS remaining, ii.\"unitPrice\", ii.subtotal, ii.\"taxAmount\", ii.total"
+                + " ii.quantity - ii.\"refundedQty\" AS remaining, ii.\"unitPrice\", ii.subtotal, ii.\"taxAmount\", ii.total,"
+                // the rounding and the service charge of a bill: no goods, and the refund adds them by itself
+                + " ii.\"lineKind\""
                 + " FROM \"InvoiceItem\" ii WHERE ii.\"invoiceId\" = ? AND ii.\"organizationId\" = ?"
                 + " ORDER BY ii.\"lineNumber\" ASC, ii.\"createdAt\" ASC").params(invoiceId, orgId));
         for (Map<String, Object> l : lines) {
+            if (l.get("lineKind") == null) {
+                l.remove("lineKind"); // goods
+            }
             BigDecimal qty = SqlRows.dec(l, "quantity");
             BigDecimal gross = SqlRows.dec(l, "subtotal").add(SqlRows.dec(l, "taxAmount"));
             // Per-unit refund value, matching the refund engine's pro-rata (subtotal + tax) × qty / quantity.

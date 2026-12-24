@@ -331,12 +331,34 @@ public class CurrencyService {
         return resolve(fromCode, toCode, statedRate, date, true, null);
     }
 
+    /**
+     * ADR-S108: a rate that was settled under the policy for {@code context} when the document was entered, posted now
+     * (an opening balance is entered by one person and approved by another). It is not judged a second time; the
+     * policy's own rate is recorded beside it.
+     */
+    public Resolution settled(String fromCode, String toCode, BigDecimal rate, Instant date, String context) {
+        if (rate.signum() <= 0) {
+            throw ApiException.badRequest("exchangeRate must be greater than zero");
+        }
+        Policy p = policy(context);
+        BigDecimal table = tableRate(p, fromCode, toCode, date);
+        boolean ofTable = table != null && table.setScale(8, RoundingMode.HALF_UP).compareTo(rate.setScale(8,
+                RoundingMode.HALF_UP)) == 0;
+        return new Resolution(fromCode, toCode, rate, ofTable ? "table" : "document", date, p.rateType(), context,
+                table, null);
+    }
+
+    /** The rate table's rate for {@code date} as {@code p} asks for it, or {@code null}. */
+    private BigDecimal tableRate(Policy p, String fromCode, String toCode, Instant date) {
+        return "official".equals(p.rateType()) && !p.requireApprovedRate()
+                ? findRate(fromCode, toCode, date)
+                : findRate(fromCode, toCode, date, p.rateType(), p.requireApprovedRate());
+    }
+
     private Resolution resolve(String fromCode, String toCode, Object explicitRate, Instant date, boolean oneIsStated,
             String context) {
         Policy p = policy(context);
-        BigDecimal table = "official".equals(p.rateType()) && !p.requireApprovedRate()
-                ? findRate(fromCode, toCode, date)
-                : findRate(fromCode, toCode, date, p.rateType(), p.requireApprovedRate());
+        BigDecimal table = tableRate(p, fromCode, toCode, date);
         if (explicitRate != null) {
             BigDecimal stated = Money.dec(explicitRate);
             if (stated.signum() <= 0) {
@@ -406,12 +428,17 @@ public class CurrencyService {
         return listRates(fromCode, toCode, limit, null, null);
     }
 
-    /** FX-2 B: rates filtered by type and status; rows also carry id, type, status and who entered / approved them. */
+    /**
+     * FX-2 B: rates filtered by type and status; rows also carry id, type, status and who entered / approved them, and
+     * (ADR-S106) the pair, the rate it replaces and the reason where they are known: what an approver has to see.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listRates(String fromCode, String toCode, int limit, String rateType,
             String status) {
         StringBuilder sql = new StringBuilder("SELECT \"asOf\", rate, source, id, \"rateType\", status, \"createdBy\","
-                + " \"approvedBy\", (\"organizationId\" IS NULL) AS shared FROM \"CurrencyRate\" WHERE"
+                + " \"approvedBy\", (\"organizationId\" IS NULL) AS shared, \"fromCode\", \"toCode\", \"previousRate\","
+                + " reason, (SELECT nullif(btrim(concat_ws(' ', u.\"firstName\", u.\"lastName\")), '') FROM \"User\" u"
+                + " WHERE u.id = \"CurrencyRate\".\"createdBy\") AS \"createdByName\" FROM \"CurrencyRate\" WHERE"
                 + " (\"organizationId\" IS NULL OR \"organizationId\" = ?)");
         List<Object> params = new java.util.ArrayList<>();
         params.add(tenant());
@@ -449,6 +476,11 @@ public class CurrencyService {
                     m.put("createdBy", rs.getString(7));
                     m.put("approvedBy", rs.getString(8));
                     m.put("shared", rs.getBoolean(9));
+                    m.put("fromCode", rs.getString(10));
+                    m.put("toCode", rs.getString(11));
+                    m.put("previousRate", rs.getBigDecimal(12));
+                    m.put("reason", rs.getString(13));
+                    m.put("createdByName", rs.getString(14));
                     return m;
                 }).list();
     }

@@ -302,6 +302,29 @@ class FxTreasuryIT extends AccountingFixtures {
         assertThat(st.get("currencyState").asString()).isEqualTo("designated");
     }
 
+    @Test
+    @DisplayName("the ledger of a foreign account runs in its own currency beside the book value, over pages and dates")
+    void ledgerInOwnCurrency() {
+        Setup s = setup("3700");
+        String usd = bank(s.b(), s.ccy());
+        entryOf(deposit(s, usd, 250, null));
+        entryOf(withdraw(s, usd, 50, 3800));
+        entryOf(deposit(s, usd, 10, null));
+        String path = "/accounts/cash-flow/" + usd + "/transactions?pageSize=2";
+        JsonNode one = okAs(s.b(), 200, "GET", path, null).get("data");
+        assertThat(one.get(0).get("foreignAmount").asString()).isEqualTo("10");
+        assertThat(one.get(0).get("foreignRunningBalance").asString()).isEqualTo("210");
+        assertThat(one.get(1).get("foreignAmount").asString()).isEqualTo("-50");
+        assertThat(one.get(1).get("foreignRunningBalance").asString()).isEqualTo("200");
+        assertThat(one.get(1).get("runningBalance").asString()).isEqualTo("740000");
+        JsonNode two = okAs(s.b(), 200, "GET", path + "&page=2&to=" + s.today(), null).get("data");
+        assertThat(two.get(0).get("foreignRunningBalance").asString()).isEqualTo("250");
+        String home = mapped(s.b().org(), "default_bank");
+        for (JsonNode row : okAs(s.b(), 200, "GET", "/accounts/cash-flow/" + home + "/transactions", null).get("data")) {
+            assertThat(row.get("foreignAmount").isNull()).isTrue();
+        }
+    }
+
     // ------------------------------------------------------------------ revaluation
 
     @Test

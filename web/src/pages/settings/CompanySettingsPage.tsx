@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Save, Loader2, Landmark, BookOpen, ArrowLeftRight, Coins, Boxes, UserPlus, KeyRound, Mail, Check, Building2, Users, ReceiptText, Settings as SettingsIcon, ShieldCheck, ShoppingCart, Percent, DollarSign, FileText } from 'lucide-react';
+import { Save, Loader2, Landmark, BookOpen, ArrowLeftRight, Coins, Boxes, UserPlus, KeyRound, Mail, Building2, Users, ReceiptText, Settings as SettingsIcon, ShieldCheck, ShoppingCart, Percent, DollarSign, FileText } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
@@ -471,8 +472,6 @@ export function CompanySettingsPage() {
   const [inviteFirst, setInviteFirst] = useState('');
   const [inviteLast, setInviteLast] = useState('');
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const [oldPwd, setOldPwd] = useState('');
-  const [newPwd, setNewPwd] = useState('');
 
   const [invCosting, setInvCosting] = useState('');
   const [invPicking, setInvPicking] = useState('FEFO');
@@ -605,19 +604,6 @@ export function CompanySettingsPage() {
   const deactivate = useMutation({
     mutationFn: async (id: string) => await api.patch(`/organizations/users/${id}/deactivate`),
     onSuccess: () => { notify.success(tx('Deactivated')); qc.invalidateQueries({ queryKey: ['organization-users'] }); },
-  });
-
-  const changePwd = useMutation({
-    mutationFn: async () => (await api.post('/auth/change-password', { currentPassword: oldPwd, newPassword: newPwd })).data,
-    onSuccess: () => {
-      notify.success(tx('Password changed — please sign in again'));
-      setPasswordOpen(false);
-      setOldPwd('');
-      setNewPwd('');
-      auth.clear();
-      window.location.href = '/login';
-    },
-    onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Failed')),
   });
 
   // -- Derived --
@@ -1092,27 +1078,7 @@ export function CompanySettingsPage() {
       </Dialog>
 
       {/* Change password dialog */}
-      <Dialog open={passwordOpen} onOpenChange={setPasswordOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{tx('Change password')}</DialogTitle></DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <label className="text-sm font-medium">{tx('Current password')}</label>
-              <Input type="password" value={oldPwd} onChange={(e) => setOldPwd(e.target.value)} className="mt-1" />
-            </div>
-            <div>
-              <label className="text-sm font-medium">{tx('New password (min 8 chars)')}</label>
-              <Input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} className="mt-1" />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPasswordOpen(false)}>{tx('Cancel')}</Button>
-            <Button onClick={() => changePwd.mutate()} disabled={!oldPwd || newPwd.length < 8 || changePwd.isPending}>
-              <Check className="mr-2 h-4 w-4" />{tx('Change')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <OwnPasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
     </div>
   );
 }

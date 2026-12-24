@@ -271,6 +271,17 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
     val paymentMethods by vm.paymentMethods.collectAsStateWithLifecycle()
     val tipsEnabled by vm.tipsEnabled.collectAsStateWithLifecycle()
     LaunchedEffect(showCheckout, splitCheckout) { if (showCheckout || splitCheckout) vm.clearError() }
+    // ADR-S106: the rates grow old while the sheet is open, and a sync brings new ones: look again now and then.
+    val desk by vm.desk.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(showCheckout || splitCheckout) {
+        if (!showCheckout && !splitCheckout) return@LaunchedEffect
+        if (vm.ratesNeedSync()) com.poscafe.pos.sync.SyncWorker.syncNow(context, replace = false)
+        while (true) {
+            vm.refreshDesk()
+            kotlinx.coroutines.delay(15_000)
+        }
+    }
 
     if (showCheckout) {
         CheckoutSheet(
@@ -280,9 +291,10 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             hasCustomer = selectedCustomer != null,
             methods = paymentMethods,
             onDismiss = { showCheckout = false },
+            desk = desk,
             tipsEnabled = tipsEnabled,
-            onCharge = { tenders, tip ->
-                vm.charge(tenders, onDone = { showCheckout = false }, tip = tip)
+            onCharge = { tenders, tip, change ->
+                vm.charge(tenders, onDone = { showCheckout = false }, tip = tip, change = change)
             },
         )
     }
@@ -304,9 +316,10 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             hasCustomer = selectedCustomer != null,
             methods = paymentMethods,
             onDismiss = { splitCheckout = false },
+            desk = desk,
             tipsEnabled = tipsEnabled,
-            onCharge = { tenders, tip ->
-                vm.settleLines(splitSelection, tenders, onDone = { splitCheckout = false }, tip = tip)
+            onCharge = { tenders, tip, change ->
+                vm.settleLines(splitSelection, tenders, onDone = { splitCheckout = false }, tip = tip, change = change)
             },
         )
     }
@@ -334,8 +347,8 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
         OpenSessionDialog(
             options = vm.opening,
             error = vm.openError,
-            onOpen = { registerId, float, sourceId, notes ->
-                vm.openSession(registerId, float, sourceId, notes) { showOpenSession = false }
+            onOpen = { registerId, float, sourceId, notes, others ->
+                vm.openSession(registerId, float, sourceId, notes, others) { showOpenSession = false }
             },
             onDismiss = { showOpenSession = false },
         )

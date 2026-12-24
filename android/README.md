@@ -228,6 +228,21 @@ treated basePrice as MINOR (÷100 on pull, ×100 on push) and sold menu items at
 by an old build are not rewritten — that is what was charged; void them in the
 back office if needed.
 
+## Other currencies and cash in whole steps (ADR-S106)
+
+A till can take dollars or pounds next to the company's currency and rounds its cash to the smallest coin, by the rules of
+the server and the web till:
+
+- `TillCurrencyEngine` (sums, exact decimals), `TillPayment` (a bill paid in several currencies: what is left, what goes
+  back, what the sale sends), `PaymentDesk` (what this till may take right now). All three are pure Kotlin.
+- The rates, drawers and the rounding come with the `settings` scope of every pull (`pos.tillCurrencies`, `pos.cashRounding`).
+  Other currencies are taken only while the last sync is at most 24 hours old and in a shift opened with a drawer for them.
+- `app/src/test/resources/till-currency-vectors.json` is one file for the server, the web and the phone. It is generated:
+  change `tools/till-currency-vectors/generate.py`, never the file (`--check` says whether it is up to date).
+- `contract-tests/sync-protocol/till-currency/`: `pull.json` is written by the backend test `PosTillCurrencyPhoneIT`,
+  `android.json` by `TillCurrencyGoldenTest` with it; the backend test then replays `android.json`. After a wanted change run
+  them in that order with `UPDATE_GOLDEN=1`, then the backend test once more without it.
+
 ## Networking
 
 Plain HTTP is accepted only for local-network servers (private, loopback and
@@ -365,7 +380,9 @@ customer, time, amount and status (Paid, Pending sync, Sync failed, Part refund,
 searchable by receipt number, customer, cashier or item. A receipt opens to its lines, tax,
 payments, refunds, cost and gross profit, and whether the back office has it. Total Sales, Total
 Profit and Total Orders are compared with the period before (yesterday, last week, last month, or
-the same number of days before a custom range). The bell lists what needs a look: rejected or
+the same number of days before a custom range). Under them three lines read **Sales**, **Refunds**
+and **Net sales**, label and amount joined by dots as on a till slip, the same three lines as on the
+Summary's sales card. The bell lists what needs a look: rejected or
 unsynced receipts, refunds and voids, drawers closed short or over, and shifts left open from an
 earlier day. The other tabs are the overview, items, item groups, shifts and cash flow.
 
@@ -376,6 +393,53 @@ database, so it works offline and covers what this device sold. Line amounts are
 sale total, so items, groups and payment methods reconcile with net sales (`PosReport`, tested in
 `PosReportTest`; the screen in `PosReportScreenTest`, which can save screenshots to
 `$POS_SNAPSHOT_DIR`).
+
+When a payment-method filter is on, a sale paid with two methods counts under each method with the
+same share of its cost as of its amount. Before this, the whole cost landed under each method, so a
+filtered profit could go wrong, even negative.
+
+Refunds and voids count on the day they were given. Total Profit, the gross margin and the tax
+collected are after refunds: a refund takes back its share of the sale's value and tax, and the cost
+of goods put back on the shelf comes off the cost of goods, while wasted or unreturned goods stay a
+cost. The profit a refund takes back lands in the hour and day it was given, so the profit trend
+still adds up to Total Profit. Under a cashier, payment-method, order-type or item-group filter, a
+refund counts when its sale matches the filter, whatever day that sale was made, so the filtered
+figures add up to the whole till; a payment-method filter takes that method's share of the sale. A
+shift filter counts the refunds given in that shift, as the shift's Z report does. The cash-flow tab's
+cash refunds keep their own rule. Items and item groups show what was sold, before refunds.
+
+## Summary
+
+The dashboard's **Summary** tile, and the first entry in the POS sidebar, open a one-page summary of
+the period. It has four cards:
+
+- **Sales**: what customers paid and kept: sales less refunds and voids, tax included. It shows the
+  change from the period before and a small trend line, then three lines, **Sales**, **Refunds** and
+  **Net sales** (the same as under the POS report's totals), then receipts, the average sale and the
+  tax in the amount.
+- **Expenses**: the total, then the biggest categories as bars. A category typed in different cases
+  counts once, and the smallest ones fold into *Other*.
+- **Sales vs cost of goods**: one bar splits the sales without tax into the cost of goods and the
+  gross profit, with the cost share and the margin.
+- **Profit after expenses**: gross profit less expenses, in red when the expenses are bigger.
+
+The filters are kept short: Today, This Week, This Month or Custom (quick picks such as last month,
+or two dates), plus a cashier and a payment method. Both filters narrow sales and expenses alike.
+Each figure is compared with the period before. The share icon exports the summary as CSV; a typed
+category or name that starts like a spreadsheet formula (`=`, `+`, `-`, `@`) is written as text.
+
+The Summary reads the same records through the same engine as the POS report and nets refunds the
+same way (see the POS report above), so its net sales and gross profit are the POS report's Net sales
+and Total Profit for the same period and filters.
+
+Only expenses recorded on this till are included: expenses entered in the web ERP are not synced
+down to the device, and the screen says so. Expenses the server refused and a manager discarded are
+left out. The sums run off the main thread; if the till's records cannot be read, the screen says so
+and offers *Try again*. The figures are in `PosSummary` (tested in `PosSummaryTest`), the periods in
+`ReportWindow` (`SummaryLogicTest`), the loading in `SummaryViewModel` (`SummaryViewModelTest`, on an
+in-memory database), and the screen is tested in `SummaryScreenTest` (phone, small phone, tablet,
+large text, right-to-left, dark, empty and failed). It replaces the old Reports screen. That screen
+also listed purchases, stock in and out, and waste; the web ERP still covers those.
 
 ## Not built yet
 

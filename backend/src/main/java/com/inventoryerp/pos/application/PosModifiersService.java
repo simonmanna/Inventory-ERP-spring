@@ -605,7 +605,9 @@ public class PosModifiersService {
             // POS readiness W3 (deviation from Nest, V863): a component may name one variant of its product
             Object variantId = it.get("variantId") == null || it.get("variantId").toString().isBlank() ? null
                     : it.get("variantId");
-            if (variantId != null && jdbc.sql("SELECT count(*) FROM \"ProductVariant\" WHERE id = ? AND \"productId\" = ?"
+            if (variantId == null) {
+                PosMenuService.assertVariantNamed(jdbc, orgId, it.get("productId"));
+            } else if (jdbc.sql("SELECT count(*) FROM \"ProductVariant\" WHERE id = ? AND \"productId\" = ?"
                     + " AND \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
                     .params(variantId, it.get("productId"), orgId).query(Long.class).single() == 0) {
                 throw ApiException.badRequest("Combo component variant does not belong to its product");

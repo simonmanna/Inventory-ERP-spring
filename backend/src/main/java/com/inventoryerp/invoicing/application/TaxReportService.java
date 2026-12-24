@@ -6,6 +6,7 @@ import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -59,7 +60,7 @@ public class TaxReportService {
                 + " sum(dl.subtotal * d.\"exchangeRate\") AS taxable, sum(dl.\"taxAmount\" * d.\"exchangeRate\") AS tax,"
                 + " count(DISTINCT d.id) AS docs FROM \"DocumentLine\" dl JOIN \"Document\" d ON d.id = dl.\"documentId\""
                 + " WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text IN ('sales_invoice', 'credit_note',"
-                + " 'vendor_bill', 'debit_note') AND d.status::text IN " + POSTED
+                + " 'vendor_bill', 'debit_note') AND d.status::text IN " + POSTED + " AND " + OpeningDocument.not("d")
                 + " AND NOT EXISTS (SELECT 1 FROM \"DocumentLineTax\" x WHERE x.\"documentLineId\" = dl.id)");
         List<Object> params = new ArrayList<>(List.of(org()));
         range(docSql, params, "d.\"issueDate\"", from, to);
@@ -73,7 +74,8 @@ public class TaxReportService {
                 + " sum(x.base * d.\"exchangeRate\") AS taxable, sum(x.amount * d.\"exchangeRate\") AS tax,"
                 + " count(DISTINCT d.id) AS docs FROM \"DocumentLineTax\" x JOIN \"Document\" d ON d.id = x.\"documentId\""
                 + " WHERE d.\"organizationId\" = ? AND x.kind IN ('tax', 'reverse_charge') AND d.\"documentType\"::text"
-                + " IN ('sales_invoice', 'credit_note', 'vendor_bill', 'debit_note') AND d.status::text IN " + POSTED);
+                + " IN ('sales_invoice', 'credit_note', 'vendor_bill', 'debit_note') AND d.status::text IN " + POSTED
+                + " AND " + OpeningDocument.not("d"));
         List<Object> brkParams = new ArrayList<>(List.of(org()));
         range(brkSql, brkParams, "d.\"issueDate\"", from, to);
         if (branchId != null && !branchId.isBlank()) {
@@ -279,7 +281,11 @@ public class TaxReportService {
         }
     }
 
-    /** Movement on the tax accounts in the period: credit - debit (positive = owed to the authority). */
+    /**
+     * Movement on the tax accounts in the period: credit - debit (positive = owed to the authority). Tax owed from
+     * before the cut-off date (ADR-S108) is not on this company's documents, so it is left out of the comparison with
+     * them.
+     */
     private Map<String, Object> gl(Instant from, Instant to, String branchId,
             java.util.Collection<Map<String, Object>> taxes) {
         Set<String> accounts = new LinkedHashSet<>();
@@ -300,7 +306,8 @@ public class TaxReportService {
         if (!accounts.isEmpty()) {
             StringBuilder sql = new StringBuilder("SELECT a.id, a.code, a.name, COALESCE(sum(l.\"baseDebit\"), 0) AS d,"
                     + " COALESCE(sum(l.\"baseCredit\"), 0) AS c FROM \"Account\" a LEFT JOIN (\"JournalLine\" l JOIN"
-                    + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" AND e.status::text IN ('posted', 'reversed')");
+                    + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" AND e.status::text IN ('posted', 'reversed')"
+                    + LedgerQueries.MOVEMENTS);
             List<Object> params = new ArrayList<>();
             if (from != null) {
                 sql.append(" AND e.\"postingDate\" >= ?");

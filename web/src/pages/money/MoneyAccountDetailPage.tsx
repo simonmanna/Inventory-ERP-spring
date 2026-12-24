@@ -9,8 +9,25 @@ import { MoneyActivityList } from '@/components/money/MoneyActivityList';
 import { MoneyOperationDialog, type MoneyOperationMode } from '@/components/money/MoneyOperationDialog';
 import { AccountTypeIcon, CategoryBadge, LoadError, MoneyAmount, MoneySectionNav, Pager, StatCard, accountTypeLabel, useOrgTimezone } from '@/components/money/money-ui';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+
+const unsigned = (v?: string | null) => (v == null ? v : v.replace(/^-/, ''));
+
+/** A foreign account's figure in its own currency, with the book value in the company's currency under it. */
+function LedgerAmount({ own, ownCurrency, book, currency, sign, className }: {
+  own?: string | null; ownCurrency?: string | null; book: string; currency: string | null; sign?: 'in' | 'out'; className?: string;
+}) {
+  if (own == null) return <MoneyAmount value={book} currency={currency} sign={sign} className={className} />;
+  return (
+    <span className="inline-flex flex-col items-end">
+      <MoneyAmount value={sign ? unsigned(own) : own} currency={ownCurrency} sign={sign} className={className} />
+      <MoneyAmount value={book} currency={currency} muted className="text-xs font-normal" />
+    </span>
+  );
+}
 
 export function MoneyAccountDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -18,13 +35,15 @@ export function MoneyAccountDetailPage() {
   const [view, setView] = useState<'activity' | 'ledger'>('activity');
   const [page, setPage] = useState(1);
   const [ledgerPage, setLedgerPage] = useState(1);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [op, setOp] = useState<MoneyOperationMode | null>(null);
 
   const timeZone = useOrgTimezone();
   const { data: accounts = [], isLoading: loadingAccounts, isError: accountsError, refetch: refetchAccounts, isFetching: fetchingAccounts } = useCashAccounts();
   const account = (accounts as CashAccount[]).find((a) => a.id === id);
   const activity = useMoneyActivity({ accountId: id, page, pageSize: 20 });
-  const ledger = useCashAccountTransactions(view === 'ledger' ? id : undefined, { page: ledgerPage, pageSize: 25 });
+  const ledger = useCashAccountTransactions(view === 'ledger' ? id : undefined, { page: ledgerPage, pageSize: 25, from: from || undefined, to: to || undefined });
 
   if (loadingAccounts) {
     return <div className="flex h-48 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>;
@@ -85,7 +104,7 @@ export function MoneyAccountDetailPage() {
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="col-span-2 sm:col-span-1">
-        <StatCard tone="primary" label={tx('Book balance{{v1}}', { v1: currency ? ` (${currency})` : '' })} value={<MoneyAmount value={account.balance} currency={currency} className={cn(Number(account.balance) < 0 && 'text-destructive')} />} hint={account.lastActivityAt ? tx('Last activity {{v1}}', { v1: new Date(account.lastActivityAt).toLocaleString(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' }) }) : tx('No activity yet')} />
+        <StatCard tone="primary" label={tx('Book balance{{v1}}', { v1: currency ? ` (${currency})` : '' })} value={<MoneyAmount value={account.balance} currency={currency} className={cn(Number(account.balance) < 0 && 'text-destructive')} />} hint={account.foreignBalance != null ? <>{tx('Balance in {{currency}}', { currency: account.currencyCode ?? '' })}: <MoneyAmount value={account.foreignBalance} currency={account.currencyCode} className="font-semibold text-foreground" /></> : account.lastActivityAt ? tx('Last activity {{v1}}', { v1: new Date(account.lastActivityAt).toLocaleString(undefined, { timeZone, dateStyle: 'medium', timeStyle: 'short' }) }) : tx('No activity yet')} />
         </div>
         <StatCard label={tx('In today')} value={<MoneyAmount value={account.todayIn ?? 0} currency={currency} className="text-emerald-700 dark:text-emerald-400" />} />
         <StatCard label={tx('Out today')} value={<MoneyAmount value={account.todayOut ?? 0} currency={currency} className="text-rose-700 dark:text-rose-400" />} />
@@ -121,6 +140,19 @@ export function MoneyAccountDetailPage() {
         ))}
       </div>
 
+      {view === 'ledger' ? (
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1">
+            <Label htmlFor="ledger-from">{tx('From')}</Label>
+            <Input id="ledger-from" type="date" max={to || undefined} value={from} onChange={(e) => { setFrom(e.target.value); setLedgerPage(1); }} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ledger-to">{tx('To')}</Label>
+            <Input id="ledger-to" type="date" min={from || undefined} value={to} onChange={(e) => { setTo(e.target.value); setLedgerPage(1); }} />
+          </div>
+        </div>
+      ) : null}
+
       {view === 'activity' ? (
         activity.isLoading ? (
           <div className="flex h-32 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>
@@ -139,7 +171,7 @@ export function MoneyAccountDetailPage() {
       ) : ledger.isLoading || !ledger.data ? (
         <div className="flex h-32 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>
       ) : ledger.data.data.length === 0 ? (
-        <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">{tx('No ledger lines yet.')}</p>
+        <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">{from || to ? tx('No ledger lines in these dates.') : tx('No ledger lines yet.')}</p>
       ) : (
         <>
           {/* Phones: one card per ledger line, balance kept visible. */}
@@ -155,8 +187,8 @@ export function MoneyAccountDetailPage() {
                       <span className="block text-xs tabular-nums text-muted-foreground">{new Date(t.postingDate).toLocaleDateString(undefined, { timeZone, dateStyle: 'medium' })}</span>
                     </span>
                     <span className="shrink-0 text-right">
-                      <MoneyAmount value={isIn ? t.baseDebit : t.baseCredit} currency={currency} sign={isIn ? 'in' : 'out'} className={cn('font-semibold', isIn ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')} />
-                      <span className="mt-1 block text-xs text-muted-foreground">{tx('Balance')} <MoneyAmount value={t.runningBalance} currency={currency} /></span>
+                      <LedgerAmount own={t.foreignAmount} ownCurrency={account.currencyCode} book={isIn ? t.baseDebit : t.baseCredit} currency={currency} sign={isIn ? 'in' : 'out'} className={cn('font-semibold', isIn ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')} />
+                      <span className="mt-1 block text-xs text-muted-foreground">{tx('Balance')} <LedgerAmount own={t.foreignRunningBalance} ownCurrency={account.currencyCode} book={t.runningBalance} currency={currency} /></span>
                     </span>
                   </Link>
                 </li>
@@ -183,9 +215,9 @@ export function MoneyAccountDetailPage() {
                     <td className="max-w-[280px] truncate px-3 py-2.5" title={t.description ?? undefined}>
                       <Link to={`/journal-entries/${t.journalEntryId}`} className="hover:underline">{t.description || t.entryNumber}</Link>
                     </td>
-                    <td className="px-3 py-2.5 text-right">{Number(t.baseDebit) > 0 ? <MoneyAmount value={t.baseDebit} currency={currency} className="text-emerald-700 dark:text-emerald-400" /> : ''}</td>
-                    <td className="px-3 py-2.5 text-right">{Number(t.baseCredit) > 0 ? <MoneyAmount value={t.baseCredit} currency={currency} className="text-rose-700 dark:text-rose-400" /> : ''}</td>
-                    <td className="px-3 py-2.5 text-right font-medium"><MoneyAmount value={t.runningBalance} currency={currency} /></td>
+                    <td className="px-3 py-2.5 text-right">{Number(t.baseDebit) > 0 ? <LedgerAmount own={unsigned(t.foreignAmount)} ownCurrency={account.currencyCode} book={t.baseDebit} currency={currency} className="text-emerald-700 dark:text-emerald-400" /> : ''}</td>
+                    <td className="px-3 py-2.5 text-right">{Number(t.baseCredit) > 0 ? <LedgerAmount own={unsigned(t.foreignAmount)} ownCurrency={account.currencyCode} book={t.baseCredit} currency={currency} className="text-rose-700 dark:text-rose-400" /> : ''}</td>
+                    <td className="px-3 py-2.5 text-right font-medium"><LedgerAmount own={t.foreignRunningBalance} ownCurrency={account.currencyCode} book={t.runningBalance} currency={currency} /></td>
                   </tr>
                 ))}
               </tbody>

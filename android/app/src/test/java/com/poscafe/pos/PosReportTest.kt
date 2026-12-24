@@ -4,6 +4,7 @@ import com.poscafe.pos.data.local.entity.LocalCashMovementEntity
 import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.repo.PosReport
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDate
@@ -116,6 +117,19 @@ class PosReportTest {
     }
 
     @Test
+    fun `method filter gives a split sale its share of the cost`() {
+        // Sale b: 20,000 holding 1,000 of cost, paid 5,000 by card and 15,000 in cash.
+        val card = build(PosReport.Filter(day, day, method = "card"))
+        assertEquals(250.0, card.cogs, 0.001)
+        assertEquals(5000.0 - 500.0 - 250.0, card.profit, 0.001)
+        val cash = build(PosReport.Filter(day, day, method = "cash"))
+        assertEquals(2000.0 + 750.0, cash.cogs, 0.001)
+        assertEquals(cash.profit, cash.byHour.sumOf { it.profit }, 0.001)
+        // Unfiltered, every sale carries its whole cost.
+        assertEquals(3000.0, build().cogs, 0.001)
+    }
+
+    @Test
     fun `receipt status - refunds and voids win over sync state`() {
         val later = LocalRefundEntity("r2", "b", null, "refund", "cold", 5000.0, null, "s1", at(18), "queued", null)
         val void = LocalRefundEntity("r3", "e", null, "void", "wrong item", 4000.0, "mgr", "s1", at(16), "pushed", null)
@@ -159,11 +173,77 @@ class PosReportTest {
     @Test
     fun `profit by hour and day adds up to the profit`() {
         val r = build()
-        // Gross 30000, tax 3000, cost of 3 teas 3000.
-        assertEquals(24000.0, r.profit, 0.001)
+        // Gross 30000, tax 3000, cost of 3 teas 3000: 24000 as sold. The 13:00 refund of sale a takes back its 7000
+        // (10000 less 1000 tax less the 2000 of tea back on the shelf): 17000.
+        assertEquals(17000.0, r.profit, 0.001)
         assertEquals(r.profit, r.byHour.sumOf { it.profit }, 0.001)
         assertEquals(r.profit, r.byDay.sumOf { it.profit }, 0.001)
         assertEquals(10000.0 - 1000.0 - 2000.0, r.byHour[9].profit, 0.001)
+        // The refund lands in the hour it was given; the takings by hour stay as rung up.
+        assertEquals(-7000.0, r.byHour[13].profit, 0.001)
+        assertEquals(0.0, r.byHour[13].amount, 0.001)
+    }
+
+    @Test
+    fun `net sales, tax, cost and profit are after refunds`() {
+        val r = build()
+        assertEquals(30000.0, r.gross, 0.001)
+        assertEquals(10000.0, r.refunds, 0.001)
+        assertEquals(20000.0, r.net, 0.001)
+        assertEquals(1, r.refundCount)
+        assertEquals(0, r.voidCount)
+        // Sale a's 1000 tax goes back, and its two teas (cost 2000) went back on the shelf.
+        assertEquals(1000.0, r.refundTax, 0.001)
+        assertEquals(2000.0, r.netTax, 0.001)
+        assertEquals(2000.0, r.refundCost, 0.001)
+        assertEquals(1000.0, r.netCogs, 0.001)
+        assertEquals(r.net - r.netTax - r.netCogs, r.profit, 0.001)
+        // Thrown away instead, the teas (cost 2000) stay a cost: 2000 less profit.
+        val wasted = refunds.map { it.copy(stockDisposition = "waste") }
+        val w = PosReport.build(sales, wasted, moves, PosReport.Filter(day, day), zone, lookups)
+        assertEquals(3000.0, w.netCogs, 0.001)
+        assertEquals(15000.0, w.profit, 0.001)
+    }
+
+    @Test
+    fun `a shift counts the refunds given in it, as its Z report does`() {
+        // Sale a was rung up in shift s1; its refund is given in shift s2, after the change of shift.
+        val late = listOf(refunds.single().copy(cashSessionLocalId = "s2"))
+        val s1 = PosReport.build(sales, late, moves, PosReport.Filter(day, day, sessionId = "s1"), zone, lookups)
+        assertEquals(30000.0, s1.gross, 0.001)
+        assertEquals(0.0, s1.refunds, 0.001)
+        assertEquals(24000.0, s1.profit, 0.001)
+        val s2 = PosReport.build(sales, late, moves, PosReport.Filter(day, day, sessionId = "s2"), zone, lookups)
+        assertEquals(0, s2.count)
+        assertEquals(10000.0, s2.refunds, 0.001)
+        assertEquals(-10000.0, s2.net, 0.001)
+        assertEquals(-7000.0, s2.profit, 0.001)
+        // Unfiltered it counts once.
+        assertEquals(10000.0, PosReport.build(sales, late, moves, PosReport.Filter(day, day), zone, lookups).refunds, 0.001)
+    }
+
+    @Test
+    fun `money in another currency has its own drawer`() {
+        val paidInDollars = sale(
+            "x", 9, 35000.0, tea2,
+            """[{"method":"cash","amount":35000,"tenderCurrency":"USD","tenderAmount":10,"rateId":"b","rate":3900}]""",
+        ).copy(changeJson = """[{"currency":"USD","amount":1,"rateId":"s","value":3950,"rate":3950},{"currency":"UGX","amount":100,"value":100}]""")
+        val inShillings = sale("y", 10, 39300.0, tea2, """[{"method":"cash","amount":39300}]""")
+        val back = LocalRefundEntity("r9", "x", null, "refund", "wrong", 35000.0, null, "s1", at(16), "pushed", null, cashAmount = 35000.0)
+        val out = LocalCashMovementEntity("m9", "s1", "pay_out", 4.0, "To the safe", at(15), "pushed", currencyCode = "USD")
+        val names = PosReport.Lookups({ "Sarah" }, { _, _ -> "Food" }, { _, _ -> 0.0 }, baseCurrency = "UGX")
+        val r = PosReport.build(listOf(paidInDollars, inShillings), listOf(back), moves.takeLast(1) + out, PosReport.Filter(day, day), zone, names)
+
+        // What was sold counts in shillings, whatever it was paid in.
+        assertEquals(74300.0, r.gross, 0.001)
+        assertEquals(74300.0, r.byMethod.single { it.key == "cash" }.amount, 0.001)
+        // The shillings drawer: 39,300 in, 100 of change and the refund out, 1,000 paid in. The dollars are not in it.
+        assertEquals(39200.0, r.cash.cashSales, 0.001)
+        assertEquals(35000.0, r.cash.cashRefunds, 0.001)
+        assertEquals(0.0, r.cash.payOuts, 0.001)
+        assertEquals(5200.0, r.cash.net, 0.001)
+        val usd = r.cash.others.single()
+        assertEquals("USD 9 − 4 = 5", listOf(usd.sales, usd.payOuts, usd.net).map(TillCurrencyEngine::input).let { (a, b, c) -> "${usd.currency} $a − $b = $c" })
     }
 
     @Test

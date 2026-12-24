@@ -156,6 +156,12 @@ public class SegregationOfDutiesService {
      */
     public static final String CASH_SESSION_RECONCILE = "cash_session_reconcile";
 
+    /**
+     * ADR-S108 (owner decision 2026-12-23): whoever entered or corrected an old balance does not also approve it. Off
+     * until the company switches it on: by default one person may do both.
+     */
+    public static final String OPENING_BALANCE = "opening_balance";
+
     /** Pairs that are enforced while a company has no switch row for them, unlike the rest of the catalogue. */
     private static final Set<String> ON_WITHOUT_A_RULE = Set.of(CASH_SESSION_RECONCILE);
 
@@ -172,6 +178,8 @@ public class SegregationOfDutiesService {
                 "Matches or excludes the statement lines", "Signs off (locks) the reconciliation", false));
         PAIRS.put(CASH_SESSION_RECONCILE, new Pair(CASH_SESSION_RECONCILE, "Till shift reconciliation",
                 "Works the shift (its cashier)", "Reconciles it (makes the shift final)", false));
+        PAIRS.put(OPENING_BALANCE, new Pair(OPENING_BALANCE, "Opening balance", "Enters or corrects the old balance",
+                "Approves and posts it", false));
     }
 
     private static final String NOW = "date_trunc('milliseconds', clock_timestamp())::timestamp(3)";

@@ -26,7 +26,7 @@ import { CrmFilterBar, useCrmFilters, type FilterState } from './filter-bar';
 import { exportDeals } from './csv';
 import { BulkBar } from './bulk-bar';
 
-const GROUPS = ['stage', 'owner', 'team', 'source', 'tag', 'partner', 'city', 'country', 'status', 'priority', 'lostReason', 'createdMonth', 'closeMonth', 'wonMonth'];
+const GROUPS = ['stage', 'owner', 'team', 'source', 'campaign', 'tag', 'partner', 'city', 'country', 'status', 'priority', 'lostReason', 'createdMonth', 'closeMonth', 'wonMonth'];
 
 /** The opportunity kanban (Odoo-style) with list and grouped-table views, filters and saved searches (ADR-S010). */
 export function PipelinePage() {
@@ -363,6 +363,7 @@ export function groupFilter(groupBy: string, key: string | null): Record<string,
     case 'owner': return k ? { ownerId: k } : { unassigned: 'true' };
     case 'team': return k ? { teamId: k } : null;
     case 'source': return k ? { sourceId: k } : null;
+    case 'campaign': return k ? { campaignId: k } : null;
     case 'tag': return k ? { tagId: k } : null;
     case 'lostReason': return k ? { lostReasonId: k, status: 'lost' } : null;
     case 'partner': return k ? { partnerId: k } : null;

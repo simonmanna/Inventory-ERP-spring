@@ -56,7 +56,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         StockLocationEntity::class,
         StockLevelEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class PosDatabase : RoomDatabase() {
@@ -379,12 +379,38 @@ abstract class PosDatabase : RoomDatabase() {
             "CREATE INDEX IF NOT EXISTS `index_product_uoms_productId_uomId` ON `product_uoms` (`productId`, `uomId`)",
         )
 
+        /**
+         * v16 → v17 (ADR-S106, other currencies): the change of a sale by currency and what its total was rounded by, what
+         * the drawers of other currencies opened and were counted with, the currency and the other account of a cash
+         * movement, how a refund was paid out, and the currency a payment method's account is held in. Additive; rows
+         * from before mean the company's own currency.
+         */
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_16_17_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        /** The statements of [MIGRATION_16_17], in order (kept as data so a JVM test can check them). */
+        val MIGRATION_16_17_SQL = listOf(
+            "ALTER TABLE `local_sales` ADD COLUMN `changeJson` TEXT",
+            "ALTER TABLE `local_sales` ADD COLUMN `roundingAmount` REAL",
+            "ALTER TABLE `local_cash_sessions` ADD COLUMN `openingCurrenciesJson` TEXT",
+            "ALTER TABLE `local_cash_sessions` ADD COLUMN `closingCurrenciesJson` TEXT",
+            "ALTER TABLE `local_cash_movements` ADD COLUMN `currencyCode` TEXT",
+            "ALTER TABLE `local_cash_movements` ADD COLUMN `counterpartAccountId` TEXT",
+            "ALTER TABLE `local_refunds` ADD COLUMN `cashAmount` REAL",
+            "ALTER TABLE `local_refunds` ADD COLUMN `tendersJson` TEXT",
+            "ALTER TABLE `payment_methods` ADD COLUMN `accountCurrency` TEXT",
+        )
+
         /** Every migration, oldest first. */
         val ALL_MIGRATIONS: Array<Migration>
             get() = arrayOf(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
                 MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
                 MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
+                MIGRATION_16_17,
             )
 
         /** SQLCipher-encrypted. Passphrase stored in EncryptedSharedPreferences
