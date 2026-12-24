@@ -900,8 +900,11 @@ public class SalesReportFacts {
      * see); rows without a customer are left out. The same rows the sales reports show.
      */
     public List<CustomerDay> customerDays(LocalDate from, LocalDate to, List<String> branchIds) {
-        Filter f = new Filter(from, to, branchIds == null ? List.of() : branchIds, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        db.forReports();
         Map<String, CustomerDay> out = new LinkedHashMap<>();
         Sql s = base(f, "SELECT f.\"partnerId\" AS p, " + Dim.DAY.sql() + " AS d, f.type AS t, sum(f.revenue) AS r,"
                 + " sum(f.cost) AS c, count(DISTINCT f.\"documentId\") AS n");
@@ -911,8 +914,9 @@ public class SalesReportFacts {
             CustomerDay prev = out.getOrDefault(key, new CustomerDay(str(r.get("p")), LocalDate.parse(str(r.get("d"))),
                     BigDecimal.ZERO, BigDecimal.ZERO, 0));
             boolean credit = "credit_note".equals(r.get("t"));
-            BigDecimal rev = credit ? dec(r.get("r")).negate() : dec(r.get("r"));
-            BigDecimal cost = credit ? dec(r.get("c")).negate() : dec(r.get("c"));
+            // the fact already holds a credit note's revenue and cost as negative amounts: added as they are
+            BigDecimal rev = dec(r.get("r"));
+            BigDecimal cost = dec(r.get("c"));
             out.put(key, new CustomerDay(prev.partnerId(), prev.date(), prev.revenue().add(rev), prev.cost().add(cost),
                     prev.documents() + (credit ? 0 : dec(r.get("n")).longValue())));
         }
