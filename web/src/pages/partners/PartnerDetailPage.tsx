@@ -40,7 +40,7 @@ import { formatAmount } from '@/components/money/money-ui';
 import { useOpenCreditInvoices } from '@/pages/pos/api';
 import { RecordCreditPaymentDialog, type CreditPaymentTarget } from '@/pages/pos/RecordCreditPaymentDialog';
 import { useSupplierLedger } from '@/features/invoicing/api';
-import { useCustomerOldBalances } from '@/features/opening-balances/api';
+import { usePartnerOldBalances } from '@/features/opening-balances/api';
 import { useQuery } from '@tanstack/react-query';
 import { CrmPartnerTab } from '@/features/crm/partner-tab';
 import { tx } from '@/lib/i18n/tx';
@@ -821,7 +821,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     enabled: canSupplierFinance && !!partnerId,
     retry: false,
   });
-  const { data: oldBalances } = useCustomerOldBalances(partnerId, partnerType === 'customer' && hasPermission(PERMISSIONS.invoice.read));
+  const { data: oldBalances } = usePartnerOldBalances(partnerType, partnerId, hasPermission(partnerType === 'customer' ? PERMISSIONS.invoice.read : PERMISSIONS.expense.read));
   // `?edit=1` (from the list's Edit action) opens the general form once the record has loaded.
   const [editRequested, setEditRequested] = useState(searchParams.get('edit') === '1');
   useEffect(() => {
@@ -1084,7 +1084,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
 
         {oldBalances?.cutOffDate && (
           <TabsContent value="opening-balance" className="mt-5">
-            <OpeningBalanceTab key={partner.id} customer={{ id: partner.id, name: partner.name }} data={oldBalances} />
+            <OpeningBalanceTab key={partner.id} whose={partnerType} partner={{ id: partner.id, name: partner.name }} data={oldBalances} />
           </TabsContent>
         )}
 

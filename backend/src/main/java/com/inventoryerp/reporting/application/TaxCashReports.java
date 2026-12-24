@@ -633,7 +633,7 @@ public class TaxCashReports implements ReportProvider {
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT p.\"paymentMethod\", p.direction::text AS"
                 + " direction, count(*) AS n, sum(p.amount) AS amount FROM \"Payment\" p WHERE p.\"organizationId\" = ?"
                 + " AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND"
-                + " p.\"voidedAt\" IS NULL" + f + " GROUP BY 1, 2").params(p))) {
+                + " p.\"voidedAt\" IS NULL AND " + OpeningDocument.paid("p") + f + " GROUP BY 1, 2").params(p))) {
             String g = methodGroup((String) r.get("paymentMethod"));
             Map<String, Object> a = agg.computeIfAbsent(g, k -> new LinkedHashMap<>(Obj.of("_id", k, "method", k,
                     "receipts", BigDecimal.ZERO, "receiptCount", 0L, "payments", BigDecimal.ZERO, "paymentCount",
@@ -673,7 +673,7 @@ public class TaxCashReports implements ReportProvider {
                 + " p.reference, p.amount, 'payment' AS kind FROM \"Payment\" p LEFT JOIN \"Partner\" pt ON pt.id ="
                 + " p.\"partnerId\" LEFT JOIN \"Account\" a ON a.id = p.\"accountId\" WHERE p.\"organizationId\" = ? AND"
                 + " p.direction::text = ? AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ? AND p.status::text <>"
-                + " 'cancelled' AND p.\"voidedAt\" IS NULL" + f).params(p));
+                + " 'cancelled' AND p.\"voidedAt\" IS NULL AND " + OpeningDocument.paid("p") + f).params(p));
         if (!receipts && ctx.request().partnerIds().isEmpty()) {
             rows.addAll(SqlRows.list(jdbc.sql("SELECT ep.id, ep.\"createdAt\" AS date, e.\"expenseCode\" AS number,"
                     + " ep.\"paymentMethod\" AS method, coalesce(e.\"categoryName\", 'Expense') AS party, a.name AS"

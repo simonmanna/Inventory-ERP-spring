@@ -11,7 +11,10 @@ export const OPENING_ENTRY_PERMISSIONS: string[] = [
   PERMISSIONS.openingBalance.read, PERMISSIONS.openingBalance.create, PERMISSIONS.openingBalance.approve, PERMISSIONS.openingBalance.close,
 ];
 
-export type OpeningArea = 'customer_debt' | 'customer_advance';
+/** What an old balance is about: a customer or supplier (a debt, or money paid in advance), or an account of the company. */
+export type OpeningArea = 'customer_debt' | 'customer_advance' | 'supplier_debt' | 'supplier_advance' | 'bank' | 'cash' | 'tax' | 'account';
+/** Of an account: the company has it or is owed it (`debit`), or it owes it (`credit`). */
+export type OpeningSide = 'debit' | 'credit';
 export type VatStatus = 'not_declared' | 'not_applicable' | 'declared' | 'unknown';
 export type EntryStatus = 'waiting_approval' | 'returned' | 'posted' | 'reversed' | 'cancelled';
 export type LineStatus = 'waiting' | 'posted' | 'reversed' | 'cancelled';
@@ -49,6 +52,8 @@ export interface OpeningVatInput {
 export interface OpeningLineInput {
   area: OpeningArea;
   partnerId?: string;
+  accountId?: string;
+  side?: OpeningSide;
   amount?: number;
   currencyCode?: string;
   exchangeRate?: number;
@@ -67,6 +72,16 @@ export interface OpeningFinding {
   message: string;
 }
 
+/** In the company's currency. `assets` is all it has or is owed, `liabilities` all it owes, customers and suppliers included. */
+export interface OpeningTotals {
+  customerDebt: string | number;
+  customerAdvance: string | number;
+  supplierDebt: string | number;
+  supplierAdvance: string | number;
+  assets: string | number;
+  liabilities: string | number;
+}
+
 export interface OpeningPreview {
   valid: boolean;
   problems: OpeningFinding[];
@@ -78,11 +93,11 @@ export interface OpeningPreview {
   /** The day it would be posted on. */
   postingDate: string;
   currencyCode: string;
-  totals: { customerDebt: string | number; customerAdvance: string | number };
+  totals: OpeningTotals;
   journal: Array<{ accountId: string | null; code: string; name: string; debit: string | number | null; credit: string | number | null }>;
 }
 
-export interface OpeningEntryRow {
+export interface OpeningEntryRow extends OpeningTotals {
   id: string;
   number: string;
   status: EntryStatus;
@@ -108,9 +123,11 @@ export interface OpeningEntryRow {
   lineCount: number;
   partnerCount: number;
   partnerName: string | null;
-  /** In the company's currency. */
-  customerDebt: string | number;
-  customerAdvance: string | number;
+  accountCount: number;
+  accountName: string | null;
+  /** On the accounts of the company itself, by side. */
+  otherAssets: string | number;
+  otherLiabilities: string | number;
   reversedAmount: string | number;
 }
 
@@ -119,9 +136,14 @@ export interface OpeningEntryLine {
   lineNumber: number;
   area: OpeningArea;
   status: LineStatus;
-  partnerId: string;
+  /** Null on a line of an account. */
+  partnerId: string | null;
   partnerCode: string | null;
-  partnerName: string;
+  partnerName: string | null;
+  accountId?: string;
+  accountCode?: string;
+  accountName?: string;
+  side?: OpeningSide;
   amount: string | number;
   currencyCode: string;
   exchangeRate: string | number;
@@ -132,8 +154,10 @@ export interface OpeningEntryLine {
   description: string | null;
   addToExisting: boolean;
   vat: { status: VatStatus; taxId: string | null; amount: string | number | null; invoiceNumber: string | null; month: string | null; decidedAt: string | null } | null;
-  document: { id: string; number: string; status: string; amountPaid: string | number; amountResidual: string | number } | null;
+  document: { id: string; number: string; type: string; status: string; amountPaid: string | number; amountResidual: string | number } | null;
   deposit: { id: string; number: string; status: string; available: string | number } | null;
+  /** What we had paid a supplier in advance. */
+  payment?: { id: string; number: string; status: string; available: string | number };
   journalEntry: { id: string; entryNumber: string; postingDate: string; balanceDate: string } | null;
   reversal: { reversedAt: string; reversedById: string | null; reason: string | null } | null;
 }
@@ -164,6 +188,15 @@ export interface OpeningSummary {
   customers: number;
   receivables: string | number;
   advances: string | number;
+  /** Suppliers, and accounts of the company itself: only for a user who may see them (`openKinds`). */
+  suppliers?: number;
+  payables?: string | number;
+  supplierAdvances?: string | number;
+  accounts?: number;
+  /** In the bank and in cash. */
+  money?: string | number;
+  otherAssets?: string | number;
+  otherLiabilities?: string | number;
   waiting: number;
   waitingAmount: string | number;
   returned: number;
@@ -190,7 +223,7 @@ export interface OldBalanceTotals {
   overdue?: { amount: string | number; days: number };
 }
 
-export interface CustomerOldBalanceLine {
+export interface OldBalanceLine {
   id: string;
   area: OpeningArea;
   status: LineStatus;
@@ -205,6 +238,7 @@ export interface CustomerOldBalanceLine {
   currencyCode: string;
   documentId: string | null;
   depositId: string | null;
+  paymentId?: string;
   left?: string | number;
   daysOverdue?: number;
   vatStatus?: VatStatus | null;
@@ -212,7 +246,8 @@ export interface CustomerOldBalanceLine {
 }
 
 /** `advance`: an old debt was paid from an advance; `used`: an old advance paid something. */
-export type OldBalanceEventKind = 'opened' | 'payment' | 'advance' | 'credit_note' | 'debit_note' | 'used' | 'refunded' | 'given_back' | 'reversed';
+export type OldBalanceEventKind =
+  | 'opened' | 'payment' | 'advance' | 'credit_note' | 'debit_note' | 'write_off' | 'used' | 'refunded' | 'given_back' | 'reversed';
 
 /** One step in the life of an old balance; `amount` is what it changed, up is positive. */
 export interface OldBalanceEvent {
@@ -225,7 +260,8 @@ export interface OldBalanceEvent {
   reason?: string;
 }
 
-export interface CustomerOldBalances {
+/** What a customer or supplier brought along from the old books, and what became of it. */
+export interface PartnerOldBalances {
   partnerId: string;
   cutOffDate: string | null;
   status: 'open' | 'finished' | null;
@@ -233,8 +269,20 @@ export interface CustomerOldBalances {
   debt: OldBalanceTotals | null;
   advance: OldBalanceTotals | null;
   entries: Array<{ id: string; number: string; status: EntryStatus; createdAt: string; createdByName: string | null; approvedAt: string | null; approvedByName: string | null }>;
-  lines: CustomerOldBalanceLine[];
+  lines: OldBalanceLine[];
   history: OldBalanceEvent[];
+}
+
+/** An account that takes an old balance of its own. */
+export interface OpeningAccount {
+  id: string;
+  code: string;
+  name: string;
+  area: OpeningArea;
+  /** The side it usually stands on. */
+  side: OpeningSide;
+  /** Of an account of money: the one currency it is kept in. */
+  currencyCode: string | null;
 }
 
 // Entries wait for a decision, so they are never kept for the offline view; what a customer brought along may be.
@@ -304,12 +352,21 @@ export function useOpeningEntry(id: string | undefined) {
   });
 }
 
-export function useCustomerOldBalances(partnerId: string | undefined, enabled = true) {
+export function usePartnerOldBalances(whose: 'customer' | 'supplier', partnerId: string | undefined, enabled = true) {
   return useQuery({
-    queryKey: [KEPT, 'customer', partnerId],
+    queryKey: [KEPT, whose, partnerId],
     enabled: enabled && !!partnerId,
     ...ALWAYS_READ,
-    queryFn: async () => (await api.get<CustomerOldBalances>(`/opening-balances/customers/${partnerId}`)).data,
+    queryFn: async () => (await api.get<PartnerOldBalances>(`/opening-balances/${whose}s/${partnerId}`)).data,
+  });
+}
+
+/** The accounts an old balance can be entered on: money, taxes and everything no register of its own is kept for. */
+export function useOpeningAccounts(enabled: boolean) {
+  return useQuery({
+    queryKey: [LIVE, 'accounts'],
+    enabled,
+    queryFn: async () => (await api.get<OpeningAccount[]>('/opening-balances/accounts')).data,
   });
 }
 
@@ -317,8 +374,8 @@ export interface OpeningPreviewBody {
   lines: OpeningLineInput[];
   /** The entry that is corrected: its own lines are no duplicates. */
   entryId?: string;
-  /** The customer on a form that is not saved yet; the lines without a customer are theirs. */
-  newPartner?: { name?: string; receivableAccountId?: string };
+  /** The customer or supplier on a form that is not saved yet; the lines without one are theirs. */
+  newPartner?: { name?: string; receivableAccountId?: string; payableAccountId?: string };
 }
 
 /** What the lines would post, and what is wrong with them; writes nothing. */
@@ -335,11 +392,13 @@ export function useOpeningPreview(body: OpeningPreviewBody | null) {
   });
 }
 
-/** An old balance changes what the customer owes, so everything that shows it is read again. */
+/** An old balance changes what somebody owes or what an account holds, so everything that shows it is read again. */
 export function refreshAfterOpeningBalance(qc: QueryClient) {
   for (const key of [
     LIVE, KEPT, 'trial-balance', 'balance-sheet', 'general-ledger', 'account-ledger', 'journal-entries', 'statement', 'invoices', 'invoice',
     'customer-deposits', 'credit', 'ar-aging', 'sales', 'partners', 'partner', 'partners-stats',
+    'expenses', 'expense', 'vendor-bills', 'payments', 'payment', 'supplier-payments', 'supplier-balances', 'supplier-ledger', 'supplier-stats',
+    'ap-aging', 'payment-schedule', 'cash-accounts', 'cash-account-transactions', 'money-overview', 'money-activity',
   ]) {
     void qc.invalidateQueries({ queryKey: [key] });
   }

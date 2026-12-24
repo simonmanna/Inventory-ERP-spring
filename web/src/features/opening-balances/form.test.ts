@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/api', () => ({ api: {} }));
 
-import type { OldBalanceEvent, OpeningEntryLine } from './api';
+import type { OldBalanceEvent, OpeningAccount, OpeningEntryLine } from './api';
 import {
-  approvalStop, canPreview, debtState, emptyInvoiceRow, emptyOpeningForm, eventText, findingFor, fitsForm, inTile, formOf, inputOf, invoiceTotal, missingIn, openingLines,
-  otherFindings, postingNote, savedText, VAT_ANSWERS, withBalance, type OpeningForm,
+  approvalStop, areaText, canPreview, debtState, emptyAccountRow, emptyInvoiceRow, emptyOpeningForm, entryAbout, entryParts, eventText, findingFor, fitsForm,
+  formOf, formWords, inputOf, inTile, invoiceTotal, mayEnterAll, missingIn, openingLines, openKinds, otherFindings, postingNote, resultText, savedText, sortAccounts, VAT_ANSWERS, whoseOf,
+  withAccount, withBalance, type AccountRow, type OpeningForm,
 } from './form';
 import { date } from '@/lib/format';
 
@@ -97,6 +98,167 @@ describe('what is sent for an old balance', () => {
   });
 });
 
+describe('suppliers', () => {
+  const owed = (patch: Partial<OpeningForm> = {}): OpeningForm => ({ ...emptyOpeningForm('debt', 'supplier'), ...patch });
+
+  it('enters old bills like old invoices, on the side of the supplier', () => {
+    expect(openingLines(owed({ amount: '800000', reference: 'B-77' }), 's1')).toEqual([{ area: 'supplier_debt', partnerId: 's1', amount: 800000, reference: 'B-77' }]);
+    const several = owed({ byInvoice: true, invoices: [invoice('B-1', '10'), invoice('B-2', '20', { dueDate: '2026-11-30' })] });
+    expect(openingLines(several, 's1').map((l) => [l.area, l.reference, l.amount, l.dueDate])).toEqual([['supplier_debt', 'B-1', 10, undefined], ['supplier_debt', 'B-2', 20, '2026-11-30']]);
+  });
+
+  it('asks nothing about the VAT of an advance we paid', () => {
+    const f: OpeningForm = { ...emptyOpeningForm('advance', 'supplier'), amount: '500000', vat: 'unknown' };
+    expect(canPreview(f)).toBe(true);
+    expect(openingLines(f, 's1')).toEqual([{ area: 'supplier_advance', partnerId: 's1', amount: 500000, vat: undefined }]);
+  });
+
+  it('speaks of bills, never of invoices or customers', () => {
+    const words = Object.values(formWords('supplier')).flatMap((v) => (typeof v === 'string' ? [v] : typeof v === 'function' ? [v(100)] : Array.isArray(v) ? v : [v.label, v.hint]));
+    expect(words.join(' ')).not.toMatch(/invoice|customer|receipt/i);
+    expect(Object.keys(formWords('customer'))).toEqual(Object.keys(formWords('supplier')));
+  });
+
+  it('says what is missing in the words of a supplier', () => {
+    const missing = (patch: Partial<OpeningForm>) => missingIn(owed(patch));
+    expect(missing({ amount: '5' })).toBeUndefined();
+    expect(missing({ byInvoice: true })).toBe('Enter at least one old bill.');
+    expect(missing({ byInvoice: true, invoices: [invoice('B-1', '10'), invoice('B-2', '')] })).toBe('Every old bill needs an amount greater than zero.');
+    expect(missing({ byInvoice: true, invoices: Array.from({ length: 101 }, (_, i) => invoice(`B-${i}`, '1')) })).toMatch(/^At most 100 old bills/);
+  });
+
+  it('comes back into the form when it is corrected', () => {
+    const bill = { ...line, area: 'supplier_debt' as const, partnerId: 's1', partnerName: 'Owino Supplies' };
+    expect(formOf({ lines: [bill] }, 'UGX')).toMatchObject({ whose: 'supplier', kind: 'debt', amount: '1000000' });
+    expect(formOf({ lines: [{ ...bill, area: 'supplier_advance' }] }, 'UGX')).toMatchObject({ whose: 'supplier', kind: 'advance' });
+    expect(fitsForm({ lines: [bill, { ...bill, reference: 'B-2' }] })).toBe(true);
+    expect(fitsForm({ lines: [bill, { ...bill, area: 'supplier_advance' as const }] })).toBe(false);
+    expect(fitsForm({ lines: [{ ...bill, area: 'supplier_advance' }, { ...bill, area: 'supplier_advance' }] })).toBe(false);
+  });
+});
+
+describe('money and other accounts', () => {
+  const account = (code: string, area: OpeningAccount['area'], more: Partial<OpeningAccount> = {}): OpeningAccount => ({
+    id: `a${code}`, code, name: `Account ${code}`, area, side: 'debit', currencyCode: null, ...more,
+  });
+  const bank = account('1200', 'bank', { currencyCode: 'UGX' });
+  const dollars = account('1210', 'bank', { currencyCode: 'USD' });
+  const loan = account('2500', 'account', { side: 'credit' });
+  const row = (a: OpeningAccount, amount: string, more: Partial<AccountRow> = {}): AccountRow => ({ ...withAccount(emptyAccountRow(), a, 'UGX'), amount, ...more });
+  const form = (...accounts: AccountRow[]): OpeningForm => ({ ...emptyOpeningForm('none', 'account'), accounts });
+
+  it('puts an account on its usual side and in the currency it is kept in', () => {
+    expect(withAccount(emptyAccountRow(), loan, 'UGX')).toMatchObject({ side: 'credit', currencyCode: '' });
+    expect(withAccount(emptyAccountRow(), dollars, 'UGX')).toMatchObject({ side: 'debit', currencyCode: 'USD' });
+    expect(withAccount({ ...emptyAccountRow(), currencyCode: 'USD', exchangeRate: '3700' }, bank, 'UGX')).toMatchObject({ currencyCode: '', exchangeRate: '' });
+  });
+
+  it('sends one line for each account and leaves empty rows out', () => {
+    expect(openingLines(form(row(bank, '10000000'), emptyAccountRow(), row(loan, '4000000', { reference: 'Loan 7' }), row(dollars, '100', { exchangeRate: '3700' })))).toEqual([
+      { area: 'bank', accountId: 'a1200', side: 'debit', amount: 10000000 },
+      { area: 'account', accountId: 'a2500', side: 'credit', amount: 4000000, reference: 'Loan 7' },
+      { area: 'bank', accountId: 'a1210', side: 'debit', amount: 100, currencyCode: 'USD', exchangeRate: 3700 },
+    ]);
+  });
+
+  it('asks the server only when every row has an account and an amount', () => {
+    expect(canPreview(form(emptyAccountRow()))).toBe(false);
+    expect(canPreview(form(row(bank, '5')))).toBe(true);
+    expect(canPreview(form(row(bank, '')))).toBe(false);
+    expect(canPreview(form(row(bank, '5'), { ...emptyAccountRow(), amount: '7' }))).toBe(false);
+  });
+
+  it('says what is missing in a row', () => {
+    expect(missingIn(form(emptyAccountRow()))).toMatch(/Choose an account and enter/);
+    expect(missingIn(form(row(bank, '5'), { ...emptyAccountRow(), amount: '7' }))).toMatch(/Choose the account/);
+    expect(missingIn(form(row(bank, '5'), row(loan, '-1')))).toMatch(/greater than zero/);
+    expect(missingIn(form(row(dollars, '5', { exchangeRate: '0' })))).toMatch(/exchange rate/);
+    expect(missingIn(form(row(dollars, '5'), row(loan, '1')))).toBeUndefined();
+  });
+
+  it('comes back into the form when it is corrected, unless something would be lost', () => {
+    const saved: OpeningEntryLine = {
+      ...line, area: 'account', partnerId: null, partnerCode: null, partnerName: null, accountId: 'a2500', accountCode: '2500', accountName: 'Account 2500', side: 'credit',
+      amount: '4000000.00', reference: 'Loan 7', oldDate: null, dueDate: null,
+    };
+    const lines = [saved, { ...saved, area: 'bank' as const, accountId: 'a1210', side: 'debit' as const, amount: '100', currencyCode: 'USD', exchangeRate: '3700.00000000', reference: null }];
+    expect(fitsForm({ lines })).toBe(true);
+    expect(openingLines(formOf({ lines }, 'UGX'))).toEqual([
+      { area: 'account', accountId: 'a2500', side: 'credit', amount: 4000000, reference: 'Loan 7' },
+      { area: 'bank', accountId: 'a1210', side: 'debit', amount: 100, currencyCode: 'USD', exchangeRate: 3700 },
+    ]);
+    for (const other of [{ description: 'A note' }, { oldDate: '2026-11-30' }, { addToExisting: true }]) {
+      expect(fitsForm({ lines: [saved, { ...saved, ...other }] }), JSON.stringify(other)).toBe(false);
+    }
+    expect(fitsForm({ lines: [saved, line] }), 'a customer beside an account').toBe(false);
+    expect(fitsForm({ lines: [line, saved] })).toBe(false);
+  });
+
+  it('lists money first, then taxes, then the rest', () => {
+    const tax = account('2200', 'tax'); const till = account('1100', 'cash'); const deposit = account('1010', 'account');
+    expect(sortAccounts([deposit, tax, dollars, till, bank]).map((a) => a.code)).toEqual(['1200', '1210', '1100', '2200', '1010']);
+  });
+});
+
+describe('what an entry says about itself', () => {
+  const none = { customerDebt: '0', customerAdvance: '0', supplierDebt: '0', supplierAdvance: '0', otherAssets: '0', otherLiabilities: '0' };
+  const about = { ...none, partnerCount: 0, partnerName: null, accountCount: 0, accountName: null };
+
+  it('names the parts it has, and only those', () => {
+    expect(entryParts({ ...none, supplierDebt: '800000', otherAssets: '10000000.00' })).toEqual([
+      { label: 'We owed suppliers', amount: 800000 }, { label: 'Money and other assets', amount: 10000000 },
+    ]);
+    const all = entryParts({ customerDebt: 1, customerAdvance: 2, supplierDebt: 3, supplierAdvance: 4, otherAssets: 5, otherLiabilities: 6 });
+    expect(all.map((p) => p.amount)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(new Set(all.map((p) => p.label)).size).toBe(6);
+  });
+
+  it('names one holder and counts several', () => {
+    expect(entryAbout({ ...about, customerDebt: 1, partnerCount: 1, partnerName: 'ABC Trading Ltd' })).toBe('ABC Trading Ltd');
+    expect(entryAbout({ ...about, customerDebt: 1, partnerCount: 3, partnerName: 'ABC Trading Ltd' })).toBe('3 customers');
+    expect(entryAbout({ ...about, supplierDebt: 1, partnerCount: 2, partnerName: 'X' })).toBe('2 suppliers');
+    expect(entryAbout({ ...about, supplierDebt: 1, customerAdvance: 1, partnerCount: 2, partnerName: 'X' })).toBe('2 customers and suppliers');
+    expect(entryAbout({ ...about, otherAssets: 1, accountCount: 1, accountName: '1200 Bank', customerDebt: 1, partnerCount: 4 })).toBe('4 customers · 1200 Bank');
+    expect(entryAbout({ ...about, otherAssets: 1, accountCount: 5, accountName: '1200 Bank' })).toBe('5 accounts');
+    expect(entryAbout(about)).toBe('-');
+  });
+
+  it('knows whose balance a line is, and says it in plain words', () => {
+    expect((['customer_debt', 'customer_advance', 'supplier_debt', 'supplier_advance', 'bank', 'cash', 'tax', 'account'] as const).map(whoseOf))
+      .toEqual(['customer', 'customer', 'supplier', 'supplier', 'account', 'account', 'account', 'account']);
+    expect(areaText({ area: 'tax', side: 'credit' })).toBe('We owe it');
+    expect(areaText({ area: 'bank', side: 'debit' })).toBe('We have it');
+    expect(areaText({ area: 'supplier_debt' })).toBe('We owe them');
+  });
+
+  it('offers suppliers and accounts only to people who may see them elsewhere, or who answer for the entries', () => {
+    expect(openKinds(['opening_balance:create', 'invoice:read'])).toEqual(['customer']);
+    expect(openKinds(['opening_balance:create', 'expense:read'])).toEqual(['customer', 'supplier']);
+    expect(openKinds(['opening_balance:create', 'account:read'])).toEqual(['customer', 'account']);
+    for (const p of ['approve', 'close', 'read']) expect(openKinds([`opening_balance:${p}`])).toEqual(['customer', 'supplier', 'account']);
+  });
+
+  it('offers to correct or cancel only what somebody may enter themselves', () => {
+    const mixed = [{ area: 'customer_debt' as const }, { area: 'bank' as const }];
+    expect(mayEnterAll([mixed[0]], ['opening_balance:create'])).toBe(true);
+    expect(mayEnterAll(mixed, ['opening_balance:create'])).toBe(false);
+    expect(mayEnterAll(mixed, ['opening_balance:create', 'account:read'])).toBe(true);
+    expect(mayEnterAll(mixed, ['opening_balance:create', 'opening_balance:approve'])).toBe(true);
+    expect(mayEnterAll(mixed, ['opening_balance:approve'])).toBe(false);
+  });
+
+  it('says what saving would do', () => {
+    const totals = { customerDebt: 1, customerAdvance: 2, supplierDebt: 3, supplierAdvance: 4, assets: 500, liabilities: 70 };
+    const p = { totals, currencyCode: 'UGX' };
+    expect(resultText({ whose: 'supplier', kind: 'debt' }, p)).toMatch(/You will owe the supplier .*3.*not a new purchase/);
+    expect(resultText({ whose: 'supplier', kind: 'advance' }, p)).toMatch(/holds .*4/);
+    expect(resultText({ whose: 'customer', kind: 'debt' }, p)).toMatch(/customer will owe you .*1/);
+    expect(resultText({ whose: 'account', kind: 'none' }, p)).toMatch(/500.*have.*70.*owe/);
+    expect(resultText({ whose: 'account', kind: 'none' }, { ...p, totals: { ...totals, assets: 0 } })).not.toContain('500');
+    expect(resultText({ whose: 'account', kind: 'none' }, { ...p, totals: { ...totals, liabilities: 0 } })).not.toMatch(/owe/);
+  });
+});
+
 describe('an entry that is corrected', () => {
   it('comes back into the form as it was entered, one invoice or several', () => {
     const one = formOf({ lines: [{ ...line, amount: '1000000.00', description: 'Cement' }] }, 'UGX');
@@ -152,6 +314,17 @@ describe('what became of an old balance', () => {
     expect(new Set(texts).size).toBe(8);
     expect(texts.join(' ')).not.toMatch(/debit|journal/i);
     expect(eventText(step('debit_note', '50000', { reference: 'DBN-OUT-1' }))).toEqual({ title: 'Debit note', detail: 'DBN-OUT-1 · Old invoice OLD-001' });
+  });
+
+  it('tells it from our side for a supplier', () => {
+    const bill = (kind: OldBalanceEvent['kind'], reference: string | null, more: Partial<OldBalanceEvent> = {}) => eventText(step(kind, '-1', { area: 'supplier_debt', oldNumber: 'B-77', reference, ...more }));
+    expect(bill('opened', 'OB-1')).toEqual({ title: 'Opening balance entered', detail: 'OB-1 · Old bill B-77' });
+    expect(bill('payment', 'PAY-1').title).toBe('Payment made');
+    expect(bill('debit_note', 'DN-1').title).toBe('Debit note');
+    expect(bill('write_off', 'JE-1').title).toBe('Written off');
+    expect(bill('used', 'BILL-9', { area: 'supplier_advance' })).toEqual({ title: 'Advance used', detail: 'for bill BILL-9' });
+    expect(bill('given_back', 'BILL-9', { area: 'supplier_advance' }).detail).toBe('from bill BILL-9');
+    expect(bill('opened', 'OB-2', { area: 'supplier_advance', oldNumber: 'PV-31' }).detail).toBe('OB-2 · Old payment PV-31');
   });
 
   it('says what was left after each step, for debts and advances apart', () => {

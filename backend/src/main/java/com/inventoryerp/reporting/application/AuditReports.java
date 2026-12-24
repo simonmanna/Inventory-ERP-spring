@@ -18,6 +18,7 @@ import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -429,7 +430,9 @@ public class AuditReports implements ReportProvider {
                 + " AND b.\"partnerId\" = a.\"partnerId\" AND b.id < a.id AND b.status::text NOT IN ('cancelled', 'draft')"
                 + " AND ((a.reference IS NOT NULL AND a.reference <> '' AND a.reference = b.reference) OR"
                 + " (a.\"totalAmount\" = b.\"totalAmount\" AND abs(extract(epoch FROM a.\"issueDate\" - b.\"issueDate\")) <="
-                + " ? * 86400)) LEFT JOIN \"Partner\" pt ON pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND"
+                // old bills all carry the day they were entered, so equal amounts on it say nothing
+                + " ? * 86400 AND NOT " + OpeningDocument.enteredBill("a") + " AND NOT "
+                + OpeningDocument.enteredBill("b") + ")) LEFT JOIN \"Partner\" pt ON pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND"
                 + " a.\"documentType\"::text = 'vendor_bill' AND a.status::text NOT IN ('cancelled', 'draft') AND"
                 + " a.\"issueDate\" >= ? AND a.\"issueDate\" < ? ORDER BY a.\"issueDate\"").params(days,
                 ctx.organizationId(), from(ctx), to(ctx)));
@@ -451,7 +454,8 @@ public class AuditReports implements ReportProvider {
                 + " a.amount AND b.id < a.id AND b.status::text <> 'cancelled' AND b.\"voidedAt\" IS NULL AND"
                 + " abs(extract(epoch FROM a.\"paymentDate\" - b.\"paymentDate\")) <= ? * 86400 LEFT JOIN \"Partner\" pt ON"
                 + " pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND a.\"partnerId\" IS NOT NULL AND"
-                + " a.status::text <> 'cancelled' AND a.\"voidedAt\" IS NULL AND a.\"refundOfId\" IS NULL AND"
+                + " a.status::text <> 'cancelled' AND a.\"voidedAt\" IS NULL AND a.\"refundOfId\" IS NULL AND "
+                + OpeningDocument.paid("a") + " AND " + OpeningDocument.paid("b") + " AND"
                 + " a.\"paymentDate\" >= ? AND a.\"paymentDate\" < ? ORDER BY a.\"paymentDate\"").params(days,
                 ctx.organizationId(), from(ctx), to(ctx)));
         Tables.Builder t = new Tables.Builder(ctx.zone(), text("partner", "Partner"), text("direction",

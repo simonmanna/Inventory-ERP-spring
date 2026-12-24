@@ -144,7 +144,7 @@ export function PartnerCreatePage({ partnerType }: { partnerType: 'customer' | '
       </nav>
       <PartnerCreateForm
         partnerType={partnerType}
-        withOpeningBalance={isCustomer}
+        withOpeningBalance
         onCreated={(created) => navigate(`/${plural}/${created.id}`, { replace: true })}
         onCancel={() => navigate(`/${plural}`)}
       />
@@ -160,7 +160,7 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel, withOpenin
   partnerType: 'customer' | 'supplier';
   onCreated: (created: CreatedPartner) => void;
   onCancel: () => void;
-  /** Also ask what was open before the company started here (ADR-S108); not where a customer is only added on the way. */
+  /** Also ask what was open before the company started here (ADR-S108); not where somebody is only added on the way. */
   withOpeningBalance?: boolean;
 }) {
   const create = useCreatePartner();
@@ -172,9 +172,11 @@ export function PartnerCreateForm({ partnerType, onCreated, onCancel, withOpenin
   const [addresses, setAddresses] = useState<AddressDraft[]>([]);
   const [tab, setTab] = useState('overview');
   const [nameError, setNameError] = useState(false);
-  // The customer is saved and the opening balance is not.
+  // The customer or supplier is saved and the opening balance is not.
   const [unfinished, setUnfinished] = useState<{ partner: CreatedPartner; error: string }>();
-  const opening = useOpeningBalanceStep(withOpeningBalance, { id: unfinished?.partner.id, name: general.name, receivableAccountId: profile.receivableAccountId });
+  const opening = useOpeningBalanceStep(withOpeningBalance, {
+    whose: partnerType, id: unfinished?.partner.id, name: general.name, receivableAccountId: profile.receivableAccountId, payableAccountId: profile.payableAccountId,
+  });
   // Busy from the click on, not only while a request runs: a second click would save the same customer again.
   const working = useRef(false);
   const [saving, setSaving] = useState(false);

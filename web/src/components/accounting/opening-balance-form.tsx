@@ -1,10 +1,11 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, CircleSlash2, HandCoins, Plus, Trash2, TriangleAlert, Wallet, type LucideIcon } from 'lucide-react';
+import { CheckCircle2, CircleSlash2, HandCoins, Landmark, Plus, Trash2, Truck, TriangleAlert, Users, Wallet, type LucideIcon } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { api } from '@/lib/api';
 import { describeApiError } from '@/lib/api-error';
 import { localDay } from '@/lib/dates';
@@ -15,15 +16,18 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import type { Currency } from '@/features/accounting/api';
 import {
-  useOpeningPreview, type OpeningEntry, type OpeningFinding, type OpeningMigration, type OpeningPreview, type OpeningPreviewBody,
+  useOpeningAccounts, useOpeningPreview, type OpeningEntry, type OpeningFinding, type OpeningMigration, type OpeningPreview, type OpeningPreviewBody,
+  type OpeningSide,
 } from '@/features/opening-balances/api';
 import {
-  canPreview, emptyInvoiceRow, emptyOpeningForm, findingFor, formOf, invoiceTotal, missingIn, openingLines, otherFindings, postingNote, sentInvoices,
-  VAT_ANSWERS, type OldBalanceKind, type OldInvoiceRow, type OpeningForm,
+  accountKind, canPreview, emptyAccountRow, emptyInvoiceRow, emptyOpeningForm, findingFor, formOf, formWords, invoiceTotal, missingIn, openingLines,
+  otherFindings, postingNote, resultText, sentAccounts, sentInvoices, sortAccounts, VAT_ANSWERS, withAccount, type AccountRow, type OldBalanceKind,
+  type OldInvoiceRow, type OpeningForm, type OpeningWhose,
 } from '@/features/opening-balances/form';
 
-/** Whose balance it is: a customer who exists, or the one on a form that is not saved yet. */
+/** Whose balance it is: a customer or supplier who exists, or the one on a form that is not saved yet. An account needs neither. */
 export interface OpeningOwner {
+  whose?: OpeningWhose;
   partnerId?: string;
   newPartner?: OpeningPreviewBody['newPartner'];
 }
@@ -49,9 +53,9 @@ export interface OpeningDraft {
 /** The old balance somebody is filling in, and the server's answer to it. */
 export function useOpeningDraft(owner: OpeningOwner, correcting?: OpeningEntry): OpeningDraft {
   const base = useOrgCurrency();
-  const [form, setForm] = useState(() => (correcting ? formOf(correcting, base) : emptyOpeningForm()));
+  const [form, setForm] = useState(() => (correcting ? formOf(correcting, base) : emptyOpeningForm('none', owner.whose)));
   const [postNow, setPostNow] = useState(true);
-  const known = !!owner.partnerId || !!owner.newPartner;
+  const known = form.whose === 'account' || !!owner.partnerId || !!owner.newPartner;
   const body = known && canPreview(form)
     ? { lines: openingLines(form, owner.partnerId), entryId: correcting?.id, newPartner: owner.partnerId ? undefined : owner.newPartner }
     : null;
@@ -61,7 +65,7 @@ export function useOpeningDraft(owner: OpeningOwner, correcting?: OpeningEntry):
   return {
     form,
     set: (patch) => setForm((f) => ({ ...f, ...patch })),
-    reset: () => setForm(emptyOpeningForm()),
+    reset: () => setForm((f) => emptyOpeningForm('none', f.whose)),
     preview: body ? data : undefined,
     checking: !!body && !data && !isError,
     error: body && asked === now && isError ? describeApiError(error, tx('It could not be checked what this would post.')) : undefined,
@@ -108,12 +112,28 @@ function FormField({ label, hint, error, children, className }: {
   );
 }
 
+/** Whose old balance is entered: asked first where it is not clear from the page. {@code kinds}: what this user may enter. */
+export function WhoseChoice({ kinds, value, onPick }: { kinds: OpeningWhose[]; value: OpeningWhose | undefined; onPick: (whose: OpeningWhose) => void }) {
+  const cards: Array<{ whose: OpeningWhose; icon: LucideIcon; label: string; hint: string }> = [
+    { whose: 'customer', icon: Users, label: tx('A customer'), hint: tx('They owe us, or paid in advance') },
+    { whose: 'supplier', icon: Truck, label: tx('A supplier'), hint: tx('We owe them, or paid in advance') },
+    { whose: 'account', icon: Landmark, label: tx('Money and other accounts'), hint: tx('Bank, cash, loans, taxes') },
+  ];
+  return (
+    <div role="radiogroup" aria-label={tx('What is it about?')} className={cn('grid gap-2', kinds.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3')}>
+      {cards.filter((c) => kinds.includes(c.whose)).map((c) => <Choice key={c.whose} icon={c.icon} label={c.label} hint={c.hint} checked={value === c.whose} onPick={() => onPick(c.whose)} />)}
+    </div>
+  );
+}
+
 /** Fields of one old balance that a finding of the server can be shown beside. */
 const SHOWN = ['amount', 'currencyCode', 'exchangeRate', 'reference', 'oldDate', 'dueDate', 'addToExisting', 'vat', 'vat.status'];
+/** The same in a row of an account. */
+const SHOWN_IN_ROW = [...SHOWN, 'accountId', 'side'];
 
 /**
- * What a customer brings along from the old books: they owe us, they paid in advance, or nothing. Only business words;
- * what is posted is shown below, as the server worked it out.
+ * What a customer or supplier brings along from the old books: a debt, money paid in advance, or nothing; or what the
+ * company had on its own accounts. Only business words; what is posted is shown below, as the server worked it out.
  */
 export function OpeningBalanceFields({ draft, migration, choices = ['none', 'debt', 'advance'] }: {
   draft: OpeningDraft;
@@ -126,24 +146,28 @@ export function OpeningBalanceFields({ draft, migration, choices = ['none', 'deb
   // until the server has answered, the date alone tells whether it can be posted today
   const mayPostToday = preview ? preview.canPostNow : !!cutOff && localDay() >= cutOff;
   const problem = (...fields: string[]) => findingFor(preview?.problems, 1, ...fields);
+  const accounts = form.whose === 'account';
+  const w = formWords(form.whose === 'supplier' ? 'supplier' : 'customer');
   const cards: Record<OldBalanceKind, { icon: LucideIcon; label: string; hint: string }> = {
     none: { icon: CircleSlash2, label: tx('No opening balance'), hint: tx('Nothing is open from the old books') },
-    debt: { icon: HandCoins, label: tx('Owes my business'), hint: tx('Invoices from the old books that are not paid yet') },
-    advance: { icon: Wallet, label: tx('Paid in advance'), hint: tx('Money we hold for future invoices') },
+    debt: { icon: HandCoins, ...w.debt },
+    advance: { icon: Wallet, ...w.advance },
   };
-  const single = form.kind === 'advance' || !form.byInvoice;
+  const single = !accounts && (form.kind === 'advance' || !form.byInvoice);
   // One by one, a finding stands in the row it is about.
-  const loose = otherFindings(preview?.problems, SHOWN);
+  const loose = otherFindings(preview?.problems, accounts ? SHOWN_IN_ROW : SHOWN);
 
   return (
     <div className="space-y-5">
-      <div role="radiogroup" aria-label={tx('Opening balance')} className={cn('grid gap-2', choices.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-        {choices.map((k) => (
-          <Choice key={k} {...cards[k]} checked={form.kind === k} onPick={() => set({ kind: k })} />
-        ))}
-      </div>
+      {!accounts && (
+        <div role="radiogroup" aria-label={tx('Opening balance')} className={cn('grid gap-2', choices.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+          {choices.map((k) => (
+            <Choice key={k} {...cards[k]} checked={form.kind === k} onPick={() => set({ kind: k })} />
+          ))}
+        </div>
+      )}
 
-      {form.kind !== 'none' && (
+      {(accounts || form.kind !== 'none') && (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             {single && <AmountField draft={draft} problem={problem} />}
@@ -151,28 +175,31 @@ export function OpeningBalanceFields({ draft, migration, choices = ['none', 'deb
               {(id) => <Input id={id} readOnly value={date(cutOff)} className="bg-muted/40" />}
             </FormField>
             {form.kind === 'debt' && single && (
-              <FormField label={tx('Due date (optional)')} error={problem('dueDate')} hint={tx('Without a due date this debt never counts as overdue.')}>
+              <FormField label={tx('Due date (optional)')} error={problem('dueDate')} hint={w.withoutDueDate}>
                 {(id, invalid) => <Input id={id} type="date" aria-invalid={invalid} value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />}
               </FormField>
             )}
             {single && (
               <>
-                <FormField label={form.kind === 'debt' ? tx('Old invoice number (optional)') : tx('Old receipt number (optional)')} error={problem('reference')}
-                  hint={form.kind === 'debt' ? tx('Leave it empty when the amount is the total of several invoices.') : undefined}>
+                <FormField label={form.kind === 'debt' ? w.number : w.numberOfAdvance} error={problem('reference')}
+                  hint={form.kind === 'debt' ? w.emptyNumber : undefined}>
                   {(id, invalid) => <Input id={id} maxLength={120} aria-invalid={invalid} value={form.reference} onChange={(e) => set({ reference: e.target.value })} />}
                 </FormField>
-                <FormField label={form.kind === 'debt' ? tx('Date of the old invoice (optional)') : tx('Paid on (optional)')} error={problem('oldDate')}>
+                <FormField label={form.kind === 'debt' ? w.day : tx('Paid on (optional)')} error={problem('oldDate')}>
                   {(id, invalid) => <Input id={id} type="date" aria-invalid={invalid} value={form.oldDate} onChange={(e) => set({ oldDate: e.target.value })} />}
                 </FormField>
               </>
             )}
-            {!single && <CurrencyFields draft={draft} problem={problem} />}
-            <FormField label={tx('Note (optional)')}>
-              {(id) => <Input id={id} maxLength={500} value={form.description} onChange={(e) => set({ description: e.target.value })} />}
-            </FormField>
+            {!single && !accounts && <CurrencyFields draft={draft} problem={problem} />}
+            {!accounts && (
+              <FormField label={tx('Note (optional)')}>
+                {(id) => <Input id={id} maxLength={500} value={form.description} onChange={(e) => set({ description: e.target.value })} />}
+              </FormField>
+            )}
           </div>
 
-          {form.kind === 'debt' && (
+          {accounts && <AccountTable draft={draft} />}
+          {!accounts && form.kind === 'debt' && (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={form.byInvoice}
                 onChange={(e) => set(e.target.checked ? {
@@ -182,14 +209,16 @@ export function OpeningBalanceFields({ draft, migration, choices = ['none', 'deb
                     ? [{ ...emptyInvoiceRow(), reference: form.reference, oldDate: form.oldDate, dueDate: form.dueDate, amount: form.amount }] : form.invoices,
                 } : { byInvoice: false })} />
               <span>
-                <span className="font-medium">{tx('Enter the old invoices one by one')}</span>
-                <span className="block text-xs text-muted-foreground">{tx('So a payment can be matched to the invoice it is for.')}</span>
+                <span className="font-medium">{w.oneByOne}</span>
+                <span className="block text-xs text-muted-foreground">{w.whyOneByOne}</span>
               </span>
             </label>
           )}
-          {!single && <InvoiceTable draft={draft} />}
+          {!single && !accounts && <InvoiceTable draft={draft} words={w} />}
 
-          {form.kind === 'advance' && <VatQuestion draft={draft} error={problem('vat', 'vat.status')} />}
+          {!accounts && form.kind === 'advance' && (form.whose === 'customer' ? <VatQuestion draft={draft} error={problem('vat', 'vat.status')} /> : (
+            <p className="text-sm text-muted-foreground">{tx('If the VAT on this advance was claimed already, claim only the rest of it on the final bill.')}</p>
+          ))}
 
           {(form.addToExisting || findingFor(preview?.problems, 1, 'addToExisting') || preview?.problems.some((p) => p.field === 'addToExisting')) && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm dark:border-amber-800 dark:bg-amber-950/40">
@@ -265,9 +294,10 @@ function RateField({ draft, problem }: { draft: OpeningDraft; problem: ProblemOf
 
 function AmountField({ draft, problem }: { draft: OpeningDraft; problem: ProblemOf }) {
   const { form, set } = draft;
+  const w = formWords(form.whose === 'supplier' ? 'supplier' : 'customer');
   return (
     <>
-      <FormField label={form.kind === 'debt' ? tx('Amount the customer owes') : tx('Amount the customer has paid')} error={problem('amount')}>
+      <FormField label={form.kind === 'debt' ? w.amountOfDebt : w.amountOfAdvance} error={problem('amount')}>
         {(id, invalid) => (
           <div className="flex gap-2">
             <Input id={id} type="number" min={0} step="any" inputMode="decimal" aria-invalid={invalid} value={form.amount} onChange={(e) => set({ amount: e.target.value })}
@@ -281,7 +311,7 @@ function AmountField({ draft, problem }: { draft: OpeningDraft; problem: Problem
   );
 }
 
-/** One currency for all the old invoices of the table. */
+/** One currency for all the old invoices or bills of the table. */
 function CurrencyFields({ draft, problem }: { draft: OpeningDraft; problem: ProblemOf }) {
   const others = useOtherCurrencies();
   if (others.length === 0 && !draft.form.currencyCode) return null;
@@ -293,13 +323,13 @@ function CurrencyFields({ draft, problem }: { draft: OpeningDraft; problem: Prob
   );
 }
 
-function InvoiceTable({ draft }: { draft: OpeningDraft }) {
+function InvoiceTable({ draft, words }: { draft: OpeningDraft; words: ReturnType<typeof formWords> }) {
   const { form, set, preview } = draft;
   const base = useOrgCurrency();
   const update = (key: string, patch: Partial<OldInvoiceRow>) => set({ invoices: form.invoices.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
   const sent = sentInvoices(form);
   const columns = 'sm:grid-cols-[1.4fr_1fr_1fr_1.1fr_2.25rem]';
-  const heads = [tx('Old invoice number'), tx('Invoice date'), tx('Due date'), tx('Amount')];
+  const heads = words.columns;
   return (
     <div className="rounded-lg border">
       <div className={cn('hidden gap-2 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground sm:grid', columns)} aria-hidden>
@@ -336,12 +366,108 @@ function InvoiceTable({ draft }: { draft: OpeningDraft }) {
       </ul>
       <div className="flex items-center justify-between gap-3 border-t px-3 py-2">
         <Button type="button" size="sm" variant="outline" onClick={() => set({ invoices: [...form.invoices, emptyInvoiceRow()] })}>
-          <Plus className="me-1.5 h-4 w-4" /> {tx('Add invoice')}
+          <Plus className="me-1.5 h-4 w-4" /> {words.add}
         </Button>
         <span className="text-sm">
           {tx('Total')} <strong className="tabular-nums">{money(invoiceTotal(form), form.currencyCode || base)}</strong>
         </span>
       </div>
+    </div>
+  );
+}
+
+/** What the company had or owed on its own accounts, one row each: the bank, the till, a loan, old taxes. */
+function AccountTable({ draft }: { draft: OpeningDraft }) {
+  const { form, set, preview } = draft;
+  const base = useOrgCurrency();
+  const others = useOtherCurrencies();
+  const { data, isLoading } = useOpeningAccounts(true);
+  const accounts = sortAccounts(data ?? []);
+  const update = (key: string, change: (r: AccountRow) => AccountRow) => set({ accounts: form.accounts.map((r) => (r.key === key ? change(r) : r)) });
+  const sent = sentAccounts(form);
+  const columns = 'sm:grid-cols-[1.9fr_1fr_1.5fr_1.2fr_2.25rem]';
+  const heads = [tx('Account'), tx('Which way'), tx('Amount'), tx('Reference (optional)')];
+  const caption = (i: number) => <span className="text-xs text-muted-foreground sm:sr-only">{heads[i]}</span>;
+  const select = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
+  return (
+    <div className="space-y-2">
+      <div className="rounded-lg border">
+        <div className={cn('hidden gap-2 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground sm:grid', columns)} aria-hidden>
+          {heads.map((h) => <span key={h}>{h}</span>)}
+          <span />
+        </div>
+        <ul className="divide-y">
+          {form.accounts.map((r) => {
+            const line = sent.indexOf(r) + 1;
+            const problems = (preview?.problems ?? []).filter((p) => p.line === line && SHOWN_IN_ROW.includes(p.field) && p.field !== 'addToExisting');
+            const bad = (field: string) => problems.some((p) => p.field === field) && 'border-destructive';
+            // an account of money is kept in one currency; the row keeps the saved one until the list is there
+            const listed = accounts.find((a) => a.id === r.account?.id) ?? r.account;
+            const fixed = listed?.currencyCode;
+            return (
+              <li key={r.key} className="px-3 py-2.5">
+                <div className={cn('grid grid-cols-2 gap-2', columns)}>
+                  <div className="col-span-2 space-y-1 sm:col-span-1">
+                    {caption(0)}
+                    <SearchableSelect
+                      value={r.account?.id ?? ''} loading={isLoading} className={cn(bad('accountId'))} contentClassName="w-[min(26rem,calc(100vw-2rem))]"
+                      selectedLabel={r.account ? `${r.account.code} ${r.account.name}` : null}
+                      onValueChange={(id) => update(r.key, (x) => withAccount(x, accounts.find((a) => a.id === id), base))}
+                      options={accounts.map((a) => ({ value: a.id, code: a.code, label: a.name, hint: `${accountKind(a.area)}${a.currencyCode && a.currencyCode !== base ? ` · ${a.currencyCode}` : ''}` }))}
+                      placeholder={tx('Choose an account')} searchPlaceholder={tx('Search by code or name')}
+                    />
+                  </div>
+                  <label className="space-y-1">
+                    {caption(1)}
+                    <select aria-label={heads[1]} className={cn(select, bad('side'))} value={r.side} onChange={(e) => update(r.key, (x) => ({ ...x, side: e.target.value as OpeningSide }))}>
+                      <option value="debit">{tx('We have it')}</option>
+                      <option value="credit">{tx('We owe it')}</option>
+                    </select>
+                  </label>
+                  <div className="space-y-1">
+                    {caption(2)}
+                    <div className="flex gap-1.5">
+                      <Input type="number" min={0} step="any" inputMode="decimal" placeholder="0" aria-label={heads[2]} value={r.amount}
+                        onChange={(e) => update(r.key, (x) => ({ ...x, amount: e.target.value }))} className={cn('min-w-0 flex-1 text-end tabular-nums', bad('amount'))} />
+                      {fixed || others.length === 0
+                        ? <span className="flex h-9 items-center text-xs text-muted-foreground">{fixed ?? (r.currencyCode || base)}</span>
+                        : (
+                          <select aria-label={tx('Currency')} className="h-9 rounded-md border border-input bg-background px-1 text-sm" value={r.currencyCode}
+                            onChange={(e) => update(r.key, (x) => ({ ...x, currencyCode: e.target.value, exchangeRate: '' }))}>
+                            <option value="">{base}</option>
+                            {others.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        )}
+                    </div>
+                    {r.currencyCode && (
+                      <Input type="number" min={0} step="any" aria-label={tx('Exchange rate on that day')} placeholder={tx('Rate, empty = rate table')} value={r.exchangeRate}
+                        onChange={(e) => update(r.key, (x) => ({ ...x, exchangeRate: e.target.value }))} className={cn('text-end tabular-nums', bad('exchangeRate'))} />
+                    )}
+                  </div>
+                  <label className="col-span-2 space-y-1 sm:col-span-1">
+                    {caption(3)}
+                    <Input maxLength={120} aria-label={heads[3]} value={r.reference} onChange={(e) => update(r.key, (x) => ({ ...x, reference: e.target.value }))} className={cn(bad('reference'))} />
+                  </label>
+                  <Button type="button" size="icon" variant="ghost" aria-label={tx('Remove')} disabled={form.accounts.length === 1}
+                    className="col-span-2 h-9 w-9 justify-self-end text-muted-foreground hover:text-destructive sm:col-span-1"
+                    onClick={() => set({ accounts: form.accounts.filter((x) => x.key !== r.key) })}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+                {problems.map((p) => <p key={p.field + p.message} role="alert" className="mt-1 text-xs text-destructive">{p.message}</p>)}
+              </li>
+            );
+          })}
+        </ul>
+        <div className="border-t px-3 py-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => set({ accounts: [...form.accounts, emptyAccountRow()] })}>
+            <Plus className="me-1.5 h-4 w-4" /> {tx('Add account')}
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {tx('Customers, suppliers, stock and fixed assets have lists of their own, so their accounts are not offered here. The owner’s capital is not entered either: it is what remains.')}
+      </p>
     </div>
   );
 }
@@ -391,20 +517,17 @@ function PreviewPanel({ draft }: { draft: OpeningDraft }) {
     const note = missingIn(form) ?? (draft.checking ? tx('Checking what this would post…') : undefined);
     return note ? <p className="text-sm text-muted-foreground">{note}</p> : null;
   }
-  const several = form.kind === 'debt' && form.byInvoice;
+  const several = form.whose === 'account' ? sentAccounts(form).length > 1 : form.kind === 'debt' && form.byInvoice;
   // "never counts as overdue" stands beside the field already
   const warnings = preview.warnings.filter((w) => several || w.field !== 'dueDate');
   if (!preview.valid) return warnings.length ? <Findings items={warnings} tone="warning" several={several} /> : null;
-  const amount = money(form.kind === 'debt' ? preview.totals.customerDebt : preview.totals.customerAdvance, preview.currencyCode);
   const note = postingNote(preview);
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
       <p className="flex items-start gap-2 text-sm">
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
         <span>
-          {form.kind === 'debt'
-            ? tx('The customer will owe you {{v1}}. It is not a new sale and does not change this month’s income.', { v1: amount })
-            : tx('You will hold {{v1}} for the customer. To use it for an invoice, open Customer Deposits and choose Apply.', { v1: amount })}
+          {resultText(form, preview)}
           {note ? ` ${note}` : ''}
         </span>
       </p>

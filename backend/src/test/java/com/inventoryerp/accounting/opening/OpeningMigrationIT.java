@@ -116,6 +116,13 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         assertThat(asked.get("entriesBefore").asInt()).as("those of 23:59:59.999, not the one of 00:00").isEqualTo(2);
         assertThat(asked.get("firstEntriesBefore").valueStream().map(OpeningMigrationFixtures::id))
                 .containsExactlyInAnyOrder(early, system);
+        for (String[] held : List.of(new String[] {"opening_balance:create"}, new String[] {"opening_balance:close"},
+                new String[] {"opening_balance:create", "journal_entry:read"})) {
+            JsonNode theirs = okAs(person(b, held), 200, "GET", MIGRATION + "?candidate=" + day, null);
+            assertThat(theirs.get("entriesBefore").asInt()).isEqualTo(2);
+            assertThat(theirs.get("firstEntriesBefore")).as(String.join(" + ", held)).hasSize(
+                    held.length == 1 && held[0].endsWith(":create") ? 0 : 2);
+        }
         assertThat(refused(409, tryCutOff(b, day))).contains("2 entries are dated before " + day);
         takeOut(b, early, start.minusMillis(1));
         assertThat(refused(409, tryCutOff(b, day))).contains("1 entry is dated before " + day);
