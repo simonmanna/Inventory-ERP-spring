@@ -121,7 +121,8 @@ class OldBalancesInReportsIT extends SameBusinessFixtures {
         besides("overdue|payable|withBalance", "", "/procurement/suppliers/stats");
         besides("overdueBills|toPay", "", "/procurement/analytics/dashboard");
         besides("openReceivable", "", "/crm/analytics/partner/<Buyer A>");
-        besides("openReceivables|overdueReceivables|invoices", "", "/crm/customers/<Buyer A>");
+        // "oldDebts": those that wait until the move is finished, beside the credit that is left
+        besides("openReceivables|overdueReceivables|invoices|oldDebts", "", "/crm/customers/<Buyer A>");
         besides("arAging|apAging|cashPosition|openInvoices|overdueInvoices", "", "/reports/dashboard-kpi");
         besides("glBalance|subLedgerBalance", "", "/reports/accounting/tieout");
         // the ledger over a period: opening and closing figures, never a movement
