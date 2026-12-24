@@ -1,5 +1,6 @@
 package com.inventoryerp.kernel.common;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -11,50 +12,61 @@ import java.util.function.Supplier;
  */
 public final class OfflineReplay {
 
-    private static final ThreadLocal<Boolean> ACTIVE = new ThreadLocal<>();
-    private static final ThreadLocal<Set<String>> HINTS = new ThreadLocal<>();
+    /** What the device said about the work: {@code hints} it declared, facts it {@code stated} by name. */
+    private record Scope(Set<String> hints, Map<String, Object> stated) {}
+
+    private static final ThreadLocal<Scope> SCOPE = new ThreadLocal<>();
 
     /** The device priced the sale with the service charge and collected it (A1, owner decision D2). */
     public static final String SERVICE_CHARGE_APPLIED = "serviceChargeApplied";
     /** The device already printed the kitchen ticket for every line (A1: no second ticket at sync). */
     public static final String KITCHEN_FIRED = "kitchenFired";
+    /**
+     * How the device rounded cash when it took or gave the money ({@code increment}, {@code mode}, {@code appliesTo}):
+     * the company may round otherwise by the time the op arrives (ADR-S106 rule 12).
+     */
+    public static final String CASH_ROUNDING = "cashRounding";
+    /**
+     * What the device expected at the close of a shift by its own records: {@code cash}, {@code currencies} by code and
+     * {@code accounts} by id. Who approved a difference there approved the difference from these figures.
+     */
+    public static final String TILL_EXPECTED = "tillExpected";
 
     private OfflineReplay() {}
 
     /** True while replaying an offline sale on this thread. */
     public static boolean active() {
-        return Boolean.TRUE.equals(ACTIVE.get());
+        return SCOPE.get() != null;
     }
 
     /** True while replaying an offline sale whose device declared {@code hint} (see the constants). */
     public static boolean hint(String hint) {
-        Set<String> h = HINTS.get();
-        return active() && h != null && h.contains(hint);
+        Scope s = SCOPE.get();
+        return s != null && s.hints().contains(hint);
+    }
+
+    /** What the device of the sale being replayed stated as {@code name} (see the constants), or {@code null}. */
+    public static Object stated(String name) {
+        Scope s = SCOPE.get();
+        return s == null ? null : s.stated().get(name);
     }
 
     /** Run {@code body} as the replay of an offline sale. */
     public static <T> T run(Supplier<T> body) {
-        return run(Set.of(), body);
+        return run(Set.of(), Map.of(), body);
     }
 
-    /** Run {@code body} as the replay of an offline sale whose device declared {@code hints}. */
-    public static <T> T run(Set<String> hints, Supplier<T> body) {
-        Boolean previous = ACTIVE.get();
-        Set<String> previousHints = HINTS.get();
-        ACTIVE.set(Boolean.TRUE);
-        HINTS.set(hints == null ? Set.of() : Set.copyOf(hints));
+    /** Run {@code body} as the replay of an offline sale whose device declared {@code hints} and gave {@code stated}. */
+    public static <T> T run(Set<String> hints, Map<String, Object> stated, Supplier<T> body) {
+        Scope previous = SCOPE.get();
+        SCOPE.set(new Scope(Set.copyOf(hints), Map.copyOf(stated)));
         try {
             return body.get();
         } finally {
             if (previous == null) {
-                ACTIVE.remove();
+                SCOPE.remove();
             } else {
-                ACTIVE.set(previous);
-            }
-            if (previousHints == null) {
-                HINTS.remove();
-            } else {
-                HINTS.set(previousHints);
+                SCOPE.set(previous);
             }
         }
     }

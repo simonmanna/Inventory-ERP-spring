@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.*
@@ -18,6 +20,7 @@ import androidx.lifecycle.viewModelScope
 import com.poscafe.pos.data.local.entity.LocalCashSessionEntity
 import com.poscafe.pos.data.repo.BlindClose
 import com.poscafe.pos.data.repo.CashSessionRepository
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import com.poscafe.pos.ui.components.EmptyState
 import com.poscafe.pos.ui.components.KVRow
 import com.poscafe.pos.ui.components.Money
@@ -116,7 +119,7 @@ private fun ZReportDialog(z: CashSessionRepository.LocalZReport, hidden: BlindCl
         shape = MaterialTheme.shapes.extraLarge,
         title = { Text("Z-report", style = MaterialTheme.typography.headlineSmall) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KVRow("Sales", "${z.salesCount}")
                 KVRow("Takings", if (hidden.sales) HIDDEN else Money.format(z.salesTotal))
                 if (z.refunds > 0) KVRow("Refunds", "-${Money.format(z.refunds)}", valueColor = MaterialTheme.colorScheme.error)
@@ -131,6 +134,26 @@ private fun ZReportDialog(z: CashSessionRepository.LocalZReport, hidden: BlindCl
                         emphasize = true,
                         valueColor = if (it == 0.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     )
+                }
+                // ADR-S106: the drawers of other currencies, each in its own
+                z.others.forEach { d ->
+                    HorizontalDivider()
+                    KVRow("${d.currency} opening float", TillCurrencyEngine.text(d.opening, d.currency))
+                    if (!hidden.cash) {
+                        if (d.sales.signum() != 0) KVRow("Taken for sales", TillCurrencyEngine.text(d.sales, d.currency))
+                        if (d.change.signum() != 0) KVRow("Given as change", "-${TillCurrencyEngine.text(d.change, d.currency)}")
+                    }
+                    if (d.payIn.signum() != 0) KVRow("Cash in", TillCurrencyEngine.text(d.payIn, d.currency))
+                    if (d.payOut.signum() != 0) KVRow("Cash out", "-${TillCurrencyEngine.text(d.payOut, d.currency)}")
+                    KVRow("Expected ${d.currency}", if (hidden.cash) HIDDEN else TillCurrencyEngine.text(d.expected, d.currency), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
+                    d.counted?.let { KVRow("Counted", TillCurrencyEngine.text(it, d.currency)) }
+                    d.difference?.let {
+                        KVRow(
+                            "Variance", TillCurrencyEngine.text(it, d.currency),
+                            emphasize = true,
+                            valueColor = if (it.signum() == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
                 z.session.varianceReason?.let { Text("Reason: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }

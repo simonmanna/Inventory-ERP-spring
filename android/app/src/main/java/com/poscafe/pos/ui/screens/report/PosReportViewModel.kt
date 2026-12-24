@@ -13,6 +13,7 @@ import com.poscafe.pos.data.local.entity.LocalCashSessionEntity
 import com.poscafe.pos.data.repo.AuthRepository
 import com.poscafe.pos.data.repo.CashSessionRepository
 import com.poscafe.pos.data.repo.PosReport
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import com.poscafe.pos.ui.components.Money
 import com.poscafe.pos.ui.screens.allowed
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -202,12 +203,23 @@ class PosReportViewModel @Inject constructor(
         row("Cash flow", "Pay-ins", "", "", r.cash.payIns)
         row("Cash flow", "Pay-outs", "", "", -r.cash.payOuts)
         row("Cash flow", "Adjustments", "", "", r.cash.adjustments)
+        r.cash.others.forEach { o ->
+            row("Cash flow", "Cash sales in ${o.currency}, net of change", "", "", o.sales.toPlainString())
+            row("Cash flow", "Pay-ins in ${o.currency}", "", "", o.payIns.toPlainString())
+            row("Cash flow", "Pay-outs in ${o.currency}", "", "", o.payOuts.negate().toPlainString())
+            row("Cash flow", "Adjustments in ${o.currency}", "", "", o.adjustments.toPlainString())
+        }
         shifts.forEach { s ->
             row("Shift", "${s.register} · ${s.cashier}", s.z?.salesCount ?: "", "", s.z?.salesTotal ?: "")
             s.z?.let { z ->
                 row("Shift", "  expected cash", "", "", z.expectedCash)
                 z.counted?.let { row("Shift", "  counted", "", "", it) }
                 z.variance?.let { row("Shift", "  variance", "", "", it) }
+                z.others.forEach { d ->
+                    row("Shift", "  expected ${d.currency}", "", "", d.expected.toPlainString())
+                    d.counted?.let { row("Shift", "  counted ${d.currency}", "", "", it.toPlainString()) }
+                    d.difference?.let { row("Shift", "  variance ${d.currency}", "", "", it.toPlainString()) }
+                }
             }
         }
         return sb.toString()
@@ -270,6 +282,17 @@ class PosReportViewModel @Inject constructor(
                         severe = v < 0, target = AttentionTarget.Shifts,
                     ),
                 )
+                // ADR-S106: each drawer of another currency is counted for itself
+                if (z != null && s.session.status != "open") z.others.forEach { d ->
+                    val diff = d.difference?.takeIf { it.signum() != 0 } ?: return@forEach
+                    add(
+                        Attention(
+                            "${s.register} closed ${TillCurrencyEngine.text(diff.abs(), d.currency)} ${if (diff.signum() < 0) "short" else "over"}",
+                            "${s.cashier} · counted ${d.counted?.let { TillCurrencyEngine.text(it, d.currency) }}, expected ${TillCurrencyEngine.text(d.expected, d.currency)}",
+                            severe = diff.signum() < 0, target = AttentionTarget.Shifts,
+                        ),
+                    )
+                }
                 val opened = Instant.ofEpochMilli(s.session.openedAt).atZone(zone).toLocalDate()
                 if (s.session.status == "open" && opened.isBefore(LocalDate.now(zone)) && !opened.isBefore(from.minusDays(31))) add(
                     Attention(

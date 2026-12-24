@@ -1,0 +1,227 @@
+{
+  "currency" : {
+    "code" : "UGX",
+    "decimalPlaces" : 0
+  },
+  "data" : {
+    "settings" : [ {
+      "key" : "pos.cashRounding",
+      "value" : {
+        "increment" : 100,
+        "mode" : "nearest",
+        "appliesTo" : "cash"
+      }
+    }, {
+      "key" : "pos.tillCurrencies",
+      "value" : {
+        "enabled" : true,
+        "baseCurrency" : {
+          "currencyCode" : "UGX",
+          "name" : "Ugandan Shilling",
+          "symbol" : "UGX",
+          "decimals" : 0,
+          "denominations" : [ "50000", "20000", "10000", "5000", "2000", "1000", "500", "200", "100", "50" ]
+        },
+        "currencies" : [ {
+          "currencyCode" : "{{strong}}",
+          "name" : "ACC-0 {{strong}}",
+          "symbol" : "{{strong}}",
+          "decimals" : 2,
+          "denominations" : [ "100", "50", "20", "10", "5", "1" ],
+          "rateMode" : "buy_sell",
+          "allowChange" : true,
+          "buy" : {
+            "rateId" : "{{strongBuy}}",
+            "rate" : "3900",
+            "inForceSince" : "{{since}}"
+          },
+          "sell" : {
+            "rateId" : "{{strongSell}}",
+            "rate" : "3950",
+            "inForceSince" : "{{since}}"
+          }
+        }, {
+          "currencyCode" : "{{weak}}",
+          "name" : "ACC-0 {{weak}}",
+          "symbol" : "{{weak}}",
+          "decimals" : 2,
+          "denominations" : [ "1000", "500", "200", "100", "50", "20", "10", "5", "2", "1", "0.5", "0.25", "0.1", "0.05", "0.01" ],
+          "rateMode" : "buy_sell",
+          "allowChange" : true,
+          "buy" : {
+            "rateId" : "{{weakBuy}}",
+            "rate" : "0.6",
+            "inForceSince" : "{{since}}"
+          },
+          "sell" : {
+            "rateId" : "{{weakSell}}",
+            "rate" : "0.62",
+            "inForceSince" : "{{since}}"
+          }
+        } ],
+        "drawers" : [ {
+          "cashRegisterId" : "{{registerId}}",
+          "currencyCode" : "{{strong}}",
+          "decimals" : 2,
+          "accountId" : "{{strongDrawer}}",
+          "balance" : "0"
+        }, {
+          "cashRegisterId" : "{{registerId}}",
+          "currencyCode" : "{{weak}}",
+          "decimals" : 2,
+          "accountId" : "{{weakDrawer}}",
+          "balance" : "0"
+        } ],
+        "rateOldAfterHours" : 24
+      }
+    }, {
+      "key" : "pos.serviceCharge",
+      "value" : {
+        "enabled" : true,
+        "percent" : 10,
+        "taxable" : true,
+        "label" : "Service charge",
+        "appliesTo" : "dine_in",
+        "taxId" : "{{vatOnTop}}",
+        "active" : true,
+        "lineLabel" : "Service charge 10%",
+        "effectiveTaxId" : "{{vatOnTop}}",
+        "moneyScale" : 0
+      }
+    } ],
+    "taxes" : [ {
+      "id" : "{{vatOnTop}}",
+      "name" : "VAT on top",
+      "rate" : "18",
+      "isActive" : true,
+      "isInclusive" : false
+    }, {
+      "id" : "{{vatInPrice}}",
+      "name" : "VAT in the price",
+      "rate" : "18",
+      "isActive" : true,
+      "isInclusive" : true
+    } ],
+    "cashRegisters" : [ {
+      "id" : "{{registerId}}",
+      "code" : "PHONE",
+      "name" : "Phone till",
+      "defaultAccountId" : "{{baseDrawer}}"
+    } ],
+    "ledgerAccounts" : [ {
+      "id" : "{{baseDrawer}}",
+      "code" : "DRW-PHONE",
+      "name" : "Cash Drawer - Phone till",
+      "categoryKey" : "cash",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 0,
+      "roles" : [ "drawer" ]
+    }, {
+      "id" : "{{strongDrawer}}",
+      "code" : "1951",
+      "name" : "Strong drawer",
+      "categoryKey" : "cash",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 0,
+      "roles" : [ "drawer:{{strong}}" ],
+      "currencyCode" : "{{strong}}"
+    }, {
+      "id" : "{{weakDrawer}}",
+      "code" : "1952",
+      "name" : "Weak drawer",
+      "categoryKey" : "cash",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 0,
+      "roles" : [ "drawer:{{weak}}" ],
+      "currencyCode" : "{{weak}}"
+    }, {
+      "id" : "{{strongSafe}}",
+      "code" : "1953",
+      "name" : "Strong safe",
+      "categoryKey" : "cash",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 200,
+      "roles" : [ "float_source:{{strong}}", "pay_in:{{strong}}", "pay_out:{{strong}}" ],
+      "currencyCode" : "{{strong}}"
+    }, {
+      "id" : "{{wallet}}",
+      "code" : "1954",
+      "name" : "Wallet",
+      "categoryKey" : "mobile_money",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 0,
+      "roles" : [ "pay_in", "pay_out", "expense_payment" ]
+    }, {
+      "id" : "{{airtel}}",
+      "code" : "1956",
+      "name" : "Airtel wallet",
+      "categoryKey" : "mobile_money",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 0,
+      "roles" : [ "pay_in", "pay_out", "expense_payment" ]
+    }, {
+      "id" : "{{strongBank}}",
+      "code" : "1955",
+      "name" : "Strong bank",
+      "categoryKey" : "bank",
+      "classification" : "asset",
+      "isCashEquivalent" : true,
+      "balance" : 0,
+      "roles" : [ "float_source:{{strong}}", "pay_in:{{strong}}", "pay_out:{{strong}}" ],
+      "currencyCode" : "{{strong}}"
+    }, {
+      "id" : "{{equity}}",
+      "code" : "3100",
+      "name" : "Retained Earnings",
+      "categoryKey" : "equity",
+      "classification" : "equity",
+      "isCashEquivalent" : false,
+      "balance" : null,
+      "roles" : [ "pay_in", "pay_out" ]
+    }, {
+      "id" : "{{shortOver}}",
+      "code" : "5400",
+      "name" : "Cash Short & Over",
+      "categoryKey" : "operating_expense",
+      "classification" : "expense",
+      "isCashEquivalent" : false,
+      "balance" : null,
+      "roles" : [ "cash_short_over", "pay_out" ]
+    } ],
+    "paymentMethods" : [ {
+      "id" : "{{tileWallet}}",
+      "code" : "MM",
+      "label" : "Mobile money",
+      "kind" : "mobile_money",
+      "accountId" : "{{wallet}}",
+      "accountName" : "Wallet",
+      "trackInShift" : true,
+      "requiresReference" : false
+    }, {
+      "id" : "{{tileAirtel}}",
+      "code" : "AM",
+      "label" : "Airtel",
+      "kind" : "mobile_money",
+      "accountId" : "{{airtel}}",
+      "accountName" : "Airtel wallet",
+      "trackInShift" : true,
+      "requiresReference" : false
+    }, {
+      "id" : "{{tileStrongBank}}",
+      "code" : "STB",
+      "label" : "Strong transfer",
+      "kind" : "bank",
+      "accountId" : "{{strongBank}}",
+      "accountName" : "Strong bank",
+      "trackInShift" : true,
+      "requiresReference" : false,
+      "accountCurrency" : "{{strong}}"
+    } ]
+  }
+}
