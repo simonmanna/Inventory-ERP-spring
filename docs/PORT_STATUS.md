@@ -2624,3 +2624,9 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Hub, notifications and the rule Test dialog follow the engine; department heads are now notified
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
+
+## QuickBooks migration (ADR-S110)
+
+- [x] Lists: accounts, customers, vendors and items from IIF files, page `/quickbooks-import`, 4 routes under
+  `/quickbooks/lists`, V879_3 ([spec](spec/quickbooks-migration.md)) — `QuickbooksImportIT`
+- [ ] History in the ledger, changeover: wait for a run of `tools/qbd-reader/proof` on a real QuickBooks

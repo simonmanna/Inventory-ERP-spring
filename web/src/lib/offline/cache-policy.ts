@@ -61,6 +61,8 @@ export const RULES: readonly Rule[] = [
     'product-import-runs',
     // ADR-S108: entries of the move from the old books wait for a decision of somebody
     'opening-balance-entries',
+    // ADR-S110 imports from QuickBooks: history of a write action, read fresh
+    'quickbooks-runs',
     // ADR-S103 fixed-asset go-live import batches: history of a write action, read fresh
     'fixed-assets-import',
     // ADR-S109 marketing: what is being sent right now, who has opted out, the provider accounts
