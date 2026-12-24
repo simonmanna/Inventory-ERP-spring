@@ -367,8 +367,14 @@ These are additive routes the owner asked for. Nest has no counterpart.
   - `GET /opening-balances/summary` counts what was brought over and what waits. `GET /opening-balances/customers/{id}`
     returns one customer's old balances: `debt` and `advance` (total, how it went down, left; `added`, `other` and
     `overdue` only when there is something), `lines`, `entries` and `history`, oldest step first. 404 "Customer not found"
-    for a customer of another company. `GET /opening-balances/entries/{id}` returns the entry's own `history`, from the
-    audit trail (ADR, section 13).
+    for a customer of another company. `GET /opening-balances/suppliers/{id}` does the same for a supplier.
+    `GET /opening-balances/entries/{id}` returns the entry's own `history`, from the audit trail (ADR, section 13).
+  - An old bill is a document with `sourceType = opening_balance` as well, and moves through the transitions of the same
+    names on `vendor_bill`. An old advance to a supplier is a payment with `paymentMethod = opening_balance`, without money:
+    `/payments/{id}/allocations` uses it on a bill, and payment reports leave it out (ADR, section 14).
+  - Bank, cash, tax and other accounts: one journal per line, with `sourceType = opening_balance` and the line's id as
+    `sourceId`. It is reversed in its entry only; `POST /opening-balances/{id}/reverse` answers 409 for it. The cash of a
+    till is posted and reversed only while no shift is open on it, otherwise 409 "... Close that shift first."
 - **Old invoices and bills in figures (ADR-S108, step 2a),** whichever of the two ways they were entered:
   - `shared.persistence.OpeningDocument` holds the condition, the old number and the old date. Sales, tax and purchase
     figures leave such documents out: `/reports/ar/sales-analysis`, `/revenue-by-*`, `/reports/tax/*`, the sales, supplier

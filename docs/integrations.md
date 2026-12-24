@@ -241,7 +241,8 @@ purchase and stock views, gives `journal_lines` the account category's report se
 `crm_deals`. V879_1 leaves balances from other books out of `sales_lines`, marks them with `isOpeningBalance` in
 `sales_invoices` and `vendor_bills` (they still count as open amounts there) and appends `balanceDate` to `journal_lines`;
 the dashboards that count documents or collected money filter on these columns, so provision them again after the
-migration. Existing columns keep their names, types and order, so provisioned datasets keep working.
+migration. V879_2 leaves supplier advances from other books out of `payments`, because no money was paid. Existing columns
+keep their names, types and order, so provisioned datasets keep working.
 
 **Set up with compose: nothing to do.** `docker compose up -d --build` starts Superset with the rest:
 

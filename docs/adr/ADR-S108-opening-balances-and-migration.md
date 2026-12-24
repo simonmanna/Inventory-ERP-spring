@@ -2,17 +2,18 @@
 
 - Status: **accepted as a design** (owner, 2026-12-23, plan version 4; order of the steps changed on 2026-12-24, version 5).
   **Built so far: step 1**, the ledger rule and the backend for old customer debts and advances, **step 2a**, the reports
-  (section 11), **step 2b**, no reminders and credit blocks (section 12), and **step 3**, the screens for customers (section
-  13). Each step below is its own pull request, and the step that builds a rule updates this file. The feature is off until
-  the installation switches it on (section 9)
+  (section 11), **step 2b**, no reminders and credit blocks (section 12), **step 3**, the screens for customers (section
+  13), and **step 6a**, suppliers, bank, cash, taxes and other accounts (section 14). Each step below is its own pull
+  request, and the step that builds a rule updates this file. The feature is off until the installation switches it on
+  (section 9)
 - Builds on: [ADR-S005](ADR-S005-accounting-completion.md) (the Opening Balances page, `OpeningBalanceService`),
   [ADR-S080](ADR-S080-foreign-currency-deposits.md) (customer deposits), [ADR-S090](ADR-S090-opening-stock-import.md)
   (opening stock import), [ADR-S103](ADR-S103-fixed-asset-ledger.md) (asset import),
   [ADR-S105](ADR-S105-company-time-zone.md) (the days of a company)
 - Changes, only for a company that has set a cut-off date: the other side of opening entries (ADR-S005, S090 and S103 say
   Retained Earnings), and `POST /opening-balances`, which is then refused
-- Migrations ([registry](migration-registry.md)): step 1 uses **V877–V879**, step 2a **V879_1** (views only); V890–V899 are
-  reserved for the later steps
+- Migrations ([registry](migration-registry.md)): step 1 uses **V877–V879**, step 2a **V879_1** (views only), step 6a
+  **V879_2**; V890–V899 are reserved for the later steps
 - Extension: no NestJS counterpart. New routes only. A company without a cut-off date gets today's behaviour, byte for
   byte in its ledger (section 10)
 
@@ -123,7 +124,7 @@ entry before the invoice, so two people who use both at the same moment come one
 
 | Permission | Allows | By default |
 |---|---|---|
-| `opening_balance:create` | Enter, correct and cancel an old balance that is not posted | Bookkeeper, Sales Manager, Accountant, Finance Manager |
+| `opening_balance:create` | Enter, correct and cancel an old balance that is not posted: of customers; of suppliers with `expense:read` as well, of the company's own accounts with `account:read` as well (section 14) | Bookkeeper, Sales Manager, Accountant, Finance Manager |
 | `opening_balance:approve` | Approve and post, send back, reverse (with `journal_entry:reverse`), decide the VAT status of an advance. Only while the migration is open | Accountant, Finance Manager |
 | `opening_balance:close` | The cut-off date; finishing (step 5a) | Finance Manager |
 | `opening_balance:approve_adjustment` | Late adjustments and differences, only after finishing (step 5b) | Finance Manager |
@@ -341,6 +342,73 @@ Routes added. They only read; there is no new table and no new permission.
   page is opened (users with `invoice:read`), and at most one every five minutes to ask whether the feature is on (users with
   a permission for opening balances).
 
+### 14. Suppliers, bank, cash, taxes and other accounts (step 6a)
+
+| What the user says | Area | Debit | Credit | Becomes |
+|---|---|---|---|---|
+| We owed this supplier | `supplier_debt` | 3900 | Accounts Payable | An open bill `OB-…-1`, due on its old due date, paid like any other |
+| We had paid this supplier in advance | `supplier_advance` | Accounts Payable | 3900 | An open payment without money, used on later bills |
+| Money in the bank, in cash | `bank`, `cash` | The account | 3900 | One journal entry |
+| Tax still owed, or to be refunded | `tax` | 3900, or the account | The account, or 3900 | One journal entry; never part of a VAT settlement |
+| Any other asset or debt, such as a loan | `account` | The account, or 3900 | 3900, or the account | One journal entry |
+
+`side` says on an account line whether the company has it (`debit`) or owes it (`credit`). A bank account can stand on both
+sides, cash cannot be less than nothing.
+
+- **An old bill has its own way into the ledger** (`post_opening`, `cancel_opening`, as old invoices have). So it does not
+  wait for a bill approval, needs no goods receipt, may be due before the cut-off date, and tells no sister company. Its
+  duplicate rule is supplier and old bill number. The rules that compare supplier, date and amount leave these bills out,
+  because they all carry the same date. The rule on the bill number does not: a new bill with the number of an old one is
+  refused.
+- **An old advance is no payment of the month.** It has `paymentMethod = 'opening_balance'`, and every report of money paid
+  leaves it out (`OpeningDocument.paid`), also `bi.payments` (V879_2). Lists of open advances show it.
+- **Voided on its own page,** a bill or an advance takes its line along, as an invoice does. An advance that was used can only
+  be taken back there, because voiding the payment opens the bill again; the entry's own reversal says so. After the move
+  is finished both are refused. Where two people are asked for (`document_reversal`), whoever entered, corrected or approved
+  the entry cannot take it back on that page either. That holds for old invoices too.
+- **The account decides the area,** and one that a register keeps takes no old total: receivables and payables (entered for
+  each customer or supplier), stock, stock on its way, fixed assets, gift cards, store credit, deposits, goods received and
+  not billed, income that is not earned yet, contracts and work in progress of projects, payroll, production orders. A total
+  written straight on such an account could never be found in its register. Equity is refused too: the owner's capital is
+  what remains (step 5a). So is an account that asks for a cost center or another dimension with every entry, because an old
+  balance has none.
+- **The cash of a till** can be entered at any time, but it is posted and reversed only while no shift is open there: an open
+  shift compares what it counts with the ledger of its drawer, and could not be closed any more. The register stays locked
+  until the entry is through, so no shift opens in between (`TreasuryGuards.openShiftOn`). When a shift was opened since the
+  cut-off date, its opening count has brought that money in already, usually from cash clearing. The preview says from where,
+  so that it is not entered twice.
+- **Money keeps its currency.** An account of money takes only the currency it is kept in. A dollar account is entered in
+  dollars with a rate, and its journal keeps both amounts.
+- **Posting day.** An entry is posted on the cut-off date, or today when that day is closed. A settled VAT period or a
+  reconciled bank closes a day for their own accounts only. The preview says which day it will be.
+- **Reversals** ask for the approval that a new document of the same kind would need: `invoice_cancel`, `vendor_bill_cancel`,
+  `payment_void`. An account line has no document: the two-person rule for journal reversals applies to it, and its journal
+  cannot be reversed without its line, neither as a journal nor through `POST /opening-balances/{id}/reverse` of the older
+  page. The nightly check I30 reports a line that says something else than its journal.
+- **Who sees what.** `create` is also held by people who look after customers only (Sales Manager). With this step the
+  same pages would have shown them the company's bank, loans, taxes and supplier debts. So whoever may only enter old
+  balances sees and enters those of suppliers with `expense:read`, and those of accounts with `account:read`: the rights
+  that open them elsewhere. Otherwise the entries are not in the list and answer 403, and the overview has no figures of
+  them. `approve`, `close` and `read` see everything (`OpeningArea.openTo`; on the pages `openKinds`). Somebody a workflow
+  asks to decide on an entry can read that one, whatever it holds. Once posted, an old bill is a bill and an old supplier
+  advance is a payment: `expense:read` and `payment:read` show them like any other. The ordinary journal entries before a
+  cut-off date are listed for `close` and `journal_entry:read`; others learn how many there are.
+- **An advance used at another rate.** `POST /payments/{id}/allocations` put the exchange difference of a supplier advance on
+  the wrong side of the payable, so the entry did not balance and every such use was refused (ADR-S082 F, only the customer's
+  side had been tested). A gain now always debits the receivable or payable, a loss credits it. It concerns ordinary supplier
+  advances in a foreign currency too.
+- **Not covered:** old gift cards, store credit, refundable and rental deposits. They have no import yet.
+
+Routes added; the others take the new areas.
+
+| Route | Permission |
+|---|---|
+| `GET /opening-balances/accounts` (accounts that take an old balance, with area, side and currency) | `account:read`, or `read`, `approve`, `close` |
+| `GET /opening-balances/suppliers/{partnerId}` | `expense:read` |
+
+The screens are those of section 13. The section is on the supplier form too, the tab on the supplier page, and the dialog
+asks whether the balance is a customer's, a supplier's, or money and other accounts.
+
 ## Steps
 
 | Step | Content | Status |
@@ -349,7 +417,7 @@ Routes added. They only read; there is no new table and no new permission.
 | 2a | Old balances are no sales, and the two dates in every report | Built |
 | 2b | No reminders, fees or credit blocks for old debts until finishing | Built |
 | 3 | Customer screens, financial history and the screen for the cut-off date | Built |
-| 6a | The same for suppliers, bank and cash, old tax debts and other accounts | Planned |
+| 6a | The same for suppliers, bank and cash, old tax debts and other accounts | Built |
 | | **First use:** a company can enter all its old balances | |
 | 4 | Import from Excel and CSV | Planned |
 | 5a | Comparison with the old books, differences (3910), activation report, closing journal, finishing | Planned |
@@ -368,9 +436,8 @@ Steps 5a and 5b are merged and deployed together.
   they were dated in. They were never sales.
 - An installation that goes back to an older version keeps the posted balances. Only a reversal undoes them.
 - A company cannot take back its cut-off date altogether; it can change it while nothing stands.
-- Old tax debts are not possible yet. Today's page accepts a tax account like any account that allows manual posting, but
-  its entry would count as VAT of the month. Step 6a gives old tax debts a line of their own; the VAT settlement leaves every
-  opening entry out since step 2a.
+- A company without a cut-off date can still enter an old tax debt on the older page. That entry has no balance date, so it
+  counts as VAT of the month it is dated in. The new way does not have this fault.
 
 ## Rejected
 
