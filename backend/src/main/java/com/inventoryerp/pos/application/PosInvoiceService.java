@@ -1188,11 +1188,14 @@ public class PosInvoiceService {
         List<PostingRequest.Line> lines = new ArrayList<>();
         lines.add(new PostingRequest.Line(counter, JsNumbers.dec(SqlRows.dec(invoice, "totalAmount")), null, partnerId,
                 "Invoice " + invoice.get("invoiceNumber"), null, null, null));
-        // R-series: a rounding line that takes the bill down is a debit (posting lines are never negative).
-        g.itemByAccount().forEach((acc, amount) -> lines.add(amount.signum() < 0
-                ? new PostingRequest.Line(acc, JsNumbers.dec(amount.negate()), null, partnerId, "Rounding", null, null,
-                        null)
-                : new PostingRequest.Line(acc, null, JsNumbers.dec(amount), partnerId, "Revenue", null, null, null)));
+        // R-series: a rounding line that takes the bill down is a debit (posting lines are never negative). An account
+        // to which only items given away go has nothing to post (a line of 0 is refused, and the sale with it).
+        g.itemByAccount().entrySet().stream().filter(e -> e.getValue().signum() != 0).forEach(e -> lines.add(
+                e.getValue().signum() < 0
+                        ? new PostingRequest.Line(e.getKey(), JsNumbers.dec(e.getValue().negate()), null, partnerId,
+                                "Rounding", null, null, null)
+                        : new PostingRequest.Line(e.getKey(), null, JsNumbers.dec(e.getValue()), partnerId, "Revenue",
+                                null, null, null)));
         // per tax account of each line's tax (a group's children each to their own account), the same split refunds
         // reverse (review 2026-11-15, P-6: stored items carry no breakdown, so a group posted wholly to one account)
         Map<String, BigDecimal> taxByAccount = new LinkedHashMap<>();
@@ -1872,11 +1875,13 @@ public class PosInvoiceService {
                     throw ApiException.badRequest(
                             "Original line revenue account is missing; reconcile the invoice before refunding");
                 }
-                journal.add(subtotal.signum() < 0
-                        ? new PostingRequest.Line((String) src.get("accountId"), null, JsNumbers.dec(subtotal.negate()),
-                                partnerId, null, null, null, null)
-                        : new PostingRequest.Line((String) src.get("accountId"), JsNumbers.dec(subtotal), null, partnerId,
-                                null, null, null, null));
+                if (subtotal.signum() != 0) { // an item given away has nothing to post back
+                    journal.add(subtotal.signum() < 0
+                            ? new PostingRequest.Line((String) src.get("accountId"), null,
+                                    JsNumbers.dec(subtotal.negate()), partnerId, null, null, null, null)
+                            : new PostingRequest.Line((String) src.get("accountId"), JsNumbers.dec(subtotal), null,
+                                    partnerId, null, null, null, null));
+                }
                 if (tax.signum() > 0) {
                     if (src.get("taxAccountId") == null && src.get("taxId") == null) {
                         throw ApiException.badRequest("Original tax posting account is missing");
