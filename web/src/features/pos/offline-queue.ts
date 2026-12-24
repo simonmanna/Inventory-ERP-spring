@@ -1,6 +1,6 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { usePosAuthStore } from './pos-auth.store';
-import { useCartStore } from './cart.store';
+import { releaseSavedCart, useCartStore } from './cart.store';
 import { RecordedOfflineError } from './pos-ops';
 import { offlineOp, routePosWrite } from './pos-sync';
 import { keptOnDevice, nothingBooked, refusedHere } from './refusal';
@@ -25,6 +25,7 @@ import { tx } from '@/lib/i18n/tx';
  */
 
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { toast } from 'sonner';
 import { api, getApiBaseUrl } from '@/lib/api';
 import { useOnline } from '@/lib/offline/reachability';
 import { defaultLocks } from '@/lib/offline/lock';
@@ -361,6 +362,9 @@ async function keepAndSend(endpoint: string, input: any, key: string) {
         const noted = await tryPut({ ...sale, failedAt: Date.now(), httpStatus: error.response.status, rejection: error.response.data }, FAILED_STORE);
         if (noted || !prior) await removePending(key);
         if (ofCart) useCartStore.setState({ idempotencyKey: newKey(), operationPending: false });
+        else if (releaseSavedCart(identity, key)) {
+          toast.warning(tx('You were signed out before this payment was saved. Sign in again: the sale is still in your cart and not paid yet.'), { duration: 15_000 });
+        }
         // Refused while the cashier waited, or its cart has it back: they have the reason, and in the review as well it
         // could be sold twice. Only a sale sent later is kept there.
         if (!prior || ofCart) await discardFailed(key);

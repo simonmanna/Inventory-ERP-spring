@@ -1700,6 +1700,8 @@ app shows "Rates to approve: n" (every minute anew) to whoever has `currency:rea
 somebody else entered: the app shows its notices on no page yet.
 
 **An old rate.** `multiCurrency.rateOldAfterHours`: from this age on the payment window marks the rate. It stops nothing.
+A till reads the rates with each payment window, when a shift opens, and every five minutes in between: a sale without a
+connection is made at the rates read last, which were those of the payment before, and on a new shift yesterday's.
 
 **What a device did is booked** (`OfflineReplay` now covers these sync operations): `cash_session.close` without counts of
 other currencies was refused with `CURRENCY_NOT_COUNTED`, although this file said it is not; `sale.refund` and `sale.void`

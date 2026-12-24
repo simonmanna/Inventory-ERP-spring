@@ -58,6 +58,7 @@ import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import { useCartStore, selectItemCount, selectTotal } from '@/features/pos/cart.store';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { keptOnDevice, stillConfirming } from '@/features/pos/refusal';
+import { useFreshTillRates } from '@/features/pos/till-currency-api';
 import { isClosedOrderError, isPriceMovedError, isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   WedgeBuffer, codeInBox, createScanLookup, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
@@ -250,6 +251,7 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  useFreshTillRates(session?.cashRegisterId, session?.id);
   // W3: safe drop and bank deposit in the More dialog; stock badges on the tiles.
   const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, offline: serverUnreachable() });
   const stockLevels = useTillStockLevels(session?.id, !!session);

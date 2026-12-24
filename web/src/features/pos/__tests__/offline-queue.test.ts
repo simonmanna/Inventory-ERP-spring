@@ -8,6 +8,7 @@ vi.mock('@/lib/api', async (original) => ({ ...(await original<object>()), api: 
 // No registered sync device: sales wait in the till's own queue.
 vi.mock('../pos-sync', () => ({ offlineOp: async () => undefined, routePosWrite: async (_e: string, body: unknown) => body }));
 
+import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCartStore } from '../cart.store';
 import {
@@ -306,6 +307,22 @@ describe('sales on their way to the server', () => {
       expect(useCartStore.getState()).toMatchObject({ operationPending: false, tableId: 't1', lines: [{ name: 'Coffee' }] });
       expect([await listPending(), await listFailed()]).toEqual([[], []]); // in the review as well, it could be sold twice
     });
+  });
+
+  it('signed out while paying: nothing was booked, and the cashier finds the cart again and can take the payment', async () => {
+    useCartStore.setState({ idempotencyKey: 'key-50', operationPending: false, lines: [{ lineId: 'l1', name: 'Gin', quantity: 1, unitPrice: 45_000, discountPercent: 0 } as any] });
+    post.mockImplementationOnce(async () => {
+      useAuthStore.setState({ user: null }); // the session could not be renewed
+      throw Object.assign(new Error('HTTP 401'), { response: { status: 401, data: { message: 'Authentication required' } } });
+    });
+    await expect(submitSaleOperation('/pos/checkout', { cashSessionId: 's1' }, 'key-50')).rejects.toMatchObject({ response: { status: 401 } });
+    expect(useCartStore.getState().lines).toEqual([]); // put away with its cashier
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/not paid yet/), expect.anything());
+    useAuthStore.setState({ user: { id: 'u1' } as any });
+    expect(useCartStore.getState()).toMatchObject({ operationPending: false, lines: [{ name: 'Gin' }] });
+    expect(useCartStore.getState().idempotencyKey).not.toBe('key-50');
+    expect([await listPending(), await listFailed()]).toEqual([[], []]);
+    useCartStore.getState().clear();
   });
 
   it('a payment this device has no record of frees the cart under the same key', async () => {

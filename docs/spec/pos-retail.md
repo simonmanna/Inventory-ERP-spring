@@ -480,6 +480,9 @@ checked against the ledger. The points below came out of it. No migration, no ne
     queue each time, and the till stayed locked. A refused payment that its cart or its window has back is not in that list
     as well, where it could be taken a second time. After a server error the windows for a split bill and for a credit bill
     say what they say after a lost answer: it may already be saved, and trying again never books it twice.
+    A cashier whose session ends while they press *Settle* (their password was changed, their sign-in was ended) is told
+    that the payment was not saved; the cart is there after they sign in, and free. It came back locked, with "The original
+    operation is missing. Ask a manager to review the payment", although nothing was booked.
 
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
 flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and

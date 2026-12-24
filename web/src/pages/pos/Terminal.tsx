@@ -114,6 +114,7 @@ import { menuStockIndex } from '@/features/pos/stock-badge';
 import { api, resolveAssetUrl, serverUnreachable, noteServerReachable, wasNotified } from '@/lib/api';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { keptOnDevice, stillConfirming } from '@/features/pos/refusal';
+import { useFreshTillRates } from '@/features/pos/till-currency-api';
 import { useCartStore, selectSubtotal, selectTotal } from '@/features/pos/cart.store';
 import type { CartLine, DiscountType, PaymentTender } from '@/features/pos/types';
 import { cartReadyToCommit, keepCartOnLogin } from '@/features/pos/cart-guard';
@@ -237,6 +238,7 @@ const TerminalPage: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  useFreshTillRates(session?.cashRegisterId, session?.id);
   // W3: safe drop, bank deposit and the drawer actions in the More dialog; stock badges on the tiles.
   const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, basics: true, offline: serverUnreachable() });
   const stockLevels = useTillStockLevels(session?.id, !!session);
