@@ -207,6 +207,10 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
 - **Push results** carry `code` and `retryable` on failed ops.
   - Ops may send `originChain` and `supersedesOpId`.
   - A batch `Idempotency-Key` is honoured.
+  - One request per device works on ops at a time, and nothing runs behind an op that is still pending: a batch sent again
+    while the first one is running answers `replayed` or `OPERATION_PENDING` per op (ADR-S083, "A batch sent again while
+    the first one is still running").
+  - The receipt of a sale carries the device and the number the till printed, like its invoice and order.
   - A `stock.count` 409 is `COUNT_CONFLICT`, definitive.
 - **Dead-letter workflow** `open → investigating → resolved | retried | discarded`.
   - New routes `POST /sync/dead-letters/{id}/investigate`, `/retry` and `/recover` (POS__OVERRIDE).
