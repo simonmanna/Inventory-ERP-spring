@@ -11,8 +11,8 @@ import { sectionEnabled } from '@/lib/features';
 const SRC = join(__dirname, '../..');
 
 /**
- * Sections already regrouped: their parents in menu order, each with the module switch that hides it (null: HR has none,
- * only the build flag). Add a section here when its turn comes.
+ * Sections already regrouped: their parents in menu order, each with what hides it: a module switch, a build flag, or
+ * nothing (null). Add a section here when its turn comes.
  */
 const DONE: Record<string, Record<string, string | null>> = {
   'Assets & Maintenance': { 'Fixed Assets': 'assets', 'Repair & Maintenance': 'repair' },
@@ -21,8 +21,11 @@ const DONE: Record<string, Record<string, string | null>> = {
     'Fleet Maintenance': 'fleet', 'Compliance & Safety': 'fleet',
   },
   'HR & Payroll': {
-    'Human Resources': null, 'Attendance & Leave': null, Payroll: null, 'Recruitment & Talent': null,
-    'Performance & Goals': 'performance',
+    'Human Resources': 'VITE_ENABLE_HR', 'Attendance & Leave': 'VITE_ENABLE_HR', Payroll: 'VITE_ENABLE_HR',
+    'Recruitment & Talent': 'VITE_ENABLE_HR', 'Performance & Goals': 'performance',
+  },
+  'Projects & Office': {
+    Projects: null, 'Task Management': 'taskBoard', Documents: null, Helpdesk: null, Communication: 'communication',
   },
 };
 
@@ -32,11 +35,11 @@ const UNSORTED = ['Expenses'];
 /** Pages two jobs share on purpose. */
 const SHARED = ['/fleet/delivery-orders'];
 
-/** Different pages with the same name, until the other section's turn comes: hours of employees and of projects. */
+/** Different pages with the same name: hours of employees and of projects. */
 const SAME_NAME = ['Timesheets'];
 
 interface Link { to: string; label: string; group?: string; feature?: string }
-interface Parent { zone: string; title: string; flag?: string; links: Link[] }
+interface Parent { zone: string; title: string; flag?: string; links: Link[]; aiOps: boolean }
 
 const shell = readFileSync(join(SRC, 'components/layout/app-shell.tsx'), 'utf8');
 const menu: Parent[] = shell
@@ -50,6 +53,7 @@ const menu: Parent[] = shell
     links: [...block.matchAll(/\{ to: '([^']+)', label: tx\('([^']+)'\)(.*)\}/g)].map(([, to, label, rest]) => ({
       to, label, group: /group: (?:SALES_GROUPS\.|')([^',]+)/.exec(rest)?.[1], feature: /feature: '([^']+)'/.exec(rest)?.[1],
     })),
+    aiOps: block.includes('to: AI_OPS_PATH'),
   }));
 const links = menu.flatMap((p) => p.links);
 
@@ -93,11 +97,13 @@ describe('side menu', () => {
 
     it('hides each parent by its module switch and by the licence, or by the build flag', () => {
       parents.forEach(({ title, flag }) => {
-        const feature = switches[title];
+        const by = switches[title];
+        const feature = by?.startsWith('VITE_') ? null : by;
+        expect(flag, title).toBe(feature ? undefined : by ?? undefined);
         expect(sectionEnabled({}, title), title).toBe(true);
-        if (!feature) return expect(flag, title).toBe('VITE_ENABLE_HR');
+        if (!feature) return;
         expect(sectionEnabled({ [feature]: false }, title), title).toBe(false);
-        expect(sectionEnabled({}, title, ['crm']), title).toBe(false);
+        expect(sectionEnabled({}, title, ['some other module']), title).toBe(false);
       });
     });
 
@@ -109,8 +115,30 @@ describe('side menu', () => {
     });
   });
 
+  it('has Rentals as the last parent under Sales', () => {
+    const sales = menu.filter((p) => p.zone === 'Sales').map((p) => p.title);
+    expect(sales).toEqual(['CRM', 'Sales', 'Customers', 'POS', 'Rentals']); // POS shows as Point of Sale
+  });
+
+  it('has Reports below Expenses under Finance and Accounting', () => {
+    const finance = menu.filter((p) => p.zone === 'Finance and Accounting').map((p) => p.title);
+    expect(finance).toEqual(['Cash and Banks', 'Accounting', 'Expenses', 'Reports']);
+  });
+
+  it('has AI Operations Intelligence as the last entry of BI Intelligence and Reporting, and only there', () => {
+    const reporting = menu.filter((p) => p.zone === 'BI Intelligence and Reporting');
+    expect(menu.filter((p) => p.aiOps)).toEqual([reporting[reporting.length - 1]]);
+    // the old name of the section: a parent that still uses it would draw a second heading
+    expect(menu.map((p) => p.zone)).not.toContain('Insights');
+  });
+
+  it("leaves the driver's own pages out (owner 2026-12-24)", () => {
+    expect(menu.map((p) => p.title)).not.toContain('My Work');
+    expect(links.filter((l) => l.to === '/fleet/my-trips' || l.to.startsWith('/driver'))).toEqual([]);
+  });
+
   it('keeps the module switch on links that stand outside their module', () => {
-    const work = menu.find((p) => p.title === 'My Work');
-    expect(work?.links.map((l) => [l.to, l.feature])).toEqual([['/fleet/my-trips', 'fleet'], ['/driver', 'fleet']]);
+    const outside = menu.filter((p) => p.zone !== 'Fleet and Transportation').flatMap((p) => p.links);
+    expect(outside.filter((l) => l.to.startsWith('/fleet')).map((l) => [l.to, l.feature])).toEqual([['/fleet/delivery-orders', 'fleet']]);
   });
 });

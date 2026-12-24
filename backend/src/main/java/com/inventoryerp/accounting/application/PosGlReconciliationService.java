@@ -152,6 +152,10 @@ public class PosGlReconciliationService {
      * W2: the till payments of the window (posted, taken in a register shift) per tender, against what their own
      * journal entries put on the tender account. {@code pos} is receipts less pay-outs; {@code gl} the net debit of the
      * payment's account in its entry; {@code unposted} counts payments without a posted entry.
+     *
+     * <p>ADR-S106: a payment in another currency moves more than one drawer (USD in, shillings back as change), and its
+     * entry may carry an exchange difference and what the cash was rounded by. Its {@code gl} is what all of its drawers
+     * took in or gave out, before those two.
      */
     private Map<String, Object> tenders(String org, Timestamp f, Timestamp t) {
         List<Map<String, Object>> rows = new java.util.ArrayList<>();
@@ -160,16 +164,21 @@ public class PosGlReconciliationService {
                 SELECT p."paymentMethod"::text AS method, count(*) AS n,
                        coalesce(sum(CASE WHEN p.direction::text = 'outbound' THEN -1 ELSE 1 END
                                     * p.amount * coalesce(p."exchangeRate", 1)), 0) AS pos,
-                       coalesce(sum(g.net), 0) AS gl,
+                       coalesce(sum(g.net - CASE WHEN g.till THEN coalesce(p."fxAmount", 0) ELSE 0 END), 0) AS gl,
                        count(*) FILTER (WHERE g.net IS NULL) AS unposted
                   FROM "Payment" p
-                  LEFT JOIN LATERAL (SELECT sum(l."baseDebit" - l."baseCredit") AS net
+                  LEFT JOIN LATERAL (SELECT sum(l."baseDebit" - l."baseCredit") AS net,
+                                            p."tenderCurrencyId" IS NOT NULL OR count(o."accountId") > 0 AS till
                                        FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                                       LEFT JOIN (SELECT DISTINCT "accountId" FROM "PosCashOutLine"
+                                                   WHERE "paymentId" = p.id) o ON o."accountId" = l."accountId"
                                       WHERE e.id = p."journalEntryId" AND e."organizationId" = p."organizationId"
-                                        AND e.status::text = 'posted' AND l."accountId" = p."accountId") g ON true
+                                        AND e.status::text = 'posted'
+                                        AND (l."accountId" = p."accountId" OR o."accountId" IS NOT NULL
+                                             OR l.description = ?)) g ON true
                  WHERE p."organizationId" = ? AND p."cashSessionId" IS NOT NULL AND p.status::text = 'posted'
                    AND p."paymentDate" >= ? AND p."paymentDate" <= ?
-                 GROUP BY 1 ORDER BY 1""").params(org, f, t))) {
+                 GROUP BY 1 ORDER BY 1""").params(TillTenderService.ROUNDING_LINE, org, f, t))) {
             BigDecimal variance = SqlRows.dec(r, "gl").subtract(SqlRows.dec(r, "pos"));
             long unposted = ((Number) r.get("unposted")).longValue();
             boolean ok = within(variance) && unposted == 0;

@@ -27,12 +27,16 @@ data class PaymentMethodEntity(
     /** Counted at shift close (closingAccounts) — electronic wallets, not cash. */
     val trackInShift: Boolean,
     val sortOrder: Int,
+    /** ADR-S106: the currency the account is held in when that is not the company's; a payment into it is in that. */
+    val accountCurrency: String? = null,
 )
 
 /**
  * A GL account the till may book cash against. [roles] is comma-joined:
  * drawer, cash_short_over, default_expense, float_source, pay_in, pay_out,
- * expense_payment — the server's own eligibility rules, pre-evaluated.
+ * expense_payment — the server's own eligibility rules, pre-evaluated. An
+ * account held in another currency has its roles with it (`pay_in:USD`) and
+ * its balance in it (ADR-S106).
  */
 @Entity(tableName = "ledger_accounts")
 data class LedgerAccountEntity(

@@ -117,6 +117,25 @@ public class SyncPullService {
      */
     static final String CAPABILITIES_KEY = "pos.capabilities";
 
+    private com.inventoryerp.accounting.application.TillCurrencyService tillCurrencies;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTillCurrencies(com.inventoryerp.accounting.application.TillCurrencyService tillCurrencies) {
+        this.tillCurrencies = tillCurrencies;
+    }
+
+    /**
+     * Key of the synthetic settings row carrying the currencies a till takes, with their rates and drawers, and since
+     * when a rate counts as old (ADR-S106).
+     */
+    static final String TILL_CURRENCIES_KEY = "pos.tillCurrencies";
+
+    /** Key of the synthetic settings row carrying how cash is rounded, so a till takes what the server will invoice. */
+    static final String CASH_ROUNDING_KEY = "pos.cashRounding";
+
+    private static final Set<String> SYNTHETIC_KEYS = Set.of(SERVICE_CHARGE_KEY, CAPABILITIES_KEY, TILL_CURRENCIES_KEY,
+            CASH_ROUNDING_KEY);
+
     private static String org() {
         return TenantContext.organizationId();
     }
@@ -325,8 +344,10 @@ public class SyncPullService {
     }
 
     /**
-     * The settings scope plus the service-charge policy, which lives in the POS module config rather than a Setting
-     * row. It is small and sent on every settings pull, so a policy change reaches tills without its own watermark.
+     * The settings scope plus what a till needs from elsewhere: the service-charge policy, the capabilities and the
+     * cash rounding live in the POS module config rather than a Setting row, the till currencies in tables of their
+     * own. They are small and sent on every settings pull, so a change (a new rate, say) reaches tills without its own
+     * watermark. An app that does not know a key stores it and goes on as before.
      */
     private static Map<String, Object> syntheticSetting(String key, Object value) {
         Map<String, Object> row = new LinkedHashMap<>();
@@ -337,15 +358,23 @@ public class SyncPullService {
         return row;
     }
 
-    private List<Map<String, Object>> withServiceCharge(List<Map<String, Object>> rows) {
+    private List<Map<String, Object>> withTillSettings(List<Map<String, Object>> rows) {
         if (serviceCharge == null) {
             return rows;
         }
         List<Map<String, Object>> out = new ArrayList<>(rows);
-        out.removeIf(r -> SERVICE_CHARGE_KEY.equals(r.get("key")) || CAPABILITIES_KEY.equals(r.get("key")));
+        out.removeIf(r -> SYNTHETIC_KEYS.contains(r.get("key")));
         out.add(syntheticSetting(SERVICE_CHARGE_KEY, serviceCharge.deviceView()));
         if (posSettings != null) {
             out.add(syntheticSetting(CAPABILITIES_KEY, new LinkedHashMap<>(posSettings.capabilities())));
+            com.inventoryerp.pos.application.RetailSettings.CashRounding cash = posSettings.retail().cashRounding();
+            out.add(syntheticSetting(CASH_ROUNDING_KEY, Obj.of("increment", PosSql.js(cash.increment()), "mode",
+                    cash.mode(), "appliesTo", cash.appliesTo())));
+            if (tillCurrencies != null) {
+                Map<String, Object> currencies = tillCurrencies.forDevice();
+                currencies.put("rateOldAfterHours", posSettings.multiCurrency().rateOldAfterHours());
+                out.add(syntheticSetting(TILL_CURRENCIES_KEY, currencies));
+            }
         }
         return out;
     }
@@ -385,7 +414,7 @@ public class SyncPullService {
             case "productPackagings" -> changed(ProductPackaging.class, since, null).stream()
                     .map(r -> pick(r, "id", "productId", "name", "quantity", "barcode", "isActive", "updatedAt", "deletedAt"))
                     .toList();
-            case "settings" -> withServiceCharge(changed(Setting.class, since, "\"scopeType\" = 'organization'"
+            case "settings" -> withTillSettings(changed(Setting.class, since, "\"scopeType\" = 'organization'"
                     + " AND (key LIKE 'pos.%' OR key LIKE 'inventory.%')"));
             case "partners" -> changed(Partner.class, since, "\"isCustomer\" = true").stream()
                     .map(r -> pick(r, "id", "code", "name", "phone", "email", "notes", "customFields", "createdAt",
@@ -681,16 +710,28 @@ public class SyncPullService {
         return new Object[] {out, nextSeq, rows.size() == MESSAGE_PAGE};
     }
 
-    /** Accounts a device may book cash against, with the roles the till needs (drawer, float source, pay in/out). */
+    /**
+     * Accounts a device may book cash against, with the roles the till needs (drawer, float source, pay in/out).
+     *
+     * <p>ADR-S106: cash and bank accounts held in another currency than the company's name it ({@code currencyCode}),
+     * give their {@code balance} in it, and carry their roles with it ({@code pay_in:USD}): dollars only move to and
+     * from dollars. A till that knows only the company's currency finds no role of its own there and does not offer the
+     * account, which the server would refuse.
+     */
     private List<Map<String, Object>> ledgerAccounts() {
         String orgId = org();
         List<Map<String, Object>> accounts = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\","
-                + " c.classification::text AS classification, c.\"isCashEquivalent\" AS \"cashEq\", c.id AS \"catId\""
-                + " FROM \"Account\" a LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
+                + " c.classification::text AS classification, c.\"isCashEquivalent\" AS \"cashEq\", c.id AS \"catId\","
+                + " CASE WHEN c.\"isCashEquivalent\" AND upper(a.\"currencyId\") <> upper(o.\"currencyCode\") THEN"
+                + " upper(a.\"currencyId\") END AS currency"
+                + " FROM \"Account\" a JOIN \"Organization\" o ON o.id = a.\"organizationId\""
+                + " LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
                 + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL AND a.\"isPostable\" = true ORDER BY a.code ASC")
                 .param(orgId));
         Set<Object> drawers = new LinkedHashSet<>(jdbc.sql("SELECT \"defaultAccountId\" FROM \"CashRegister\" WHERE"
-                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL").param(orgId).query(String.class).list());
+                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL UNION SELECT \"accountId\" FROM"
+                + " \"CashRegisterCurrencyAccount\" WHERE \"organizationId\" = ?").params(orgId, orgId)
+                .query(String.class).list());
         Map<Object, List<String>> mappedRoles = new HashMap<>();
         for (Map<String, Object> m : SqlRows.list(jdbc.sql("SELECT key, \"accountId\" FROM \"AccountMapping\" WHERE"
                 + " \"organizationId\" = ? AND \"deletedAt\" IS NULL AND key IN ('cash_short_over', 'default_expense')")
@@ -714,6 +755,12 @@ public class SyncPullService {
                     + " WHERE l.\"organizationId\" = ? AND l.\"accountId\" IN (" + PosSql.marks(cashIds.size()) + ")"
                     + " AND e.status::text IN ('posted', 'reversed') GROUP BY l.\"accountId\"").params(params))) {
                 balance.put(b.get("accountId"), PosSql.num(b.get("d")) - PosSql.num(b.get("c")));
+            }
+        }
+        for (Map<String, Object> a : accounts) {
+            if (a.get("currency") != null) {
+                balance.put(a.get("id"), com.inventoryerp.accounting.application.ForeignCash.balance(jdbc, orgId,
+                        (String) a.get("id"), (String) a.get("currency")).foreign().doubleValue());
             }
         }
         List<Map<String, Object>> out = new ArrayList<>();
@@ -742,9 +789,18 @@ public class SyncPullService {
             if (roles.isEmpty()) {
                 continue;
             }
-            out.add(Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"), "categoryKey", key,
-                    "classification", classification, "isCashEquivalent", cashEq,
-                    "balance", cashEq ? PosSql.js(balance.getOrDefault(a.get("id"), 0.0)) : null, "roles", roles));
+            String currency = (String) a.get("currency");
+            if (currency != null) {
+                roles.remove("expense_payment");
+                roles.replaceAll(r -> r + ":" + currency);
+            }
+            Map<String, Object> row = Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
+                    "categoryKey", key, "classification", classification, "isCashEquivalent", cashEq,
+                    "balance", cashEq ? PosSql.js(balance.getOrDefault(a.get("id"), 0.0)) : null, "roles", roles);
+            if (currency != null) {
+                row.put("currencyCode", currency);
+            }
+            out.add(row);
         }
         return out;
     }

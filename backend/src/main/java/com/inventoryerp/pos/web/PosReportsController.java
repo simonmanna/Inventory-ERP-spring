@@ -74,6 +74,17 @@ public class PosReportsController {
         return controls.shiftHandovers(fromDate, toDate, opt(registerId));
     }
 
+    /**
+     * ADR-S106 (Spring-only): the money taken in other currencies, one row per day, till and currency, with what each
+     * drawer held when the day ended and whether the ledger agrees.
+     */
+    @GetMapping("/currency-takings")
+    @RequirePermissions(Permissions.POS__REPORTS)
+    public Map<String, Object> currencyTakings(@RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate, @RequestParam(required = false) String registerId) {
+        return controls.currencyTakings(fromDate, toDate, opt(registerId));
+    }
+
     @GetMapping("/x-report")
     @RequirePermissions(Permissions.POS__REPORTS)
     public Map<String, Object> xReport(@RequestParam(required = false) String cashSessionId) {

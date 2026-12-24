@@ -428,12 +428,17 @@ public class CurrencyService {
         return listRates(fromCode, toCode, limit, null, null);
     }
 
-    /** FX-2 B: rates filtered by type and status; rows also carry id, type, status and who entered / approved them. */
+    /**
+     * FX-2 B: rates filtered by type and status; rows also carry id, type, status and who entered / approved them, and
+     * (ADR-S106) the pair, the rate it replaces and the reason where they are known: what an approver has to see.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listRates(String fromCode, String toCode, int limit, String rateType,
             String status) {
         StringBuilder sql = new StringBuilder("SELECT \"asOf\", rate, source, id, \"rateType\", status, \"createdBy\","
-                + " \"approvedBy\", (\"organizationId\" IS NULL) AS shared FROM \"CurrencyRate\" WHERE"
+                + " \"approvedBy\", (\"organizationId\" IS NULL) AS shared, \"fromCode\", \"toCode\", \"previousRate\","
+                + " reason, (SELECT nullif(btrim(concat_ws(' ', u.\"firstName\", u.\"lastName\")), '') FROM \"User\" u"
+                + " WHERE u.id = \"CurrencyRate\".\"createdBy\") AS \"createdByName\" FROM \"CurrencyRate\" WHERE"
                 + " (\"organizationId\" IS NULL OR \"organizationId\" = ?)");
         List<Object> params = new java.util.ArrayList<>();
         params.add(tenant());
@@ -471,6 +476,11 @@ public class CurrencyService {
                     m.put("createdBy", rs.getString(7));
                     m.put("approvedBy", rs.getString(8));
                     m.put("shared", rs.getBoolean(9));
+                    m.put("fromCode", rs.getString(10));
+                    m.put("toCode", rs.getString(11));
+                    m.put("previousRate", rs.getBigDecimal(12));
+                    m.put("reason", rs.getString(13));
+                    m.put("createdByName", rs.getString(14));
                     return m;
                 }).list();
     }

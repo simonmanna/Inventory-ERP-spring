@@ -118,7 +118,6 @@ import {
   // fleet 1.3 dispatch
   CalendarRange,
   Route as RouteIcon,
-  Navigation,
   // quality (ADR-S013)
   FlaskConical,
   Microscope,
@@ -170,6 +169,7 @@ import { ThemePicker } from '@/components/theme-picker';
 import { MONEY_SECTIONS, moneySectionOf } from '@/lib/money-sections';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { DiscussHeaderButton } from '@/features/communication/discuss-header-button';
+import { PendingRatesHeaderButton } from '@/features/accounting/pending-rates-button';
 import { GuideHeaderButton, GuidePanel } from '@/features/guide/GuidePanel';
 import { TourOverlay } from '@/features/guide/TourOverlay';
 import { useTranslation } from 'react-i18next';
@@ -320,7 +320,8 @@ interface NavItem {
 export const MENU_TEXTS = () => [
   tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Production'), tx('Categories'), tx('Cash and Banks'),
   tx('Fleet and Transportation'), tx('Transport & Dispatch'), tx('Weighbridge'), tx('Drivers'), tx('Fuel'), tx('Fleet Maintenance'), tx('Compliance & Safety'),
-  tx('My Work'), tx('Assets & Maintenance'), tx('HR & Payroll'), tx('Attendance & Leave'), tx('Payroll'), tx('Recruitment & Talent'),
+  tx('Assets & Maintenance'), tx('HR & Payroll'), tx('Attendance & Leave'), tx('Payroll'), tx('Recruitment & Talent'),
+  tx('Projects & Office'), tx('BI Intelligence and Reporting'),
 ];
 
 interface NavSection {
@@ -361,21 +362,6 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/', label: tx('Dashboard'), icon: LayoutDashboard },
       { to: '/flow', label: tx('Business Flow'), icon: Workflow },
       { to: '/approvals', label: tx('My Approvals'), icon: ShieldCheck, permission: 'approvals:read' },
-      // AI Operations Intelligence: alerts & exceptions (ADR-S021) + loss prevention (ADR-S077) on one page. Shown when
-      // either module's VITE_ flag is on (pair each with its ENABLE_ flag on the API) and the user may read that module.
-      ...(AI_OPS_PERMISSIONS.length
-        ? [{ to: AI_OPS_PATH, label: tx('AI Operations Intelligence'), icon: BrainCircuit, permission: AI_OPS_PERMISSIONS }]
-        : []),
-    ],
-  },
-  {
-    // The signed-in person's own pages; only the driver's so far.
-    zone: 'Home',
-    title: 'My Work',
-    icon: UserCircle,
-    items: [
-      { to: '/fleet/my-trips', label: tx('My Trips'), icon: Navigation, permission: PERMISSIONS.fleetTrip.deliver, feature: 'fleet' },
-      { to: '/driver', label: tx('Driver App'), icon: Smartphone, permission: PERMISSIONS.fleetTrip.deliver, feature: 'fleet' },
     ],
   },
   // ── Sell ──
@@ -482,6 +468,19 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/settings/registers', label: tx('Registers and Devices'), icon: Banknote, permission: PERMISSIONS.cashRegister.read, group: 'Configuration' },
       { to: '/settings/devices', label: tx('Offline Devices'), icon: Smartphone, permission: PERMISSIONS.organization.read, group: 'Configuration' },
       { to: '/settings/sync-status', label: tx('Sync Status'), icon: Activity, permission: PERMISSIONS.organization.read, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Sales',
+    title: 'Rentals',
+    icon: KeyRound,
+    items: [
+      { to: '/rental', label: tx('Rental Dashboard'), icon: CalendarDays, permission: PERMISSIONS.rental.read },
+      { to: '/rental/agreements', label: tx('Agreements'), icon: FileText, permission: PERMISSIONS.rental.read },
+      { to: '/rental/returns', label: tx('Returns'), icon: ClipboardCheck, permission: PERMISSIONS.rental.read },
+      { to: '/rental/reports', label: tx('Rental Reports'), icon: BarChart3, permission: PERMISSIONS.rental.read, reportId: 'rental.reports', group: 'Reporting' },
+      { to: '/rental/units', label: tx('Rental Units'), icon: Boxes, permission: PERMISSIONS.rental.read, group: 'Configuration' },
+      { to: '/rental/catalog', label: tx('Rates & Packages'), icon: Package, permission: PERMISSIONS.rental.read, group: 'Configuration' },
     ],
   },
   // ── Buy & Stock ──
@@ -634,6 +633,21 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     zone: 'Finance and Accounting',
+    title: 'Expenses',
+    icon: FileText,
+    items: [
+      { to: '/expenses', label: tx('Expenses'), icon: FileText, permission: PERMISSIONS.expense.read },
+      { to: '/expenses/claims', label: tx('Claims & Advances'), icon: FileText, permission: PERMISSIONS.expense.read },
+      { to: '/expenses/petty-cash', label: tx('Petty Cash'), icon: FileText, permission: PERMISSIONS.expense.read },
+      { to: '/expenses/schedules', label: tx('Recurring & Accruals'), icon: FileText, permission: PERMISSIONS.expense.read },
+      { to: '/expenses/insights', label: tx('Expense Analysis'), icon: BarChart3, permission: PERMISSIONS.expense.read, group: 'Reporting' },
+      { to: '/expenses/controls', label: tx('Limits & Settings'), icon: Tag, permission: PERMISSIONS.expense.read, group: 'Configuration' },
+      { to: '/expenses/reports', label: tx('Expense Reports'), icon: BarChart3, permission: PERMISSIONS.expense.read, reportId: 'expenses.reports', group: 'Reporting' },
+      { to: '/expenses/categories', label: tx('Expense Categories'), icon: Tag, permission: PERMISSIONS.expense.read, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Finance and Accounting',
     title: 'Reports',
     icon: BookOpen,
     items: [
@@ -646,21 +660,6 @@ const NAV_SECTIONS: NavSection[] = [
         group: 'Categories',
         feature: c.feature,
       })),
-    ],
-  },
-  {
-    zone: 'Finance and Accounting',
-    title: 'Expenses',
-    icon: FileText,
-    items: [
-      { to: '/expenses', label: tx('Expenses'), icon: FileText, permission: PERMISSIONS.expense.read },
-      { to: '/expenses/claims', label: tx('Claims & Advances'), icon: FileText, permission: PERMISSIONS.expense.read },
-      { to: '/expenses/petty-cash', label: tx('Petty Cash'), icon: FileText, permission: PERMISSIONS.expense.read },
-      { to: '/expenses/schedules', label: tx('Recurring & Accruals'), icon: FileText, permission: PERMISSIONS.expense.read },
-      { to: '/expenses/insights', label: tx('Expense Analysis'), icon: BarChart3, permission: PERMISSIONS.expense.read, group: 'Reporting' },
-      { to: '/expenses/controls', label: tx('Limits & Settings'), icon: Tag, permission: PERMISSIONS.expense.read, group: 'Configuration' },
-      { to: '/expenses/reports', label: tx('Expense Reports'), icon: BarChart3, permission: PERMISSIONS.expense.read, reportId: 'expenses.reports', group: 'Reporting' },
-      { to: '/expenses/categories', label: tx('Expense Categories'), icon: Tag, permission: PERMISSIONS.expense.read, group: 'Configuration' },
     ],
   },
   // ── Make & Operate ──
@@ -788,19 +787,6 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/quarry/settings', label: tx('Quarry Settings'), icon: Settings2, permission: PERMISSIONS.quarry.settings, group: 'Configuration' },
     ],
   },
-  {
-    zone: 'Manufacturing & Production',
-    title: 'Rentals',
-    icon: KeyRound,
-    items: [
-      { to: '/rental', label: tx('Rental Dashboard'), icon: CalendarDays, permission: PERMISSIONS.rental.read },
-      { to: '/rental/agreements', label: tx('Agreements'), icon: FileText, permission: PERMISSIONS.rental.read },
-      { to: '/rental/returns', label: tx('Returns'), icon: ClipboardCheck, permission: PERMISSIONS.rental.read },
-      { to: '/rental/reports', label: tx('Rental Reports'), icon: BarChart3, permission: PERMISSIONS.rental.read, reportId: 'rental.reports', group: 'Reporting' },
-      { to: '/rental/units', label: tx('Rental Units'), icon: Boxes, permission: PERMISSIONS.rental.read, group: 'Configuration' },
-      { to: '/rental/catalog', label: tx('Rates & Packages'), icon: Package, permission: PERMISSIONS.rental.read, group: 'Configuration' },
-    ],
-  },
   // ── Assets & Maintenance (owner 2026-12-24): the company's own assets, and repairs ──
   {
     zone: 'Assets & Maintenance',
@@ -829,7 +815,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/repair/labour', label: tx('Labour Catalog'), icon: Timer, permission: PERMISSIONS.repair.read, group: 'Configuration' },
     ],
   },
-  // ── Fleet and Transportation (ADR-S009): one parent per job; the driver's own pages are under My Work ──
+  // ── Fleet and Transportation (ADR-S009): one parent per job; the driver's own pages (/driver) are not in the menu ──
   {
     // The vehicles and machines themselves.
     zone: 'Fleet and Transportation',
@@ -1010,10 +996,10 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },
-  // ── People ──
+  // ── Projects & Office ──
   {
     // Project management (ADR-S062): projects, task boards, timesheets and reports.
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Projects',
     icon: FolderKanban,
     items: [
@@ -1027,7 +1013,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Task Management',
     icon: ClipboardList,
     items: [
@@ -1036,7 +1022,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Document management (ADR-S044): one place for every file attached across the ERP.
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Documents',
     icon: FolderOpen,
     items: [
@@ -1047,7 +1033,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Helpdesk and correspondence register (ADR-S045).
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Helpdesk',
     icon: LifeBuoy,
     items: [
@@ -1058,7 +1044,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Communication',
     icon: MessagesSquare,
     items: [
@@ -1070,7 +1056,7 @@ const NAV_SECTIONS: NavSection[] = [
   // ── Insights ──
   {
     // Management dashboards (ADR-S020, Track C Phase 5): each dashboard has its own permission.
-    zone: 'Insights',
+    zone: 'BI Intelligence and Reporting',
     title: 'Reporting & Analytics',
     icon: BarChart3,
     items: [
@@ -1088,6 +1074,14 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/analytics/blocks', label: tx('Block Manufacturing'), icon: Layers, permission: PERMISSIONS.analytics.blocks, group: 'KPIs' },
       { to: '/reports/bi-exports', label: tx('BI Exports'), icon: Database, permission: PERMISSIONS.bi.export, group: 'Data' },
     ],
+  },
+  {
+    // AI Operations Intelligence: alerts & exceptions (ADR-S021) + loss prevention (ADR-S077) on one page. Shown when
+    // either module's VITE_ flag is on (pair each with its ENABLE_ flag on the API) and the user may read that module.
+    zone: 'BI Intelligence and Reporting',
+    items: AI_OPS_PERMISSIONS.length
+      ? [{ to: AI_OPS_PATH, label: tx('AI Operations Intelligence'), icon: BrainCircuit, permission: AI_OPS_PERMISSIONS }]
+      : [],
   },
   // ── Admin ──
   {
@@ -1308,7 +1302,8 @@ export function AppShell() {
   const allItems = sections.flatMap((s) => s.items);
   // Pages with no menu entry of their own, titled by the menu item they belong to.
   const moneySection = moneySectionOf(location.pathname);
-  const titlePath = moneySection ?? location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline');
+  const titlePath = moneySection ?? location.pathname.replace(/^\/crm\/opportunities(?=\/|$)/, '/crm/pipeline')
+    .replace(/^\/fleet\/my-trips(?=\/|$)/, '/fleet/trips');
   // Longest matching link wins, so a nested item (a report category) titles the page over its parent.
   const currentItem =
     allItems
@@ -1613,6 +1608,7 @@ export function AppShell() {
               </div>
             </div>
             <div className="flex items-center gap-1 sm:gap-2">
+              <PendingRatesHeaderButton />
               <GuideHeaderButton />
               <DiscussHeaderButton />
               <LanguageSwitcher />

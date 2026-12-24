@@ -7,16 +7,23 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * R-series (docs/spec/pos-retail.md) — the organisation's retail till settings ({@code pos} module config
  * {@code retail}), resolved with their defaults. Every field is optional in storage; a missing or malformed value takes
  * its default, so an organisation that never saved the object keeps today's behaviour.
  */
-public record RetailSettings(CashRounding cashRounding, String serialCapture, String lotCapture, String expiredStock,
-        ScaleBarcode scaleBarcode, Integer returnWindowDays, boolean refundToStoreCredit,
-        boolean noSaleRequiresApproval, boolean belowCostRequiresApproval, boolean autoPrintReceipt,
-        boolean taxExemptCustomers, String noReceiptReturns) {
+public record RetailSettings(CashRounding cashRounding, List<CashRounding> earlierCashRounding, String serialCapture,
+        String lotCapture, String expiredStock, ScaleBarcode scaleBarcode, Integer returnWindowDays,
+        boolean refundToStoreCredit, boolean noSaleRequiresApproval, boolean belowCostRequiresApproval,
+        boolean autoPrintReceipt, boolean taxExemptCustomers, String noReceiptReturns) {
+
+    /**
+     * The stored key of the rounding rules a save replaced, the latest first. A till that sends a sale later rounded its
+     * cash by the rule it had (ADR-S106 rule 12). Written by the settings service, not part of the view.
+     */
+    static final String EARLIER_CASH_ROUNDING = "earlierCashRounding";
 
     public static final List<String> SERIAL_CAPTURE = List.of("off", "prompt", "required");
     public static final List<String> LOT_CAPTURE = List.of("auto", "prompt");
@@ -47,6 +54,25 @@ public record RetailSettings(CashRounding cashRounding, String serialCapture, St
             return amount.divide(increment, 0, rm).multiply(increment);
         }
 
+        /** The most of {@code amount} that whole increments can pay. */
+        BigDecimal within(BigDecimal amount) {
+            return active() ? amount.divide(increment, 0, RoundingMode.FLOOR).multiply(increment) : amount;
+        }
+
+        /** True when both round every amount alike; two rules that round nothing do. */
+        boolean same(CashRounding other) {
+            return increment.compareTo(other.increment) == 0
+                    && (!active() || (mode.equals(other.mode) && appliesTo.equals(other.appliesTo)));
+        }
+
+        /** A stored or stated rule (any shape) with its defaults. */
+        static CashRounding of(Object raw) {
+            Map<String, Object> m = raw instanceof Map<?, ?> map ? PosSql.map(map) : Map.of();
+            BigDecimal increment = dec(m.get("increment"));
+            return new CashRounding(increment == null || increment.signum() < 0 ? BigDecimal.ZERO : increment,
+                    pick(m.get("mode"), ROUNDING_MODES, "nearest"), pick(m.get("appliesTo"), ROUNDING_APPLIES, "cash"));
+        }
+
         /** True when a payment with these tenders takes the cash-rounded total. */
         public boolean appliesToPayment(boolean hasCash) {
             return active() && ("all".equals(appliesTo) || hasCash);
@@ -74,11 +100,9 @@ public record RetailSettings(CashRounding cashRounding, String serialCapture, St
     /** The stored {@code retail} object (any shape) with its defaults. */
     public static RetailSettings of(Object raw) {
         Map<String, Object> m = raw instanceof Map<?, ?> map ? PosSql.map(map) : Map.of();
-        Map<String, Object> cr = m.get("cashRounding") instanceof Map<?, ?> c ? PosSql.map(c) : Map.of();
         Map<String, Object> sb = m.get("scaleBarcode") instanceof Map<?, ?> s ? PosSql.map(s) : Map.of();
-        BigDecimal increment = dec(cr.get("increment"));
-        CashRounding rounding = new CashRounding(increment == null || increment.signum() < 0 ? BigDecimal.ZERO : increment,
-                pick(cr.get("mode"), ROUNDING_MODES, "nearest"), pick(cr.get("appliesTo"), ROUNDING_APPLIES, "cash"));
+        List<CashRounding> earlier = m.get(EARLIER_CASH_ROUNDING) instanceof List<?> l
+                ? l.stream().map(CashRounding::of).filter(CashRounding::active).toList() : List.of();
         List<String> prefixes = new ArrayList<>();
         if (sb.get("prefixes") instanceof List<?> l) {
             l.forEach(p -> {
@@ -96,13 +120,30 @@ public record RetailSettings(CashRounding cashRounding, String serialCapture, St
                 intIn(sb.get("itemDigits"), 1, 8, 5), intIn(sb.get("valueDigits"), 1, 8, 5),
                 pick(sb.get("valueType"), SCALE_VALUE_TYPES, "weight"), intIn(sb.get("valueDecimals"), 0, 4, 3));
         Integer window = m.get("returnWindowDays") instanceof Number n && n.intValue() > 0 ? n.intValue() : null;
-        return new RetailSettings(rounding, pick(m.get("serialCapture"), SERIAL_CAPTURE, "prompt"),
+        return new RetailSettings(CashRounding.of(m.get("cashRounding")), earlier,
+                pick(m.get("serialCapture"), SERIAL_CAPTURE, "prompt"),
                 pick(m.get("lotCapture"), LOT_CAPTURE, "auto"), pick(m.get("expiredStock"), EXPIRED_STOCK, "warn"),
                 scale, window, !Boolean.FALSE.equals(m.get("refundToStoreCredit")),
                 Boolean.TRUE.equals(m.get("noSaleRequiresApproval")),
                 Boolean.TRUE.equals(m.get("belowCostRequiresApproval")), Boolean.TRUE.equals(m.get("autoPrintReceipt")),
                 !Boolean.FALSE.equals(m.get("taxExemptCustomers")),
                 pick(m.get("noReceiptReturns"), NO_RECEIPT_RETURNS, "store_credit"));
+    }
+
+    /** Whether the company rounds, or has rounded, its cash by {@code rule}. */
+    boolean knows(CashRounding rule) {
+        return rule.same(cashRounding) || earlierCashRounding.stream().anyMatch(rule::same);
+    }
+
+    /** The rules to keep as {@link #EARLIER_CASH_ROUNDING} when {@code next} is saved over these settings. */
+    List<Map<String, Object>> earlierThan(CashRounding next) {
+        List<CashRounding> out = new ArrayList<>();
+        for (CashRounding r : Stream.concat(Stream.of(cashRounding), earlierCashRounding.stream()).toList()) {
+            if (r.active() && !r.same(next) && out.stream().noneMatch(r::same)) {
+                out.add(r);
+            }
+        }
+        return out.stream().map(CashRounding::toMap).toList();
     }
 
     /** Settings view (GET /pos/settings {@code retail}). */

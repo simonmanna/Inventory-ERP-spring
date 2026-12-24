@@ -20,6 +20,7 @@ import { submitSaleOperation } from '@/features/pos/offline-queue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useCartStore } from './cart.store';
+import type { RefundPolicy } from './till-currency-api';
 import type {
   CartLine,
   CheckoutResult,
@@ -338,6 +339,15 @@ export interface RetailSettings {
   noReceiptReturns?: 'off' | 'store_credit' | 'any';
 }
 
+/** `multiCurrency` of the POS settings (ADR-S106). */
+export interface MultiCurrencySettings {
+  /** How a refund of a sale paid in another currency may be paid out, and the way offered first. */
+  refundPolicies?: RefundPolicy[];
+  defaultRefundPolicy?: RefundPolicy;
+  /** From this age on the till shows a rate as an old one (hours; 0 = never). Absent on an older server: 24. */
+  rateOldAfterHours?: number;
+}
+
 /** Sidebar visibility of optional Point of Sale pages. Absent = shown. */
 export interface PosNavVisibility {
   showDashboard?: boolean;
@@ -368,6 +378,8 @@ export function usePosSettings() {
       retail?: RetailSettings;
       /** The head and foot of the shop's receipts, for what the till prints by itself. */
       receipt?: { businessName?: string | null; contact?: string[]; taxId?: string | null; footer?: string | null };
+      /** ADR-S106: tills that take other currencies; absent on an older API. */
+      multiCurrency?: MultiCurrencySettings;
     } & PosNavVisibility>('/pos/settings')).data),
     staleTime: 60_000,
   });

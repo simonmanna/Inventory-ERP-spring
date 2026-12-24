@@ -125,5 +125,5 @@ export function isPriceMovedError(e: any): boolean {
 export function isClosedOrderError(e: any): boolean {
   const status = Number(e?.response?.status);
   return (status === 400 || status === 409)
-    && /^Order is (cancelled|closed)\b|already billed/i.test(String(e?.response?.data?.message ?? ''));
+    && /^Order is (cancelled|closed)\b|already billed|^No open tab to settle/i.test(String(e?.response?.data?.message ?? ''));
 }
