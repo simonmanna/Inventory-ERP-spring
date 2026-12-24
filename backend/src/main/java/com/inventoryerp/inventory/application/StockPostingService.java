@@ -2,6 +2,7 @@ package com.inventoryerp.inventory.application;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.InventoryValuationService;
+import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
@@ -561,9 +562,16 @@ public class StockPostingService {
         if (delta.signum() == 0 || totalValue.signum() <= 0) {
             return;
         }
-        List<Line> lines = stamp(adjustmentLines(productId, delta.signum() > 0, totalValue, opening, reason),
-                productId, locationId);
-        post("ADJ", date, description != null ? description : "Stock adjustment", sourceType, sourceId, null, lines);
+        boolean gain = delta.signum() > 0;
+        List<Line> lines = adjustmentLines(productId, gain, totalValue, opening ? null : reason);
+        String text = description != null ? description : "Stock adjustment";
+        if (!opening) {
+            post("ADJ", date, text, sourceType, sourceId, null, stamp(lines, productId, locationId));
+            return;
+        }
+        OpeningEntries.Target target = openings.target("ADJ");
+        openings.post(target, PostingRequest.of(target.journalCode(), date, text, sourceType, sourceId, null,
+                stamp(openingLines(lines, gain, target.equityAccountId()), productId, locationId)));
     }
 
     /**
@@ -586,9 +594,8 @@ public class StockPostingService {
         };
     }
 
-    /** The journal lines of a count / adjustment variance (rule, else mappings; reason account; opening: equity). */
-    private List<Line> adjustmentLines(String productId, boolean gain, BigDecimal totalValue, boolean opening,
-            String reason) {
+    /** The journal lines of a count / adjustment variance (rule, else mappings; reason account). */
+    private List<Line> adjustmentLines(String productId, boolean gain, BigDecimal totalValue, String reason) {
         List<Line> lines = resolveLines(gain ? "ADJUSTMENT_GAIN" : "ADJUSTMENT_LOSS", productId, totalValue);
         if (lines == null) {
             String sv = determination.mapped("stock_valuation");
@@ -599,26 +606,33 @@ public class StockPostingService {
                     : List.of(Line.debit(determination.mapped("stock_adjustment_expense"), v, "Stock variance loss"),
                             Line.credit(sv, v, "Stock variance loss"));
         }
-        if (opening) {
-            // The inventory side keeps its account; the gain (credit) / loss (debit) side moves to opening equity.
-            String equity = determination.mapped("retained_earnings");
+        // K2 (IPR S13): the gain (credit) / loss (debit) side moves to the reason's own account when it is mapped;
+        // unmapped, the rule / default account stays (an existing organisation posts exactly as before).
+        String key = reasonAccountKey(reason, gain);
+        String own = key == null ? null : determination.mappedOptional(key);
+        if (own != null) {
             lines = lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
-                    ? new Line(equity, l.debit(), l.credit(), l.partnerId(), "Opening stock", l.branchId(),
+                    ? new Line(own, l.debit(), l.credit(), l.partnerId(), l.description(), l.branchId(),
                             l.costCenterId(), l.dimensions())
                     : l).toList();
-        } else {
-            // K2 (IPR S13): the gain (credit) / loss (debit) side moves to the reason's own account when it is mapped;
-            // unmapped, the rule / default account stays (an existing organisation posts exactly as before).
-            String key = reasonAccountKey(reason, gain);
-            String own = key == null ? null : determination.mappedOptional(key);
-            if (own != null) {
-                lines = lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
-                        ? new Line(own, l.debit(), l.credit(), l.partnerId(), l.description(), l.branchId(),
-                                l.costCenterId(), l.dimensions())
-                        : l).toList();
-            }
         }
         return lines;
+    }
+
+    /** The inventory side keeps its account; the gain (credit) / loss (debit) side moves to opening equity. */
+    private static List<Line> openingLines(List<Line> lines, boolean gain, String equity) {
+        return lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
+                ? new Line(equity, l.debit(), l.credit(), l.partnerId(), "Opening stock", l.branchId(),
+                        l.costCenterId(), l.dimensions())
+                : l).toList();
+    }
+
+    private OpeningEntries openings;
+
+    /** ADR-S108: where the other side of opening stock goes (setter: keeps the constructor). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpenings(OpeningEntries openings) {
+        this.openings = openings;
     }
 
     private com.inventoryerp.accounting.application.AccountResolverService accounts;
@@ -645,7 +659,11 @@ public class StockPostingService {
             return null;
         }
         try {
-            List<Line> lines = adjustmentLines(productId, delta.signum() > 0, BigDecimal.ONE, opening, reason);
+            boolean gain = delta.signum() > 0;
+            List<Line> lines = adjustmentLines(productId, gain, BigDecimal.ONE, opening ? null : reason);
+            if (opening) {
+                lines = openingLines(lines, gain, openings.target("ADJ").equityAccountId());
+            }
             if (accounts != null) {
                 java.util.Set<String> ids = new java.util.LinkedHashSet<>();
                 lines.forEach(l -> ids.add(l.accountId()));

@@ -54,6 +54,8 @@
   "-normal": "-bulijjo",
   "-report data.": "data ya alipoota.",
   "-report…": "-alipoota…",
+  "Also hide the sales totals of the open shift": "Kweka n'omugatte gw'ebitundiddwa mu lusanjja oluggule",
+  "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "Mu lusanjja olufuna ssente enkalu zokka, ssente z'okuggulawo n'ebitundiddwa awamu biraga ssente ezirina okuba mu kabada.",
   "—": "—",
   "— a locked period cannot be unlocked.": "— ebbanga erisibiddwa teriyinza kuggulwa.",
   "— Accounting > Account Mappings": "— Okubalirira > Okukwataganya Akawunta",

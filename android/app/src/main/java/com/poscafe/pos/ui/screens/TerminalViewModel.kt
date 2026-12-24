@@ -1030,7 +1030,7 @@ class TerminalViewModel @Inject constructor(
         /** Local-only settings row holding the counter cart between PIN locks (never sent to the server). */
         const val CART_DRAFT_KEY = "local.cartDraft"
         /** The resolved POS capabilities the server ships with the settings pull. */
-        const val CAPABILITIES_KEY = "pos.capabilities"
+        const val CAPABILITIES_KEY = com.poscafe.pos.data.repo.BlindClose.CAPABILITIES_KEY
     }
 
     // ---- cash session ----

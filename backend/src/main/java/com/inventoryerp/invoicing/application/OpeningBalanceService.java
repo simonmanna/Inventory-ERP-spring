@@ -1,9 +1,10 @@
 package com.inventoryerp.invoicing.application;
 
-import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.AccountResolverService.AccountMeta;
 import com.inventoryerp.accounting.application.InventoryValuationService;
+import com.inventoryerp.accounting.application.OpeningEntries;
+import com.inventoryerp.accounting.application.OpeningMigrationService;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.CurrencyService;
@@ -39,6 +40,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>Each customer balance becomes a posted sales invoice, and each supplier balance a posted vendor bill, with
  *       one line on the equity account — real open items for aging, statements and payments.</li>
  * </ul>
+ * This is the direct way, for a company without a cut-off date. Once a cut-off date is set (ADR-S108) old balances are
+ * entered, approved and posted as opening balance entries, and {@link #post} is refused.
  */
 @Service
 public class OpeningBalanceService {
@@ -71,7 +74,8 @@ public class OpeningBalanceService {
 
     private final JdbcClient jdbc;
     private final PostingService posting;
-    private final AccountDeterminationService determination;
+    private final OpeningEntries openings;
+    private final OpeningMigrationService migrations;
     private final AccountResolverService accounts;
     private final InvoiceService invoices;
     private final VendorBillService bills;
@@ -79,15 +83,17 @@ public class OpeningBalanceService {
     private final CurrencyService currency;
     private final AuditService audit;
 
-    public OpeningBalanceService(JdbcClient jdbc, PostingService posting, AccountDeterminationService determination,
-            AccountResolverService accounts, InvoiceService invoices, VendorBillService bills,
-            InventoryValuationService valuation, CurrencyService currency, AuditService audit) {
+    public OpeningBalanceService(JdbcClient jdbc, PostingService posting, OpeningEntries openings,
+            OpeningMigrationService migrations, AccountResolverService accounts, InvoiceService invoices,
+            VendorBillService bills, InventoryValuationService valuation, CurrencyService currency,
+            AuditService audit) {
         this.audit = audit;
         this.valuation = valuation;
         this.currency = currency;
         this.jdbc = jdbc;
         this.posting = posting;
-        this.determination = determination;
+        this.openings = openings;
+        this.migrations = migrations;
         this.accounts = accounts;
         this.invoices = invoices;
         this.bills = bills;
@@ -114,6 +120,7 @@ public class OpeningBalanceService {
 
     @Transactional
     public Map<String, Object> post(OpeningInput in) {
+        migrations.refuseDirectPosting();
         Instant date;
         try {
             date = EntityPatch.toInstant(in.date());
@@ -126,7 +133,8 @@ public class OpeningBalanceService {
         if (glLines.isEmpty() && customers.isEmpty() && suppliers.isEmpty()) {
             throw ApiException.badRequest("Provide at least one account, customer or supplier balance");
         }
-        String equity = determination.mapped("retained_earnings");
+        OpeningEntries.Target target = openings.target("GEN");
+        String equity = target.equityAccountId();
         String batchId = UUID.randomUUID().toString();
         String label = "Opening balance" + (in.reference() == null || in.reference().isBlank() ? ""
                 : " — " + in.reference().trim());
@@ -191,8 +199,8 @@ public class OpeningBalanceService {
             } else if (net.signum() < 0) {
                 lines.add(Line.debit(equity, PostingService.plain(net.negate()), "Opening balance equity"));
             }
-            entry = posting.post(PostingRequest.of("GEN", date, label, SOURCE, batchId, "opening_balance:" + batchId,
-                    lines));
+            entry = openings.post(target, PostingRequest.of(target.journalCode(), date, label, SOURCE, batchId,
+                    "opening_balance:" + batchId, lines));
         }
 
         List<Map<String, Object>> invoiceOut = new ArrayList<>();
@@ -257,6 +265,11 @@ public class OpeningBalanceService {
             }
         }
         String org = org();
+        jdbc.sql("SELECT number FROM \"OpeningBalanceBatch\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(batchId, org).query(String.class).optional().ifPresent(number -> {
+                    // ADR-S108: it has lines, permissions and an approval of its own.
+                    throw ApiException.conflict("Opening balance " + number + " is reversed in its own entry");
+                });
         // row locks: a second reversal of the same batch waits here, then finds nothing left to reverse
         List<Map<String, Object>> entries = SqlRows.list(jdbc.sql("SELECT id, \"entryNumber\", status::text AS status"
                 + " FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"sourceType\" = ? AND \"sourceId\" = ?"

@@ -623,9 +623,9 @@ const CurrencyDrawerAudit: React.FC<{ session: MovementsResponse['session']; mov
                     <td className="py-1.5 pr-2 font-bold">{m.currency}</td>
                     <td className="flex items-center gap-1 py-1.5 pr-2">{movementIcon(m.movementType)}<span>{typeLabel(m.movementType)}</span></td>
                     <td className={'py-1.5 pr-2 text-right font-mono font-bold ' + (out ? 'text-rose-600' : 'text-emerald-700')} dir="ltr">
-                      {out ? '-' : '+'}{ccyAmount(Math.abs(Number(m.amount)), '', places(m.currency))}
+                      {m.amount == null ? '—' : `${out ? '-' : '+'}${ccyAmount(Math.abs(Number(m.amount)), '', places(m.currency))}`}
                     </td>
-                    <td className="py-1.5 pr-2 text-right font-mono" dir="ltr">{ccyAmount(m.runningTotal, '', places(m.currency))}</td>
+                    <td className="py-1.5 pr-2 text-right font-mono" dir="ltr">{m.runningTotal == null ? '—' : ccyAmount(m.runningTotal, '', places(m.currency))}</td>
                     <td className="max-w-[200px] truncate py-1.5 pr-2 text-slate-500" title={m.reason ?? ''}>{m.reason ?? '—'}</td>
                   </tr>
                 );
@@ -709,7 +709,7 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
                     {m.paymentMethod && <span className="text-slate-400">({m.paymentMethod})</span>}
                   </td>
                   <td className={'py-1.5 pr-2 text-right font-mono font-bold ' + (isNegative ? 'text-rose-600' : 'text-emerald-700')}>
-                    {isNegative ? '-' : '+'}{fmt(m.amount)}
+                    {m.amount == null ? '' : isNegative ? '-' : '+'}{fmt(m.amount)}
                   </td>
                   <td className="py-1.5 pr-2 text-right font-mono">{fmt(m.runningTotal)}</td>
                   <td className="py-1.5 pr-2 text-slate-500 max-w-[200px] truncate" title={m.reason ?? ''}>
@@ -1223,7 +1223,7 @@ const MovementsDialog: React.FC<{
                     {r.method && <span className="text-sm text-slate-400">({r.method})</span>}
                   </td>
                   <td className={'py-2.5 pr-3 text-right font-mono font-bold ' + (r.isNegative && !r.isOpening ? 'text-rose-600' : r.isOpening ? 'text-slate-700' : 'text-emerald-700')}>
-                    {r.isOpening ? '' : r.isNegative ? '-' : '+'}{fmt(r.amount)}
+                    {r.isOpening || r.amount == null ? '' : r.isNegative ? '-' : '+'}{fmt(r.amount)}
                   </td>
                   <td className="py-2.5 pr-3 text-right font-mono">{fmt(r.runningTotal)}</td>
                   <td className="py-2.5 pr-3 text-sm text-slate-500 max-w-[220px] truncate" title={r.reason}>{r.reason || '—'}</td>

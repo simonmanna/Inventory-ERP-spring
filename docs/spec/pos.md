@@ -1142,7 +1142,23 @@ No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026
    checkbox wrote only `showClosingAmounts`, which could not switch blind closing off in retail, where the mode has it
    on by default. Until it is used, the mode's default holds. On a blind close the dialog also hides the shift's sales
    total and the received, refunds and variance columns of the wallet and bank accounts.
-   The Android till does not read `blindClose` yet and still shows its expected cash.
+   **Everywhere (2026-12-23):** the rule holds for every view of an open shift, not only for the closing screen. For a
+   caller who closes blind (`CashSessionService.blindFor`):
+   - `GET /cash-sessions/open` and `/{id}/movements`: the `amount` of sales, refunds and change and every `runningTotal`
+     are `null` (cash in and out, banking and adjustments stay);
+   - `GET /cash-sessions/report/daily`: `salesTotal`, `refundsTotal` and `expectedCash` of an open shift and of the day;
+   - `GET /cash-registers/{id}/drawer-balance`: `ledger`, while a shift is open on the register;
+   - a refused bank deposit does not name the cash on hand.
+   **Sales totals:** the second switch, "Also hide the sales totals of the open shift" (`capabilities.blindSales`, on by
+   default in every mode, no effect without `blindClose`), blanks `grossSales`, `netRevenue`, `taxTotal`, their
+   after-refund variants, `salesTotal`, `serviceChargeTotal` and the totals by category in the reconciliation and the X
+   report. The number of sales stays.
+   Not covered, by design: wallet and bank figures in the reconciliation (the close needs them), the single receipts, and
+   the sales reports for a cashier who was given `pos:reports`.
+   **Android till:** reads both switches from the `pos.capabilities` setting it syncs (`BlindClose.kt`) and applies them
+   offline as well. The close dialog shows no expected figure and no live difference and asks for the reason only after
+   a try; the More screen, the shift history and the dashboard say "Hidden"; the POS report and the Summary open once
+   the shift is closed. A standalone till (no server) has no such setting and is not blind.
 9. **Card and mobile money not yet in the bank**: the daily reconciliation shows the total with a link to Money →
    Settlements (`UnsettledTenderNotice`, only for `cash_session:reconcile`); the shift close links there; a method
    posted straight to a bank account (`directToBank`) is warned about there and on the settlement page.
