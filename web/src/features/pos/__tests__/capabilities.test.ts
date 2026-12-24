@@ -87,6 +87,7 @@ describe('POS capabilities', () => {
     expect(refused(409, 'Order is cancelled')).toBe(true);
     expect(refused(400, 'This order is already billed; collect against its existing invoice')).toBe(true);
     expect(refused(409, 'Order is already billed and cannot be edited')).toBe(true);
+    expect(refused(400, 'No open tab to settle on this table')).toBe(true);
     expect(refused(400, 'The order is empty')).toBe(false);
     expect(refused(500, 'Order is cancelled')).toBe(false);
     expect(isClosedOrderError(new Error('network'))).toBe(false);

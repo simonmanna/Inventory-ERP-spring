@@ -73,10 +73,12 @@ export function OrderFinancialSummary({ order: o }: { order: SalesOrder }) {
 }
 
 /**
- * Customer panel under the customer field: the same exposure the confirm credit check uses
- * (`GET /credit/partners/:id/exposure`), with receivables and open-order exposure kept apart. Org currency.
+ * Customer panel: the same exposure the confirm credit check uses (`GET /credit/partners/:id/exposure`), with
+ * receivables and open-order exposure kept apart. Org currency. `compact` is the line under the customer field of the
+ * form (owner 2026-12-24: short in height, credit limit and overdue first; open orders do not fit on one line, and the
+ * terms are in the Payment terms field below). The warnings show in both.
  */
-export function CustomerSummary({ partnerId }: { partnerId: string }) {
+export function CustomerSummary({ partnerId, compact }: { partnerId: string; compact?: boolean }) {
   const has = useAuthStore((s) => s.hasPermission);
   const canSeeCredit = has(PERMISSIONS.credit.read);
   const { data: e, isError } = useCreditExposure(canSeeCredit ? partnerId : undefined);
@@ -90,34 +92,61 @@ export function CustomerSummary({ partnerId }: { partnerId: string }) {
   if (!partnerId || !canSeeCredit) return null;
   const inactive = partner.data && (partner.data.status === 'inactive' || partner.data.isActive === false);
   const term = terms.find((t) => t.id === partner.data?.paymentTermId)?.name;
-  if (!e) return isError ? null : <div className="h-16 animate-pulse rounded-lg bg-muted" />;
+  if (!e) return isError ? null : <div className={cn('animate-pulse rounded-lg bg-muted', compact ? 'h-[30px]' : 'h-16')} />;
   const limit = e.effectiveLimit ?? e.limit;
   const openOrders = e.components.undelivered + e.components.deliveredUninvoiced;
   const over = e.headroom != null && e.headroom < 0;
   const warn = e.creditHold || over || e.overdue.amount > 0 || inactive || e.riskCategory === 'blocked';
   const cur = e.currencyCode;
+  const limitText = limit > 0 ? money(limit, cur) : tx('No limit');
+  const overdueText = e.overdue.amount > 0 ? `${money(e.overdue.amount, cur)}${e.overdue.maxDays > 0 ? ` · ${e.overdue.maxDays} ${tx('days')}` : ''}` : '—';
+  const badges = (
+    <>
+      <span className={cn('rounded-full px-2 py-0.5 font-medium', inactive ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800')}>{inactive ? tx('Inactive') : tx('Active')}</span>
+      {e.creditHold && <span className="rounded-full bg-rose-600 px-2 py-0.5 font-medium text-white">{tx('On credit hold')}</span>}
+      {e.riskCategory && e.riskCategory !== 'normal' && <span className="rounded-full border px-2 py-0.5">{tx('Risk')}: {e.riskCategory}</span>}
+    </>
+  );
+  const overNote = over && <p className="mt-1 text-xs text-rose-700">{tx('Over the credit limit: confirming follows the credit policy (hold, approval or block).')}</p>;
+  const oldDebtsNote = <OldDebtsNote amount={e.oldDebts?.amount} format={(v) => money(v, cur)} className="mt-1" />;
+  const tone = warn ? 'border-rose-300 bg-rose-50/60 dark:bg-transparent' : 'bg-muted/30';
+  if (compact) {
+    const item = (label: string, value: ReactNode, cls?: string) => (
+      <span className="whitespace-nowrap"><span className="text-muted-foreground">{label}: </span><span className={cn('tabular-nums', cls)}>{value}</span></span>
+    );
+    return (
+      <div className={cn('rounded-lg border px-2 py-1 text-xs', tone)} data-testid="customer-summary">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+          {badges}
+          {item(tx('Credit limit'), limitText, 'font-semibold')}
+          {item(tx('Overdue'), overdueText, cn('font-semibold', e.overdue.amount > 0 && 'text-rose-700'))}
+          {item(tx('Receivables'), money(e.components.receivables, cur))}
+        </div>
+        {overNote}
+        {oldDebtsNote}
+      </div>
+    );
+  }
   const cell = (label: string, value: ReactNode, cls?: string) => (
     <div className="min-w-0"><dt className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</dt><dd className={cn('tabular-nums', cls)}>{value}</dd></div>
   );
   return (
-    <div className={cn('mt-1 rounded-lg border px-3 py-2 text-sm', warn ? 'border-rose-300 bg-rose-50/60 dark:bg-transparent' : 'bg-muted/30')} data-testid="customer-summary">
+    <div className={cn('mt-1 rounded-lg border px-3 py-2 text-sm', tone)} data-testid="customer-summary">
       <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-        <span className={cn('rounded-full px-2 py-0.5 font-medium', inactive ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800')}>{inactive ? tx('Inactive') : tx('Active')}</span>
-        {e.creditHold && <span className="rounded-full bg-rose-600 px-2 py-0.5 font-medium text-white">{tx('On credit hold')}</span>}
-        {e.riskCategory && e.riskCategory !== 'normal' && <span className="rounded-full border px-2 py-0.5">{tx('Risk')}: {e.riskCategory}</span>}
+        {badges}
         {term && <span className="text-muted-foreground">{tx('Terms')}: {term}</span>}
         <span className="ml-auto text-muted-foreground">{cur}</span>
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
-        {cell(tx('Credit limit'), limit > 0 ? money(limit, cur) : tx('No limit'))}
+        {cell(tx('Credit limit'), limitText)}
         {cell(tx('Receivables'), money(e.components.receivables, cur))}
         {cell(tx('Open orders'), money(openOrders, cur))}
         {cell(tx('Total exposure'), money(e.exposure, cur))}
         {cell(tx('Available credit'), e.headroom == null ? '—' : money(e.headroom, cur), over ? 'font-semibold text-rose-700' : 'font-semibold')}
-        {cell(tx('Overdue'), e.overdue.amount > 0 ? `${money(e.overdue.amount, cur)}${e.overdue.maxDays > 0 ? ` · ${e.overdue.maxDays} ${tx('days')}` : ''}` : '—', e.overdue.amount > 0 ? 'text-rose-700' : undefined)}
+        {cell(tx('Overdue'), overdueText, e.overdue.amount > 0 ? 'text-rose-700' : undefined)}
       </dl>
-      {over && <p className="mt-1 text-xs text-rose-700">{tx('Over the credit limit: confirming follows the credit policy (hold, approval or block).')}</p>}
-      <OldDebtsNote amount={e.oldDebts?.amount} format={(v) => money(v, cur)} className="mt-1" />
+      {overNote}
+      {oldDebtsNote}
     </div>
   );
 }

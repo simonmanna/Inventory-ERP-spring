@@ -14,9 +14,8 @@ import { usePosSettings, useVoidSale } from '@/features/pos/api';
 import { OverrideDialog } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
 import { money, useOrgCurrency } from '@/lib/format';
-import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
+import { notifyPayout, notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { keptOnDevice, stillRunning } from '@/features/pos/refusal';
-import { ccyAmount } from '@/features/pos/till-currency';
 import { useTillCurrencies, type RefundPolicy } from '@/features/pos/till-currency-api';
 
 /** ADR-S106: the cashier's words for the three ways a refund of a sale paid in another currency is paid out. */
@@ -78,11 +77,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
         _idemKey: idemKeyRef.current,
       });
       toast.success(tx('Refund recorded for {{invoiceNumber}}', { invoiceNumber }));
-      // ADR-S106: what to hand back, per currency, when any of it is not the company's currency.
-      const payout = ((res as any)?.payoutLines ?? []) as Array<{ currency: string; amount: number | string }>;
-      if (payout.length > 0) {
-        toast.info(tx('Hand back {{amounts}}', { amounts: payout.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ') }), { duration: 15000 });
-      }
+      notifyPayout((res as { payoutLines?: Array<{ currency: string; amount: number | string }> } | undefined)?.payoutLines);
       notifyRefundTips(res?.tips, (v) => money(v, currency));
       onDone();
       onClose();

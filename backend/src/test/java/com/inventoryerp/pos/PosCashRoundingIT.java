@@ -377,6 +377,42 @@ class PosCashRoundingIT extends ApiTestSupport {
 
     @Test
     @Order(8)
+    @DisplayName("an item that was free keeps nothing back: with all that was paid for returned, the bill is refunded in full")
+    void aFreeItemStaysOut() {
+        String freeId = product("Free", 0);
+        for (int[] bill : new int[][] {{2833, 2800, 33}, {1167, 1200, -33}}) { // rounded down, rounded up
+            String id = bill[0] == 2833 ? oddId : product("Other", bill[0]);
+            String invoiceId = sold(sale(List.of(line(id, 1, bill[0]), line(freeId, 1, 0)), cash(bill[1])));
+            BigDecimal drawer = figure("expectedCash");
+            JsonNode back = refund(invoiceId, id, 1); // 2,833 was refused: more than the 2,800 that were paid
+            assertThat(amount(back)).isEqualByComparingTo(String.valueOf(bill[1]));
+            assertThat(back.get("status").asString()).isEqualTo("refunded");
+            assertThat(postedForRefund(back)).isEqualByComparingTo(String.valueOf(bill[2]));
+            assertThat(drawer.subtract(figure("expectedCash"))).isEqualByComparingTo(String.valueOf(bill[1]));
+        }
+    }
+
+    @Test
+    @Order(9)
+    @DisplayName("goods worth more than what the roundings left of the bill are refunded with what is left, not refused")
+    void goodsWorthMoreThanWhatIsLeft() {
+        String first = product("First", 9650);
+        String second = product("Second", 9650);
+        String bag = product("Bag", 10);
+        String invoiceId = sold(sale(List.of(line(first, 1, 9650), line(second, 1, 9650), line(bag, 1, 10)), cash(19300)));
+        assertThat(amount(refund(invoiceId, first, 1))).as("9,650 in steps of 100").isEqualByComparingTo("9700");
+        JsonNode rest = refund(invoiceId, second, 1); // 9,650 of the 9,600 that are left
+        assertThat(amount(rest)).isEqualByComparingTo("9600");
+        assertThat(rest.get("status").asString()).isEqualTo("refunded");
+        assertThat(postedForRefund(rest)).as("the 50 the first one was rounded up by").isEqualByComparingTo("50");
+
+        String down = product("Down", 9635);
+        String whole = sold(sale(List.of(line(down, 1, 9635), line(bag, 1, 10)), cash(9600)));
+        assertThat(amount(refund(whole, down, 1))).isEqualByComparingTo("9600");
+    }
+
+    @Test
+    @Order(10)
     @DisplayName("the shift and the ledger agree on all of it: revenue and tax are the net sales, the drawer closes with no difference")
     void theBooksAgree() {
         assertThat(figure("netRevenueAfterRefunds").add(figure("taxAfterRefunds")))

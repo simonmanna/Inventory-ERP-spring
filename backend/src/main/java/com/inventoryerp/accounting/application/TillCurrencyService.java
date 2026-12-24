@@ -108,6 +108,41 @@ public class TillCurrencyService {
         return out;
     }
 
+    /**
+     * What a till that sells from its own queue (Android, sync scope {@code settings}) needs to take other currencies:
+     * the list of {@link #forTill(String)}, and under {@code drawers} every register's drawer of another currency that
+     * a shift opening on it would keep ({@link CashSessionCurrencies#registerDrawers}: offered at the tills, or still
+     * holding cash), with what the books hold in it ({@code balance}, in that currency). The till picks its register
+     * when it opens a shift, and like the balance of its own drawer the app keeps the figure from a cashier who closes
+     * blind.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> forDevice() {
+        Map<String, Object> out = forTill0(null);
+        List<Map<String, Object>> held = new ArrayList<>();
+        if (gate.isOn()) {
+            String org = org();
+            Set<String> offered = new HashSet<>();
+            rows(org).stream().filter(Row::active).forEach(r -> offered.add(r.code()));
+            for (Map<String, Object> d : drawers(null)) {
+                String code = (String) d.get("currencyCode");
+                BigDecimal balance = ForeignCash.balance(jdbc, org, (String) d.get("accountId"), code).foreign();
+                if (!offered.contains(code) && balance.signum() == 0) {
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("cashRegisterId", d.get("cashRegisterId"));
+                m.put("currencyCode", code);
+                m.put("decimals", catalogue(code).decimals());
+                m.put("accountId", d.get("accountId"));
+                m.put("balance", TillRateService.num(balance));
+                held.add(m);
+            }
+        }
+        out.put("drawers", held);
+        return out;
+    }
+
     private Map<String, Object> forTill0(String cashRegisterId) {
         String org = org();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -147,7 +182,9 @@ public class TillCurrencyService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", gate.isOn());
         out.put("baseCurrency", currencyView(catalogue(ForeignCash.functional(jdbc, org))));
-        out.put("requireRateApproval", rates.approvalRequired());
+        Map<String, Object> policy = rates.policy();
+        out.put("requireRateApproval", policy.get("requireApproval"));
+        out.put("largeChangePct", policy.get("largeChangePct"));
         List<Map<String, Object>> currencies = new ArrayList<>();
         Instant now = Instant.now();
         for (Row r : rows(org)) {

@@ -36,13 +36,21 @@ or a draft that is not pending approval and the user has `sales:order:write`.
 ### Customer panel
 
 It reads `GET /credit/partners/{id}/exposure`, the same calculation the confirm credit check uses, so the panel and
-the server cannot disagree. It shows, in the organization's currency:
+the server cannot disagree. Amounts are in the organization's currency.
+
+**On the form** (new order, new direct sale, draft being edited) it is one line of `label: value` under the customer
+field (owner, 2026-12-24: short in height): active or inactive, credit hold, risk category, **credit limit**
+(effective), **overdue** amount and days, receivables. Large amounts wrap to a second line. Total exposure, available
+credit and open orders are left out there, and the payment terms are in the Payment terms field below. A customer over
+the limit still gets the red "Over the credit limit" note, also when open orders are what takes them over it.
+
+**On the Overview tab** of a saved order it is the full list:
 - active or inactive, credit hold, risk category, payment terms;
 - credit limit (effective);
 - **receivables** (the accounting balance) and **open orders** (undelivered + delivered-not-invoiced), kept apart;
 - total exposure, **available credit** (headroom), overdue amount and days.
 
-A customer with small receivables but large unbilled orders shows as close to the limit.
+A customer with small receivables but large unbilled orders shows there as close to the limit.
 
 ### Lines
 

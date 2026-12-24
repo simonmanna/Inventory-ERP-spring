@@ -338,8 +338,9 @@ Sidebar section **Fleet and Transportation**, one parent per job (sub-headings i
 | Fleet Maintenance | Services Due, Maintenance Work Orders, Vehicle Inspections, Defects, Downtime, Tyres; [Reporting] Availability & Reliability; [Configuration] Service Templates, Inspection Checklists |
 | Compliance & Safety | Compliance & Renewals, Fleet Reminders, Incidents & Claims, Traffic Fines |
 
-The driver's own pages, My Trips and Driver App, are under **My Work** at the top of the menu. The `fleet` switch
-(Developer Settings: Fleet and Transportation) and the licence hide the section and those two links.
+The driver's own pages have no menu link (owner, 2026-12-24): drivers open the Driver App at `/driver`, where the phone
+can keep it as an app of its own, and My Trips at `/fleet/my-trips`. The `fleet` switch (Developer Settings: Fleet and
+Transportation) and the licence hide the section.
 `web/src/lib/__tests__/menu-guard.test.ts` guards the grouping.
 
 1.1 screens: Fleet Overview `/fleet`, Vehicles & Equipment `/fleet/vehicles` (+ `/new`, `/:id`, `/:id/edit`),

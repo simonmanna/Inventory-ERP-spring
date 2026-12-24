@@ -53,10 +53,16 @@ public class PosController {
             // ADR-S106: tills that take other currencies (partial patches merge into the stored setting).
             @Valid MultiCurrencySettingsRequest multiCurrency) {}
 
-    /** ADR-S106 {@code multiCurrency} setting: how a refund of a sale paid in another currency may be paid out. */
+    /**
+     * ADR-S106 {@code multiCurrency} setting: how a refund of a sale paid in another currency may be paid out, and from
+     * which age on a till shows its rate as an old one (hours, 0 = never).
+     */
     public record MultiCurrencySettingsRequest(
             List<@OneOf({"base_original", "tender_original", "tender_current"}) String> refundPolicies,
-            @OneOf({"base_original", "tender_original", "tender_current"}) String defaultRefundPolicy) {}
+            @OneOf({"base_original", "tender_original", "tender_current"}) String defaultRefundPolicy,
+            @Min(value = 0, message = "multiCurrency.rateOldAfterHours must not be less than 0")
+            @Max(value = 720, message = "multiCurrency.rateOldAfterHours must not be greater than 720")
+            Integer rateOldAfterHours) {}
 
     /** R-series {@code retail} setting (docs/spec/pos-retail.md); every field optional. */
     public record RetailSettingsRequest(

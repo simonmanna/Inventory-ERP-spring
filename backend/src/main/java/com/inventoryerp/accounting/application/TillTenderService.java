@@ -1,6 +1,6 @@
 package com.inventoryerp.accounting.application;
 
-import com.inventoryerp.kernel.common.OfflineReplay;
+import com.inventoryerp.kernel.common.KeptPayment;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
@@ -33,6 +33,9 @@ public class TillTenderService {
 
     private static final BigDecimal EPS = new BigDecimal("0.000001");
 
+    /** Names the journal line of {@link Side#rounding} on a payment's entry; the shift's reconciliation reads it. */
+    public static final String ROUNDING_LINE = "Cash rounding · till";
+
     /** Tender methods a till may take in another currency (rule 3). */
     public static final List<String> FOREIGN_METHODS = List.of("cash", "bank", "mobile_money");
 
@@ -55,10 +58,132 @@ public class TillTenderService {
             String rateType, BigDecimal value, String accountId, String refundPolicy) {}
 
     /**
+     * How the company's own cash changes hands at a till: in steps (UGX 100), when the company rounds it. Money in
+     * another currency is never rounded; it counts at its value.
+     */
+    public interface CashSteps {
+
+        /** A company that does not round cash. */
+        CashSteps NONE = new CashSteps() {
+            @Override
+            public BigDecimal round(BigDecimal amount) {
+                return amount;
+            }
+
+            @Override
+            public BigDecimal within(BigDecimal amount) {
+                return amount;
+            }
+
+            @Override
+            public String account() {
+                throw new IllegalStateException("cash is not rounded");
+            }
+
+            @Override
+            public boolean roundedBefore(BigDecimal amount, BigDecimal given) {
+                return false;
+            }
+        };
+
+        /** {@code amount} in whole steps, possibly nothing; as it is when the company does not round cash. */
+        BigDecimal round(BigDecimal amount);
+
+        /** The most of {@code amount} that whole steps can pay. */
+        BigDecimal within(BigDecimal amount);
+
+        /** The account of the differences, created on first use: asked for only where the payment is posted. */
+        String account();
+
+        /** Whether {@code given} is {@code amount} in steps the company used before: a till that sends a sale later had them. */
+        boolean roundedBefore(BigDecimal amount, BigDecimal given);
+    }
+
+    /**
+     * What one refund has handed out in the company's own cash so far: {@code owed} exactly, {@code given} in steps. The
+     * next pay-out of the same refund is rounded on the sum of both, so that the customer gets one round amount.
+     *
+     * <p>Goods taken back one at a time would each be rounded up again. All refunds of a bill together hand out no more
+     * than the cash it was paid with, rounded once.
+     *
+     * @param paid that cash, less what went back of it in notes of another currency
+     * @param kept what of it is not for this refund to round: handed out before, or own cash that is still to go back
+     *             after this refund as it was taken
+     */
+    public record OwnCash(BigDecimal owed, BigDecimal given, BigDecimal paid, BigDecimal kept) {
+
+        public OwnCash plus(BigDecimal owedMore, BigDecimal givenMore) {
+            return new OwnCash(owed.add(owedMore), given.add(givenMore), paid, kept);
+        }
+
+        /** {@code value} went back in notes of another currency. */
+        public OwnCash inNotes(BigDecimal value) {
+            return new OwnCash(owed, given, paid.subtract(value), kept);
+        }
+
+        /** {@code due} as far as it can still be handed out: when that is less, the whole steps in it. */
+        private BigDecimal most(BigDecimal due, CashSteps steps) {
+            BigDecimal left = paid.max(steps.round(paid)).subtract(kept).subtract(given).max(BigDecimal.ZERO);
+            return due.compareTo(left) <= 0 ? due : steps.within(left);
+        }
+    }
+
+    /** The start of a refund of a bill that takes {@code shares} off its payments, by their ids. */
+    public OwnCash ownCash(String invoiceId, Map<String, BigDecimal> shares) {
+        String org = org();
+        BigDecimal paid = BigDecimal.ZERO;
+        BigDecimal asTaken = BigDecimal.ZERO;
+        for (Map<String, Object> p : jdbc.sql("SELECT p.id, a.amount, a.amount - a.\"refundedAmount\" AS open,"
+                        + " p.\"tenderCurrencyId\" FROM \"PaymentAllocation\" a JOIN \"Payment\" p ON p.id = a.\"paymentId\""
+                        + " WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ? AND p.direction::text = 'inbound' AND"
+                        + " p.status::text <> 'cancelled' AND p.\"paymentMethod\"::text = 'cash'").params(invoiceId, org)
+                .query().listOfRows()) {
+            String id = (String) p.get("id");
+            paid = paid.add((BigDecimal) p.get("amount"));
+            if (p.get("tenderCurrencyId") == null && !roundedWhenTaken(org, id)) {
+                asTaken = asTaken.add((BigDecimal) p.get("open")).subtract(shares.getOrDefault(id, BigDecimal.ZERO));
+            }
+        }
+        BigDecimal cash = paid;
+        BigDecimal kept = asTaken;
+        return jdbc.sql("WITH back AS (SELECT e->>'paymentId' AS id FROM \"PosRefund\" r,"
+                        + " jsonb_array_elements(r.payments::jsonb) e WHERE r.\"invoiceId\" = ? AND r.\"organizationId\" = ?)"
+                        + " SELECT coalesce((SELECT sum(m.amount) FROM \"CashMovement\" m WHERE m.\"paymentId\" IN"
+                        + " (SELECT id FROM back) AND m.\"movementType\"::text = 'refund'), 0) AS own,"
+                        + " coalesce((SELECT sum(l.\"baseAmount\") FROM \"PosCashOutLine\" l JOIN \"Payment\" p ON p.id ="
+                        + " l.\"paymentId\" WHERE l.\"paymentId\" IN (SELECT id FROM back) AND l.kind = 'refund' AND"
+                        + " p.\"paymentMethod\"::text = 'cash' AND l.\"currencyCode\" <> ?), 0) AS notes")
+                .params(invoiceId, org, ForeignCash.functional(jdbc, org).toUpperCase())
+                .query((rs, n) -> new OwnCash(BigDecimal.ZERO, BigDecimal.ZERO, cash.subtract(rs.getBigDecimal("notes")),
+                        kept.add(rs.getBigDecimal("own")))).single();
+    }
+
+    /**
      * The till side of one payment. {@code tender} is null when the money came in (or goes back) in the functional
      * currency only; {@code legs} are posted on this payment's journal entry.
+     *
+     * @param rounding what the customer got more than was due ({@code > 0}) or less, because the functional leg was
+     *        given, or a posted bill was closed, in the steps of {@link CashSteps}; it goes to
+     *        {@code roundingAccountId}
      */
-    public record Side(Tender tender, List<Leg> legs) {
+    public record Side(Tender tender, List<Leg> legs, BigDecimal rounding, String roundingAccountId) {
+
+        /**
+         * {@code side} ({@code null}: an ordinary payment in the company's own cash) with {@code more} given to the
+         * customer, or taken from them when negative: a posted bill closed in the steps of {@link CashSteps}.
+         */
+        public static Side roundedBy(Side side, BigDecimal more, String accountId) {
+            return side == null ? new Side(null, List.of(), more, accountId)
+                    : new Side(side.tender(), side.legs(), side.rounding().add(more), accountId);
+        }
+
+        /**
+         * What the functional drawer took in for a tender in the functional currency that pays {@code amount}: that
+         * amount and the value of the change given in other currencies, less what the rest was rounded up by.
+         */
+        public BigDecimal ownCashIn(BigDecimal amount) {
+            return amount.add(foreignLegValue()).subtract(rounding);
+        }
 
         /** The functional value of the legs paid in another currency. */
         public BigDecimal foreignLegValue() {
@@ -76,10 +201,13 @@ public class TillTenderService {
      * the functional currency); {@code order} is the order to post them in, the over-tendered one last so that the
      * money of the sale is in the drawers before change leaves them (rule 7). {@code foreign} is false when nothing in
      * the request is in another currency: the caller then runs the unchanged path with {@code handed} as the cash
-     * handed over.
+     * handed over. {@code given} is what the legs of {@code change} are worth together.
      */
-    public record Plan(boolean foreign, List<Side> sides, List<Integer> order, BigDecimal handed, BigDecimal changeDue,
+    public record Plan(boolean foreign, List<Side> sides, List<Integer> order, BigDecimal handed, BigDecimal given,
             List<Leg> change) {}
+
+    /** Change as it is given: its legs, and what they are worth more (or less) than was due. */
+    private record Given(List<Leg> legs, BigDecimal rounding) {}
 
     private record TillCurrency(String code, boolean active, boolean single, boolean allowChange, int decimals) {}
 
@@ -109,16 +237,22 @@ public class TillTenderService {
      * <p>Rules (ADR-S106 4 and 6): a tender in a till currency is worth {@code round(tenderAmount × buy rate)}; the till
      * names the rate row it showed and is refused when that is no longer the rate in force; only one tender may be worth
      * more than it pays, and it must be cash; the legs of the change (other currencies at the sell rate) add up exactly
-     * to the change due; a leg cannot be more than its drawer holds. An offline replay keeps the till's rates, marks a
-     * tender whose rate was not the one in force for review, completes a change short of the amount due in the
-     * functional currency and is not refused for a drawer balance: the money has already changed hands.
+     * to the change due; a leg cannot be more than its drawer holds. A sale made without a connection
+     * ({@link KeptPayment#moneyMoved}) keeps the till's rates, marks a tender whose rate was not the one in force for
+     * review, completes a change short of the amount due in the functional currency and is not refused for a drawer
+     * balance, a currency the tills no longer take, the installation's switch or a change rounded in steps the company
+     * no longer uses: the money has already changed hands.
+     *
+     * <p>What is given back in the functional currency is given in {@code steps}: 10,375 due is 10,400 where cash is
+     * rounded to 100, and 40 is nothing. A till that names the exact amount told the cashier so, and is believed.
      *
      * @param cashTip a cash tip taken out of the cash handed over (functional currency), or zero
-     * @param at      when the payment happened
+     * @param at      when the payment happened, by the till's clock: read for money that has changed hands already. Any
+     *                other payment is made now, at the rate in force now, however wrong that clock is
      * @param lock    lock the drawer accounts the change leaves (inside the payment's transaction)
      */
-    public Plan plan(List<TenderIn> tenders, List<LegIn> changeIn, String cashSessionId, BigDecimal cashTip, Instant at,
-            boolean lock) {
+    public Plan plan(List<TenderIn> tenders, List<LegIn> changeIn, String cashSessionId, BigDecimal cashTip,
+            CashSteps steps, Instant at, boolean lock) {
         String org = org();
         String base = ForeignCash.functional(jdbc, org).toUpperCase();
         List<LegIn> change = changeIn == null ? List.of() : changeIn;
@@ -135,10 +269,10 @@ public class TillTenderService {
         for (LegIn l : change) {
             anyForeign |= isForeign(l.currency(), base);
         }
-        boolean offline = OfflineReplay.active();
+        boolean offline = KeptPayment.moneyMoved();
         int baseScale = scale(base);
-        Instant when = at == null ? Instant.now() : at;
-        if (anyForeign) {
+        Instant when = offline && at != null ? at : Instant.now();
+        if (anyForeign && !offline) {
             gate.requireOn();
         }
         Drawers drawers = cashSessionId == null ? null : drawers(org, cashSessionId);
@@ -216,15 +350,16 @@ public class TillTenderService {
         }
         changeDue = changeDue.max(BigDecimal.ZERO);
 
-        Map<Integer, List<Leg>> legsOf = new LinkedHashMap<>();
+        // a sale in the functional currency only is rounded on its bill, and its change is what the till says
+        CashSteps inSteps = anyForeign ? steps : CashSteps.NONE;
+        Map<Integer, Given> givenOf = new LinkedHashMap<>();
         List<Leg> all = new ArrayList<>();
         for (int i : overs) {
-            List<Leg> legs = i == over
-                    ? changeLegs(org, base, baseScale, change, changeDue, drawers, when, offline, cashIn)
-                    : List.of(new Leg("change", base, false, extras.get(i), BigDecimal.ONE, null, null, extras.get(i),
-                            drawers == null ? null : drawers.baseAccountId(), null));
-            legsOf.put(i, legs);
-            all.addAll(legs);
+            Given given = i == over
+                    ? changeGiven(org, base, baseScale, change, changeDue, drawers, when, offline, cashIn, inSteps)
+                    : ownChange(List.of(), extras.get(i), inSteps.round(extras.get(i)), base, drawers);
+            givenOf.put(i, given);
+            all.addAll(given.legs());
         }
         if (over < 0 && !change.isEmpty()) {
             throw ApiException.badRequest("No change is due for these tenders");
@@ -237,16 +372,18 @@ public class TillTenderService {
         for (int i : overs) {
             if (resolved.get(i) != null) {
                 // a tender in another currency brought no functional cash in, so its functional change needs the drawer
-                baseFromForeign = baseFromForeign.add(legsOf.get(i).stream().filter(l -> !l.foreign()).map(Leg::amount)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add));
+                baseFromForeign = baseFromForeign.add(givenOf.get(i).legs().stream().filter(l -> !l.foreign())
+                        .map(Leg::amount).reduce(BigDecimal.ZERO, BigDecimal::add));
             }
         }
         assertBaseFunds(org, drawers, baseFromForeign, base, offline);
         List<Side> sides = new ArrayList<>();
         List<Integer> order = new ArrayList<>();
         for (int i = 0; i < tenders.size(); i++) {
-            List<Leg> legs = legsOf.getOrDefault(i, List.of());
-            sides.add(resolved.get(i) == null && legs.isEmpty() ? null : new Side(resolved.get(i), legs));
+            Given given = givenOf.getOrDefault(i, new Given(List.of(), BigDecimal.ZERO));
+            sides.add(resolved.get(i) == null && given.legs().isEmpty() && given.rounding().signum() == 0 ? null
+                    : new Side(resolved.get(i), given.legs(), given.rounding(),
+                            lock && given.rounding().signum() != 0 ? steps.account() : null));
             if (!overs.contains(i)) {
                 order.add(i);
             }
@@ -280,13 +417,20 @@ public class TillTenderService {
             throw ApiException.badRequest(code + " amounts take at most " + ccy.decimals() + " decimals");
         }
         TillRateService.InForce buy = rate(org, base, ccy, t.rateId(), true, when, offline);
-        boolean review = false;
-        if (offline) {
-            TillRateService.Pair now = rates.inForce(code, when, ccy.single());
-            review = now == null || !now.buy().rateId().equals(buy.rateId());
-        }
-        return new Tender(code, amount, buy.rate(), buy.rateId(),
-                amount.multiply(buy.rate()).setScale(baseScale, RoundingMode.HALF_UP), review);
+        // not the rate in force when the money was taken, nor now: the till's clock may be behind a new rate
+        boolean review = offline && !inForce(ccy, buy.rateId(), when) && !inForce(ccy, buy.rateId(), Instant.now());
+        return new Tender(code, amount, buy.rate(), buy.rateId(), valueAt(amount, buy.rate(), baseScale), review);
+    }
+
+    /** What {@code amount} of another currency is worth at {@code rate}, at the functional currency's decimals. */
+    public static BigDecimal valueAt(BigDecimal amount, BigDecimal rate, int baseScale) {
+        return amount.multiply(rate).setScale(baseScale, RoundingMode.HALF_UP);
+    }
+
+    /** Whether {@code rateId} is the rate {@code ccy} is taken at, at {@code at}. */
+    private boolean inForce(TillCurrency ccy, String rateId, Instant at) {
+        TillRateService.Pair pair = rates.inForce(ccy.code(), at, ccy.single());
+        return pair != null && pair.buy().rateId().equals(rateId);
     }
 
     /**
@@ -322,13 +466,13 @@ public class TillTenderService {
         return side;
     }
 
-    private List<Leg> changeLegs(String org, String base, int baseScale, List<LegIn> change, BigDecimal changeDue,
-            Drawers drawers, Instant when, boolean offline, Map<String, BigDecimal> cashIn) {
+    private Given changeGiven(String org, String base, int baseScale, List<LegIn> change, BigDecimal changeDue,
+            Drawers drawers, Instant when, boolean offline, Map<String, BigDecimal> cashIn, CashSteps steps) {
         if (changeDue.compareTo(EPS) <= 0) {
             if (!change.isEmpty()) {
                 throw ApiException.badRequest("No change is due for these tenders");
             }
-            return List.of();
+            return new Given(List.of(), BigDecimal.ZERO);
         }
         List<Leg> legs = new ArrayList<>();
         BigDecimal sum = BigDecimal.ZERO;
@@ -368,23 +512,36 @@ public class TillTenderService {
                         : "The " + code + " drawer holds only " + plain(held.max(BigDecimal.ZERO))
                                 + "; give the rest of the change in " + base);
             }
-            BigDecimal value = l.amount().multiply(sell.rate()).setScale(baseScale, RoundingMode.HALF_UP);
+            BigDecimal value = valueAt(l.amount(), sell.rate(), baseScale);
             legs.add(new Leg("change", code, true, l.amount(), sell.rate(), sell.rateId(), TillRateService.SELL, value,
                     account, null));
             sum = sum.add(value);
         }
-        BigDecimal gap = changeDue.subtract(sum);
-        if (change.isEmpty() || (offline && gap.compareTo(EPS) > 0)) {
-            baseTotal = baseTotal.add(gap);
-        } else if (gap.abs().compareTo(EPS) > 0) {
+        // what is left for the functional currency, and the same in the steps its cash is given in
+        BigDecimal rest = changeDue.subtract(sum.subtract(baseTotal));
+        BigDecimal stepped = rest.signum() > 0 ? steps.round(rest) : rest;
+        if (offline && !change.isEmpty() && rest.signum() > 0 && steps.roundedBefore(rest, baseTotal)) {
+            stepped = baseTotal;
+        }
+        if (change.isEmpty() || (offline && rest.subtract(baseTotal).compareTo(EPS) > 0)) {
+            baseTotal = stepped;
+        } else if (rest.subtract(baseTotal).abs().compareTo(EPS) > 0
+                && stepped.subtract(baseTotal).abs().compareTo(EPS) > 0) {
             throw ApiException.badRequest("The change adds up to " + base + " " + plain(sum) + "; the change due is "
                     + base + " " + plain(changeDue));
         }
-        if (baseTotal.signum() > 0) {
-            legs.add(new Leg("change", base, false, baseTotal, BigDecimal.ONE, null, null, baseTotal,
+        return ownChange(legs, rest, baseTotal, base, drawers);
+    }
+
+    /** {@code legs} and, for the {@code rest} due in the functional currency, the leg of what is {@code given} for it. */
+    private static Given ownChange(List<Leg> legs, BigDecimal rest, BigDecimal given, String base, Drawers drawers) {
+        List<Leg> all = new ArrayList<>(legs);
+        if (given.signum() > 0) {
+            all.add(new Leg("change", base, false, given, BigDecimal.ONE, null, null, given,
                     drawers == null ? null : drawers.baseAccountId(), null));
         }
-        return legs;
+        BigDecimal rounding = given.subtract(rest);
+        return new Given(all, rounding.abs().compareTo(EPS) > 0 ? rounding : BigDecimal.ZERO);
     }
 
     // ------------------------------------------------------------------ refund pay-out
@@ -392,23 +549,32 @@ public class TillTenderService {
     /**
      * How the refund of {@code share} (functional) of one original payment is paid out, or {@code null} when it goes
      * back in the functional currency the present way (the original was not in another currency, the policy is
-     * {@code base_original}, or the amount is smaller than the smallest note).
+     * {@code base_original}, or the amount is smaller than the smallest note; and nothing of it is rounded).
      *
      * <p>Rule 8: cash goes back in the original tender currency at the rate stored on the original payment
      * ({@code tender_original}) or at the sell rate in force ({@code tender_current}), in whole notes of the currency
      * and never more than was received in it or than the drawer holds; the rest in the functional currency. A bank or
      * mobile-money tender in another currency always goes back to its own account at the original rate.
+     *
+     * <p>Cash that came in in another currency counted at its value, 18,750 for 5 USD: what goes back for it in the
+     * functional currency is given in {@code steps}, on top of what the same refund handed out {@code before}, and never
+     * more than is left of the bill's cash.
      */
-    public Side refund(String originalPaymentId, BigDecimal share, String policy, String cashSessionId, boolean lock) {
+    public Side refund(String originalPaymentId, BigDecimal share, String policy, String cashSessionId, CashSteps steps,
+            OwnCash before, boolean lock) {
         String org = org();
         Map<String, Object> p = jdbc.sql("SELECT \"paymentMethod\", \"accountId\", \"tenderCurrencyId\","
                         + " \"tenderAmount\", \"tenderRate\", \"tenderRateId\", coalesce(\"tenderRefundedAmount\", 0) AS"
-                        + " refunded FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?")
+                        + " refunded, amount - coalesce(\"refundedAmount\", 0) AS open"
+                        + " FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(originalPaymentId, org).query().listOfRows().stream().findFirst().orElse(null);
-        if (p == null || p.get("tenderCurrencyId") == null) {
-            return null;
-        }
         String base = ForeignCash.functional(jdbc, org).toUpperCase();
+        if (p == null || p.get("tenderCurrencyId") == null) {
+            // Cash of a sale is a round amount already. That of a credit bill closed in whole steps is not: 39,300 were
+            // handed over for 39,285, and 39,300 go back.
+            return p != null && "cash".equals(p.get("paymentMethod")) && roundedWhenTaken(org, originalPaymentId)
+                    ? ownRefund(org, base, share, cashSessionId, steps, before, lock) : null;
+        }
         int baseScale = scale(base);
         String code = ((String) p.get("tenderCurrencyId")).toUpperCase();
         String method = (String) p.get("paymentMethod");
@@ -416,7 +582,11 @@ public class TillTenderService {
         int decimals = scale(code);
         if (!"cash".equals(method)) {
             BigDecimal originalRate = (BigDecimal) p.get("tenderRate");
-            BigDecimal amount = share.divide(originalRate, decimals, RoundingMode.HALF_UP).min(left);
+            // The last share gives back all that is left of it, so that parts rounded down leave no cents behind; one
+            // worth less than the smallest unit goes back as that unit: the refund of a small item is not refused.
+            BigDecimal amount = share.compareTo((BigDecimal) p.get("open")) == 0 ? left
+                    : share.divide(originalRate, decimals, RoundingMode.HALF_UP)
+                            .max(BigDecimal.ONE.movePointLeft(decimals)).min(left);
             if (amount.signum() <= 0) {
                 throw ApiException.badRequest("Nothing is left to return in " + code + " on the original payment");
             }
@@ -426,10 +596,10 @@ public class TillTenderService {
             }
             return new Side(new Tender(code, amount, originalRate, (String) p.get("tenderRateId"), share, false),
                     List.of(new Leg("refund", code, true, amount, originalRate, (String) p.get("tenderRateId"),
-                            TillRateService.BUY, share, account, "tender_original")));
+                            TillRateService.BUY, share, account, "tender_original")), BigDecimal.ZERO, null);
         }
         if (policy == null || "base_original".equals(policy) || !gate.isOn()) {
-            return null;
+            return ownRefund(org, base, share, cashSessionId, steps, before, lock);
         }
         TillCurrency ccy = tillCurrency(org, code);
         BigDecimal rate;
@@ -466,16 +636,48 @@ public class TillTenderService {
             value = amount.multiply(rate).setScale(baseScale, RoundingMode.HALF_UP);
         }
         if (amount.signum() <= 0) {
-            return null;
+            return ownRefund(org, base, share, cashSessionId, steps, before, lock);
         }
         List<Leg> legs = new ArrayList<>();
         legs.add(new Leg("refund", code, true, amount, rate, rateId, rateType, value, account, policy));
         BigDecimal rest = share.subtract(value);
-        if (rest.signum() > 0) {
-            legs.add(new Leg("refund", base, false, rest, BigDecimal.ONE, null, null, rest, drawers.baseAccountId(),
+        BigDecimal given = rest.signum() > 0 ? before.inNotes(value).most(inSteps(rest, steps, before), steps)
+                : BigDecimal.ZERO;
+        if (given.signum() > 0) {
+            legs.add(new Leg("refund", base, false, given, BigDecimal.ONE, null, null, given, drawers.baseAccountId(),
                     policy));
         }
-        return new Side(new Tender(code, amount, rate, rateId, value, false), legs);
+        BigDecimal rounding = given.subtract(rest);
+        return new Side(new Tender(code, amount, rate, rateId, value, false), legs, rounding,
+                lock && rounding.signum() != 0 ? steps.account() : null);
+    }
+
+    /** Whether the cash of this payment was not what it paid of its bill ({@link Side#roundedBy}). */
+    private boolean roundedWhenTaken(String org, String paymentId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"Payment\" p JOIN \"JournalLine\" l ON l.\"journalEntryId\" ="
+                        + " p.\"journalEntryId\" WHERE p.id = ? AND p.\"organizationId\" = ? AND l.description = ?)")
+                .params(paymentId, org, ROUNDING_LINE).query(Boolean.class).single();
+    }
+
+    /** A share that goes back in the functional currency; {@code null} when it is given as it is. */
+    private Side ownRefund(String org, String base, BigDecimal share, String cashSessionId, CashSteps steps,
+            OwnCash before, boolean lock) {
+        BigDecimal due = inSteps(share, steps, before);
+        // as for a sale: an amount is never rounded down to nothing
+        BigDecimal given = before.most(due.signum() == 0 && before.given().signum() == 0 ? share : due, steps);
+        BigDecimal rounding = given.subtract(share);
+        if (rounding.signum() == 0) {
+            return null;
+        }
+        List<Leg> legs = given.signum() == 0 ? List.of() : List.of(new Leg("refund", base, false, given,
+                BigDecimal.ONE, null, null, given,
+                required(cashSessionId == null ? null : drawers(org, cashSessionId)).baseAccountId(), "base_original"));
+        return new Side(null, legs, rounding, lock ? steps.account() : null);
+    }
+
+    /** What is due for {@code owed}, so that this refund's own cash is a round amount together. */
+    private static BigDecimal inSteps(BigDecimal owed, CashSteps steps, OwnCash before) {
+        return steps.round(before.owed().add(owed)).subtract(before.given()).max(BigDecimal.ZERO);
     }
 
     // ------------------------------------------------------------------ helpers
