@@ -71,9 +71,11 @@ export function PaymentDetailPage() {
   }
 
   const isOutbound = payment.direction === 'outbound';
-  const title = isOutbound ? tx('Payment Voucher') : tx('Payment Receipt');
+  // ADR-S108: an advance from the old books was paid before; its page and its print must not look like a payment of today.
+  const oldAdvance = payment.paymentMethod === 'opening_balance';
+  const title = oldAdvance ? tx('Old advance') : isOutbound ? tx('Payment Voucher') : tx('Payment Receipt');
   const partyLabel = isOutbound ? tx('Paid to') : tx('Received from');
-  const amountLabel = isOutbound ? tx('Amount paid') : tx('Amount received');
+  const amountLabel = oldAdvance ? tx('Amount paid in advance') : isOutbound ? tx('Amount paid') : tx('Amount received');
   const backTo = isOutbound ? '/supplier-payments' : '/payments';
   const account = cashAccounts?.find((a) => a.id === payment.accountId);
 

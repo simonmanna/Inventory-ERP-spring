@@ -162,6 +162,7 @@ export function OpportunityDetailPage({ kind: routeKind }: { kind?: 'lead' | 'op
             <TabsContent value="extra" className="pt-3">
               <div className="grid gap-x-10 gap-y-3 text-sm sm:grid-cols-2">
                 <Info label={tx('Source')} value={lk?.sources.find((s) => s.id === o.sourceId)?.name} />
+                {o.campaignId && <Info label={tx('Campaign')} value={lk?.campaigns?.find((c) => c.id === o.campaignId)?.name} />}
                 <Info label={tx('Sales team')} value={lk?.teams.find((s) => s.id === o.teamId)?.name} />
                 <Info label={tx('City')} value={o.city} />
                 <Info label={tx('Country')} value={o.country} />

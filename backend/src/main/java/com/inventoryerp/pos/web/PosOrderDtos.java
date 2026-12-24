@@ -131,6 +131,8 @@ final class PosOrderDtos {
             @DecimalMin(value = "0", message = MIN0) Double transactionDiscountAmount,
             String discountReason,
             String overrideById,
+            // R-series: why a line goes for less than it costs (retail.belowCostRequiresApproval)
+            String belowCostReason,
             String branchId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
 

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -48,6 +49,21 @@ public class CashSessionCurrencies {
     /** The figures of {@link #block} that give away what a drawer should hold (hidden from a blind close). */
     static final List<String> BLIND_KEYS = List.of("openingFloat", "cashCollected", "changeGiven", "cashRefunds",
             "payInsTotal", "payOutsTotal", "adjustments", "expectedCash", "ledgerBalance", "carryingValue");
+
+    /** The kinds of movement that are the shift's takings: with their amounts the cash in the drawer can be added up. */
+    private static final Set<String> TAKINGS = Set.of("sale", "refund", "change");
+
+    /**
+     * Blank what the movements of an open shift tell about its cash: the amounts of the takings and every running total.
+     * What the cashier moved by hand (cash in and out, banking, adjustments) stays.
+     */
+    static void blindMovements(List<Map<String, Object>> movements) {
+        for (Map<String, Object> m : movements) {
+            boolean takings = TAKINGS.contains(String.valueOf(m.get("movementType")));
+            m.replaceAll((k, v) -> "runningTotal".equals(k) || takings && ("amount".equals(k) || "baseAmount".equals(k))
+                    ? null : v);
+        }
+    }
 
     /** Blank what a row of {@link #block} tells about the cash its drawer should hold. */
     static void blind(Map<String, Object> row) {
@@ -546,9 +562,10 @@ public class CashSessionCurrencies {
      * drawer's carrying value. Into a bank in the company's currency it is an exchange: the bank states what it
      * credited ({@code receivedAmount}), and the difference to the carrying value is realised exchange gain or loss.
      * {@code open}: the shift is open and the deposit is a movement of it; otherwise it is banked after the close.
+     * {@code blind}: a refusal does not tell the caller what the drawer holds.
      */
-    public Map<String, Object> bank(Map<String, Object> session, boolean open, String currencyIn, BigDecimal amount,
-            String destinationAccountId, BigDecimal receivedAmount, String reason, Instant postingDate) {
+    public Map<String, Object> bank(Map<String, Object> session, boolean open, boolean blind, String currencyIn,
+            BigDecimal amount, String destinationAccountId, BigDecimal receivedAmount, String reason, Instant postingDate) {
         String org = org();
         String sessionId = (String) session.get("id");
         String currency = code(currencyIn);
@@ -559,7 +576,7 @@ public class CashSessionCurrencies {
         BigDecimal onHand = open ? expected(sessionId, currency) : held.foreign();
         if (amount.compareTo(onHand) > 0) {
             throw ApiException.badRequest("Deposit " + currency + " " + plain(amount) + " exceeds the " + currency
-                    + " on hand " + plain(onHand));
+                    + " on hand" + (blind ? "" : " " + plain(onHand)));
         }
         ForeignCash.Denomination bank = ForeignCash.of(jdbc, org, destinationAccountId);
         if (bank != null && !bank.currency().equalsIgnoreCase(currency)) {

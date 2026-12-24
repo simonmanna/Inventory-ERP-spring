@@ -109,6 +109,50 @@ class CompanyDayFunctionsIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("[ADR-S105] company_between holds the whole days of a range of any length, in every zone")
+    void rangesHoldWholeDays() {
+        List<Instant> moments = moments();
+        String at = String.join(", ", java.util.Collections.nCopies(moments.size(), "(?::timestamp)"));
+        for (String stored : java.util.stream.Stream.concat(STORED.stream(), java.util.stream.Stream.of("+18:00", "-18:00"))
+                .toList()) {
+            ZoneId zone = BusinessZone.parse(stored);
+            for (int[] range : new int[][] {{-40, 40}, {-2, 2}, {-1, 1}, {0, 2}, {0, 30}, {-30, 0}, {-3, -1}, {1, 3}, {2, 9},
+                    {1, 1}, {1, -1}}) {
+                List<Object> params = new ArrayList<>(List.of(range[0], range[1]));
+                params.addAll(moments.stream().map(CompanyDayFunctionsIT::utc).toList());
+                // the dates of the range are numbers of days from each moment's own UTC date
+                List<Boolean> inside = inZone(stored, () -> jdbc.sql("SELECT company_between(v.at, v.day + ?, v.day + ?)"
+                        + " FROM (SELECT at, company_day(at, 'UTC') AS day FROM (VALUES " + at + ") x(at)) v").params(params)
+                        .query(Boolean.class).list());
+                for (int i = 0; i < moments.size(); i++) {
+                    LocalDate utcDay = LocalDate.ofInstant(moments.get(i), ZoneId.of("Z"));
+                    LocalDate day = BusinessZone.day(moments.get(i), zone);
+                    assertThat(inside.get(i)).as(stored + " at " + moments.get(i) + ", days " + range[0] + " to " + range[1])
+                            .isEqualTo(!day.isBefore(utcDay.plusDays(range[0])) && day.isBefore(utcDay.plusDays(range[1])));
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("[ADR-S105] Postgres knows roughly how many rows company_between keeps, so it plans a report for them")
+    void rangeCanBeEstimated() {
+        Map<String, Integer> kept = Map.of("'2025-01-01', '2026-01-01'", 8760, "'2025-07-01', '2026-01-01'", 4416,
+                "'2025-06-01', '2025-07-01'", 720);
+        new TransactionTemplate(txm).executeWithoutResult(s -> {
+            jdbc.sql("CREATE TEMP TABLE zone_estimate ON COMMIT DROP AS SELECT '2025-01-01'::timestamp + n * interval '1 hour'"
+                    + " AS at FROM generate_series(0, 8759) n").update();
+            jdbc.sql("ANALYZE zone_estimate").update();
+            kept.forEach((range, rows) -> {
+                String plan = jdbc.sql("EXPLAIN SELECT at FROM zone_estimate WHERE company_between(at, " + range + ")")
+                        .query(String.class).list().getFirst();
+                int guess = Integer.parseInt(plan.replaceAll("(?s).*rows=(\\d+).*", "$1"));
+                assertThat(guess).as(range + ": " + plan).isBetween(rows / 4, rows * 2);
+            });
+        });
+    }
+
+    @Test
     @DisplayName("[ADR-S105] company_between uses an index on the date column")
     void rangeUsesTheIndex() {
         // A table of its own: which index the planner picks on a real table depends on the rows other tests left there.

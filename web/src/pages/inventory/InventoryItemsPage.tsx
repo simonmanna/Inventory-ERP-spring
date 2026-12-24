@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
+import { useStockLocations } from '@/features/inventory/locations';
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
@@ -42,7 +43,6 @@ interface ProductStockLevel {
 }
 
 interface Stats { totalItems: number; lowStockCount: number; totalLocations: number; totalProducts: number }
-interface Location { id: string; code: string; name: string; type: string }
 
 const PRODUCT_TYPE_LABELS: Record<string, string> = {
   stockable: tx('Stockable'),
@@ -73,13 +73,7 @@ export function InventoryItemsPage() {
     refetchOnWindowFocus: true,
   });
 
-  const locations = useQuery<Location[]>({
-    queryKey: ['inventory-locations'],
-    queryFn: async () => {
-      const res = await api.get<{ data: Location[] }>('/inventory/locations');
-      return res.data.data ?? [];
-    },
-  });
+  const { locations } = useStockLocations();
 
   // IIP D6: services, fees and other non-stock products are left out (a product still holding stock stays listed).
   const query = stockLevelsQuery({ search: debouncedSearch, locationId, view, page, pageSize });
@@ -156,7 +150,7 @@ export function InventoryItemsPage() {
           <SelectTrigger className="w-44"><SelectValue placeholder={tx('All locations')} /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{tx('All locations')}</SelectItem>
-            {locations.data?.map((l) => (
+            {locations?.map((l) => (
               <SelectItem key={l.id} value={l.id}>{l.code} — {l.name}</SelectItem>
             ))}
           </SelectContent>

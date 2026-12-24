@@ -28,6 +28,7 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 | `retail.returnWindowDays` | none | e.g. 14 |
 | `retail.refundToStoreCredit` | true | — |
 | `retail.noSaleRequiresApproval` | false | true where cash control is weak |
+| `retail.belowCostRequiresApproval` | false | true where a manager answers for prices below cost (PIN and reason; listed under POS Reports → *Sales Below Cost*) |
 | `retail.autoPrintReceipt` | false | true with a receipt printer on every till |
 | `retail.taxExemptCustomers` | true | — (flag the customers: `Partner.taxExempt`) |
 | `retail.noReceiptReturns` | `store_credit` | `off` where returns are not accepted; `any` to allow cash |

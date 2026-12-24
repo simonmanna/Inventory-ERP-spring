@@ -27,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class BankStatementFileService {
 
+    private static final int MAX_WARNINGS = 50;
+
     private final JdbcClient jdbc;
     private final BankReconciliationService reconciliation;
 
@@ -61,6 +63,13 @@ public class BankStatementFileService {
                 : jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(org)
                         .query(String.class).single();
         Parsed parsed = BankStatementParser.parse(content, format);
+        for (String stated : parsed.currencies()) {
+            if (!stated.equalsIgnoreCase(currency)) {
+                throw ApiException.badRequest("The statement file is in " + stated + ", but the lines would be imported in "
+                        + currency + ". Choose the bank account this statement belongs to.");
+            }
+        }
+        List<String> warnings = warnings(org, bankAccountId, glAccountId, parsed);
         BigDecimal in = BigDecimal.ZERO;
         BigDecimal out = BigDecimal.ZERO;
         Map<String, Integer> seen = new HashMap<>();
@@ -74,10 +83,16 @@ public class BankStatementFileService {
             String base = l.date() + "|" + l.amount().stripTrailingZeros().toPlainString() + "|" + l.description();
             int occurrence = seen.merge(base, 1, Integer::sum);
             String reference = l.reference() != null ? l.reference() : "H" + hash(base + "|" + occurrence);
+            if (l.reference() != null) {
+                // some banks give the other side's account number as reference: two equal payments to it on one day are two
+                int same = seen.merge("ref|" + l.reference() + "|" + l.date() + "|"
+                        + l.amount().stripTrailingZeros().toPlainString(), 1, Integer::sum);
+                reference = same == 1 ? reference : reference + " #" + same;
+            }
             lines.add(new StatementLine(l.date().toString(), reference, l.description(), l.amount(), currency));
         }
         Map<String, Object> result = Obj.of("format", parsed.format(), "lines", lines.size(), "moneyIn", in,
-                "moneyOut", out, "warnings", parsed.warnings(), "dryRun", dryRun);
+                "moneyOut", out, "warnings", warnings, "dryRun", dryRun);
         if (dryRun) {
             result.put("preview", lines.stream().limit(50).toList());
             return result;
@@ -85,6 +100,35 @@ public class BankStatementFileService {
         result.putAll(reconciliation.importStatement(glAccountId, lines, currency));
         result.put("bankAccountId", glAccountId);
         return result;
+    }
+
+    /** The parser's warnings, the first ones only, and one when the file is about another account number. */
+    private List<String> warnings(String org, String bankAccountId, String glAccountId, Parsed parsed) {
+        List<String> out = new ArrayList<>();
+        String number = jdbc.sql("SELECT \"accountNumber\" FROM \"BankAccount\" WHERE \"organizationId\" = ? AND"
+                + " \"deletedAt\" IS NULL AND (id = ? OR \"accountId\" = ?) AND coalesce(\"accountNumber\", '') <> '' ORDER BY"
+                + " id = ? DESC LIMIT 1").params(org, bankAccountId, glAccountId, bankAccountId).query(String.class)
+                .optional().orElse(null);
+        String own = digits(number);
+        for (String stated : parsed.accounts()) {
+            String theirs = digits(stated);
+            if (own.length() >= 4 && theirs.length() >= 4 && !theirs.contains(own) && !own.contains(theirs)) {
+                out.add("The file is about an account ending in " + theirs.substring(theirs.length() - 4)
+                        + ", but the chosen account ends in " + own.substring(own.length() - 4)
+                        + ". Check that this is the right bank account.");
+            }
+        }
+        List<String> found = parsed.warnings();
+        out.addAll(found.subList(0, Math.min(MAX_WARNINGS, found.size())));
+        if (found.size() > MAX_WARNINGS) {
+            // the checks of the whole file stand at the end
+            out.add("… and " + (found.size() - MAX_WARNINGS) + " more. The last one: " + found.getLast());
+        }
+        return out;
+    }
+
+    private static String digits(String s) {
+        return s == null ? "" : s.replaceAll("\\D", "");
     }
 
     private static String hash(String s) {

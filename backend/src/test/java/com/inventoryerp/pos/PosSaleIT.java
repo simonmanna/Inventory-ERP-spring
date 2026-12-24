@@ -3,7 +3,12 @@ package com.inventoryerp.pos;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +41,11 @@ class PosSaleIT extends ApiTestSupport {
             h.put("Idempotency-Key", key);
         }
         return call(method, path, body, h);
+    }
+
+    int receiptPrints(String invoiceId) {
+        return jdbc.sql("SELECT \"receiptPrintCount\" FROM \"Invoice\" WHERE id = ?").param(invoiceId).query(Integer.class)
+                .single();
     }
 
     java.net.http.HttpResponse<String> raw(String path) {
@@ -116,21 +126,97 @@ class PosSaleIT extends ApiTestSupport {
         assertThat(detail.toString()).contains(result.get("invoiceNumber").asString());
         JsonNode list = ok(200, "GET", "/pos/receipts?pageSize=500&search=" + result.get("invoiceNumber").asString(), null);
         assertThat(list.toString()).contains(invoiceId);
-        // Checkout already printed the receipt (counter + RECEIPT print log); another plain print is refused.
-        assertThat(jdbc.sql("SELECT \"receiptPrintCount\" FROM \"Invoice\" WHERE id = ?").param(invoiceId)
-                .query(Integer.class).single()).isGreaterThanOrEqualTo(1);
+        // The server has no printer, so the checkout printed nothing: the till prints the original from the answer.
+        assertThat(receiptPrints(invoiceId)).isZero();
+        JsonNode original = ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null);
+        assertThat(original.get("backend").asString()).isEqualTo("console");
+        assertThat(original.get("html").asString()).contains(result.get("invoiceNumber").asString()).doesNotContain("REPRINT");
+        assertThat(receiptPrints(invoiceId)).isEqualTo(1);
         assertThat(jdbc.sql("SELECT count(*) FROM \"DocumentPrintLog\" WHERE \"invoiceId\" = ? AND type::text = 'RECEIPT'"
                 + " AND \"documentId\" IS NULL").param(invoiceId).query(Long.class).single()).isPositive();
         Res again = as("POST", "/pos/receipts/" + invoiceId + "/print", null);
         assertThat(again.status()).isEqualTo(403);
         assertThat(again.body().get("message").asString())
                 .isEqualTo("Receipt already printed. Use the reprint endpoint (Admin/Manager only, with a reason).");
-        ok(201, "POST", "/pos/receipts/" + invoiceId + "/reprint", Map.of("reason", "Customer lost it"));
+        assertThat(ok(201, "POST", "/pos/receipts/" + invoiceId + "/reprint", Map.of("reason", "Customer lost it"))
+                .get("html").asString()).contains("*** REPRINT COPY ***");
         assertThat(jdbc.sql("SELECT count(*) FROM \"DocumentPrintLog\" WHERE \"invoiceId\" = ? AND action::text = 'REPRINT'")
                 .param(invoiceId).query(Long.class).single()).isEqualTo(1);
         Res email = as("POST", "/pos/receipts/" + invoiceId + "/email", null);
         assertThat(email.status()).isEqualTo(400);
         assertThat(email.body().get("message").asString()).isEqualTo("Customer has no email on file. Add one in Partners.");
+    }
+
+    @Test
+    @Order(2)
+    @DisplayName("a network printer that does not answer: nothing counts as printed at the sale, the till gets the paper")
+    void printerDoesNotAnswer() {
+        try {
+            networkPrinter(1);
+            JsonNode sale = cashSale();
+            String invoiceId = sale.get("invoiceId").asString();
+            assertThat(receiptPrints(invoiceId)).isZero();
+            JsonNode print = ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null);
+            assertThat(print.get("ok").asBoolean()).isFalse();
+            assertThat(print.get("html").asString()).contains(sale.get("invoiceNumber").asString());
+            assertThat(receiptPrints(invoiceId)).isEqualTo(1);
+        } finally {
+            noNetworkPrinter();
+        }
+    }
+
+    @Test
+    @Order(2)
+    @DisplayName("a printer that was off is left alone by the next sales, and prints with them again once a print worked")
+    void printerIsBack() throws Exception {
+        InetAddress here = InetAddress.getLoopbackAddress();
+        int number;
+        try (ServerSocket free = new ServerSocket(0, 5, here)) {
+            number = free.getLocalPort();
+        }
+        try {
+            networkPrinter(number);
+            assertThat(receiptPrints(cashSale().get("invoiceId").asString())).as("switched off").isZero();
+            try (ServerSocket printer = new ServerSocket(number, 50, here)) {
+                printer.setSoTimeout(10_000);
+                JsonNode next = cashSale();
+                String invoiceId = next.get("invoiceId").asString();
+                assertThat(receiptPrints(invoiceId)).as("the sale did not wait for it").isZero();
+                assertThat(ok(201, "POST", "/pos/receipts/" + invoiceId + "/print", null).get("backend").asString())
+                        .isEqualTo("escpos");
+                assertThat(nextReceipt(printer)).contains(next.get("invoiceNumber").asString());
+                assertThat(receiptPrints(cashSale().get("invoiceId").asString())).as("printed with the sale").isEqualTo(1);
+            }
+        } finally {
+            noNetworkPrinter();
+        }
+    }
+
+    /** The next receipt that comes out of the printer; the kitchen tickets of the same sales come out there too. */
+    private static String nextReceipt(ServerSocket printer) throws IOException {
+        while (true) {
+            try (Socket ticket = printer.accept()) {
+                String text = new String(ticket.getInputStream().readAllBytes(), StandardCharsets.US_ASCII);
+                if (text.contains("CUSTOMER COPY")) {
+                    return text;
+                }
+            }
+        }
+    }
+
+    private JsonNode cashSale() {
+        return money(200, "POST", "/pos/checkout", Map.of("cashSessionId", sessionId, "lines", List.of(line(1)),
+                "tenders", List.of(Map.of("method", "cash", "amount", 100))));
+    }
+
+    private void networkPrinter(int port) {
+        ok(200, "PUT", "/settings/pos.printerHost", Map.of("value", "127.0.0.1"));
+        ok(200, "PUT", "/settings/pos.printerPort", Map.of("value", port));
+    }
+
+    private void noNetworkPrinter() {
+        jdbc.sql("DELETE FROM \"Setting\" WHERE \"organizationId\" = ? AND key IN ('pos.printerHost', 'pos.printerPort')")
+                .param(demoOrg).update();
     }
 
     @Test
@@ -460,7 +546,8 @@ class PosSaleIT extends ApiTestSupport {
         assertThat(badType.body().get("message").asString()).isEqualTo("Unknown orderType \"boat\"");
         Res badRange = as("GET", "/pos/reports/sales-report?fromDate=nope&toDate=" + today, null);
         assertThat(badRange.body().get("message").asString()).isEqualTo("Invalid fromDate/toDate");
-        JsonNode top = ok(200, "GET", "/pos/reports/top-items" + range, null);
+        // The list stops at 20 unless asked for more, and other tests sell in this company on the same day.
+        JsonNode top = ok(200, "GET", "/pos/reports/top-items" + range + "&limit=200", null);
         assertThat(top.toString()).contains(productId);
         JsonNode sold = ok(200, "GET", "/pos/reports/sold-items" + range + "&itemSearch=coffee", null);
         assertThat(sold.size()).isGreaterThanOrEqualTo(4);
@@ -567,6 +654,8 @@ class PosSaleIT extends ApiTestSupport {
         // + POS readiness W4: GET /pos/catalog/products, /categories, /resolve-barcode, /variants
         // + ADR-S106 MC-1: 11 till-currency set-up routes (5 /pos/till-currencies, 4 /pos/till-rates,
         //   2 /pos/denominations)
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(272);
+        // + 2 control reports (GET /pos/reports/below-cost-sales, /pos/reports/shift-handovers), 2026-12-23
+        // + ADR-S106: GET /pos/reports/currency-takings, 2026-12-24
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(275);
     }
 }

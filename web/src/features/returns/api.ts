@@ -97,6 +97,8 @@ export interface ReturnableLine {
   unitPrice: Money;
   unitRefund: Money;
   total: Money;
+  /** The rounding or the service charge of the bill, no goods: the refund gives its share back by itself. */
+  lineKind?: 'rounding' | 'service_charge';
 }
 
 export interface ReturnableInvoice {

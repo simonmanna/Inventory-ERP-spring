@@ -7,6 +7,7 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.threewaymatch.MatchToleranceProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.util.List;
@@ -134,7 +135,9 @@ public class BillControls implements VendorBillPostGuard, MatchToleranceProvider
                 + " o.\"partnerId\" = b.\"partnerId\" AND o.\"documentType\" = 'vendor_bill' AND o.id <> b.id AND"
                 + " o.status::text IN ('posted', 'paid') WHERE b.id = ? AND b.\"organizationId\" = ? AND"
                 + " o.\"totalAmount\" = b.\"totalAmount\" AND abs(extract(epoch FROM o.\"issueDate\" - b.\"issueDate\"))"
-                + " <= 7 * 86400 ORDER BY o.\"issueDate\" DESC LIMIT 5").params(billId, org())).stream()
+                // an old bill carries the day it was entered, so its date says nothing; its number is compared above
+                + " <= 7 * 86400 AND NOT " + OpeningDocument.enteredBill("o") + " AND NOT "
+                + OpeningDocument.enteredBill("b") + " ORDER BY o.\"issueDate\" DESC LIMIT 5").params(billId, org())).stream()
                 .filter(d -> !ids.contains(d.get("id"))).toList();
     }
 

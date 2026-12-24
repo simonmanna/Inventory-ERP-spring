@@ -2,7 +2,7 @@
  * POS terminals readiness W3: safe drop and bank deposit from the till, for both terminals.
  *
  *  - Safe drop: drawer cash moved to a safe (a cash account that is no register's drawer). It is a pay-out, so the
- *    server asks for a manager's approval (e-mail + PIN), as for every cash-out.
+ *    server asks for a manager's approval (their PIN), as for every cash-out.
  *  - Bank deposit: drawer cash banked from the open shift. The server lets the shift's cashier do it alone.
  *
  * The accounts come from `/cash-sessions/{id}/drop-targets`: a cashier holds no `account:read`, so the till cannot
@@ -22,6 +22,7 @@ import { tx } from '@/lib/i18n/tx';
 import { useDropTargets, useRecordBankDeposit, useRecordMovement, type DropTarget } from '../api';
 import type { MoreAction } from '../OrderPanel';
 import { CashInOutButton, NoSaleButton } from './CashRegistersPage';
+import { OverrideDialog } from '../OverrideDialog';
 import { DrawerCurrencyChips, heldIn } from './DrawerCurrencyChips';
 
 const selectClass = 'w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-sm';
@@ -64,25 +65,26 @@ export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenC
   const [amount, setAmount] = useState('');
   const [safeId, setSafeId] = useState('');
   const [note, setNote] = useState('');
-  const [approverEmail, setApproverEmail] = useState('');
-  const [managerPin, setManagerPin] = useState('');
+  const [asking, setAsking] = useState(false);
 
   useEffect(() => {
-    if (!open) { setAmount(''); setSafeId(''); setNote(''); setApproverEmail(''); setManagerPin(''); setCcy(''); }
+    if (!open) { setAmount(''); setSafeId(''); setNote(''); setCcy(''); setAsking(false); }
   }, [open]);
   // One safe: nothing to choose.
   useEffect(() => { if (open && safes.length === 1) setSafeId(safes[0].id); }, [open, safes]);
 
-  const submit = async () => {
+  const submit = () => {
     const problem = cashAmountProblem(amount);
     if (problem) { toast.error(problem); return; }
     if (!safeId) { toast.error(tx('Choose the safe')); return; }
-    if (!approverEmail.trim() || !managerPin) { toast.error(tx('A manager must approve a safe drop: enter their e-mail and PIN.')); return; }
+    setAsking(true);
+  };
+  const save = async (approval: { managerId: string; pin: string }) => {
     try {
       await record.mutateAsync({
         sessionId, movementType: 'pay_out', amount: Number(amount), reason: dropReason(note),
         currency: ccy || undefined,
-        counterpartAccountId: safeId, approverEmail: approverEmail.trim(), managerPin,
+        counterpartAccountId: safeId, approvedById: approval.managerId, managerPin: approval.pin,
       });
       toast.success(tx('Safe drop recorded'));
       onOpenChange(false);
@@ -113,16 +115,6 @@ export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenC
             <Label>{tx('Note')} <span className="font-normal text-slate-400">{tx('(optional)')}</span></Label>
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={tx('e.g. Midday drop, bag 14')} />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <Label>{tx('Manager e-mail')}</Label>
-              <Input type="email" autoComplete="off" value={approverEmail} onChange={(e) => setApproverEmail(e.target.value)} />
-            </div>
-            <div>
-              <Label>{tx('Manager PIN')}</Label>
-              <Input type="password" autoComplete="off" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} />
-            </div>
-          </div>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={record.isPending}>{tx('Cancel')}</Button>
@@ -131,6 +123,9 @@ export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenC
           </Button>
         </DialogFooter>
       </DialogContent>
+      <OverrideDialog open={asking} kind="cash_out" title={tx('Manager approval: safe drop {{amount}}', { amount: `${ccy || orgCur()} ${Number(amount || 0).toLocaleString()}` })}
+        onClose={() => setAsking(false)}
+        onVerified={(result) => { setAsking(false); if (result) void save(result); }} />
     </Dialog>
   );
 };

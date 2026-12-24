@@ -8,6 +8,8 @@ import com.inventoryerp.inventory.application.InventoryIntegrityService;
 import com.inventoryerp.inventory.application.InventoryIntegrityService.IntegrityReport;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockService;
+import com.inventoryerp.invoicing.application.CreditNoteService;
+import com.inventoryerp.invoicing.application.InvoiceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.sales.application.SalesBillingService;
 import com.inventoryerp.sales.application.SalesFulfilmentService;
@@ -61,6 +63,12 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
 
     @Autowired
     SalesFulfilmentService fulfilment;
+
+    @Autowired
+    InvoiceService invoices;
+
+    @Autowired
+    CreditNoteService creditNotes;
 
     @Autowired
     InventoryIntegrityService integrity;
@@ -510,13 +518,57 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
                 .isEqualTo(4);
     }
 
-    /**
-     * Holds the sale's row on its own connection, as a command does ({@code orders.lock}), runs {@code reaction} the way
-     * an event subscriber does, and waits until the reaction is blocked by that lock. It must not hold any line of the
-     * sale by then: a reaction holding the lines and waiting for the sale deadlocks with a command that holds the sale
-     * and then needs the lines (a row lock, or the key-share lock of a child row such as a return line or invoice link).
-     */
+    @Test
+    @DisplayName("LO-2 posting an invoice of a sale, posting a credit note on it and cancelling it take the sale before"
+            + " the document and its number: the last thing they book references the sale, and a reaction that holds the"
+            + " sale may be waiting for that number")
+    void invoiceCommandsLockTheSaleFirst() throws Exception {
+        String c = customer();
+        String so = order(c, goods, 10);
+        String draft = money("/sales/orders/" + so + "/invoices", Map.of("mode", "regular")).get("id").asString();
+        assertWaitsForTheSale(so, asAdmin(), () -> invoices.post(draft), "Document", "id", draft);
+        drainOutboxFully();
+        assertThat(status(draft)).isEqualTo("posted");
+
+        String credit = money("/credit-notes", Map.of("partnerId", c, "issueDate", java.time.LocalDate.now(
+                java.time.ZoneId.of("Africa/Kampala")).toString(), "reversedDocumentId", draft, "lines", List.of(Map.of(
+                        "productId", goods, "description", "One broken", "quantity", 1, "unitPrice", 100,
+                        "taxId", vat)))).get("id").asString();
+        assertWaitsForTheSale(so, asAdmin(), () -> creditNotes.post(credit, "scrap"), "Document", "id", draft);
+        drainOutboxFully();
+        assertThat(status(credit)).isEqualTo("posted");
+
+        String other = order(c, goods, 10);
+        String invoice = invoice(other);
+        assertWaitsForTheSale(other, asAdmin(), () -> invoices.cancel(invoice), "Document", "id", invoice);
+        drainOutboxFully();
+        assertThat(status(invoice)).isEqualTo("cancelled");
+        ledger.trialBalanceZero();
+    }
+
+    private TenantContext.TenantStore asAdmin() {
+        return TenantContext.TenantStore.user(demoOrg, adminId);
+    }
+
+    private String status(String documentId) {
+        return jdbc.sql("SELECT status::text FROM \"Document\" WHERE id = ?").param(documentId).query(String.class)
+                .single();
+    }
+
+    /** A reaction, as an event subscriber runs it: it must not hold a line of the sale while it waits for the sale. */
     void assertWaitsForTheSale(String so, Runnable reaction) throws Exception {
+        assertWaitsForTheSale(so, TenantContext.TenantStore.organization(demoOrg), reaction, "SalesOrderLine",
+                "orderId", so);
+    }
+
+    /**
+     * Holds the sale's row on its own connection, as a command does ({@code orders.lock}), runs {@code task} and waits
+     * until it is blocked by that lock. It must not hold the rows of {@code table} by then: a task that holds them and
+     * waits for the sale deadlocks with one that holds the sale and then needs them (a row lock, or the key-share lock
+     * of a child row such as a return line, an invoice link or a fiscal document).
+     */
+    void assertWaitsForTheSale(String so, TenantContext.TenantStore who, Runnable task, String table, String column,
+            String value) throws Exception {
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try (Connection command = dataSource.getConnection()) {
             command.setAutoCommit(false);
@@ -530,21 +582,22 @@ class SalesRevenueDeferralIT extends ApiTestSupport {
                 st.setString(1, so);
                 st.executeQuery().close();
             }
-            Future<?> background = pool.submit(() -> TenantContext.run(TenantContext.TenantStore.organization(demoOrg),
-                    reaction));
+            Future<?> background = pool.submit(() -> TenantContext.run(who, task));
             try {
                 long deadline = System.currentTimeMillis() + 15_000;
                 while (jdbc.sql("SELECT count(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))").param(pid)
                         .query(Long.class).single() == 0) {
-                    assertThat(background.isDone()).as("the reaction must wait for the sale the command holds").isFalse();
-                    assertThat(System.currentTimeMillis()).as("the reaction never waited for the sale").isLessThan(deadline);
+                    assertThat(background.isDone()).as("it must wait for the sale the command holds").isFalse();
+                    assertThat(System.currentTimeMillis()).as("it never waited for the sale").isLessThan(deadline);
                     Thread.sleep(50);
                 }
-                // fails with "could not obtain lock on row" when the reaction took the lines first
-                try (PreparedStatement st = command.prepareStatement("SELECT id FROM \"SalesOrderLine\" WHERE"
-                        + " \"orderId\" = ? FOR UPDATE NOWAIT")) {
-                    st.setString(1, so);
-                    st.executeQuery().close();
+                // fails with "could not obtain lock on row" when the task took these rows before the sale
+                try (PreparedStatement st = command.prepareStatement("SELECT id FROM \"" + table + "\" WHERE \""
+                        + column + "\" = ? FOR UPDATE NOWAIT")) {
+                    st.setString(1, value);
+                    try (ResultSet r = st.executeQuery()) {
+                        assertThat(r.next()).as("the row is there to be locked").isTrue();
+                    }
                 }
             } finally {
                 command.rollback();

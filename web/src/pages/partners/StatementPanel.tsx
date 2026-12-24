@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatAmount } from '@/components/money/money-ui';
+import { oldBalanceText, OldDocumentNote } from '@/components/accounting/old-balances';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { notify } from '@/lib/notify';
@@ -198,6 +199,12 @@ export function StatementPanel({ side, partnerId, partnerName, partnerEmail }: {
                   <TableCell colSpan={7} className="text-sm font-medium">{tx('Balance brought forward')}</TableCell>
                   <TableCell className="text-right font-medium tabular-nums">{amt(data.openingBalance)}</TableCell>
                 </TableRow>
+                {data.oldBalances?.lines.map((l, i) => (
+                  <TableRow key={`old-${l.reference}-${i}`} className="text-muted-foreground">
+                    <TableCell colSpan={7} className="ps-8 text-xs">{oldBalanceText(l, !isAr)}</TableCell>
+                    <TableCell className="text-right text-xs tabular-nums">{amt(l.amount)}</TableCell>
+                  </TableRow>
+                ))}
                 {data.lines.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">{tx('No transactions in this period.')}</TableCell>
@@ -243,6 +250,12 @@ export function StatementPanel({ side, partnerId, partnerName, partnerEmail }: {
                     <TableCell colSpan={5} className="text-sm font-medium">{tx('Held at start of period')}</TableCell>
                     <TableCell className="text-right font-medium tabular-nums">{amt(deposits.openingBalance)}</TableCell>
                   </TableRow>
+                  {deposits.oldBalances?.map((l) => (
+                    <TableRow key={`old-${l.reference}`} className="text-muted-foreground">
+                      <TableCell colSpan={5} className="ps-8 text-xs">{tx('of which')}: {l.reference} · {l.description}</TableCell>
+                      <TableCell className="text-right text-xs tabular-nums">{amt(l.amount)}</TableCell>
+                    </TableRow>
+                  ))}
                   {deposits.lines.map((l, i) => (
                     <TableRow key={`${l.reference}-${i}`}>
                       <TableCell className="text-sm">{date(l.date)}</TableCell>
@@ -276,7 +289,7 @@ export function StatementPanel({ side, partnerId, partnerName, partnerEmail }: {
                   <TableBody>
                     {data.aging.documents.map((d, i) => (
                       <TableRow key={`${d.documentNumber}-${i}`}>
-                        <TableCell className="font-mono text-xs">{d.documentNumber}</TableCell>
+                        <TableCell className="font-mono text-xs">{d.documentNumber}<OldDocumentNote doc={d} bill={!isAr} /></TableCell>
                         <TableCell className="text-sm">{d.dueDate ? date(d.dueDate) : '—'}</TableCell>
                         <TableCell className={cn('text-right tabular-nums', d.daysOverdue > 0 && 'font-medium text-rose-600 dark:text-rose-400')}>{d.daysOverdue > 0 ? d.daysOverdue : '—'}</TableCell>
                         <TableCell className="text-right font-medium tabular-nums">{amt(d.residual)}</TableCell>

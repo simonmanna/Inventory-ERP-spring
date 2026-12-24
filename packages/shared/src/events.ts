@@ -24,6 +24,8 @@ export const EVENTS = {
   InvoicePosted: 'invoice.posted',
   InvoicePaid: 'invoice.paid',
   InvoiceCancelled: 'invoice.cancelled',
+  // ADR-S108: an opening balance entry was approved and posted (its documents raise no invoice events)
+  OpeningBalancePosted: 'opening_balance.posted',
   CreditNoteIssued: 'creditnote.issued',
   CreditNoteReversed: 'creditnote.reversed',
   PaymentReceived: 'payment.received',
@@ -553,6 +555,7 @@ export interface DomainEventMap {
   'invoice.posted': DocumentEventPayload;
   'invoice.paid': DocumentEventPayload;
   'invoice.cancelled': DocumentEventPayload;
+  'opening_balance.posted': { organizationId: string; entryId: string; number: string };
   'creditnote.issued': DocumentEventPayload;
   'creditnote.reversed': DocumentEventPayload;
   'payment.received': PaymentEventPayload;

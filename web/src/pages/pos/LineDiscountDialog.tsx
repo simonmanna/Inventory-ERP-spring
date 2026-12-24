@@ -29,7 +29,7 @@ interface Props {
 
 const fmt = (n: number) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 
-const COMMON_REASONS = ['Staff', 'Regular customer', 'Promotion', 'Damaged item', 'Price match'];
+const commonReasons = () => [tx('Staff'), tx('Regular customer'), tx('Promotion'), tx('Damaged item'), tx('Price match')];
 
 export const LineDiscountDialog: React.FC<Props> = ({ open, line, onClose, onApply, thresholdPercent, thresholdAmount = 0 }) => {
   const [mode, setMode] = useState<DiscountType>('percentage');
@@ -132,7 +132,7 @@ export const LineDiscountDialog: React.FC<Props> = ({ open, line, onClose, onApp
             placeholder={tx('Why is this line discounted?')}
           />
           <div className="flex flex-wrap gap-1.5 mt-1.5">
-            {COMMON_REASONS.map((r) => (
+            {commonReasons().map((r) => (
               <button
                 key={r}
                 type="button"

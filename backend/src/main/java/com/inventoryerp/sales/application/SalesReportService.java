@@ -32,8 +32,11 @@ public class SalesReportService {
     public Map<String, Object> summary() {
         access.assertAllBranches();
         Map<String, Object> quotes = new LinkedHashMap<>();
-        for (Map<String, Object> r : db.rows("SELECT status, count(*) AS count, COALESCE(sum(total), 0) AS total FROM"
-                + " \"SalesQuotation\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL GROUP BY status", org())) {
+        String quoted = "COALESCE(sum(q.total * " + SalesReportFacts.offerRate("q", "q.\"issueDate\"") + "), 0)";
+        String ordered = "COALESCE(sum(o.total * " + SalesReportFacts.offerRate("o",
+                "company_day(COALESCE(o.\"confirmedAt\", o.\"createdAt\"))") + "), 0)";
+        for (Map<String, Object> r : db.rows("SELECT q.status, count(*) AS count, " + quoted + " AS total FROM"
+                + " \"SalesQuotation\" q WHERE q.\"organizationId\" = ? AND q.\"deletedAt\" IS NULL GROUP BY 1", org())) {
             quotes.put(str(r.get("status")), Obj.of("count", r.get("count"), "total", r.get("total")));
         }
         long pending = db.count("SELECT (SELECT count(*) FROM \"SalesQuotation\" WHERE \"organizationId\" = ? AND"
@@ -41,12 +44,12 @@ public class SalesReportService {
                 + " \"SalesOrderChangeRequest\" WHERE \"organizationId\" = ? AND status = 'pending_approval') + (SELECT"
                 + " count(*) FROM \"SalesOrder\" WHERE \"organizationId\" = ? AND status = 'draft' AND \"approvalStatus\" ="
                 + " 'pending' AND \"deletedAt\" IS NULL)", List.of(org(), org(), org()));
-        Map<String, Object> open = db.row("SELECT count(*) AS count, COALESCE(sum(total), 0) AS total FROM"
-                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND status IN ('confirmed') AND"
+        Map<String, Object> open = db.row("SELECT count(*) AS count, " + ordered + " AS total FROM"
+                + " \"SalesOrder\" o WHERE \"organizationId\" = ? AND status IN ('confirmed') AND"
                 + " \"deletedAt\" IS NULL", org());
-        Map<String, Object> toFulfil = db.row("SELECT count(*) AS count, COALESCE(sum(total), 0) AS total FROM"
-                + " \"SalesOrder\" WHERE \"organizationId\" = ? AND status IN ('confirmed') AND"
-                + " \"deliveryStatus\" <> 'full' AND NOT \"onHold\" AND \"deletedAt\" IS NULL", org());
+        Map<String, Object> toFulfil = db.row("SELECT count(*) AS count, " + ordered + " AS total FROM"
+                + " \"SalesOrder\" o WHERE \"organizationId\" = ? AND " + SalesDocumentReports.TO_DELIVER
+                + " AND \"deletedAt\" IS NULL", org());
         long held = db.count("SELECT count(*) FROM \"SalesOrder\" WHERE \"organizationId\" = ? AND \"onHold\" AND"
                 + " \"deletedAt\" IS NULL", List.of(org()));
         Map<String, Object> conv = db.row("SELECT count(*) FILTER (WHERE status NOT IN ('draft', 'cancelled')) AS quotes,"
@@ -57,7 +60,7 @@ public class SalesReportService {
         BigDecimal rate = q == 0 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(c * 100L).divide(BigDecimal.valueOf(q), 1, RoundingMode.HALF_UP);
         List<Map<String, Object>> monthly = db.rows("SELECT to_char(company_day(\"confirmedAt\"), 'YYYY-MM') AS"
-                + " month, count(*) AS orders, COALESCE(sum(total), 0) AS total FROM \"SalesOrder\" WHERE"
+                + " month, count(*) AS orders, " + ordered + " AS total FROM \"SalesOrder\" o WHERE"
                 + " \"organizationId\" = ? AND company_day(\"confirmedAt\") >="
                 + " date_trunc('month', company_today()) - interval '11 months' AND"
                 + " status <> 'cancelled' AND \"deletedAt\" IS NULL GROUP BY 1 ORDER BY 1", org());

@@ -20,6 +20,7 @@ import com.inventoryerp.kernel.workflow.WorkflowDefinition;
 import com.inventoryerp.kernel.workflow.WorkflowDefinition.Context;
 import com.inventoryerp.kernel.workflow.WorkflowDefinition.Transition;
 import com.inventoryerp.kernel.workflow.WorkflowRegistry;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import jakarta.annotation.PostConstruct;
@@ -71,6 +72,14 @@ public class InvoicingWorkflowsInitializer {
     @org.springframework.beans.factory.annotation.Autowired
     void setFxRates(DocumentFxRates fxRates) {
         this.fxRates = fxRates;
+    }
+
+    private com.inventoryerp.accounting.application.OpeningEntries openings;
+
+    /** ADR-S108: where the other side of an old balance goes. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpenings(com.inventoryerp.accounting.application.OpeningEntries openings) {
+        this.openings = openings;
     }
 
     private com.inventoryerp.kernel.settings.SettingResolverService settings;
@@ -136,7 +145,47 @@ public class InvoicingWorkflowsInitializer {
                 // Sales readiness R1: a draft is discarded without any ledger or stock effect.
                 new Transition("draft", "cancelled", "cancel", "invoice:cancel", null, ctx -> { }, null),
                 new Transition("posted", "cancelled", "cancel", "invoice:cancel",
-                        ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), this::cancelInvoice, null)));
+                        ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), this::cancelInvoice, null),
+                // ADR-S108: an old balance is posted and reversed with its opening balance entry, which has its own
+                // permissions (an approver of old balances need not be allowed to post invoices). No other document.
+                new Transition("draft", "posted", OpeningInvoiceService.POST, null,
+                        InvoicingWorkflowsInitializer::fromOldBooks, this::postOpeningInvoice, null),
+                new Transition("posted", "cancelled", OpeningInvoiceService.CANCEL, null, ctx -> fromOldBooks(ctx)
+                        && !(d(ctx.entity().get("amountPaid")).signum() > 0), this::cancelInvoice, null)));
+    }
+
+    private static boolean fromOldBooks(Context ctx) {
+        return OpeningBalanceService.SOURCE.equals(ctx.entity().get("sourceKind"));
+    }
+
+    /**
+     * ADR-S108: an old balance becomes an open item, Dr receivable / Cr Opening Balance Equity, with its balance date.
+     * It is no sale: no revenue, tax or stock, and the journal says what it is.
+     */
+    private void postOpeningInvoice(Context ctx) {
+        Map<String, Object> doc = ctx.entity();
+        String partnerId = (String) doc.get("partnerId");
+        String receivable = determination.receivableAccount(jdbc.sql("SELECT \"receivableAccountId\" FROM \"Partner\""
+                        + " WHERE id = ? AND \"organizationId\" = ?").params(partnerId, ctx.organizationId())
+                .query((rs, n) -> java.util.Optional.ofNullable(rs.getString(1))).single().orElse(null));
+        postOpeningItem(ctx, "invoice", receivable, openings.target("GEN").equityAccountId());
+    }
+
+    /** The journal of an old invoice or bill over its whole amount, and the document as an open item. */
+    private void postOpeningItem(Context ctx, String source, String debit, String credit) {
+        Map<String, Object> doc = ctx.entity();
+        String id = (String) doc.get("id");
+        String partnerId = (String) doc.get("partnerId");
+        var target = openings.target("GEN");
+        BigDecimal total = d(doc.get("totalAmount"));
+        String text = OpeningInvoiceService.text((String) doc.get("documentNumber"), (String) doc.get("reference"));
+        Map<String, Object> entry = openings.post(target, new PostingRequest(target.journalCode(),
+                instant(doc.get("issueDate")), text, (String) doc.get("currencyId"), d(doc.get("exchangeRate")),
+                source, id, null, source + ":" + id, null, null, null, List.of(
+                        new Line(debit, JsNumbers.dec(total), null, partnerId, text, null, null, null),
+                        new Line(credit, null, JsNumbers.dec(total), partnerId, text, null, null, null))));
+        jdbc.sql("UPDATE \"Document\" SET \"journalEntryId\" = ?, \"amountResidual\" = ?, \"paymentStatus\" ="
+                + " 'not_paid', \"updatedAt\" = " + NOW + " WHERE id = ?").params(entry.get("id"), total, id).update();
     }
 
     /**
@@ -362,44 +411,62 @@ public class InvoicingWorkflowsInitializer {
         return new WorkflowDefinition("vendor_bill", "draft", List.of(
                 new Transition("draft", "posted", "post", "expense:post", null, this::postBill, null),
                 new Transition("posted", "cancelled", "cancel", "expense:cancel",
-                        ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), ctx -> {
-                            Map<String, Object> doc = ctx.entity();
-                            // IPR M-29: the supplier lock (the order bill post and goods-receipt post use), then the
-                            // bill's auto-receipt rows, before reading whether a receipt absorbed them: a receipt
-                            // posting at the same time either absorbed them already (refused below) or waits and then
-                            // finds the bill cancelled.
-                            matcher.lockSupplier(ctx.organizationId(), (String) doc.get("partnerId"));
-                            jdbc.sql("SELECT id FROM \"VendorBillAutoReceipt\" WHERE \"organizationId\" = ? AND"
-                                    + " \"vendorBillId\" = ? ORDER BY id FOR UPDATE").params(ctx.organizationId(),
-                                    doc.get("id")).query().listOfRows();
-                            String absorbedBy = matcher.absorbingReceipt(ctx.organizationId(), (String) doc.get("id"));
-                            if (absorbedBy != null) {
-                                // Purchase readiness H1: the goods are in stock through that receipt now.
-                                throw ApiException.badRequest("Bill " + doc.get("documentNumber") + " cannot be cancelled:"
-                                        + " the stock it received was matched by goods receipt " + absorbedBy
-                                        + ". Raise a debit note for the bill instead.");
-                            }
-                            if (doc.get("journalEntryId") != null) {
-                                posting.reverse((String) doc.get("journalEntryId"), null,
-                                        "Void of " + doc.get("documentNumber"));
-                            }
-                            matcher.releaseForBill(ctx.organizationId(), (String) doc.get("id"));
-                            // ACR-2: PO payments applied to the bill go back to their purchase orders
-                            jdbc.sql("UPDATE \"PurchaseOrderBillApplication\" SET \"releasedAt\" = " + NOW + " WHERE"
-                                    + " \"organizationId\" = ? AND \"vendorBillId\" = ? AND \"releasedAt\" IS NULL")
-                                    .params(ctx.organizationId(), doc.get("id")).update();
-                            returnBillReceivedStock((String) doc.get("id"), (String) doc.get("documentNumber"),
-                                    instant(doc.get("issueDate")));
-                            jdbc.sql("SELECT id FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"postingKey\" = ?"
-                                    + " AND status = 'posted'").params(ctx.organizationId(), "vendor_bill:fx_voucher:"
-                                    + doc.get("id")).query(String.class).optional().ifPresent(fxId -> posting.reverse(fxId,
-                                    null, "Void of " + doc.get("documentNumber")));
-                            jdbc.sql("UPDATE \"WithholdingCertificate\" SET status = 'cancelled', \"cancelledAt\" = "
-                                    + NOW + " WHERE \"documentId\" = ? AND \"organizationId\" = ? AND status = 'issued'")
-                                    .params(doc.get("id"), ctx.organizationId()).update();
-                            jdbc.sql("UPDATE \"Document\" SET \"amountResidual\" = 0, \"paymentStatus\" = 'not_paid',"
-                                    + " \"updatedAt\" = " + NOW + " WHERE id = ?").param(doc.get("id")).update();
-                        }, null)));
+                        ctx -> !(d(ctx.entity().get("amountPaid")).signum() > 0), this::voidBill, null),
+                // ADR-S108: an old bill is posted and reversed with its opening balance entry, as an old invoice is.
+                new Transition("draft", "posted", OpeningInvoiceService.POST, null,
+                        InvoicingWorkflowsInitializer::fromOldBooks, this::postOpeningBill, null),
+                new Transition("posted", "cancelled", OpeningInvoiceService.CANCEL, null, ctx -> fromOldBooks(ctx)
+                        && !(d(ctx.entity().get("amountPaid")).signum() > 0), this::voidBill, null)));
+    }
+
+    /**
+     * ADR-S108: what is still owed to a supplier from the old books becomes an open item, Dr Opening Balance Equity /
+     * Cr payable, with its balance date. It is no purchase: no expense, tax, stock or match with a receipt.
+     */
+    private void postOpeningBill(Context ctx) {
+        Map<String, Object> doc = ctx.entity();
+        String partnerId = (String) doc.get("partnerId");
+        String payable = determination.payableAccount(jdbc.sql("SELECT \"payableAccountId\" FROM \"Partner\""
+                        + " WHERE id = ? AND \"organizationId\" = ?").params(partnerId, ctx.organizationId())
+                .query((rs, n) -> java.util.Optional.ofNullable(rs.getString(1))).single().orElse(null));
+        String equity = openings.target("GEN").equityAccountId();
+        postOpeningItem(ctx, "vendor_bill", equity, payable);
+    }
+
+    private void voidBill(Context ctx) {
+        Map<String, Object> doc = ctx.entity();
+        // IPR M-29: the supplier lock (the order bill post and goods-receipt post use), then the bill's auto-receipt
+        // rows, before reading whether a receipt absorbed them: a receipt posting at the same time either absorbed them
+        // already (refused below) or waits and then finds the bill cancelled.
+        matcher.lockSupplier(ctx.organizationId(), (String) doc.get("partnerId"));
+        jdbc.sql("SELECT id FROM \"VendorBillAutoReceipt\" WHERE \"organizationId\" = ? AND \"vendorBillId\" = ?"
+                + " ORDER BY id FOR UPDATE").params(ctx.organizationId(), doc.get("id")).query().listOfRows();
+        String absorbedBy = matcher.absorbingReceipt(ctx.organizationId(), (String) doc.get("id"));
+        if (absorbedBy != null) {
+            // Purchase readiness H1: the goods are in stock through that receipt now.
+            throw ApiException.badRequest("Bill " + doc.get("documentNumber") + " cannot be cancelled: the stock it"
+                    + " received was matched by goods receipt " + absorbedBy + ". Raise a debit note for the bill"
+                    + " instead.");
+        }
+        if (doc.get("journalEntryId") != null) {
+            posting.reverse((String) doc.get("journalEntryId"), null, "Void of " + doc.get("documentNumber"));
+        }
+        matcher.releaseForBill(ctx.organizationId(), (String) doc.get("id"));
+        // ACR-2: PO payments applied to the bill go back to their purchase orders
+        jdbc.sql("UPDATE \"PurchaseOrderBillApplication\" SET \"releasedAt\" = " + NOW + " WHERE \"organizationId\" = ?"
+                + " AND \"vendorBillId\" = ? AND \"releasedAt\" IS NULL").params(ctx.organizationId(), doc.get("id"))
+                .update();
+        returnBillReceivedStock((String) doc.get("id"), (String) doc.get("documentNumber"),
+                instant(doc.get("issueDate")));
+        jdbc.sql("SELECT id FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND \"postingKey\" = ? AND status ="
+                + " 'posted'").params(ctx.organizationId(), "vendor_bill:fx_voucher:" + doc.get("id"))
+                .query(String.class).optional().ifPresent(fxId -> posting.reverse(fxId, null,
+                        "Void of " + doc.get("documentNumber")));
+        jdbc.sql("UPDATE \"WithholdingCertificate\" SET status = 'cancelled', \"cancelledAt\" = " + NOW + " WHERE"
+                + " \"documentId\" = ? AND \"organizationId\" = ? AND status = 'issued'").params(doc.get("id"),
+                        ctx.organizationId()).update();
+        jdbc.sql("UPDATE \"Document\" SET \"amountResidual\" = 0, \"paymentStatus\" = 'not_paid', \"updatedAt\" = "
+                + NOW + " WHERE id = ?").param(doc.get("id")).update();
     }
 
     /**
@@ -871,7 +938,10 @@ public class InvoicingWorkflowsInitializer {
 
     private WorkflowDefinition paymentWorkflow() {
         return new WorkflowDefinition("payment", "posted", List.of(
-                new Transition("posted", "cancelled", "void", "payment:void", null, this::voidPayment, null)));
+                new Transition("posted", "cancelled", "void", "payment:void", null, this::voidPayment, null),
+                // ADR-S108: an advance paid before this system is reversed with its opening balance entry.
+                new Transition("posted", "cancelled", OpeningInvoiceService.CANCEL, null, ctx -> OpeningDocument
+                        .PAYMENT_METHOD.equals(ctx.entity().get("paymentMethod")), this::voidPayment, null)));
     }
 
     private void voidPayment(Context ctx) {
