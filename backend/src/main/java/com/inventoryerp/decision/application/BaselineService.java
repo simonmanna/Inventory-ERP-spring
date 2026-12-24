@@ -9,6 +9,7 @@ import com.inventoryerp.decision.application.BusinessState.Stock;
 import com.inventoryerp.decision.application.CostClasses.CostClass;
 import com.inventoryerp.reporting.application.LedgerAggregator.AccountInfo;
 import com.inventoryerp.reporting.application.StatementLayoutService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -70,7 +71,7 @@ public class BaselineService {
 
     /** Today in the company's zone. */
     LocalDate today() {
-        return facts.context(LocalDate.now(), LocalDate.now(), List.of()).today();
+        return facts.context(BusinessZone.today(), BusinessZone.today(), List.of()).today();
     }
 
     /** The business state now (asOf null = today in the company's zone), scoped to the caller's branches. */
@@ -92,7 +93,7 @@ public class BaselineService {
      */
     BusinessState build(LocalDate asOf, int historyMonths, List<String> branchIds) {
         String org = DcDb.org();
-        ReportContext probe = facts.context(LocalDate.now(), LocalDate.now(), branchIds);
+        ReportContext probe = facts.context(BusinessZone.today(), BusinessZone.today(), branchIds);
         LocalDate day = asOf != null ? asOf : probe.today();
         if (day.isAfter(probe.today())) {
             throw ApiException.badRequest("asOf must not be after today");

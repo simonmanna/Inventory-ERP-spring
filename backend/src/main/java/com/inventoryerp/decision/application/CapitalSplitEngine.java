@@ -17,7 +17,7 @@ import java.util.Map;
  * 0, 0.05, …, 1 whose allocation meets the floor; when even λ = 1 does not, the most cautious allocation is returned as
  * {@code infeasible}.
  */
-public final class AllocationEngine {
+public final class CapitalSplitEngine {
 
     public static final String VERSION = "allocation-1";
     public static final int MAX_STEPS = 400;
@@ -33,7 +33,7 @@ public final class AllocationEngine {
     public record Result(String status, Map<String, Double> allocation, double expected, double p10, double unallocated,
             boolean concave, double lambda, String binding, double step) {}
 
-    private AllocationEngine() {}
+    private CapitalSplitEngine() {}
 
     public static Result allocate(List<Option> options, double capital, double step, Double p10Floor) {
         if (options.isEmpty() || options.size() > MAX_OPTIONS) {
