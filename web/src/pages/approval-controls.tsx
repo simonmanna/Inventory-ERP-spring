@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { isHeldForApproval, useBranchChoices, useDepartmentChoices, type Option } from '@/features/approval-controls/api';
 import { api } from '@/lib/api';
+import { useApprovalTypes } from '@/features/opening-balances/api';
 import { ENTITY_TYPE_LABELS, entityTypeLabel } from '@/lib/approval-entity-types';
 import { dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
@@ -87,6 +88,7 @@ function LimitsTab({ canManage }: { canManage: boolean }) {
   const [form, setForm] = useState<typeof emptyLimit | null>(null);
   const branches = useBranchChoices();
   const departments = useDepartmentChoices();
+  const offered = useApprovalTypes();
   const list = useQuery<ApprovalLimit[]>({
     queryKey: ['approval-limits'],
     queryFn: async () => (await api.get('/approval-controls/limits')).data,
@@ -205,7 +207,7 @@ function LimitsTab({ canManage }: { canManage: boolean }) {
                 <Label>{tx('Document type')}</Label>
                 <select className={selectClass} value={form.entityType} onChange={(e) => setForm({ ...form, entityType: e.target.value })}>
                   <option value="">{tx('All documents')}</option>
-                  {Object.entries(ENTITY_TYPE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  {Object.entries(ENTITY_TYPE_LABELS).filter(([key]) => offered(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>
               </div>
               <div className="space-y-1.5">

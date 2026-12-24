@@ -27,6 +27,7 @@ import { crushingRoutes } from '@/pages/crushing/routes';
 import { processingRoutes } from '@/pages/processing/routes';
 import { driverRoutes } from '@/pages/driver/routes';
 import { portalRoutes } from '@/pages/portal/routes';
+import { OPENING_ENTRY_PERMISSIONS } from '@/features/opening-balances/api';
 import { AI_OPS_PATH, AI_OPS_ROUTE_PERMISSIONS } from '@/pages/ai-operations/access';
 import { AiOperationsRedirect } from '@/pages/ai-operations/AiOperationsRedirect';
 
@@ -140,6 +141,7 @@ const TrialBalancePage = lazy(() => import('@/pages/accounting/trial-balance').t
 const BudgetsPage = lazy(() => import('@/pages/accounting/budgets').then((m) => ({ default: m.BudgetsPage })));
 const BudgetDetailPage = lazy(() => import('@/pages/accounting/budget-detail').then((m) => ({ default: m.BudgetDetailPage })));
 const OpeningBalancesPage = lazy(() => import('@/pages/accounting/opening-balances').then((m) => ({ default: m.OpeningBalancesPage })));
+const OpeningBalanceEntryPage = lazy(() => import('@/pages/accounting/opening-balance-entry').then((m) => ({ default: m.OpeningBalanceEntryPage })));
 const TaxReportPage = lazy(() => import('@/pages/accounting/tax-report').then((m) => ({ default: m.TaxReportPage })));
 const FxTreasuryPage = lazy(() => import('@/pages/accounting/fx-treasury'));
 const FxReportPage = lazy(() => import('@/pages/accounting/fx-report'));
@@ -474,7 +476,8 @@ const appRoutes = (
             <Route path="/trial-balance" element={<RequireReport reportId="accounting.trial-balance"><TrialBalancePage /></RequireReport>} />
             <Route path="/budgets" element={<RequirePermission permission={PERMISSIONS.budget.read}><BudgetsPage /></RequirePermission>} />
             <Route path="/budgets/:id" element={<RequirePermission permission={PERMISSIONS.budget.read}><BudgetDetailPage /></RequirePermission>} />
-            <Route path="/opening-balances" element={<RequirePermission permission={PERMISSIONS.openingBalance.read}><OpeningBalancesPage /></RequirePermission>} />
+            <Route path="/opening-balances" element={<RequirePermission permission={OPENING_ENTRY_PERMISSIONS}><OpeningBalancesPage /></RequirePermission>} />
+            <Route path="/opening-balances/:id" element={<RequirePermission permission={OPENING_ENTRY_PERMISSIONS}><OpeningBalanceEntryPage /></RequirePermission>} />
             <Route path="/tax-report" element={<RequirePermission permission={PERMISSIONS.report.accounting}><TaxReportPage /></RequirePermission>} />
             <Route path="/reports/sales-analysis" element={<RequirePermission permission={PERMISSIONS.report.ar}><SalesAnalysisPage /></RequirePermission>} />
             <Route path="/reports/branches" element={<RequirePermission permission={PERMISSIONS.report.accounting}><BranchPerformancePage /></RequirePermission>} />
