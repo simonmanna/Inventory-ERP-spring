@@ -39,7 +39,7 @@ const SHARED = ['/fleet/delivery-orders'];
 const SAME_NAME = ['Timesheets'];
 
 interface Link { to: string; label: string; group?: string; feature?: string }
-interface Parent { zone: string; title: string; flag?: string; links: Link[] }
+interface Parent { zone: string; title: string; flag?: string; links: Link[]; aiOps: boolean }
 
 const shell = readFileSync(join(SRC, 'components/layout/app-shell.tsx'), 'utf8');
 const menu: Parent[] = shell
@@ -53,6 +53,7 @@ const menu: Parent[] = shell
     links: [...block.matchAll(/\{ to: '([^']+)', label: tx\('([^']+)'\)(.*)\}/g)].map(([, to, label, rest]) => ({
       to, label, group: /group: (?:SALES_GROUPS\.|')([^',]+)/.exec(rest)?.[1], feature: /feature: '([^']+)'/.exec(rest)?.[1],
     })),
+    aiOps: block.includes('to: AI_OPS_PATH'),
   }));
 const links = menu.flatMap((p) => p.links);
 
@@ -119,8 +120,25 @@ describe('side menu', () => {
     expect(sales).toEqual(['CRM', 'Sales', 'Customers', 'POS', 'Rentals']); // POS shows as Point of Sale
   });
 
+  it('has Reports below Expenses under Finance and Accounting', () => {
+    const finance = menu.filter((p) => p.zone === 'Finance and Accounting').map((p) => p.title);
+    expect(finance).toEqual(['Cash and Banks', 'Accounting', 'Expenses', 'Reports']);
+  });
+
+  it('has AI Operations Intelligence as the last entry of BI Intelligence and Reporting, and only there', () => {
+    const reporting = menu.filter((p) => p.zone === 'BI Intelligence and Reporting');
+    expect(menu.filter((p) => p.aiOps)).toEqual([reporting[reporting.length - 1]]);
+    // the old name of the section: a parent that still uses it would draw a second heading
+    expect(menu.map((p) => p.zone)).not.toContain('Insights');
+  });
+
+  it("leaves the driver's own pages out (owner 2026-12-24)", () => {
+    expect(menu.map((p) => p.title)).not.toContain('My Work');
+    expect(links.filter((l) => l.to === '/fleet/my-trips' || l.to.startsWith('/driver'))).toEqual([]);
+  });
+
   it('keeps the module switch on links that stand outside their module', () => {
-    const work = menu.find((p) => p.title === 'My Work');
-    expect(work?.links.map((l) => [l.to, l.feature])).toEqual([['/fleet/my-trips', 'fleet'], ['/driver', 'fleet']]);
+    const outside = menu.filter((p) => p.zone !== 'Fleet and Transportation').flatMap((p) => p.links);
+    expect(outside.filter((l) => l.to.startsWith('/fleet')).map((l) => [l.to, l.feature])).toEqual([['/fleet/delivery-orders', 'fleet']]);
   });
 });
