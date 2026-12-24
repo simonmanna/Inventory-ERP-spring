@@ -853,13 +853,20 @@ public class SalesReportFacts {
      * see) and, optionally, one category. The same rows the sales reports show.
      */
     public List<ProductMonth> productMonths(LocalDate from, LocalDate to, List<String> branchIds, String categoryId) {
-        Filter f = new Filter(from, to, branchIds == null ? List.of() : branchIds, null, null, null, categoryId, null,
-                null, null, null, null, null, null, null, null, null, null);
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        if (categoryId != null) {
+            f = f.with(SalesReportKit.CATEGORY, List.of(categoryId));
+        }
+        db.forReports();
         Map<String, ProductMonth> out = new LinkedHashMap<>();
         Sql s = base(f, "SELECT f.\"productId\" AS p, " + Dim.MONTH.sql() + " AS m, f.type AS t, sum(f.\"baseQty\") AS q,"
                 + " sum(f.revenue) AS r, sum(f.discount) AS d, sum(f.tax) AS x, sum(f.cost) AS c, count(*) AS n,"
                 + " count(*) FILTER (WHERE f.\"actualCost\") AS a");
-        s.add(" GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        // the fact also holds lines without a product (menu items, service charge): they have no product month
+        s.add(" AND f.\"productId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
         for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
             String key = r.get("p") + "|" + r.get("m");
             ProductMonth prev = out.getOrDefault(key, new ProductMonth(str(r.get("p")), str(r.get("m")),
@@ -893,8 +900,11 @@ public class SalesReportFacts {
      * see); rows without a customer are left out. The same rows the sales reports show.
      */
     public List<CustomerDay> customerDays(LocalDate from, LocalDate to, List<String> branchIds) {
-        Filter f = new Filter(from, to, branchIds == null ? List.of() : branchIds, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        db.forReports();
         Map<String, CustomerDay> out = new LinkedHashMap<>();
         Sql s = base(f, "SELECT f.\"partnerId\" AS p, " + Dim.DAY.sql() + " AS d, f.type AS t, sum(f.revenue) AS r,"
                 + " sum(f.cost) AS c, count(DISTINCT f.\"documentId\") AS n");
@@ -904,8 +914,9 @@ public class SalesReportFacts {
             CustomerDay prev = out.getOrDefault(key, new CustomerDay(str(r.get("p")), LocalDate.parse(str(r.get("d"))),
                     BigDecimal.ZERO, BigDecimal.ZERO, 0));
             boolean credit = "credit_note".equals(r.get("t"));
-            BigDecimal rev = credit ? dec(r.get("r")).negate() : dec(r.get("r"));
-            BigDecimal cost = credit ? dec(r.get("c")).negate() : dec(r.get("c"));
+            // the fact already holds a credit note's revenue and cost as negative amounts: added as they are
+            BigDecimal rev = dec(r.get("r"));
+            BigDecimal cost = dec(r.get("c"));
             out.put(key, new CustomerDay(prev.partnerId(), prev.date(), prev.revenue().add(rev), prev.cost().add(cost),
                     prev.documents() + (credit ? 0 : dec(r.get("n")).longValue())));
         }
