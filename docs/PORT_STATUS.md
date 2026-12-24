@@ -711,6 +711,7 @@ freeze `uomId` + `uomFactor` (V5). Owner-approved 2026-11-27 — see "Deviations
 - [x] PATCH /api/v1/crm/deals/:id/stage — DealsController.changeStage
 - [x] GET /api/v1/crm/deals/deleted — DealsController.listDeleted
 - [x] Sales suite extension (ADR-S010): 67 routes, see docs/spec/crm.md
+- [x] Marketing extension (ADR-S109): campaigns, audiences, messages, follow-ups, opt-outs, see docs/spec/crm.md
 
 ## task
 

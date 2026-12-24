@@ -27,7 +27,7 @@ final class CrmDealQuery {
     record Filter(String kind, String status, String stageId, String ownerId, String teamId, String sourceId,
             String tagId, String partnerId, String lostReasonId, String q, Integer priority, String createdFrom,
             String createdTo, String closeFrom, String closeTo, Boolean mine, Boolean unassigned, String activityState,
-            String city, String country, Integer priorityExact, String wonFrom, String wonTo) {
+            String city, String country, Integer priorityExact, String wonFrom, String wonTo, String campaignId) {
 
         static Filter of(Map<String, String> p) {
             return new Filter(p.get("kind"), p.get("status"), p.get("stageId"), p.get("ownerId"), p.get("teamId"),
@@ -36,13 +36,13 @@ final class CrmDealQuery {
                     p.get("createdTo"), p.get("closeFrom"), p.get("closeTo"), "true".equals(p.get("mine")),
                     "true".equals(p.get("unassigned")), p.get("activityState"), p.get("city"), p.get("country"),
                     CrmDb.intOf(p.get("priorityExact"), "priorityExact"), p.get("wonFrom"),
-                    p.get("wonTo"));
+                    p.get("wonTo"), p.get("campaignId"));
         }
 
         Filter withKind(String k) {
             return new Filter(k, status, stageId, ownerId, teamId, sourceId, tagId, partnerId, lostReasonId, q,
                     priority, createdFrom, createdTo, closeFrom, closeTo, mine, unassigned, activityState, city,
-                    country, priorityExact, wonFrom, wonTo);
+                    country, priorityExact, wonFrom, wonTo, campaignId);
         }
     }
 
@@ -55,7 +55,8 @@ final class CrmDealQuery {
             d."currencyCode",
             COALESCE(d.probability, CASE d.status WHEN 'won' THEN 100 WHEN 'lost' THEN 0 ELSE s.probability END, 0)
                 AS probability,
-            d.probability AS "probabilityOverride", d.priority, d."tagIds", d."sourceId", d."lostReasonId",
+            d.probability AS "probabilityOverride", d.priority, d."tagIds", d."sourceId", d."campaignId",
+            d."lostReasonId",
             d."lostNote", d."expectedClose", d."createdAt", d."updatedAt", d."stageChangedAt", d."wonAt", d."lostAt",
             d."convertedAt", d."sequenceInStage", d.notes, d."competitorId", d."forecastCategory",
             na.id AS "nextActivityId", na.title AS "nextActivityTitle", na.type::text AS "nextActivityType",
@@ -115,6 +116,7 @@ final class CrmDealQuery {
         }
         eq("d.\"teamId\"", f.teamId());
         eq("d.\"sourceId\"", f.sourceId());
+        eq("d.\"campaignId\"", f.campaignId());
         eq("d.\"partnerId\"", f.partnerId());
         eq("d.\"lostReasonId\"", f.lostReasonId());
         if (!blank(f.tagId())) {

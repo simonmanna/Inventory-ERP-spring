@@ -63,6 +63,8 @@ export const RULES: readonly Rule[] = [
     'opening-balance-entries',
     // ADR-S103 fixed-asset go-live import batches: history of a write action, read fresh
     'fixed-assets-import',
+    // ADR-S109 marketing: what is being sent right now, who has opted out, the provider accounts
+    'crm-marketing-live',
     // ADR-S104 scorecards: they wait for decisions of other people, and say how somebody performed
     'performance',
   ]],

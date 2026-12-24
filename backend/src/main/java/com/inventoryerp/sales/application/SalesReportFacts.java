@@ -621,12 +621,11 @@ public class SalesReportFacts {
             .search("f.text", personName("f.\"salespersonId\""));
 
     /**
-     * Each customer's first sale ({@code first}: {@code "partnerId", at, made, id, "branchId", sp, team}), an invoice or a till
-     * sale: a new customer is one whose first sale falls in the period. An office invoice carries a day and no time, so on
-     * the same day the sale that was entered first is the first one. A balance taken over from another system is no sale.
-     * Parameters: the organization, twice.
+     * Every invoice and till sale ({@code sale}: {@code "partnerId", at, made, id, "branchId", sp, team}). A balance taken over
+     * from another system is no sale. Parameters: the organization, twice. A query that reads it once must not define
+     * {@code first} as well: two readers make Postgres write out all the sales before it looks for those of one customer.
      */
-    static final String FIRST_SALES = """
+    static final String SALES = """
             sale AS (
                 SELECT d."partnerId", d."issueDate" AS at, d."createdAt" AS made, d.id,
                        COALESCE(d."branchId", so."branchId") AS "branchId",
@@ -640,9 +639,17 @@ public class SalesReportFacts {
                 UNION ALL
                 SELECT v."partnerId", v."issueDate", v."createdAt", v.id, %1$s, %2$s, p."salesTeamId"
                   FROM "Invoice" v JOIN "Partner" p ON p.id = v."partnerId"
-                 WHERE v."organizationId" = ? AND %3$s),
+                 WHERE v."organizationId" = ? AND %3$s)""".formatted(POS_BRANCH, POS_SELLER, POS_SOLD);
+
+    /**
+     * {@link #SALES} and each customer's first one ({@code first}, the same columns): a new customer is one whose first sale
+     * falls in the period. An office invoice carries a day and no time, so on the same day the sale that was entered first is
+     * the first one. Parameters: the organization, twice.
+     */
+    static final String FIRST_SALES = SALES + """
+            ,
             first AS (SELECT DISTINCT ON ("partnerId") * FROM sale ORDER BY "partnerId", company_day(at), made, id)
-            """.formatted(POS_BRANCH, POS_SELLER, POS_SOLD);
+            """;
 
     /**
      * The first sale {@code f} of customer {@code p} makes a new customer: not the walk-in customer, and nobody taken over

@@ -813,6 +813,10 @@ export const PERMISSIONS = {
     /// Customer complaints and service requests (CRM-1).
     caseRead: 'crm:case:read',
     caseWrite: 'crm:case:write',
+    /// Marketing (ADR-S109). Read shows campaigns, results and the contact details in audiences; send reaches customers.
+    marketingRead: 'crm:marketing:read',
+    marketingWrite: 'crm:marketing:write',
+    marketingSend: 'crm:marketing:send',
   },
   // ---- Sales / order-to-cash (ADR-S011) ----
   sales: {

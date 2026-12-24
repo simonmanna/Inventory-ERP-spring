@@ -537,3 +537,73 @@ Tests: `CrmP1IT`. `CrmEnhancementsIT.overdueDigest` clears its own digest marker
   - `CrmLeadForm.ownerId` gets a foreign key to `User`, `NOT VALID`: existing rows are not re-checked.
 - **Not changed (P2, needs owner approval):** legacy `/crm/activities` PATCH/DELETE keep the Nest rule (no
   own-activities check).
+
+## Marketing (2026-12-24, post-parity, ADR-S109)
+
+The menu group is called "CRM & Marketing". Design and reasons: [ADR-S109](../adr/ADR-S109-crm-marketing.md). Migration
+V879_0_1. All routes below are under `/crm/marketing` and need the licence feature and the module CRM.
+
+- **Rights:** `crm:marketing:read`, `crm:marketing:write`, `crm:marketing:send`; accounts and rules need `crm:configure`.
+  The migration gives the first three to the Administrator role of every company and to no other role.
+  `GET /crm/config/lookups` also accepts `crm:marketing:read`, because the forms need the owners and sources.
+- **Dashboard:** `GET /dashboard?from&to` (default: the last 90 days). Figures of the period (`now`) and of the same
+  number of days before it (`before`), cost, leads and won sales per month, the 8 campaigns that brought the most sales
+  (then the most leads; a draft only once it has costs or leads), results per channel, what is running or planned, and what needs attention
+  (messages on hold, follow-ups that switched themselves off, accounts with a problem, campaigns over budget or past
+  their end).
+- **Campaigns:** `GET|POST /campaigns`, `GET|PATCH|DELETE /campaigns/{id}`, `POST /campaigns/{id}/status`
+  (`draft`, `active`, `paused`, `done`, `cancelled`), `POST /campaigns/{id}/costs`,
+  `PATCH|DELETE /campaigns/{id}/costs/{costId}`.
+  - The code is unique in the company and made from the name when it is left out ("Été Sale" → `ETE-SALE`).
+  - Each campaign comes with its results: `leads`, `opportunities`, `openCount` (opportunities still open), `won`,
+    `wonValue`, `cost`, `costPerLead`, `salesPerCost`. A ratio is null while its divisor is 0.
+  - A campaign with leads, costs, messages or follow-ups cannot be deleted (409).
+  - Pausing or ending a campaign puts its messages on hold and switches its follow-ups off. The answer says how many
+    (`heldMessages`, `stoppedFollowUps`).
+  - Costs post nothing to the ledger.
+- **Campaign on leads and opportunities:** `campaignId` in `POST|PATCH /crm/leads` and `/crm/opportunities` (404 when it
+  is not of this company), as a filter and as `groupBy=campaign`. `GET /crm/config/lookups` has `campaigns`. Merging two
+  deals keeps the target's campaign and fills it from the source when it is empty.
+- **Website forms:** a form has `campaignId` and `askConsent`. The link of a form can carry `?c=CODE`, sent as `campaign`;
+  an unknown code is ignored, so that no enquiry is lost. A ticked box (`consent: true`) records the agreement for the
+  e-mail address and the phone number, unless there is a decision already.
+- **Audiences:** `GET|POST /audiences`, `GET|PATCH|DELETE /audiences/{id}`, `GET /audiences/lookups`,
+  `POST /audiences/preview` (`{kind, rules}` → number of people, who can be reached per channel and why not the others,
+  the first ten), `POST /audiences/{id}/consent` (`{channel, note}`: records that these people have agreed; the note
+  says how).
+  - `kind` is `customers` or `leads`. An unknown rule, or one that contradicts another, is 400.
+  - The walk-in customer, archived and merged customers never belong to an audience.
+  - An audience that a planned message or an active follow-up uses cannot be deleted (409).
+- **Messages:** `GET|POST /messages`, `GET|PATCH|DELETE /messages/{id}`, `POST /messages/{id}/copy`,
+  `GET /messages/{id}/check`, `POST /messages/{id}/test|send|pause|resume|cancel`, `GET /messages/{id}/recipients`.
+  - Fields in the text: `{{first_name}}`, `{{name}}`, `{{company}}`, `{{organization}}`, `{{salesperson}}`, `{{link}}` and
+    `{{opt_out_link}}`; in a follow-up about a quotation also `{{quotation_number}}`, `{{quotation_total}}` and
+    `{{quotation_valid_until}}`. A field a person has no value for disappears. An unknown field is refused (400).
+  - `check` says what is missing, what to know, how many people get it, an example as a real person sees it, the number of
+    SMS parts, and on how many days the sending limit spreads it.
+  - `send` takes `{recipients, scheduledAt?}`. `recipients` is the number the screen showed; when more people would get
+    the message the answer is 409.
+  - States: `draft`, `scheduled`, `sending`, `paused`, `sent`, `cancelled`. Per person: `queued`, `sending`, `sent`,
+    `delivered`, `failed`, `skipped`, `cancelled`, `unknown`.
+- **Follow-ups:** `GET|POST /follow-ups`, `GET|PATCH|DELETE /follow-ups/{id}`, `GET /follow-ups/{id}/preview`,
+  `POST /follow-ups/{id}/test|activate|deactivate`, `GET /follow-ups/{id}/recipients`.
+  - `trigger`: `new_customer`, `no_purchase`, `open_quotation`; `days` after it; an audience can narrow it down.
+  - It can only be changed or deleted while it is off (409).
+- **Opt-outs:** `GET|POST /preferences`. An "opted in" needs a note. Everything else that changes a decision is listed with
+  its source: `link`, `reply`, `staff`, `form`, `provider`.
+- **Accounts:** `GET /accounts`, `PUT|DELETE /accounts/{channel}`, `POST /accounts/{channel}/test`, `GET /templates` (the
+  approved WhatsApp templates of the account). Secrets go in and never come out: the answer names which ones are set.
+- **Without a login**, limited per address:
+  - `GET|POST /public/crm/marketing/opt-out/{token}`, `POST …/opt-in/{token}`: the page `/u/{token}`. The address is shown
+    masked. This page works without a valid licence.
+  - `GET|POST /public/crm/marketing/unsubscribe/{token}`: one-click from the mail program (RFC 8058).
+  - `GET /public/go/{token}`: the link in a message; counts the click and leads to the campaign's address.
+  - `GET|POST /public/crm/marketing/callbacks/whatsapp/{key}`, `POST …/callbacks/sms/{key}`: delivery reports and
+    replies. Meta's are signed with the app secret, Twilio's with the auth token; Africa's Talking signs nothing, its
+    address is the secret.
+  - A reply that is neither STOP nor START becomes a CRM task for the owner of the deal, the salesperson of the customer
+    or whoever sent the message.
+- **Jobs** (ShedLock): `crm-marketing-send` every 15 seconds, `crm-marketing-follow-ups` every 15 minutes.
+- **Large companies:** an audience question ends after 60 seconds with 400 "There are too many records for this. Choose a
+  shorter period or more filters.", so that it does not hold a database connection the tills need.
+- **Tests:** `CrmMarketingIT`, `MarketingTextTest`, `MarketingContentTest`, `MarketingSendersTest`.
