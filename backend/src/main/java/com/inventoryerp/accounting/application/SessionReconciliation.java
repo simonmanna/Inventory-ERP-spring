@@ -452,8 +452,9 @@ public class SessionReconciliation {
                 }
             }
             List<Map<String, Object>> cashOut = cashOutByPayment.getOrDefault((String) p.get("id"), List.of());
-            boolean tillSide = p.get("tenderCurrencyId") != null || !cashOut.isEmpty();
-            if (postedAmount.compareTo(tillSide ? tillAccountNet(p, cashOut, sign)
+            BigDecimal rounded = tillRounding(journalLines);
+            boolean tillSide = p.get("tenderCurrencyId") != null || !cashOut.isEmpty() || rounded.signum() != 0;
+            if (postedAmount.compareTo(tillSide ? tillAccountNet(p, cashOut, sign, rounded)
                     : settled.multiply(BigDecimal.valueOf(sign))) != 0) {
                 issues.add("Payment " + number + " differs from its account journal");
             }
@@ -479,7 +480,7 @@ public class SessionReconciliation {
             }
             List<Map<String, Object>> cashMoves = movements.stream().filter(m -> Objects.equals(m.get("paymentId"), p.get("id"))).toList();
             if (tillSide) {
-                if (!tillMovementsMatch(p, cashOut, sign, "cash".equals(method), cashMoves,
+                if (!tillMovementsMatch(p, cashOut, sign, rounded, "cash".equals(method), cashMoves,
                         currencyMovesByPayment.getOrDefault((String) p.get("id"), List.of()))) {
                     issues.add("Payment " + number + " differs from the physical drawer movement");
                 }
@@ -745,12 +746,27 @@ public class SessionReconciliation {
     }
 
     /**
+     * ADR-S106: what the functional cash of a till payment was rounded by, as its journal says: more given to the
+     * customer than was due ({@code > 0}), or less ({@link TillTenderService.Side#rounding}).
+     */
+    private static BigDecimal tillRounding(List<Map<String, Object>> journalLines) {
+        BigDecimal rounding = BigDecimal.ZERO;
+        for (Map<String, Object> l : journalLines) {
+            if (TillTenderService.ROUNDING_LINE.equals(l.get("description"))) {
+                rounding = rounding.add(SqlRows.dec(l, "debit").subtract(SqlRows.dec(l, "credit")));
+            }
+        }
+        return rounding;
+    }
+
+    /**
      * ADR-S106: what the journal of a till payment with a currency side moved on the payment's own account, in that
      * account's currency. A tender in another currency came in for its amount less the change given back in it; a
      * tender in the functional currency took in what it paid plus the value of the change given in other currencies
-     * (its functional change is netted); a refund gave out the leg of its account.
+     * (its functional change is netted, as it was given: {@code rounded}); a refund gave out the leg of its account.
      */
-    private static BigDecimal tillAccountNet(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign) {
+    private static BigDecimal tillAccountNet(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign,
+            BigDecimal rounded) {
         BigDecimal ownLegs = BigDecimal.ZERO;
         BigDecimal otherCurrencyValue = BigDecimal.ZERO;
         for (Map<String, Object> l : cashOut) {
@@ -764,7 +780,7 @@ public class SessionReconciliation {
             return ownLegs.negate();
         }
         return p.get("tenderCurrencyId") != null ? SqlRows.dec(p, "tenderAmount").subtract(ownLegs)
-                : SqlRows.dec(p, "amount").add(otherCurrencyValue);
+                : SqlRows.dec(p, "amount").add(otherCurrencyValue).subtract(rounded);
     }
 
     /**
@@ -773,7 +789,8 @@ public class SessionReconciliation {
      * legs (none without such a leg). The drawers of other currencies: the tender in and each leg out, to the unit.
      */
     private static boolean tillMovementsMatch(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign,
-            boolean cash, List<Map<String, Object>> cashMoves, List<Map<String, Object>> currencyMoves) {
+            BigDecimal rounded, boolean cash, List<Map<String, Object>> cashMoves,
+            List<Map<String, Object>> currencyMoves) {
         if (!cash) {
             return cashMoves.isEmpty() && currencyMoves.isEmpty();
         }
@@ -803,8 +820,8 @@ public class SessionReconciliation {
             return false;
         }
         String type = sign < 0 ? "refund" : tenderCurrency == null ? "sale" : "change";
-        BigDecimal amount = sign > 0 && tenderCurrency == null ? SqlRows.dec(p, "amount").add(otherCurrencyValue)
-                : functionalLegs;
+        BigDecimal amount = sign > 0 && tenderCurrency == null
+                ? SqlRows.dec(p, "amount").add(otherCurrencyValue).subtract(rounded) : functionalLegs;
         if (amount.signum() == 0) {
             return cashMoves.isEmpty();
         }

@@ -16,6 +16,7 @@ import {
 import { currencyDecimals, date, money as plainMoney, useOrgCurrency } from '@/lib/format';
 
 import { useReceipt } from '@/pages/pos/api';
+import { ccyAmount, rateText } from '@/features/pos/till-currency';
 import { ViewFootageButton } from '@/pages/loss-prevention/FootageDialog';
 import { tx } from '@/lib/i18n/tx';
 import { FiscalStatusPanel } from './FiscalStatusPanel';
@@ -43,9 +44,17 @@ export function ReceiptDetailPage() {
 
   const lines = receipt.lines ?? [];
   /* What the bill holds besides goods: the server keeps these apart from the lines, or the items would not add up. */
-  const { serviceCharge, rounding, totalAmount } = receipt as unknown as {
+  const { serviceCharge, rounding, totalAmount, amountTendered, changeGiven, changeRounding, tenderLines, changeLines } = receipt as unknown as {
     serviceCharge?: { label: string; amount: number | string } | null; rounding?: number | string | null; totalAmount?: number | string;
+    amountTendered?: number | string | null;
+    /** ADR-S106: what was handed back, and by how much that was rounded; absent when nothing was. */
+    changeGiven?: number | string | null; changeRounding?: number | string | null;
+    /** What was paid, and given as change, in another currency than the company's; absent for every other sale. */
+    tenderLines?: { currency: string; amount: number | string; rate: number | string; value: number | string }[];
+    changeLines?: { currency: string; amount: number | string; rate?: number | string }[];
   };
+  const atRate = (l: { currency: string; amount: number | string; rate?: number | string }) =>
+    `${ccyAmount(l.amount, l.currency, 6)}${l.rate == null ? '' : ` @ ${rateText(l.rate)}`}`;
   const extras = [
     ...(Number(serviceCharge?.amount ?? 0) !== 0 ? [{ label: serviceCharge!.label, amount: serviceCharge!.amount }] : []),
     ...(Number(rounding ?? 0) !== 0 ? [{ label: tx('Rounding'), amount: rounding! }] : []),
@@ -97,15 +106,24 @@ export function ReceiptDetailPage() {
             <div className="text-3xl font-semibold">{money(receipt.amountPaid, currency)}</div>
           </div>
 
+          {/* ADR-S106: the money that was taken in another currency, with the rate it was taken at. */}
+          {(tenderLines ?? []).length > 0 ? (
+            <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+              {tenderLines!.map((l, i) => <Field key={i} label={atRate(l)} value={money(l.value, currency)} />)}
+            </div>
+          ) : null}
+
           {/* Cash change: shown only when the customer overpaid in cash. */}
-          {Number((receipt as any).amountTendered ?? 0) > Number(receipt.amountPaid) && (
-            <div className="grid grid-cols-3 gap-4 rounded-md border p-4">
-              <Field label={tx('Bill total')} value={money((receipt as any).totalAmount, currency)} />
-              <Field label={tx('Cash tendered')} value={money((receipt as any).amountTendered, currency)} />
+          {Number(amountTendered ?? 0) > Number(receipt.amountPaid) && (
+            <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+              <Field label={tx('Bill total')} value={money(totalAmount, currency)} />
+              <Field label={tx('Cash tendered')} value={money(amountTendered, currency)} />
+              {Number(changeRounding ?? 0) !== 0 ? <Field label={tx('Rounding')} value={money(changeRounding, currency)} /> : null}
               <Field
                 label={tx('Change given')}
-                value={money(Math.max(0, Number((receipt as any).amountTendered) - Number((receipt as any).totalAmount)), currency)}
+                value={money(changeGiven ?? Math.max(0, Number(amountTendered) - Number(totalAmount)), currency)}
               />
+              {(changeLines ?? []).length > 0 ? <Field label={tx('Given as')} value={changeLines!.map(atRate).join(' + ')} /> : null}
             </div>
           )}
 

@@ -24,6 +24,7 @@ import {
 import type { PaymentTender } from '@/features/pos/types';
 import type { ChangeLegInput } from './types';
 import { changeText } from '@/features/pos/till-currency';
+import { cashRuleFor, cashTotalFor } from '@/features/pos/retail-money';
 import { approvalAsked, namedIn, type ApprovalKind } from '@/features/pos/sale-approval';
 import { apiErrorMessage } from '@/lib/api-error';
 import { OverrideDialog, type OverrideResult } from './OverrideDialog';
@@ -83,7 +84,21 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
     setActiveBillId(openBills[0]?.id ?? null);
   }, [open, openBills, activeBillId]);
 
-  if (!tableId) return null;
+  // Paying the last bill closes the table, and with it this window; the receipt of that bill stays open.
+  const receiptWindow = receipt ? (
+    <ReceiptPreviewDialog
+      open
+      invoiceId={receipt.invoiceId}
+      invoiceNumber={receipt.invoiceNumber}
+      receiptHtml={receipt.receiptHtml}
+      onClose={() => setReceipt(null)}
+    />
+  ) : null;
+  if (!tableId) return receiptWindow;
+
+  /** What the bill being paid comes to in cash, and how the part of it paid in cash is rounded. */
+  const cashTotal = payingBill ? cashTotalFor(payingBill.totalAmount, payingBill.rounding, null, false) : undefined;
+  const cashRule = cashRuleFor(payingBill?.rounding, null, false);
 
   const busy = addBills.isPending || assignItems.isPending || unassignItems.isPending
     || mergeBills.isPending || deleteBill.isPending || cancelSplit.isPending || splitEqually.isPending;
@@ -355,6 +370,8 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
           onRequestOverride={async () => null}
           onClose={() => setPayingBill(null)}
           onSettle={onPaySettle}
+          cashTotal={cashTotal !== payingBill.totalAmount ? cashTotal : undefined}
+          cashRule={cashRule}
           tipsEnabled={tipsEnabled}
           cashRegisterId={cashRegisterId}
           cashSessionId={cashSessionId}
@@ -371,16 +388,7 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
         onVerified={(result) => approval?.answer(result)}
       />
 
-      {/* Per-bill receipt */}
-      {receipt ? (
-        <ReceiptPreviewDialog
-          open
-          invoiceId={receipt.invoiceId}
-          invoiceNumber={receipt.invoiceNumber}
-          receiptHtml={receipt.receiptHtml}
-          onClose={() => setReceipt(null)}
-        />
-      ) : null}
+      {receiptWindow}
     </>
   );
 };

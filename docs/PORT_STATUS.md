@@ -2393,6 +2393,10 @@ the one before it has been reviewed.
   check: [record](audits/2026-12-22-pos-multi-currency-browser-check.md). The close of a shift answers
   `currencies[]`; `GET /pos/payment-accounts` and `GET /returns/invoices/{id}` gained an optional key. The owner's
   approval of the deviations and of the points in the record is open
+- [x] Cash rounding next to another currency, split bills included; a new till rate far from the one in force is
+  confirmed first, approvers are told (notice and header button), an old rate is marked (no migration, no new route; ADR
+  sections 15 and 16).
+  `PosTillCurrencyRoundingIT`, `PosTillCurrencySyncIT`, `RefundPayoutTest`; the owner's approval is open
 - [ ] Android till (planned separately)
 
 ## Company time zone (ADR-S105, V864; deviation from Nest)

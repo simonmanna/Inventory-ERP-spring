@@ -62,7 +62,9 @@ account of another currency by conversion without a change of schema.
 ### 2. Prices stay in the company's currency
 
 The bill is an invoice in the functional currency, as today. The till shows the amount due in each accepted currency.
-Cash rounding stays a rule of the functional currency: a cash leg in any currency makes the bill due at its cash total.
+Cash rounding stays a rule of the functional currency: money in another currency counts at its value, and only
+functional cash is rounded, coming in and going out (section 15; until 2026-12-23 a cash leg in any currency made the
+whole bill due at its cash total).
 
 ### 3. Till currencies and drawers
 
@@ -117,6 +119,7 @@ Cash rounding stays a rule of the functional currency: a cash leg in any currenc
 - Only one tender may be more than what is still owed, and it must be cash.
 - Change is a list of cash legs from the drawers of this shift. Their values (foreign legs at the sell rate) must add up
   exactly to the change due. A foreign amount that does not divide exactly is completed in the functional currency.
+  Where the company rounds its cash, that functional leg is what is left in whole steps (section 15).
 - A leg that is larger than the drawer's balance in its currency is refused, naming the currency.
 - **Suggestions.** One function, the same on every client, so that the Android till can port it as it is:
   1. all of it in the functional currency (preselected);
@@ -201,6 +204,45 @@ The phases merge one at a time into a branch that is also deployed. An installat
 whether till currencies can be set up and foreign tenders taken. It is switched on in tests, and on an installation only
 after the reconciliation gate has passed. Switching it off again stops new foreign tenders; drawers that already hold
 foreign cash are still counted, banked and reported.
+
+### 15. Cash rounding next to another currency (2026-12-23)
+
+A company that rounds its cash (100 for UGX) rounds what is paid and given in **its own notes and coins**, nothing else:
+
+- **Money in another currency counts at its exact value, like mobile money.** 5 USD at 3,750 pay 18,750 of a bill. What
+  is paid next to it in functional cash is rounded; what is paid next to it by mobile money, card or bank is not.
+- **A rest that no coin can pay is dropped.** 32 USD at 3,750 (120,000) settle a bill of 120,040; the 40 are the
+  rounding of the bill.
+- **Change and refunds in functional cash are given in whole steps.** 10,375 of change is 10,400, and 40 is nothing. The
+  difference to what was due goes to the account "Rounding Differences", as one line `Cash rounding · till` in the entry
+  of the payment. The cash of one refund is rounded once, whatever number of payments it goes back on.
+- **Notes of another currency are never rounded.** They already are whole notes.
+- With `appliesTo: all` the bill is rounded first, then the functional cash next to the other currency.
+- A split bill is rounded like any other bill (it was not, in the functional currency either).
+
+| Bill 120,875, steps of 100 | Paid | The bill | To the rounding account |
+|---|---|---|---|
+| 5 USD at 3,750 and mobile money | 18,750 + 102,125 | 120,875 | nothing |
+| 5 USD at 3,750 and cash | 18,750 + 102,100 | 120,850 | 25, by the bill's rounding line |
+| 35 USD at 3,750, change in shillings | 131,250 − 10,400 | 120,875 | 25, by the payment's line |
+| 10 USD at 3,755 and cash | 37,550 + 83,300 | 120,850 | 25, by the bill's rounding line |
+
+With `nearest` a rounding is never more than half a step. Before, the whole bill was rounded as soon as
+any cash was in it, whatever its currency: at a rate that does not end in 00 a sale could stay open for an amount that no
+payment covers, and change could be due in coins that do not exist. A sale in functional currency alone runs the code it
+ran before.
+
+### 16. A wrong or an old rate (2026-12-23)
+
+- **A rate far from the one in force has to be confirmed.** 37,500 typed for 3,750 is refused (409
+  `TILL_RATE_LARGE_CHANGE`, with both rates and the change in percent) until it is sent again as confirmed. The limit is
+  10 % unless the company sets another one; the first rate of a currency is held against its other side.
+- **Whoever may approve is told** that a rate waits: a notice with the new rate, the one in force and the reason, which
+  opens the Currency page. The list there shows both sides of a till rate as one decision, the change in percent, the
+  reason and who entered it. The person who entered it gets no notice and still cannot decide. The web app shows its
+  notices on no page yet, so its header has a button of its own, "Rates to approve: 2", for whoever may decide.
+- **The payment window says since when the rate holds**, in amber once it is older than 24 hours (a setting; 0 = never).
+  It does not stop the sale: a shop must be able to sell while its manager is away.
 
 ## Numeric proofs
 
@@ -396,6 +438,10 @@ All are additions. A client that sends none of the new fields is served as befor
 | 14 | The variance approval threshold compares the functional difference | It compares the functional difference plus the absolute difference of each other currency at its carrying value (built in MC-3) |
 | 15 | A cash or bank account can be the drawer of any number of registers for another currency (MC-1) | One register per drawer account and currency; treasury, expenses and petty cash refuse such an account (built in MC-3) |
 
+| 16 | Cash rounding, for a sale with money in another currency | Only the functional cash is rounded, in, out and in refunds; the rest too small for any coin is dropped; payments carry a `Cash rounding · till` line. Split bills are rounded too (section 15) |
+| 17 | A rate is stored as entered | A till rate more than 10 % (a setting) from the one in force is refused until it is confirmed; approvers get a notice and a button in the header; the till marks a rate older than 24 hours (a setting) (section 16) |
+| 18 | What a device sends through the sync is checked like a request | Work a device already did is booked as it happened: a shift close without the counts of other currencies, a refund without a pay-out rule (then in the functional currency) and a no-sale opening without approval are accepted |
+
 ## Points still open for the owner
 
 1. Two rates are the default for a new till currency; one rate is a switch.
@@ -417,3 +463,5 @@ All are additions. A client that sends none of the new fields is served as befor
     shift open on the server until someone closes it by hand.
 12. Changing money at the drawer (a pay-in of one currency against cash of another) is not offered (MC-3); a shop buys
     or sells currency through treasury, and a shift only banks.
+13. The two limits of section 16: a new rate is asked about from 10 % on, a rate is marked as old after 24 hours. Both are
+    settings of the company.

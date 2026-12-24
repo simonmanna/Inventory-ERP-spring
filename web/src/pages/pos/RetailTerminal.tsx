@@ -25,7 +25,7 @@ import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
-import { offlineReceiptInfo, type BillPaid } from './bill-text';
+import { billPaid, offlineReceiptInfo, type BillPaid } from './bill-text';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import { VoidItemDialog } from './VoidItemDialog';
 import { CancelOrderDialog } from './CancelOrderDialog';
@@ -1260,7 +1260,7 @@ const RetailTerminal: React.FC = () => {
     }
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
     if (useCartStore.getState().operationPending) throw stillConfirming(); // never paid twice
     if (!(await cartPriced())) throw new Error(tx('The server has not answered with a price yet. Try again.'));
     if (!serverUnreachable() && Number(quoteRef.current.data?.total) !== Number(total)) {
@@ -1280,9 +1280,8 @@ const RetailTerminal: React.FC = () => {
       ? (priced.subtotal > 0 ? Math.min(100, (transactionDiscountAmount / priced.subtotal) * 100) : 0)
       : transactionDiscountPercent;
     const saleLines = cartToReceiptLines(lines.map(atChargedPrice));
-    // ADR-S106: with another currency in the sale the cash handed over is on its tenders; its value is what was
-    // paid plus the change.
-    const handedOver = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
+    /** What was handed over and given back, as this till knows it. */
+    const paid = billPaid(input, billed);
 
     const finishSale = (res: any) => {
       approval.current = null;
@@ -1299,7 +1298,7 @@ const RetailTerminal: React.FC = () => {
       });
       if (!isCredit) {
         setDisplayPaid({
-          invoiceNumber: res.invoiceNumber, total: billed, tendered: handedOver, change: Number(res.change ?? 0),
+          invoiceNumber: res.invoiceNumber, total: billed, tendered: paid.tendered, change: Number(res.change ?? 0),
           changeText: res.changeLines?.length ? changeText(res, fmt) : undefined,
         });
       }
@@ -1323,12 +1322,9 @@ const RetailTerminal: React.FC = () => {
         lines: saleLines, total: billed, invoiceNumber: number,
         discountPercent: transactionDiscountPercent, discountAmount: priced.discount, customerName: customer?.name,
         tax: priced.tax, rounding: billed - total, info: offlineReceiptInfo(number, posUser?.firstName),
-        paid: isCredit ? undefined : {
-          tenders: input.tenders.map((t) => ({ method: t.method, amount: t.amount })),
-          tendered: handedOver, change: Math.max(0, handedOver - billed),
-        },
+        paid: isCredit ? undefined : paid,
       });
-      if (!isCredit) setDisplayPaid({ invoiceNumber: number, total: billed, tendered: handedOver, change: Math.max(0, handedOver - billed) });
+      if (!isCredit) setDisplayPaid({ invoiceNumber: number, total: billed, tendered: paid.tendered, change: paid.change, changeText: paid.changeText });
       forgetQtyEdits();
       clearCart();
       setCustomer(null);

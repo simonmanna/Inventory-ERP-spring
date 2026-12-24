@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PAPER_COLUMNS, billText, lineDiscount, offlineReceiptInfo, paperTime, wrapText, type BillInput } from '../bill-text';
+import { PAPER_COLUMNS, billPaid, billText, lineDiscount, offlineReceiptInfo, paperTime, wrapText, type BillInput } from '../bill-text';
 
 const shop = { businessName: 'Corner Shop', contact: ['Plot 1, Main Street', 'Tel: 0700 000 000'], taxId: '1000000000', footer: 'Goods sold are not returned.\nThank you!' };
 const bill = (over: Partial<BillInput>): string => billText({
@@ -37,6 +37,12 @@ describe('the receipt a till prints without the server', () => {
     expect(flat(text)).toContain('gift box');
   });
 
+  it('prints a discount of 3.3 % as 3.3 %, in a currency without decimals too', () => {
+    const line = { name: 'Cream liqueur', quantity: 1, unitPrice: 95000, discountPercent: 3.3 };
+    expect(bill({ lines: [line], total: 91865 })).toContain('(discount 3.3%: -3,135)');
+    expect(bill({ lines: [{ ...line, discountPercent: 0 }], discountPercent: 3.3, total: 91865 })).toContain('(3.3%)');
+  });
+
   it('shows rows that lead to the total: line discounts, the order discount and cash rounding', () => {
     const text = flat(bill({
       lines: [
@@ -66,6 +72,33 @@ describe('the receipt a till prints without the server', () => {
     expect(text).toContain('Paid: Mobile Money UGX 2,000');
     expect(text).toContain('Cash tendered UGX 10,000');
     expect(text).toContain('Change UGX 5,000');
+    expect(text).not.toContain('Rounding');
+  });
+
+  it('names money in another currency, the change as it is given and what that was rounded by', () => {
+    const usd = { method: 'cash' as const, amount: 120875, tenderCurrency: 'USD', tenderAmount: 35, rateId: 'r' };
+    const paid = billPaid({ tenders: [usd], change: [{ currency: 'UGX', amount: 10400 }], changeValue: 10375, changeGiven: 10400 }, 120875);
+    expect(paid).toEqual({ tenders: [{ method: 'cash', amount: 120875, handed: 'USD 35' }], tendered: 131250, change: 10400, rounding: 25 });
+    const text = flat(bill({ paid, total: 120875, methodLabel: () => 'Cash' }));
+    expect(text).toContain('Paid: Cash USD 35 UGX 120,875 Cash tendered UGX 131,250 Rounding UGX 25 Change UGX 10,400');
+
+    const nothing = billPaid({ tenders: [{ ...usd, amount: 119960, tenderAmount: 32 }], changeValue: 40, changeGiven: 0 }, 119960);
+    expect(flat(bill({ paid: nothing }))).toContain('Cash tendered UGX 120,000 Rounding UGX -40 Change UGX 0');
+  });
+
+  it('lists the change by currency when part of it is in another one', () => {
+    const paid = billPaid({
+      tenders: [{ method: 'cash', amount: 120900, tenderAmount: 150000 }], changeValue: 29100, changeGiven: 29075,
+      change: [{ currency: 'USD', amount: 5, rateId: 's' }, { currency: 'UGX', amount: 10300 }],
+    }, 120900);
+    expect(paid.changeText).toBe('USD 5 + UGX 10,300');
+    expect(bill({ paid })).toContain('  USD 5 + UGX 10,300');
+  });
+
+  it('a cash tip is not part of the change; a sale in one currency reads as before', () => {
+    expect(billPaid({ tenders: [{ method: 'cash', amount: 5000 }], amountTendered: 10000, changeValue: 4000, changeGiven: 4000 }, 5000))
+      .toEqual({ tenders: [{ method: 'cash', amount: 5000 }], tendered: 10000, change: 4000 });
+    expect(billPaid({ tenders: [{ method: 'cash', amount: 5000 }], amountTendered: 10000 }, 5000).change).toBe(5000);
   });
 
   it('prints no prices on a kitchen ticket', () => {
