@@ -853,13 +853,20 @@ public class SalesReportFacts {
      * see) and, optionally, one category. The same rows the sales reports show.
      */
     public List<ProductMonth> productMonths(LocalDate from, LocalDate to, List<String> branchIds, String categoryId) {
-        Filter f = new Filter(from, to, branchIds == null ? List.of() : branchIds, null, null, null, categoryId, null,
-                null, null, null, null, null, null, null, null, null, null);
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        if (categoryId != null) {
+            f = f.with(SalesReportKit.CATEGORY, List.of(categoryId));
+        }
+        db.forReports();
         Map<String, ProductMonth> out = new LinkedHashMap<>();
         Sql s = base(f, "SELECT f.\"productId\" AS p, " + Dim.MONTH.sql() + " AS m, f.type AS t, sum(f.\"baseQty\") AS q,"
                 + " sum(f.revenue) AS r, sum(f.discount) AS d, sum(f.tax) AS x, sum(f.cost) AS c, count(*) AS n,"
                 + " count(*) FILTER (WHERE f.\"actualCost\") AS a");
-        s.add(" GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        // the fact also holds lines without a product (menu items, service charge): they have no product month
+        s.add(" AND f.\"productId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
         for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
             String key = r.get("p") + "|" + r.get("m");
             ProductMonth prev = out.getOrDefault(key, new ProductMonth(str(r.get("p")), str(r.get("m")),
