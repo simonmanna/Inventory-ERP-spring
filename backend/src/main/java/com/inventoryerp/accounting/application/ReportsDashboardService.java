@@ -4,6 +4,7 @@ import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.web.JsonConfig;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -90,7 +91,7 @@ public class ReportsDashboardService {
                 + where).param("org", org).query(String.class).single()));
     }
 
-    /** Recent invoices, payments and journal entries, newest first. */
+    /** Recent invoices, payments and journal entries, newest first. An old balance is only a journal entry here. */
     @Transactional(readOnly = true)
     public Map<String, Object> activity(int limit) {
         String org = TenantContext.organizationId();
@@ -98,7 +99,8 @@ public class ReportsDashboardService {
         for (Map<String, Object> d : SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentType\"::text AS type, d.\"documentNumber\","
                 + " d.\"totalAmount\", d.\"createdAt\", p.name AS partner FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\""
                 + " WHERE d.\"organizationId\" = :org AND d.\"documentType\"::text IN ('sales_invoice', 'vendor_bill', 'credit_note')"
-                + " ORDER BY d.\"createdAt\" DESC LIMIT :lim").param("org", org).param("lim", limit))) {
+                + " AND " + OpeningDocument.not("d") + " ORDER BY d.\"createdAt\" DESC LIMIT :lim").param("org", org)
+                .param("lim", limit))) {
             String type = (String) d.get("type");
             items.add(body("id", d.get("id"), "type", type,
                     "description", d.get("documentNumber") + " · " + (d.get("partner") != null ? d.get("partner") : ""),

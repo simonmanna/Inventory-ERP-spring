@@ -1,5 +1,6 @@
 package com.inventoryerp.reporting.application;
 
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportPeriod;
@@ -10,8 +11,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -21,6 +24,10 @@ import org.springframework.stereotype.Component;
  * filter (branch, cost center, partner, account, journal, source, analytic dimensions, posting status). Balance
  * affecting entries are {@code posted} and {@code reversed} (a reversal is its own posted entry, so the pair nets to
  * zero); {@code ALL} adds drafts. Branch and cost center are the line's, falling back to the entry's.
+ *
+ * <p>A figure over a period holds what happened in it. An old balance taken over from other books (ADR-S108) was only
+ * entered in the period: it says where the company started. So it is left out of the movement and is part of {@link
+ * #opening}, and opening plus movement is still the ledger by posting date.
  */
 @Component
 public class LedgerAggregator {
@@ -36,6 +43,27 @@ public class LedgerAggregator {
 
     /** A SQL {@code WHERE} fragment over {@code l} (line) and {@code e} (entry) with positional parameters. */
     record Where(String sql, List<Object> params) {}
+
+    /** Which entries of a period are read: what happened in it, the old balances entered in it, or both. */
+    enum Entries { MOVEMENTS, OLD_BALANCES, ALL }
+
+    /**
+     * The old balances entered in a period, which a report shows apart.
+     *
+     * @param amounts accountId → [Σ baseDebit, Σ baseCredit], only accounts where they add up to something
+     * @param journals the journals they are in, to list them
+     */
+    record OldBalances(Map<String, BigDecimal[]> amounts, List<String> journals) {
+
+        boolean on(String accountId) {
+            return amounts.containsKey(accountId);
+        }
+    }
+
+    /**
+     * What the accounts carry into a period: the balance of the day before and the old balances entered in the period.
+     */
+    record Opening(Map<String, BigDecimal[]> balances, OldBalances old) {}
 
     private static final Pattern DIMENSION_KEY = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,63}");
 
@@ -59,6 +87,36 @@ public class LedgerAggregator {
                         rs.getString("name"), nz(rs.getString("category")), nz(rs.getString("section")), nz(rs.getString("nb")))))
                 .list();
         return out;
+    }
+
+    /** The opening figures of a period, with its old balances. */
+    Opening opening(ReportContext ctx, ReportPeriod period) {
+        Map<String, BigDecimal[]> balances = balances(ctx, new ReportPeriod("OPEN", "", null, period.from()
+                .minusDays(1)));
+        OldBalances old = oldBalances(ctx, period);
+        old.amounts().forEach((id, v) -> balances.merge(id, v, (a, b) -> new BigDecimal[] {a[0].add(b[0]),
+            a[1].add(b[1])}));
+        return new Opening(balances, old);
+    }
+
+    /**
+     * The old balances entered in a period. None for a report on named journals or sources: it lists theirs as lines.
+     */
+    OldBalances oldBalances(ReportContext ctx, ReportPeriod period) {
+        Map<String, BigDecimal[]> amounts = new LinkedHashMap<>();
+        Set<String> journals = new LinkedHashSet<>();
+        if (!named(ctx.request())) {
+            Where w = where(ctx.organizationId(), ctx.request(), ctx.zone(), period.from(), period.to(),
+                    Entries.OLD_BALANCES);
+            for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d,"
+                    + " sum(l.\"baseCredit\") AS c, array_agg(DISTINCT e.\"journalId\") AS journals FROM \"JournalLine\" l"
+                    + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\"" + w.sql() + " GROUP BY l.\"accountId\""
+                    + " HAVING sum(l.\"baseDebit\") <> sum(l.\"baseCredit\")").params(w.params()))) {
+                amounts.put((String) r.get("accountId"), new BigDecimal[] {SqlRows.dec(r, "d"), SqlRows.dec(r, "c")});
+                ((List<?>) r.get("journals")).forEach(j -> journals.add((String) j));
+            }
+        }
+        return new OldBalances(amounts, List.copyOf(journals));
     }
 
     /** accountId → [Σ baseDebit, Σ baseCredit] for one period (a point-in-time period has no lower bound). */
@@ -133,9 +191,9 @@ public class LedgerAggregator {
     }
 
     /** Journal lines of a period, oldest first, with entry, account, partner, branch and cost center names. */
-    public List<Map<String, Object>> lines(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to,
-            int limit, int offset) {
-        Where w = where(org, r, zone, from, to);
+    List<Map<String, Object>> lines(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to,
+            Entries entries, int limit, int offset) {
+        Where w = where(org, r, zone, from, to, entries);
         List<Object> params = new ArrayList<>(w.params());
         params.add(limit);
         params.add(offset);
@@ -158,17 +216,18 @@ public class LedgerAggregator {
     }
 
     /** Number of lines and their debit / credit totals for the same filter. */
-    public Map<String, Object> lineTotals(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to) {
-        Where w = where(org, r, zone, from, to);
+    Map<String, Object> lineTotals(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to,
+            Entries entries) {
+        Where w = where(org, r, zone, from, to, entries);
         return SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(l.\"baseDebit\"), 0) AS d,"
                 + " coalesce(sum(l.\"baseCredit\"), 0) AS c FROM \"JournalLine\" l JOIN \"JournalEntry\" e"
                 + " ON e.id = l.\"journalEntryId\"" + w.sql()).params(w.params()));
     }
 
     /** Debit / credit of the first {@code skip} lines in listing order (running balance of a later page). */
-    public Map<String, Object> skippedTotals(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to,
-            int skip) {
-        Where w = where(org, r, zone, from, to);
+    Map<String, Object> skippedTotals(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to,
+            Entries entries, int skip) {
+        Where w = where(org, r, zone, from, to, entries);
         List<Object> params = new ArrayList<>(w.params());
         params.add(skip);
         return SqlRows.one(jdbc.sql("SELECT coalesce(sum(d), 0) AS d, coalesce(sum(c), 0) AS c FROM (SELECT"
@@ -177,7 +236,17 @@ public class LedgerAggregator {
                 + " l.\"lineNumber\", l.id LIMIT ?) s").params(params));
     }
 
+    /** The report asks for some journals or sources by name: it lists what is in them, old balances too. */
+    static boolean named(ReportRequest r) {
+        return !r.journalIds().isEmpty() || !r.sourceTypes().isEmpty();
+    }
+
+    /** What happened in a period, or with no {@code from} every entry up to a day. */
     Where where(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to) {
+        return where(org, r, zone, from, to, Entries.MOVEMENTS);
+    }
+
+    Where where(String org, ReportRequest r, ZoneId zone, LocalDate from, LocalDate to, Entries entries) {
         StringBuilder sql = new StringBuilder(" WHERE l.\"organizationId\" = ?");
         List<Object> params = new ArrayList<>();
         params.add(org);
@@ -197,6 +266,11 @@ public class LedgerAggregator {
                         + " AND NOT (coalesce(e.\"sourceType\", '') = 'reversal' AND EXISTS (SELECT 1 FROM"
                         + " \"JournalEntry\" ce WHERE ce.id = e.\"reversalOfId\" AND ce.\"sourceType\" IN"
                         + " ('period_close', 'fiscal_year_close')))");
+            }
+            if (entries == Entries.OLD_BALANCES) {
+                sql.append(LedgerQueries.OLD_BALANCES);
+            } else if (entries == Entries.MOVEMENTS && !named(r)) {
+                sql.append(LedgerQueries.MOVEMENTS);
             }
         }
         if (to != null) {

@@ -465,8 +465,8 @@ public class AuditReports implements ReportProvider {
     ReportBody anomalies(ReportContext ctx) {
         BigDecimal round = ctx.request().decimalOption("roundTo");
         List<Map<String, Object>> entries = SqlRows.list(jdbc.sql("SELECT e.id, e.\"entryNumber\", e.\"postingDate\","
-                + " e.\"createdAt\", e.description, e.\"sourceType\", " + MANUAL + " AS manual, sum(l.\"baseDebit\") AS"
-                + " amount, bool_or(c.key IN ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue')) AS sensitive,"
+                + " e.\"createdAt\", e.description, e.\"sourceType\", e.\"balanceDate\" IS NOT NULL AS old, " + MANUAL
+                + " AS manual, sum(l.\"baseDebit\") AS amount, bool_or(c.key IN ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue')) AS sensitive,"
                 + " coalesce(nullif(concat_ws(' ', u.\"firstName\", u.\"lastName\"), ''), e.\"createdBy\") AS \"createdBy\""
                 + " FROM \"JournalEntry\" e JOIN \"JournalLine\" l ON l.\"journalEntryId\" = e.id JOIN \"Account\" a ON"
                 + " a.id = l.\"accountId\" LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" LEFT JOIN \"User\" u"
@@ -475,12 +475,17 @@ public class AuditReports implements ReportProvider {
                 .params(ctx.organizationId(), from(ctx), to(ctx)));
         double sum = 0;
         double sq = 0;
+        int n = 0;
         for (Map<String, Object> e : entries) {
-            double v = dec(e.get("amount")).doubleValue();
-            sum += v;
-            sq += v * v;
+            // a balance taken over from other books is as large as it is: it says nothing about the usual size of an
+            // entry
+            if (!Boolean.TRUE.equals(e.remove("old"))) {
+                double v = dec(e.get("amount")).doubleValue();
+                sum += v;
+                sq += v * v;
+                n++;
+            }
         }
-        int n = entries.size();
         double mean = n == 0 ? 0 : sum / n;
         double sd = n < 2 ? 0 : Math.sqrt(Math.max(0, sq / n - mean * mean));
         BigDecimal limit = BigDecimal.valueOf(mean + 3 * sd).setScale(2, RoundingMode.HALF_UP);

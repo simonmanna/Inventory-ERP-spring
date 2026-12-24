@@ -235,6 +235,7 @@ public class MoneyOverviewService {
                         + " SUM(jl.\"baseDebit\") AS d, SUM(jl.\"baseCredit\") AS c FROM \"JournalLine\" jl"
                         + " JOIN \"JournalEntry\" je ON je.id = jl.\"journalEntryId\" WHERE jl.\"organizationId\" = :org"
                         + " AND jl.\"accountId\" IN (:ids) AND je.status::text = 'posted' AND je.\"reversalOfId\" IS NULL"
+                        + LedgerQueries.movements("je")
                         + " AND je.\"postingDate\" >= :start AND je.\"postingDate\" < :end GROUP BY je.id) x GROUP BY x.pos")
                 .param("org", orgId).param("ids", accountIds).param("start", FiscalPeriodControl.ts(range[0]))
                 .param("end", FiscalPeriodControl.ts(range[1])));

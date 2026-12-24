@@ -8,6 +8,7 @@ import static com.inventoryerp.sales.application.SalesDb.str;
 import static com.inventoryerp.sales.application.SalesDb.user;
 
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.invoicing.application.StatementService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
@@ -51,7 +52,8 @@ public class SalesStatementService {
 
     /**
      * Statement with optional {@code from}, {@code to}, {@code branchId}, {@code currencyCode}, {@code type}
-     * (invoice, credit_note, payment, ...). A filtered statement shows a filtered balance, and says so.
+     * (invoice, credit_note, payment, ...). A filtered statement shows a filtered balance, and says so: it starts at
+     * zero, or at the old balances entered in the period (ADR-S108) that match the filter.
      */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
@@ -103,12 +105,19 @@ public class SalesStatementService {
                     params.add(q.get("to"));
                 }
             }
+            String tables = " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
+                    + " JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"Currency\" c ON (c.id = l.\"currencyId\" OR c.code = l.\"currencyId\")";
+            StatementService.OldBalances old = StatementService.oldBalances(true, sql -> db.jdbc().sql(sql)
+                    .params(params), tables + where);
+            out.remove("oldBalances");
+            old.addTo(out);
             List<Map<String, Object>> lines = new ArrayList<>();
-            BigDecimal running = BigDecimal.ZERO;
+            BigDecimal running = old.total();
             for (Map<String, Object> r : db.rows("SELECT e.\"postingDate\" AS date, e.\"entryNumber\", e.\"sourceType\", l.description, l.\"baseDebit\" AS debit,"
-                    + " l.\"baseCredit\" AS credit, l.\"branchId\", d.\"documentNumber\" FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                    + " JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"Currency\" c ON (c.id = l.\"currencyId\" OR c.code = l.\"currencyId\") LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\""
-                    + where + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"", params)) {
+                    + " l.\"baseCredit\" AS credit, l.\"branchId\", d.\"documentNumber\"" + tables
+                    + " LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\""
+                    + where + LedgerQueries.MOVEMENTS
+                    + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"", params)) {
                 running = running.add(dec(r.get("debit"))).subtract(dec(r.get("credit")));
                 r.put("reference", r.get("documentNumber") != null ? r.get("documentNumber") : r.get("entryNumber"));
                 r.put("balance", money(running).toPlainString());

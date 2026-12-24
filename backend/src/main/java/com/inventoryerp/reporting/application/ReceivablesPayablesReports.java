@@ -10,6 +10,8 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.reporting.application.LedgerAggregator.AccountInfo;
+import com.inventoryerp.reporting.application.LedgerAggregator.Entries;
+import com.inventoryerp.reporting.application.LedgerAggregator.OldBalances;
 import com.inventoryerp.reporting.application.OpenItems.Item;
 import com.inventoryerp.reporting.spi.FilterKey;
 import com.inventoryerp.reporting.spi.OptionSpec;
@@ -21,6 +23,7 @@ import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportPeriod;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -205,8 +208,11 @@ public class ReceivablesPayablesReports implements ReportProvider {
         return "over";
     }
 
+    /**
+     * Age of an item on the day; an item without a date to count from (an old balance without a due date) has none: 0.
+     */
     static long days(Item i, LocalDate asOf, String basis) {
-        LocalDate ref = "DOCUMENT_DATE".equals(basis) || i.dueDate() == null ? i.issueDate() : i.dueDate();
+        LocalDate ref = "DOCUMENT_DATE".equals(basis) ? i.issueDate() : i.dueDate();
         return ref == null ? 0 : ChronoUnit.DAYS.between(ref, asOf);
     }
 
@@ -292,17 +298,22 @@ public class ReceivablesPayablesReports implements ReportProvider {
                 continue;
             }
             rows.add(Obj.of("_id", i.id(), "partnerId", i.partnerId(), "partner", i.partnerName(), "number",
-                    i.number(), "kind", i.kind(), "issueDate", i.issueDate(), "dueDate", i.dueDate(), "currency",
-                    i.currency(), "total", i.total(), "residual", i.residual(), "days", Math.max(0, d), "bucket",
-                    labels.get(bucket(d, lim)), "status", d > 0 ? "overdue" : "not due", "_route", i.route()));
+                    i.number(), "oldNumber", i.oldNumber(), "kind", i.kind(), "issueDate", i.issueDate(), "dueDate",
+                    i.dueDate(), "currency", i.currency(), "total", i.total(), "residual", i.residual(), "days",
+                    Math.max(0, d), "bucket", labels.get(bucket(d, lim)), "status", d > 0 ? "overdue" : "not due",
+                    "_route", i.route()));
         }
         if (minDays > 0) {
             rows.sort((a, b) -> Long.compare((Long) b.get("days"), (Long) a.get("days")));
         }
-        Tables.Builder t = new Tables.Builder(ctx.zone(), text("partner", "AR".equals(side) ? "Customer"
+        List<Column> cols = new ArrayList<>(List.of(text("partner", "AR".equals(side) ? "Customer"
                 : "Supplier"), text("number", "Document"), text("kind", "Type"), date("issueDate", "Date"),
                 date("dueDate", "Due"), text("currency", "Currency"), money("total", "Amount"), money("residual",
-                        "Open"), number("days", "Days overdue"), text("bucket", "Bucket"), text("status", "Status"));
+                        "Open"), number("days", "Days overdue"), text("bucket", "Bucket"), text("status", "Status")));
+        if (rows.stream().anyMatch(r -> r.get("oldNumber") != null)) {
+            cols.add(2, text("oldNumber", "AR".equals(side) ? "Old invoice" : "Old bill"));
+        }
+        Tables.Builder t = new Tables.Builder(ctx.zone(), cols);
         if (flat) {
             rows.forEach(r -> t.line(r, r.get("_route") == null ? Map.of() : Map.of("_row", Drill.route((String) r
                     .get("_route")))));
@@ -351,14 +362,14 @@ public class ReceivablesPayablesReports implements ReportProvider {
             return t.build(false);
         }
         var r = ctx.request().withAccounts(control);
-        LedgerAggregator.Where wOpen = ledger.where(ctx.organizationId(), r, ctx.zone(), null, ctx.current().from()
-                .minusDays(1));
-        Map<String, BigDecimal> openings = new LinkedHashMap<>();
-        for (Map<String, Object> o : SqlRows.list(jdbc.sql("SELECT l.\"partnerId\", sum(l.\"baseDebit\" -"
-                + " l.\"baseCredit\") AS v FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                + wOpen.sql() + " GROUP BY l.\"partnerId\"").params(wOpen.params()))) {
-            openings.put(o.get("partnerId") == null ? "" : (String) o.get("partnerId"), SqlRows.dec(o, "v"));
-        }
+        Map<String, BigDecimal> openings = perPartner(ledger.where(ctx.organizationId(), r, ctx.zone(), null,
+                ctx.current().from().minusDays(1)), null);
+        // old balances entered in the period (ADR-S108) are part of the opening balance, and shown apart
+        java.util.Set<String> journals = new java.util.TreeSet<>();
+        Map<String, BigDecimal> old = LedgerAggregator.named(r) ? Map.of()
+                : perPartner(ledger.where(ctx.organizationId(), r, ctx.zone(), ctx.current().from(), ctx.current().to(),
+                Entries.OLD_BALANCES), journals);
+        old.forEach((k, v) -> openings.merge(k, v, BigDecimal::add));
         LedgerAggregator.Where w = ledger.where(ctx.organizationId(), r, ctx.zone(), ctx.current().from(),
                 ctx.current().to());
         List<Object> params = new ArrayList<>(w.params());
@@ -376,7 +387,7 @@ public class ReceivablesPayablesReports implements ReportProvider {
                     k -> new ArrayList<>()).add(l);
         }
         for (String pid : openings.keySet()) {
-            if (openings.get(pid).signum() != 0) {
+            if (openings.get(pid).signum() != 0 || old.getOrDefault(pid, BigDecimal.ZERO).signum() != 0) {
                 byPartner.putIfAbsent(pid, new ArrayList<>());
             }
         }
@@ -387,6 +398,17 @@ public class ReceivablesPayablesReports implements ReportProvider {
                     "partner");
             t.add("header", 0, true, Obj.of("_id", "P:" + p.getKey(), "description", (name == null ? "(no partner)"
                     : name) + " — opening balance", "balance", running), Map.of(), false);
+            BigDecimal was = old.getOrDefault(p.getKey(), BigDecimal.ZERO);
+            if (was.signum() != 0) {
+                Map<String, Object> drill = new LinkedHashMap<>(GlReports.oldLines(ctx, ctx.current(),
+                        new OldBalances(Map.of(), List.copyOf(journals)), control).params());
+                if (!p.getKey().isEmpty()) {
+                    drill.put("partnerIds", List.of(p.getKey()));
+                }
+                t.add("kpi", 1, false, Obj.of("_id", "OLD:" + p.getKey(), "description", GlReports.OLD_BALANCES,
+                        "balance", ar ? was : was.negate()), Map.of("balance", Drill.report(LedgerReports.JOURNAL_LINES,
+                        drill)), false);
+            }
             BigDecimal d = BigDecimal.ZERO;
             BigDecimal c = BigDecimal.ZERO;
             for (Map<String, Object> l : p.getValue()) {
@@ -419,6 +441,24 @@ public class ReceivablesPayablesReports implements ReportProvider {
                     "balance", v), Map.of(), false));
         }
         return t.build(false);
+    }
+
+    /**
+     * partnerId ("" for none) → Σ debit − credit of the lines read; {@code journals}, if given, gets their journals.
+     */
+    private Map<String, BigDecimal> perPartner(LedgerAggregator.Where w, java.util.Set<String> journals) {
+        Map<String, BigDecimal> out = new LinkedHashMap<>();
+        for (Map<String, Object> o : SqlRows.list(jdbc.sql("SELECT l.\"partnerId\", sum(l.\"baseDebit\" -"
+                + " l.\"baseCredit\") AS v" + (journals == null ? ""
+                : ", array_agg(DISTINCT e.\"journalId\") AS journals")
+                + " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\"" + w.sql()
+                + " GROUP BY l.\"partnerId\"").params(w.params()))) {
+            out.put(o.get("partnerId") == null ? "" : (String) o.get("partnerId"), SqlRows.dec(o, "v"));
+            if (journals != null) {
+                ((List<?>) o.get("journals")).forEach(j -> journals.add((String) j));
+            }
+        }
+        return out;
     }
 
     private String partnerName(String id) {
@@ -490,16 +530,20 @@ public class ReceivablesPayablesReports implements ReportProvider {
         }
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("""
                 SELECT d."partnerId", pt.name AS partner, count(DISTINCT d.id) AS invoices, sum(pa.amount) AS paid,
-                       sum(pa.amount * greatest(0, extract(epoch FROM (p."paymentDate" - d."issueDate")) / 86400))
-                         / nullif(sum(pa.amount), 0) AS "avgDays",
+                       sum(pa.amount * greatest(0, extract(epoch FROM (p."paymentDate" - x.since)) / 86400))
+                         FILTER (WHERE x.since IS NOT NULL)
+                         / nullif(sum(pa.amount) FILTER (WHERE x.since IS NOT NULL), 0) AS "avgDays",
                        max(p."paymentDate") AS "lastPayment"
                 FROM "PaymentAllocation" pa
                 JOIN "Payment" p ON p.id = pa."paymentId"
                 JOIN "Document" d ON d.id = pa."documentId"
+                CROSS JOIN LATERAL (SELECT CASE WHEN {ordinary} THEN d."issueDate" ELSE company_day_start({oldDate}) END
+                  AS since) x
                 LEFT JOIN "Partner" pt ON pt.id = d."partnerId"
                 WHERE p."paymentDate" >= ? AND p."paymentDate" < ? AND d."organizationId" = ?
                   AND d."documentType"::text = 'sales_invoice' AND p.status::text <> 'cancelled' AND p."voidedAt" IS NULL
-                """ + f + " GROUP BY d.\"partnerId\", pt.name ORDER BY pt.name").params(p));
+                """.replace("{ordinary}", OpeningDocument.not("d")).replace("{oldDate}", OpeningDocument.oldDate("d"))
+                + f + " GROUP BY d.\"partnerId\", pt.name ORDER BY pt.name").params(p));
         Tables.Builder t = new Tables.Builder(ctx.zone(), text("partner", "Customer"), number("invoices",
                 "Invoices paid"), money("paid", "Paid in period"), number("avgDays", "Average days to pay"),
                 date("lastPayment", "Last payment"));

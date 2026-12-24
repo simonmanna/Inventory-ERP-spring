@@ -11,6 +11,7 @@ import com.inventoryerp.invoicing.application.SalesAnalysisService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.manufacturing.application.ManufacturingCostingService;
 import com.inventoryerp.manufacturing.application.ManufacturingCostingService.MarginScope;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -110,7 +111,8 @@ public class SalesKpiService {
                 + " d.\"issueDate\" AS date, d.\"partnerId\", d.\"branchId\", d.status::text AS status,"
                 + " d.\"totalAmount\" AS total, d.\"amountResidual\" AS residual FROM \"Document\" d WHERE"
                 + " d.\"organizationId\" = ? AND"
-                + " d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')");
+                + " d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')"
+                + (open ? "" : " AND " + OpeningDocument.not("d")));
         documentFilters(docs, params, v, open, "d", product == null ? null : "EXISTS (SELECT 1 FROM \"DocumentLine\" dl"
                 + " WHERE dl.\"documentId\" = d.id AND dl.\"productId\" = ?)");
         params.add(org);

@@ -2,6 +2,7 @@ package com.inventoryerp.reporting.application;
 
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.reporting.spi.ReportContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -27,6 +28,9 @@ import org.springframework.stereotype.Component;
  * null: {@code currencyId} holds the code, not a {@code Currency} id), null for the base currency; and a payment counts
  * as unapplied on a side only when its entry posted the partner's leg to that side's control accounts (a customer's
  * credit-note refund is no unapplied supplier payment).
+ *
+ * <p>A balance from other books (ADR-S108) has the date of the old invoice, where it is known, and without a due date
+ * it has none: it is open, but never overdue.
  */
 @Component("reportingOpenItems")
 public class OpenItems {
@@ -34,11 +38,12 @@ public class OpenItems {
     /**
      * One open item; {@code residual} is positive for amounts owed (a credit note is negative), in the document's
      * currency; {@code baseResidual} is the same at the document's rate, in base currency (what the control account
-     * carries), so totals across currencies add up (review 2026-11-15, R-9).
+     * carries), so totals across currencies add up (review 2026-11-15, R-9). {@code oldNumber} is the number of the old
+     * invoice behind a balance from other books, else null.
      */
     public record Item(String id, String kind, String number, String partnerId, String partnerName,
             LocalDate issueDate, LocalDate dueDate, BigDecimal total, BigDecimal residual, String currency,
-            String branchId, String route, BigDecimal baseResidual) {}
+            String branchId, String route, BigDecimal baseResidual, String oldNumber) {}
 
     private final JdbcClient jdbc;
 
@@ -77,7 +82,9 @@ public class OpenItems {
         for (Map<String, Object> r : SqlRows.list(spec(ctx, end, "SELECT d.id, d.\"documentType\"::text AS kind,"
                 + " d.\"documentNumber\" AS number, d.\"partnerId\", pt.name AS \"partnerName\", d.\"issueDate\","
                 + " d.\"dueDate\", d.\"totalAmount\" AS total, " + residual + " AS residual,"
-                + " " + currencyOf("d") + " AS currency, " + carryingRate("d") + " AS rate,"
+                + " " + currencyOf("d") + " AS currency, " + carryingRate("d") + " AS rate, "
+                + OpeningDocument.is("d") + " AS old, " + OpeningDocument.oldNumber("d") + " AS \"oldNumber\", "
+                + OpeningDocument.oldDate("d") + " AS \"oldDate\","
                 + " d.\"branchId\" FROM \"Document\" d JOIN \"Organization\" org ON org.id = d.\"organizationId\""
                 + " LEFT JOIN \"Partner\" pt ON pt.id = d.\"partnerId\" LEFT JOIN"
                 + " \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\")"
@@ -172,7 +179,7 @@ public class OpenItems {
                 + filters).params(p))) {
             Item i = item(ctx, r, "expense", SqlRows.dec(r, "residual"), "/expenses");
             out.add(new Item(i.id(), i.kind(), i.number(), i.partnerId(), i.partnerName(), i.issueDate(), i.dueDate(),
-                    i.total(), i.residual(), i.currency(), i.branchId(), i.route(), SqlRows.dec(r, "base")));
+                    i.total(), i.residual(), i.currency(), i.branchId(), i.route(), SqlRows.dec(r, "base"), null));
         }
         return out;
     }
@@ -201,12 +208,18 @@ public class OpenItems {
             String route) {
         String issue = Tables.day(r.get("issueDate"), ctx.zone());
         String due = Tables.day(r.get("dueDate"), ctx.zone());
+        if (Boolean.TRUE.equals(r.get("old"))) {
+            issue = r.get("oldDate") == null ? issue : Tables.day(r.get("oldDate"), ctx.zone());
+        } else if (due == null) {
+            due = issue;
+        }
         return new Item((String) r.get("id"), kind, (String) r.get("number"), (String) r.get("partnerId"),
                 r.get("partnerName") == null ? "(no partner)" : (String) r.get("partnerName"), issue == null ? null
-                        : LocalDate.parse(issue), due == null ? (issue == null ? null : LocalDate.parse(issue))
-                        : LocalDate.parse(due), SqlRows.dec(r, "total"), residual, (String) r.get("currency"),
-                (String) r.get("branchId"), route, r.get("rate") == null ? residual
-                        : residual.multiply(SqlRows.dec(r, "rate")).setScale(2, java.math.RoundingMode.HALF_UP));
+                        : LocalDate.parse(issue), due == null ? null : LocalDate.parse(due), SqlRows.dec(r, "total"),
+                residual, (String) r.get("currency"), (String) r.get("branchId"), route, r.get("rate") == null
+                ? residual
+                        : residual.multiply(SqlRows.dec(r, "rate")).setScale(2, java.math.RoundingMode.HALF_UP),
+                (String) r.get("oldNumber"));
     }
 
     static String route(String kind, String id) {

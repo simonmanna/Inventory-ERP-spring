@@ -48,33 +48,16 @@ public class ConsolidatedReportService {
         String org = TenantContext.organizationId();
         Instant from = LedgerQueries.date(fromRaw, AccountingDay.zone(jdbc));
         Instant to = LedgerQueries.dateEnd(toRaw, AccountingDay.zone(jdbc));
-        StringBuilder sql = new StringBuilder("SELECT l.\"accountId\", COALESCE(l.\"branchId\", '" + UNASSIGNED
-                + "') AS branch, sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c FROM \"JournalLine\" l JOIN"
-                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND e.status::text IN"
-                + " ('posted', 'reversed')");
-        if ("pl".equals(kind)) {
-            // period / year closing entries carry no branch: they would net every branch's P&L to zero (R-2)
-            sql.append(LedgerQueries.CLOSING_FILTER);
-        }
-        List<Object> params = new ArrayList<>(List.of(org));
-        if (from != null) {
-            sql.append(" AND e.\"postingDate\" >= ?");
-            params.add(FiscalPeriodControl.ts(from));
-        }
-        if (to != null) {
-            sql.append(" AND e.\"postingDate\" <= ?");
-            params.add(FiscalPeriodControl.ts(to));
-        }
-        sql.append(" GROUP BY 1, 2");
-        Map<String, Map<String, BigDecimal>> net = new LinkedHashMap<>();
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql(sql.toString()).params(params))) {
-            net.computeIfAbsent((String) r.get("accountId"), k -> new LinkedHashMap<>())
-                    .merge((String) r.get("branch"), SqlRows.dec(r, "d").subtract(SqlRows.dec(r, "c")), BigDecimal::add);
-        }
+        // a trial balance from a day on holds what happened since: old balances entered since (ADR-S108) come apart
+        boolean period = "tb".equals(kind) && from != null;
+        Map<String, Map<String, BigDecimal>> net = net(org, kind, from, to, period ? LedgerQueries.MOVEMENTS : "");
+        Map<String, Map<String, BigDecimal>> old = period ? net(org, kind, from, to, LedgerQueries.OLD_BALANCES)
+                : Map.of();
 
         List<Map<String, Object>> branches = new ArrayList<>(SqlRows.list(jdbc.sql("SELECT id, code, name FROM"
                 + " \"Branch\" WHERE \"organizationId\" = ? ORDER BY code").param(org)));
-        boolean hasUnassigned = net.values().stream().anyMatch(m -> m.containsKey(UNASSIGNED));
+        boolean hasUnassigned = java.util.stream.Stream.of(net, old).flatMap(m -> m.values().stream()).anyMatch(m -> m
+                .containsKey(UNASSIGNED));
         List<String> columns = new ArrayList<>();
         branches.forEach(b -> columns.add((String) b.get("id")));
         if (hasUnassigned) {
@@ -126,8 +109,62 @@ public class ConsolidatedReportService {
         } else {
             totals.put("net", columnTotals(columns, debitTotals));
         }
-        return Obj.of("statement", kind, "from", fromRaw, "to", toRaw, "branches", branches, "rows", rows,
+        Map<String, Object> out = Obj.of("statement", kind, "from", fromRaw, "to", toRaw, "branches", branches, "rows",
+                rows,
                 "totals", totals);
+        List<Map<String, Object>> oldRows = oldRows(old, columns);
+        if (!oldRows.isEmpty()) {
+            out.put("oldBalances", oldRows);
+        }
+        return out;
+    }
+
+    /** accountId → branch → debit less credit of the entries read. */
+    private Map<String, Map<String, BigDecimal>> net(String org, String kind, Instant from, Instant to,
+            String entries) {
+        StringBuilder sql = new StringBuilder("SELECT l.\"accountId\", COALESCE(l.\"branchId\", '" + UNASSIGNED
+                + "') AS branch, sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c FROM \"JournalLine\" l JOIN"
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND e.status::text IN"
+                + " ('posted', 'reversed')" + entries);
+        if ("pl".equals(kind)) {
+            // period / year closing entries carry no branch: they would net every branch's P&L to zero (R-2)
+            sql.append(LedgerQueries.CLOSING_FILTER);
+        }
+        List<Object> params = new ArrayList<>(List.of(org));
+        if (from != null) {
+            sql.append(" AND e.\"postingDate\" >= ?");
+            params.add(FiscalPeriodControl.ts(from));
+        }
+        if (to != null) {
+            sql.append(" AND e.\"postingDate\" <= ?");
+            params.add(FiscalPeriodControl.ts(to));
+        }
+        sql.append(" GROUP BY 1, 2");
+        Map<String, Map<String, BigDecimal>> net = new LinkedHashMap<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql(sql.toString()).params(params))) {
+            net.computeIfAbsent((String) r.get("accountId"), k ->
+                    new LinkedHashMap<>()).merge((String) r.get("branch"), SqlRows.dec(r, "d")
+                    .subtract(SqlRows.dec(r, "c")), BigDecimal::add);
+        }
+        return net;
+    }
+
+    /** Debit less credit per account and branch, only accounts where the old balances add up to something. */
+    private List<Map<String, Object>> oldRows(Map<String, Map<String, BigDecimal>> old, List<String> columns) {
+        Map<String, AccountMeta> meta = accounts.meta(old.keySet());
+        List<Map<String, Object>> rows = new ArrayList<>();
+        old.forEach((id, amounts) -> {
+            AccountMeta a = meta.get(id);
+            if (a != null && amounts.values().stream().anyMatch(v -> v.signum() != 0)) {
+                Map<String, BigDecimal> all = zero(columns);
+                all.putAll(amounts);
+                Map<String, Object> row = Obj.of("accountId", id, "code", a.code(), "name", a.name());
+                row.putAll(columnTotals(columns, all));
+                rows.add(row);
+            }
+        });
+        rows.sort((x, y) -> String.valueOf(x.get("code")).compareTo(String.valueOf(y.get("code"))));
+        return rows;
     }
 
     private static Map<String, BigDecimal> zero(List<String> columns) {

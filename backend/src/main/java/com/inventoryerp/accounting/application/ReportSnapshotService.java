@@ -178,16 +178,16 @@ public class ReportSnapshotService {
         // payables at the receipts' rate, in base currency, less unapplied supplier payments (stored as a credit in the
         // partner's total: total = Σ buckets − unapplied). Accounting Wave D1: plus the unpaid part of suppliers' credit
         // expenses.
-        List<Map<String, Object>> bills = SqlRows.list(jdbc.sql("SELECT b.\"partnerId\", b.\"dueDate\", b.\"issueDate\","
+        List<Map<String, Object>> bills = SqlRows.list(jdbc.sql("SELECT b.\"partnerId\", b.due,"
                 + " b.base AS \"amountResidual\", b.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b"
-                + " UNION ALL SELECT v.\"partnerId\", v.\"dueDate\", v.\"issueDate\", round(v.\"amountResidual\" * v.rate, 2),"
+                + " UNION ALL SELECT v.\"partnerId\", v.\"dueDate\", round(v.\"amountResidual\" * v.rate, 2),"
                 + " v.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT"
-                + " x.\"partnerId\", x.\"dueDate\", x.\"issueDate\", x.base, x.\"partnerName\" AS pname FROM ("
+                + " x.\"partnerId\", coalesce(x.\"dueDate\", x.\"issueDate\"), x.base, x.\"partnerName\" AS pname FROM ("
                 + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x").params(org, org, org, org));
         Map<Object, Map<String, Object>> buckets = new LinkedHashMap<>();
         for (Map<String, Object> bill : bills) {
-            Instant due = (Instant) (bill.get("dueDate") != null ? bill.get("dueDate") : bill.get("issueDate"));
-            long days = Math.max(0, BusinessZone.daysBetween(due, asOf));
+            Instant due = (Instant) bill.get("due"); // none: an old balance without a due date, never overdue
+            long days = due == null ? 0 : Math.max(0, BusinessZone.daysBetween(due, asOf));
             BigDecimal residual = SqlRows.dec(bill, "amountResidual");
             String bucket = days <= 0 ? "current" : days <= 30 ? "b1_30" : days <= 60 ? "b31_60" : days <= 90 ? "b61_90" : "b90p";
             Map<String, Object> b = buckets.computeIfAbsent(bill.get("partnerId"), k -> {
