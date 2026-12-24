@@ -162,7 +162,7 @@ public class DataQualityService {
             return i.atZone(java.time.ZoneId.of(zone)).toLocalDate();
         }
         if (v instanceof java.time.LocalDateTime ldt) {
-            return ldt.atZone(java.time.ZoneOffset.UTC).withZoneSameInstant(java.time.ZoneId.of(zone)).toLocalDate();
+            return ldt.toInstant(java.time.ZoneOffset.UTC).atZone(java.time.ZoneId.of(zone)).toLocalDate();
         }
         return LocalDate.parse(v.toString().substring(0, 10));
     }
