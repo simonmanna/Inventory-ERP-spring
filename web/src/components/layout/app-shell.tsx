@@ -139,7 +139,12 @@ import {
   PackagePlus,
   Siren,
   UsersRound,
-  DoorOpen, FileUp
+  DoorOpen, FileUp,
+  // marketing (ADR-S109)
+  Megaphone,
+  Repeat,
+  Send,
+  UserCheck,
 } from 'lucide-react';
 import { PERMISSIONS, REPORT_CATALOG } from '@erp/shared';
 import { useCanViewReport } from '@/features/reports/access-api';
@@ -373,8 +378,14 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/crm/customers', label: tx('Customers'), icon: Users2, permission: PERMISSIONS.crm.dealRead },
       { to: '/crm/cases', label: tx('Complaints & Requests'), icon: ClipboardCheck, permission: PERMISSIONS.crm.caseRead },
       { to: '/crm/sales-teams', label: tx('Sales Teams'), icon: UsersRound, permission: PERMISSIONS.crm.configure },
+      { to: '/crm/marketing', label: tx('Marketing Dashboard'), icon: Megaphone, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
+      { to: '/crm/marketing/campaigns', label: tx('Campaigns'), icon: Target, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
+      { to: '/crm/marketing/audiences', label: tx('Audiences'), icon: UserCheck, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
+      { to: '/crm/marketing/messages', label: tx('Messages'), icon: Send, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
+      { to: '/crm/marketing/follow-ups', label: tx('Follow-ups'), icon: Repeat, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
       { to: '/crm/reports', label: tx('CRM Reports'), icon: BarChart3, permission: PERMISSIONS.crm.reportRead, group: 'Reporting' },
       { to: '/crm/pricing', label: tx('Price Rules'), icon: Tags, permission: PERMISSIONS.crm.pricingRead, group: 'Configuration' },
+      { to: '/crm/marketing/settings', label: tx('Marketing Settings'), icon: Settings2, permission: PERMISSIONS.crm.marketingRead, group: 'Configuration' },
       { to: '/crm/settings', label: tx('CRM Settings'), icon: SettingsIcon, permission: PERMISSIONS.crm.configure, group: 'Configuration' },
     ],
   },

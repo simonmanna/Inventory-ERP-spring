@@ -329,6 +329,7 @@ const TaskEditPage = lazy(() => import('@/pages/tasks/TaskEditPage').then((m) =>
 const SharePage = lazy(() => import('@/pages/public/SharePage').then((m) => ({ default: m.SharePage })));
 const PublicQuotePage = lazy(() => import('@/pages/public/PublicQuotePage').then((m) => ({ default: m.PublicQuotePage })));
 const PublicLeadFormPage = lazy(() => import('@/pages/public/PublicLeadFormPage').then((m) => ({ default: m.PublicLeadFormPage })));
+const PublicOptOutPage = lazy(() => import('@/pages/public/PublicOptOutPage').then((m) => ({ default: m.PublicOptOutPage })));
 
 const appRoutes = (
   <>
@@ -342,6 +343,8 @@ const appRoutes = (
         <Route path="/share/:token" element={<SharePage />} />
         <Route path="/q/:token" element={<PublicQuotePage />} />
         <Route path="/forms/lead/:formKey" element={<PublicLeadFormPage />} />
+        {/* Opt-out link of a marketing message (ADR-S109) — token-authorized, no staff login. */}
+        <Route path="/u/:token" element={<PublicOptOutPage />} />
         <Route element={<ProtectedRoute />}>
           {/* KDS — full-screen kitchen monitor, chrome-less (no sidebar/header). */}
           <Route path="/pos/kds" element={<KdsPage />} />

@@ -119,6 +119,8 @@ export interface CrmLookups {
   sources: Lookup[];
   lostReasons: Lookup[];
   competitors?: Lookup[];
+  /** Marketing campaigns a lead or opportunity can belong to (ADR-S109). */
+  campaigns?: Array<{ id: string; name: string; code: string; status: string }>;
   users: CrmUserRef[];
   settings: CrmSettings;
 }
@@ -154,6 +156,7 @@ export interface Opportunity {
   priority: number;
   tagIds: string[];
   sourceId: string | null;
+  campaignId?: string | null;
   lostReasonId: string | null;
   lostNote: string | null;
   expectedClose: string | null;
@@ -455,6 +458,7 @@ export const GROUP_BY_LABEL: Record<string, string> = {
   owner: tx('Salesperson'),
   team: tx('Sales team'),
   source: tx('Source'),
+  campaign: tx('Campaign'),
   tag: tx('Tag'),
   lostReason: tx('Lost reason'),
   partner: tx('Customer'),

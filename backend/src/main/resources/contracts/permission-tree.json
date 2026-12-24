@@ -686,7 +686,10 @@
     "reportRead": "crm:report:read",
     "configure": "crm:configure",
     "caseRead": "crm:case:read",
-    "caseWrite": "crm:case:write"
+    "caseWrite": "crm:case:write",
+    "marketingRead": "crm:marketing:read",
+    "marketingWrite": "crm:marketing:write",
+    "marketingSend": "crm:marketing:send"
   },
   "sales": {
     "quotationRead": "sales:quotation:read",

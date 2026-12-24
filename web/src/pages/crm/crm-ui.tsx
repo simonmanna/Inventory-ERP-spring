@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { cloneElement, Fragment, isValidElement, useId, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { AlertTriangle, ArrowRight, CalendarClock, CheckSquare, Clock, Inbox, Mail, PhoneCall, RotateCw, StickyNote, Star, Users, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -141,11 +141,16 @@ export function DealStatusPill({ status }: { status: 'open' | 'won' | 'lost' }) 
   return <StatusPill tone={tone}>{label}</StatusPill>;
 }
 
+/** A label with its control. A single control gets an id, so that the label names it and a click on the label goes there. */
 export function Field({ label, children, className, hint }: { label: string; children: ReactNode; className?: string; hint?: string }) {
+  const own = useId();
+  const control = isValidElement<{ id?: string }>(children) && children.type !== Fragment
+    && (typeof children.type !== 'string' || ['input', 'select', 'textarea', 'button'].includes(children.type)) ? children : null;
+  const id = control?.props.id ?? own;
   return (
     <div className={cn('space-y-1.5', className)}>
-      <Label>{label}</Label>
-      {children}
+      <Label htmlFor={control ? id : undefined}>{label}</Label>
+      {control && !control.props.id ? cloneElement(control, { id }) : children}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
@@ -178,13 +183,15 @@ export function KpiCard({ label, value, sub, tone, icon: Icon, to, className }: 
   label: string; value: ReactNode; sub?: ReactNode; tone?: 'danger' | 'success'; icon?: LucideIcon; to?: string; className?: string;
 }) {
   const t = KPI_TONE[tone ?? 'default'];
+  // a long amount gets smaller letters instead of running out of its tile
+  const fit = typeof value === 'string' && value.length > 7 ? { fontSize: `min(1.5rem, ${(158 / value.length).toFixed(1)}cqi)` } : undefined;
   const body = (
     <>
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
         {Icon && <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-transform duration-300 group-hover:scale-110', t.icon)}><Icon className="h-4 w-4" /></span>}
       </div>
-      <p className={cn('mt-1 text-2xl font-semibold tracking-tight tabular-nums', t.value)}>{value}</p>
+      <div className="[container-type:inline-size]"><p className={cn('mt-1 whitespace-nowrap text-2xl font-semibold tracking-tight tabular-nums', t.value)} style={fit}>{value}</p></div>
       {sub && <p className="mt-0.5 truncate text-xs text-muted-foreground">{sub}</p>}
     </>
   );

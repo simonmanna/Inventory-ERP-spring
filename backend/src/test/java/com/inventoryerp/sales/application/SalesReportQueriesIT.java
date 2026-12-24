@@ -50,6 +50,28 @@ class SalesReportQueriesIT extends ApiTestSupport {
     }
 
     /**
+     * The purchases of one customer are looked up. Read by two parts of a query, all the sales of the company would be
+     * written out first, for every person a message goes to (ADR-S109).
+     */
+    @Test
+    void thePurchasesOfOneCustomerAreLookedUp() {
+        assertThat(plan(() -> SalesPurchaseHistory.daysOf(List.of("somebody"), LocalDate.of(2026, 1, 1), SalesPurchaseHistory.NEVER)))
+                .contains("Document").contains("Invoice").contains("somebody").doesNotContain("CTE");
+    }
+
+    /** Inside a transaction that writes, the limit holds for the long statement only. */
+    @Test
+    void oneLongStatementHasTheLimitAndTheNextHasNot() {
+        String usual = limit();
+        TenantContext.run(TenantContext.TenantStore.organization(demoOrg), () -> new TransactionTemplate(txm)
+                .executeWithoutResult(t -> {
+                    assertThat(db.rowsInTime("SELECT current_setting('statement_timeout') AS time", List.of()).getFirst().get(
+                            "time")).isEqualTo("1min").isNotEqualTo(usual);
+                    assertThat(limit()).isEqualTo(usual);
+                }));
+    }
+
+    /**
      * Two filters on values that are worked out must not make Postgres expect a single row: it would then compare every row
      * it finds with every row of the next table.
      */
@@ -121,8 +143,8 @@ class SalesReportQueriesIT extends ApiTestSupport {
         StringBuilder out = new StringBuilder();
         inOrganization(() -> {
             Sql s = query.get();
-            jdbc.sql("EXPLAIN (VERBOSE) " + s).params(s.params).query(String.class).list().forEach(l -> out.append(l)
-                    .append('\n'));
+            jdbc.sql("EXPLAIN (VERBOSE) " + s).params(s.params.stream().map(SalesDb::param).toList()).query(String.class).list()
+                    .forEach(l -> out.append(l).append('\n'));
         });
         return out.toString();
     }

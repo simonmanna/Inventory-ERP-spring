@@ -48,21 +48,31 @@ public class WebhookUrlGuard {
         if (host == null || host.isBlank()) {
             return "Webhook URL has no host.";
         }
+        return switch (reach(host)) {
+            case PUBLIC -> null;
+            case UNKNOWN -> "Webhook URL host " + host + " cannot be resolved.";
+            case PRIVATE -> "Webhook URL must point to a public address; " + host + " resolves to a private or local one.";
+        };
+    }
+
+    /** Where a host lies as seen from this server; {@link #UNKNOWN} when its name has no address. */
+    public enum Reach { PUBLIC, PRIVATE, UNKNOWN }
+
+    /** Where {@code host} lies; every host counts as public when private targets are allowed. */
+    public Reach reach(String host) {
         if (allowPrivate) {
-            return null;
+            return Reach.PUBLIC;
         }
-        InetAddress[] addresses;
         try {
-            addresses = InetAddress.getAllByName(host);
-        } catch (UnknownHostException e) {
-            return "Webhook URL host " + host + " cannot be resolved.";
-        }
-        for (InetAddress a : addresses) {
-            if (!isPublic(a)) {
-                return "Webhook URL must point to a public address; " + host + " resolves to a private or local one.";
+            for (InetAddress a : InetAddress.getAllByName(host)) {
+                if (!isPublic(a)) {
+                    return Reach.PRIVATE;
+                }
             }
+            return Reach.PUBLIC;
+        } catch (UnknownHostException e) {
+            return Reach.UNKNOWN;
         }
-        return null;
     }
 
     static boolean isPublic(InetAddress a) {

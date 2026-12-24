@@ -62,7 +62,9 @@ public class LicenseEnforcementInterceptor implements HandlerInterceptor {
             "/health",
             "/actuator",
             "/metrics",
-            "/sync/");
+            "/sync/",
+            // whoever wants no more messages must be able to say so, with or without a licence (ADR-S109)
+            "/public/crm/marketing/");
 
     /** Exact paths that let a shop finish what it had already started. */
     private static final List<String> FINISH_OPEN_WORK = List.of(
