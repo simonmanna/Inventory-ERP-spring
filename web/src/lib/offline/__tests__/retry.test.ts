@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyResult, backoffMs, dueOps, isRetryable, MAX_BACKOFF_MS } from '../retry';
+import { applyResult, backoffMs, BUSY_WAIT_MS, dueOps, isRetryable, MAX_BACKOFF_MS } from '../retry';
 import type { SyncOp } from '../types';
 
 const op = (seq: number, over: Partial<SyncOp> = {}): SyncOp => ({ opId: `o${seq}`, deviceSeq: seq, type: 't',
@@ -34,6 +34,12 @@ describe('S1 retry rules', () => {
     const r = applyResult(o, { opId: 'o1', status: 'failed', httpStatus: 500, error: 'r', code: 'SERVER_ERROR',
       retryable: true }, 5, () => 1);
     expect(r).toMatchObject({ opId: 'o1', status: 'queued', attempts: 1, nextAttemptAt: 2005 });
+  });
+
+  it('asks again soon for an op the server is still working on', () => {
+    const r = applyResult(op(1, { attempts: 9 }), { opId: 'o1', status: 'failed', httpStatus: 409, error: 'r',
+      code: 'OPERATION_PENDING', retryable: true }, 5, () => 1);
+    expect(r).toMatchObject({ opId: 'o1', status: 'queued', attempts: 10, nextAttemptAt: 5 + BUSY_WAIT_MS });
   });
 
   it('due ops go in device order and stop at the first op that is not due', () => {

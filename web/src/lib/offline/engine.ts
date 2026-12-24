@@ -24,7 +24,8 @@ import type { DeviceInfo, NewOp, OfflinePolicy, PullResponse, PushResult, SyncOp
 import { FULL_SET_SCOPES } from './types';
 import { Vault } from './vault';
 
-export const PUSH_BATCH = 100;
+/** A sale takes the server a second or two, and the transport waits 30 s for the answer to a batch. */
+export const PUSH_BATCH = 10;
 export const MAX_PULL_ROUNDS = 20;
 const TOKEN = 'deviceToken';
 

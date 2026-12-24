@@ -544,6 +544,10 @@ interface OpQueueDao {
     @Query("SELECT COUNT(*) FROM op_queue WHERE status = 'queued'")
     suspend fun queuedNow(): Int
 
+    /** Queued ops the server was still working on when it last answered. */
+    @Query("SELECT COUNT(*) FROM op_queue WHERE status = 'queued' AND failureCode = 'OPERATION_PENDING'")
+    suspend fun busyAtServer(): Int
+
     @Query("SELECT * FROM op_queue WHERE status IN ('queued', 'failed')")
     suspend fun unpushed(): List<OpQueueEntity>
 

@@ -67,6 +67,15 @@ describe('SyncEngine', () => {
     expect(await store.resolveId('c-1')).toBe('srv-c-1');
   });
 
+  it('sends a long queue in small requests, in the order of the till', async () => {
+    const { engine, server } = await registered();
+    const ids: string[] = [];
+    for (let i = 0; i < 25; i++) ids.push((await engine.enqueue(op())).opId);
+    await engine.sync();
+    expect(server.pushCalls.map((c) => c.ops.length)).toEqual([10, 10, 5]);
+    expect(server.pushCalls.flatMap((c) => c.ops.map((o) => o.opId))).toEqual(ids);
+  });
+
   it('lost response: the op is retried under the SAME opId and applied exactly once', async () => {
     let now = 1_000_000;
     const { engine, store, server } = await registered(new FakeServer(), { clock: () => now });

@@ -6,6 +6,7 @@
  * | No answer / 5xx / 429 for the whole batch   | back to `queued`, SAME opId, backoff     |
  * | `applied` / `replayed`                      | `applied` (mapping + finalNumbers kept)  |
  * | `failed`, `retryable: true`                 | back to `queued`, SAME opId, backoff     |
+ * | `failed`, `OPERATION_PENDING`               | the same, asked again after 30 s at most |
  * | `failed`, quarantined (revoked / expired)   | `held` (supervisor recovery only)        |
  * | `failed`, not retryable                     | `rejected` — never retried automatically |
  *
@@ -21,6 +22,8 @@ export const HELD_CODES = new Set(['DEVICE_REVOKED', 'DEVICE_TOKEN_EXPIRED']);
 
 export const BASE_BACKOFF_MS = 2_000;
 export const MAX_BACKOFF_MS = 5 * 60_000;
+/** Longest wait before asking again for an op the server is still working on: nothing is wrong with it. */
+export const BUSY_WAIT_MS = 30_000;
 
 /**
  * Exponential backoff with full jitter: attempt 1 → up to 2 s, 2 → 4 s, ... capped at 5 min. `random` is injectable
@@ -53,11 +56,12 @@ export function applyResult(op: SyncOp, r: PushResult, now: number, random?: () 
     return { ...base, status: 'held', lastError: r.error ?? undefined };
   }
   if (isRetryable(r)) {
+    const wait = backoffMs(op.attempts + 1, random);
     return {
       ...base,
       status: 'queued',
       attempts: op.attempts + 1,
-      nextAttemptAt: now + backoffMs(op.attempts + 1, random),
+      nextAttemptAt: now + (r.code === 'OPERATION_PENDING' ? Math.min(wait, BUSY_WAIT_MS) : wait),
       lastError: r.error ?? undefined,
     };
   }
