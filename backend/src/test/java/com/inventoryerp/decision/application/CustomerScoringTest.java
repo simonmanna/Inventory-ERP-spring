@@ -54,6 +54,23 @@ class CustomerScoringTest {
     }
 
     @Test
+    @DisplayName("ADR-S108: an old balance without a due date is open, never overdue and never due soon")
+    void oldBalanceWithoutDueDate() {
+        Input base = input(FIVE, new BigDecimal("2000"));
+        List<Open> open = new java.util.ArrayList<>(base.open());
+        open.add(new Open("old", "document", "OB-1", null, new BigDecimal("500")));
+        Input in = new Input(base.partnerId(), base.asOf(), base.paid(), open, base.creditLimit(), base.exposure(),
+                base.sales3m(), base.purchaseDays(), base.revenue12m(), base.grossProfit12m(), base.purchases12m());
+        CustomerScoring.Risk r = CustomerScoring.risk(in);
+        assertThat(r.factors()).containsEntry("openAmount", new BigDecimal("1500.00"));
+        assertThat(r.factors()).containsEntry("overdueAmount", new BigDecimal("300.00"));
+        // 300 of 1 500 open is overdue → 0.2 × 20 = 4
+        assertThat(r.factors()).containsEntry("pointsOverdue", 4);
+        // nothing more falls due within 30 days: the projection stays 1 700
+        assertThat(CustomerScoring.credit(in).projected30()).isEqualByComparingTo("1700.00");
+    }
+
+    @Test
     @DisplayName("DC-CUS-2: fewer than 3 paid invoices: no score")
     void insufficient() {
         CustomerScoring.Risk r = CustomerScoring.risk(input(FIVE.subList(0, 2), null));

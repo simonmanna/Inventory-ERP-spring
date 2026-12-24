@@ -1,5 +1,6 @@
 package com.inventoryerp.decision.application;
 
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.decision.application.DataQuality.Finding;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -16,6 +17,12 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class DataQualityService {
+
+    /**
+     * An opening entry (one with a balance date, ADR-S108) says where the company started, not that it was active in
+     * the month it was posted: it is no history and no sign of fresh data.
+     */
+    private static final String OPENING_LEFT_OUT = LedgerQueries.movements("\"JournalEntry\"");
 
     /** DC-DQ-8: a month whose net revenue is further than this many MADs from the median is an outlier. */
     static final BigDecimal OUTLIER_MADS = new BigDecimal("5");
@@ -38,7 +45,7 @@ public class DataQualityService {
         // DC-DQ-1 history, DC-DQ-3 gaps: months of the window with a posted entry
         List<String> posted = db.rows("SELECT DISTINCT to_char(\"postingDate\" AT TIME ZONE 'UTC' AT TIME ZONE ?,"
                 + " 'YYYY-MM') AS m FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND status IN ('posted',"
-                + " 'reversed') AND \"postingDate\" >= ? AND \"postingDate\" < ? ORDER BY 1",
+                + " 'reversed') AND \"postingDate\" >= ? AND \"postingDate\" < ?" + OPENING_LEFT_OUT + " ORDER BY 1",
                 s.zone(), org, from, asOfEnd).stream().map(r -> (String) r.get("m")).toList();
         int history = posted.size();
         if (history < 3) {
@@ -62,7 +69,7 @@ public class DataQualityService {
 
         // DC-DQ-2 stale data
         Map<String, Object> last = db.row("SELECT max(\"postingDate\") AS d FROM \"JournalEntry\" WHERE"
-                + " \"organizationId\" = ? AND status IN ('posted', 'reversed') AND \"postingDate\" < ?",
+                + " \"organizationId\" = ? AND status IN ('posted', 'reversed') AND \"postingDate\" < ?" + OPENING_LEFT_OUT,
                 org, todayEnd);
         if (last != null && last.get("d") != null) {
             LocalDate lastDay = toDate(last.get("d"), s.zone());

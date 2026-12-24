@@ -1,5 +1,7 @@
 package com.inventoryerp.decision.application;
 
+import com.inventoryerp.shared.persistence.OpeningDocument;
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.decision.application.AnomalyEngine.Check;
 import com.inventoryerp.decision.application.AnomalyEngine.Direction;
 import com.inventoryerp.decision.application.BusinessState.AccountLine;
@@ -256,7 +258,7 @@ public class DcInsightService {
                   LEFT JOIN "Partner" pa ON pa.id = d."partnerId"
                  WHERE d."organizationId" = ? AND d."documentType"::text = 'vendor_bill'
                    AND d.status::text NOT IN ('draft', 'cancelled') AND l.quantity > 0 AND l."unitPrice" > 0
-                   AND d."issueDate" >= ?
+                   AND d."issueDate" >= ? AND\s""" + OpeningDocument.not("d") + """
                  ORDER BY d."partnerId", l."productId", 5, d."issueDate", d.id, l.id""", DcDb.org(),
                 java.sql.Date.valueOf(since));
         Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
@@ -304,7 +306,8 @@ public class DcInsightService {
                 + " AS n FROM \"JournalEntry\" e JOIN \"JournalLine\" l ON l.\"journalEntryId\" = e.id JOIN \"Account\" a"
                 + " ON a.id = l.\"accountId\" LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE"
                 + " e.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed') AND " + MANUAL + " AND c.key IN"
-                + " ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue') AND e.\"postingDate\" >= ? GROUP BY 1",
+                + " ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue') AND e.\"postingDate\" >= ?"
+                + LedgerQueries.movements("e") + " GROUP BY 1",
                 DcDb.org(), java.sql.Date.valueOf(LocalDate.parse(hist.getFirst() + "-01")))) {
             byMonth.put((String) r.get("m"), BigDecimal.valueOf(((Number) r.get("n")).longValue()));
         }

@@ -1,5 +1,6 @@
 package com.inventoryerp.decision.application;
 
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.accounting.application.InventoryValuationService;
 import com.inventoryerp.credit.application.CreditService;
 import com.inventoryerp.inventory.application.AbcClassifier;
@@ -344,8 +345,8 @@ public class DcIntelligenceService {
             }
             List<CustomerScoring.Open> op = new ArrayList<>();
             for (OpenItems.Item o : openBy.getOrDefault(id, List.of())) {
-                LocalDate due = o.dueDate() != null ? o.dueDate() : o.issueDate();
-                op.add(new CustomerScoring.Open(o.id(), o.kind(), o.number(), due, o.baseResidual() == null
+                // a balance from other books without a due date is open but never overdue (ADR-S108)
+                op.add(new CustomerScoring.Open(o.id(), o.kind(), o.number(), o.dueDate(), o.baseResidual() == null
                         ? BigDecimal.ZERO : o.baseResidual()));
             }
             Map<String, Object> ex = null;
@@ -403,7 +404,7 @@ public class DcIntelligenceService {
                     .sorted(Comparator.comparingLong(CustomerScoring.Paid::daysLate).reversed()
                             .thenComparing(CustomerScoring.Paid::id)).limit(5).map(p -> doc(p.id(), p.kind(),
                             p.number(), p.due(), p.paid(), p.amount(), p.daysLate())).toList());
-            ev.put("overdue", in.open().stream().filter(o -> o.due().isBefore(asOf))
+            ev.put("overdue", in.open().stream().filter(o -> CustomerScoring.overdue(o, asOf))
                     .sorted(Comparator.comparing(CustomerScoring.Open::due).thenComparing(CustomerScoring.Open::id))
                     .limit(5).map(o -> doc(o.id(), o.kind(), o.number(), o.due(), null, o.residual(),
                             java.time.temporal.ChronoUnit.DAYS.between(o.due(), asOf))).toList());
@@ -448,7 +449,8 @@ public class DcIntelligenceService {
                   FROM "Document" d
                  WHERE d."organizationId" = ? AND d."documentType"::text = 'sales_invoice'
                    AND d."paymentStatus"::text IN ('paid', 'overpaid') AND d.status::text <> 'cancelled'
-                   AND COALESCE(d."dueDate", d."issueDate")::date BETWEEN ? AND ?
+                   AND COALESCE(d."dueDate", d."issueDate")::date BETWEEN ? AND ? AND\s""" + OpeningDocument.not("d")
+                + """
                 UNION ALL
                 SELECT i.id, 'invoice', i."invoiceNumber", i."partnerId", COALESCE(i."dueDate", i."issueDate")::date,
                        i."totalAmount",

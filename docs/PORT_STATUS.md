@@ -2709,3 +2709,8 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   out non-cash income (`cashflow-2`), advisor amounts and "not worked out yet" cards, layout and caption fixes. Spec
   section "Browser walkthrough". Tests `DecisionInsightIT.supplierPriceRise`, `DecisionAdvisorIT`, `DcJobRunnerTest`,
   `PlanningEnginesTest.bookEntriesWithoutCash`, `DcAdvisorRulesTest`. Awaiting review
+- [x] Main merged into the Decision Center stack (ADR-S108 balances from other books, 2026-12-24; no new routes or
+  migrations): old invoices and bills are no sale, purchase or payment behaviour, opening entries no movement, an old
+  balance without a due date is never overdue (`cashflow-3`); sales facts follow main's report filter and a return lowers a
+  customer's sales. Spec DC-RULE-8 and section "Main merged in". Tests `DecisionInsightIT.supplierPriceRise`,
+  `DecisionIntelligenceIT.customerScore`, `CustomerScoringTest`, `PlanningEnginesTest`.

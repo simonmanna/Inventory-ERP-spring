@@ -23,6 +23,7 @@ Central question: *What decisions should I make today to improve the business ov
 | DC-RULE-3 | A frozen state is canonical JSON (sorted keys, decimals as plain strings without trailing zeros) with its SHA-256; the same state always gives the same hash. | `DecisionMathTest` |
 | DC-RULE-6 | Every `Dc*` table has `organizationId` and row security `tenant_isolation`. | V880, V881; `DecisionCenterIT.securityAndSettings` |
 | DC-RULE-7 | One append-only `DcAuditEvent` row per change of a Decision Center record (settings, cost classes, baselines; later scenarios and decisions). | `DecisionCenterIT.securityAndSettings` |
+| DC-RULE-8 | Balances from other books (ADR-S108) are open money, never business of a period. An old invoice or bill (`"sourceType" = 'opening_balance'`, `OpeningDocument`) is no sale, no purchase, no purchase price and no payment behaviour; it stays in open receivables and payables. A journal entry with a `balanceDate` is part of the opening amount, never a movement of the month it was posted in (`LedgerQueries.MOVEMENTS`): ledger figures come through `LedgerAggregator`, which applies it, and the module's own journal queries (manual-journal insight, months of history, last posting) apply it too. An old balance without a due date is open but never overdue (DC-CF-2, DC-BASE-5, DC-CUS-2). | `DecisionInsightIT.supplierPriceRise`, `CustomerScoringTest.oldBalanceWithoutDueDate`, `PlanningEnginesTest.oldBalanceWithoutDueDate` |
 
 ## DC-0 Foundation
 
@@ -251,7 +252,7 @@ All scenario routes of DC-1 take the three new kinds.
 | Rule | Text | Test |
 |---|---|---|
 | DC-CF-1 | Assumptions: `horizonMonths` 1–24 (default 12), optional business drivers (`business`, horizon ignored), `collectionDays` / `paymentDays` 0–730 (default today's DSO / DPO), `delay` {`sharePct` 0–100, `days` 1–365}, `overdueCollectionPct` (default 100), `over90CollectionPct` (default 0), `minimumCash` (default the company setting), at most 100 items. | `PlanningEnginesTest.cashValidation` |
-| DC-CF-2 | Open receivables and payables fall in the month of their due date (issue date when none); overdue and as-of-month items in the first month. Receivables overdue 1–90 days are collected at `overdueCollectionPct`, over 90 days at `over90CollectionPct`; the rest is reported as doubtful. | `PlanningEnginesTest.cashFlow` |
+| DC-CF-2 | Open receivables and payables fall in the month of their due date (the open items give an ordinary document without one its own date; only a balance from other books has none: it counts as due now and is never overdue, `cashflow-3`); overdue and as-of-month items in the first month. Receivables overdue 1–90 days are collected at `overdueCollectionPct`, over 90 days at `over90CollectionPct`; the rest is reported as doubtful. | `PlanningEnginesTest.cashFlow` |
 | DC-CF-3 | The P&L month by month comes from `ScenarioEngine.project` (the same projection as a business scenario): net revenue (with extra deductions) is collected, cost of sales paid as purchases, operating and other expenses paid in the month, other income received in the month. | `PlanningEnginesTest.followsDrivers` |
 | DC-CF-4 | A flow of month i paid L days later: λ = L ÷ 30; the share 1 − frac(λ) lands ⌊λ⌋ months later, frac(λ) one month after that. What falls beyond the horizon is reported apart. | `PlanningEnginesTest.cashFlow` |
 | DC-CF-5 | Book entries without cash are left out and reported apart (`nonCashCosts`, `nonCashIncome`): account code 5600, or an account name with depreciation, amortisation, stock adjustment, overhead absorbed, exchange gain / loss, revaluation, disposal, write-off / written off. This holds for other income too (`cashflow-2`; walkthrough 2026-12-23: DEMO's stock-count gain of 795 M was projected as cash every month). | `PlanningEnginesTest.cashFlow`, `.bookEntriesWithoutCash`, `DecisionPlanningIT.cashFlow` |
@@ -783,6 +784,22 @@ Left for the owner (not changed):
   link to `/decision` shows "could not be loaded" instead of "not switched on".
 - Data on DEMO: grade D (2 months of postings, entries dated 2027-12-01, negative stock lines); every figure on the
   screens agreed with the books.
+
+## Main merged in, balances from other books (2026-12-24)
+
+Main (with ADR-S108 opening balances step 2a, #284–#291, and CRM marketing ADR-S109) was merged into every branch of the
+stack, bottom up, so each pull request still builds on the one before. Migration numbers unchanged: main has V877–V879,
+V879_0_1, V879_1 and V879_2, all below V880. Fixes on `phase/DC9-opening-balances` and in the branch that brought the
+code:
+
+| # | Found | Fix |
+|---|---|---|
+| OB-1 | Main reworked the sales report filter (#259): `SalesReportFacts.productMonths` (DC-1) and `customerDays` (DC-4) no longer compiled. | Built with `Filter.of().with(…)`, read on the report connection settings; product months leave out fact lines without a product (menu items, service charge). On `phase/DC1-scenarios` and `phase/DC4-demand`. |
+| OB-2 | `customerDays` negated a credit note's revenue and cost, which the fact already holds as negative: a return raised a customer's sales, CLV and churn value. | Added as they are; `DecisionIntelligenceIT.customerScore` has a customer who returned half (sales 100, not 300). On `phase/DC4-demand`. |
+| OB-3 | An old supplier bill from other books counted as a purchase price (supplier price rise insight); an old paid invoice counted in a customer's payment behaviour. | DC-RULE-8: both queries leave out `OpeningDocument`. |
+| OB-4 | Opening journal entries counted as manual journals of the month, as a month of history and as the last posting. | DC-RULE-8: `LedgerQueries.movements`. |
+| OB-5 | An old balance without a due date fell back to the old invoice's own date, so it showed as overdue (aging, customer risk, doubtful receivables in the cash projection). | Never overdue (DC-RULE-8); cash projection `cashflow-3`. |
+| OB-6 | Nine shared phrases (for example "Insights", "Switch on") had a Decision Center translation that differed from main's. | Main's translation kept. |
 
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 

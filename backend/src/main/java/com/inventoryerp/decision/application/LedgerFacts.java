@@ -160,7 +160,9 @@ class LedgerFacts {
         for (OpenItems.Item i : items) {
             BigDecimal v = i.baseResidual() == null ? BigDecimal.ZERO : i.baseResidual();
             total = total.add(v);
-            LocalDate due = i.dueDate() != null ? i.dueDate() : i.issueDate();
+            // OpenItems gives an ordinary document without a due date its own date; only a balance from other books
+            // has none, and it is open but never overdue (ADR-S108)
+            LocalDate due = i.dueDate();
             long late = due == null ? 0 : ChronoUnit.DAYS.between(due, asOf);
             int bucket = late <= 0 ? 0 : late <= 30 ? 1 : late <= 60 ? 2 : late <= 90 ? 3 : 4;
             age[bucket] = age[bucket].add(v);

@@ -276,7 +276,7 @@ class DecisionInsightIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("DC-INS-2: a supplier's price rise on posted vendor bills is found (walkthrough: the job failed on dates)")
+    @DisplayName("DC-INS-2: a supplier price rise on vendor bills is found; an old balance is no purchase")
     void supplierPriceRise() {
         Company buyer = bootstrap("Buyer Co");
         Map<String, String> a = accounts(buyer.org());
@@ -293,18 +293,21 @@ class DecisionInsightIT extends ApiTestSupport {
                 + " \"updatedAt\") VALUES (?, ?, 'DSL', 'Diesel', 'consumable', 0, now())").params(product, buyer.org())
                 .update();
         YearMonth last = YearMonth.from(today).minusMonths(1);
-        int[] prices = {100, 102, 98, 100, 130};
+        // the sixth bill is an old supplier balance taken over from other books (ADR-S108): no purchase, no price
+        int[] prices = {100, 102, 98, 100, 130, 500};
         for (int i = 0; i < prices.length; i++) {
-            LocalDate day = last.minusMonths(prices.length - 1 - i).atDay(10);
+            boolean old = i == 5;
+            LocalDate day = old ? last.atDay(20) : last.minusMonths(prices.length - 2 - i).atDay(10);
             String doc = UUID.randomUUID().toString();
             int total = prices[i] * 10;
             jdbc.sql("INSERT INTO \"Document\" (id, \"organizationId\", \"documentNumber\", \"documentType\","
                     + " \"partnerId\", \"issueDate\", \"dueDate\", status, subtotal, \"taxAmount\", \"totalAmount\","
-                    + " \"amountResidual\", \"updatedAt\", \"documentTypeId\", \"sourceKind\") VALUES (?, ?, ?,"
-                    + " 'vendor_bill', ?, ?, ?, 'posted', ?, 0, ?, ?, now(), (SELECT id FROM \"DocumentTypeDef\" ORDER"
-                    + " BY (code = 'vendor_bill') DESC LIMIT 1), 'manual')").params(doc, buyer.org(), "BILL-" + i,
-                    supplier, java.sql.Timestamp.valueOf(day.atTime(12, 0)), java.sql.Timestamp.valueOf(day.atTime(
-                            12, 0)), total, total, total).update();
+                    + " \"amountResidual\", \"updatedAt\", \"documentTypeId\", \"sourceKind\", \"sourceType\") VALUES"
+                    + " (?, ?, ?, 'vendor_bill', ?, ?, ?, 'posted', ?, 0, ?, ?, now(), (SELECT id FROM"
+                    + " \"DocumentTypeDef\" ORDER BY (code = 'vendor_bill') DESC LIMIT 1), 'manual', ?)").params(doc,
+                    buyer.org(), "BILL-" + i, supplier, java.sql.Timestamp.valueOf(day.atTime(12, 0)),
+                    java.sql.Timestamp.valueOf(day.atTime(12, 0)), total, total, total, old ? "opening_balance" : null)
+                    .update();
             jdbc.sql("INSERT INTO \"DocumentLine\" (id, \"organizationId\", \"documentId\", \"productId\","
                     + " description, quantity, \"unitPrice\", subtotal, total) VALUES (?, ?, ?, ?, 'Diesel', 10, ?, ?,"
                     + " ?)").params(UUID.randomUUID().toString(), buyer.org(), doc, product, prices[i], total, total)
@@ -313,7 +316,8 @@ class DecisionInsightIT extends ApiTestSupport {
         score(buyer.token());
         JsonNode rise = find(call("GET", "/decision/insights", null, buyer.token()).body().get("insights"),
                 "SUPPLIER_PRICE_RISE");
-        assertThat(rise).as("price 130 against a median of 100").isNotNull();
+        assertThat(rise).as("price 130 against a median of 100; the old balance at 500 is no purchase").isNotNull();
+        assertThat(rise.get("evidence").get("documentNumber").asString()).isEqualTo("BILL-4");
         assertThat(new BigDecimal(rise.get("evidence").get("risePct").asString())).isEqualByComparingTo("30");
         assertThat(rise.get("evidence").get("day").asString()).isEqualTo(last.atDay(10).toString());
     }
