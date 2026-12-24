@@ -15,12 +15,14 @@ import {
   type Channel, type MarketingDashboard,
 } from '@/features/crm/marketing-api';
 import { EmptyState, ErrorState, KpiCard, Panel } from '../crm-ui';
-import { count, headline, monthName, share, useMarketingRights } from './helpers';
+import { CampaignDialog } from './CampaignsPage';
+import { count, headline, monthNames, share, useMarketingRights } from './helpers';
 import { ChannelName } from './parts';
 
 /** What marketing cost, whom it brought, what was sold from it, and what needs a look. */
 export function MarketingDashboardPage() {
   const [range, setRange] = useState({ from: dayFromToday(-89), to: localDay() });
+  const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   const { write, configure } = useMarketingRights();
   const currency = useOrgCurrency();
@@ -30,6 +32,7 @@ export function MarketingDashboardPage() {
   /** The same figure of the days before, for comparison. */
   const before = (v: string) => tx('before: {{n}}', { n: v });
   const cash = (v: number | null) => (v == null ? '—' : money(v, currency));
+  const months = monthNames((d?.months ?? []).map((m) => m.month));
 
   return (
     <div className="space-y-4">
@@ -38,7 +41,7 @@ export function MarketingDashboardPage() {
           <>
             <DateRangeFilter from={range.from} to={range.to} onChange={(from, to) => setRange({ from: from || dayFromToday(-89), to: to || localDay() })} />
             {write && <Button variant="outline" onClick={() => navigate('/crm/marketing/messages/new')}><Send className="me-1.5 h-4 w-4" />{tx('New message')}</Button>}
-            {write && <Button onClick={() => navigate('/crm/marketing/campaigns')}><Plus className="me-1.5 h-4 w-4" />{tx('Campaigns')}</Button>}
+            {write && <Button onClick={() => setCreating(true)}><Plus className="me-1.5 h-4 w-4" />{tx('New campaign')}</Button>}
           </>
         )} />
 
@@ -74,7 +77,7 @@ export function MarketingDashboardPage() {
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               {([['cost', tx('Spent per month'), compactNumber], ['leads', tx('Leads per month'), count], ['won', tx('Won sales per month'), compactNumber]] as const).map(([key, title, format]) => (
                 <Panel key={key} title={title} hint={key === 'leads' ? undefined : currency}>
-                  <TrendChart height={180} format={format} data={d.months.map((m) => ({ label: monthName(m.month), [key]: m[key] }))} series={[{ key, label: title }]} />
+                  <TrendChart height={180} format={format} whole={key === 'leads'} data={d.months.map((m, i) => ({ label: months[i], [key]: m[key] }))} series={[{ key, label: title }]} />
                 </Panel>
               ))}
             </div>
@@ -82,7 +85,7 @@ export function MarketingDashboardPage() {
 
           <Panel title={tx('Best campaigns')} icon={Megaphone} href="/crm/marketing/campaigns" hint={tx('Since each of them began.')}>
             {d.campaigns.length === 0 ? (
-              <EmptyState icon={Megaphone} title={tx('No campaigns yet')} hint={tx('A campaign ties leads, sales and costs together, so you can see which marketing pays off.')} />
+              <EmptyState icon={Megaphone} title={tx('No results yet')} hint={tx('A campaign ties leads, sales and costs together, so you can see which marketing pays off.')} />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[42rem] text-sm">
@@ -134,6 +137,7 @@ export function MarketingDashboardPage() {
           )}
         </>
       )}
+      {creating && <CampaignDialog onClose={() => setCreating(false)} onSaved={(c) => navigate(`/crm/marketing/campaigns/${c.id}`)} />}
     </div>
   );
 }

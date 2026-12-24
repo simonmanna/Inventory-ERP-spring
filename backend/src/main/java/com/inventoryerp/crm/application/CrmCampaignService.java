@@ -399,7 +399,9 @@ public class CrmCampaignService {
         if (days > 3_660) {
             throw ApiException.badRequest("The period cannot exceed 10 years");
         }
-        List<Map<String, Object>> top = list(Map.of()).stream().filter(c -> !"draft".equals(c.get("status"))).sorted(
+        // a planned one belongs here as soon as it has cost something or brought somebody: the figures above contain it too
+        List<Map<String, Object>> top = list(Map.of()).stream().filter(c -> !"draft".equals(c.get("status")) || CrmDb.dec(c.get(
+                "cost")).signum() > 0 || CrmDb.dec(c.get("leads")).signum() > 0).sorted(
                 java.util.Comparator.comparing((Map<String, Object> c) -> CrmDb.dec(c.get("wonValue"))).thenComparing(c ->
                         CrmDb.dec(c.get("leads"))).reversed()).limit(8).toList();
         return Obj.of("from", from, "to", to, "now", figures(from, to), "before", figures(from.minusDays(days),

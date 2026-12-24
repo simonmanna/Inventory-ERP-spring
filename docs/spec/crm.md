@@ -548,7 +548,7 @@ V879_0_1. All routes below are under `/crm/marketing` and need the licence featu
   `GET /crm/config/lookups` also accepts `crm:marketing:read`, because the forms need the owners and sources.
 - **Dashboard:** `GET /dashboard?from&to` (default: the last 90 days). Figures of the period (`now`) and of the same
   number of days before it (`before`), cost, leads and won sales per month, the 8 campaigns that brought the most sales
-  (then the most leads; without drafts), results per channel, what is running or planned, and what needs attention
+  (then the most leads; a draft only once it has costs or leads), results per channel, what is running or planned, and what needs attention
   (messages on hold, follow-ups that switched themselves off, accounts with a problem, campaigns over budget or past
   their end).
 - **Campaigns:** `GET|POST /campaigns`, `GET|PATCH|DELETE /campaigns/{id}`, `POST /campaigns/{id}/status`

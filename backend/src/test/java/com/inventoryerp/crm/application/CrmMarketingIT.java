@@ -395,6 +395,15 @@ class CrmMarketingIT extends ApiTestSupport {
         assertThat(dash.get("now").get("leads").asInt()).isGreaterThanOrEqualTo(3);
         assertThat(dash.get("now").get("cost").asDouble()).isGreaterThanOrEqualTo(120.5);
         assertThat(dash.get("campaigns").toString()).contains(id);
+        // a planned campaign is listed from its first result on, so that the list explains the figures above it
+        String planned = ok(201, "POST", M + "/campaigns", Map.of("name", "Planned " + sfx)).get("id").asString();
+        assertThat(ok(200, "GET", M + "/dashboard", null).get("campaigns").toString()).doesNotContain(planned);
+        String early = ok(201, "POST", "/crm/opportunities", Map.of("name", "Early " + sfx, "amount", 5000, "campaignId",
+                planned)).get("id").asString();
+        ok(200, "POST", "/crm/opportunities/" + early + "/won", Map.of());
+        JsonNode best = ok(200, "GET", M + "/dashboard", null).get("campaigns").get(0);
+        assertThat(best.get("id").asString()).isEqualTo(planned);
+        assertThat(best.get("status").asString()).isEqualTo("draft");
         assertThat(as("DELETE", M + "/campaigns/" + id, null).status()).as("it has results").isEqualTo(409);
         String empty = ok(201, "POST", M + "/campaigns", Map.of("name", "Empty " + sfx, "code", "EMPTY-" + sfx)).get("id").asString();
         ok(200, "DELETE", M + "/campaigns/" + empty, null);

@@ -23,7 +23,7 @@ import {
 import { ErrorState, Field, KpiCard, Panel, EmptyState } from '../crm-ui';
 import type { LeadForm } from '../lead-forms';
 import { CampaignDialog } from './CampaignsPage';
-import { act, count, headline, monthName, period, share, useMarketingRights } from './helpers';
+import { act, count, headline, monthNames, period, share, useMarketingRights } from './helpers';
 import { ChannelName, Fact } from './parts';
 
 /** What a campaign can become from where it is. */
@@ -53,6 +53,7 @@ export function CampaignPage() {
   const canDeals = useAuthStore((s) => s.hasPermission(PERMISSIONS.crm.dealRead));
   if (isLoading) return <Skeleton className="h-96 w-full" />;
   if (isError || !c) return <ErrorState message={tx('Could not load the campaign.')} onRetry={() => refetch()} />;
+  const months = monthNames(c.months.map((m) => m.month));
 
   const move = async (to: CampaignStatus) => {
     // what it stops is said before, not after
@@ -164,7 +165,7 @@ export function CampaignPage() {
 
         {c.months.length > 1 && (
           <Panel title={tx('Leads per month')}>
-            <TrendChart height={200} format={count} data={c.months.map((m) => ({ label: monthName(m.month), leads: m.leads }))} series={[{ key: 'leads', label: tx('Leads') }]} />
+            <TrendChart height={200} format={count} whole data={c.months.map((m, i) => ({ label: months[i], leads: m.leads }))} series={[{ key: 'leads', label: tx('Leads') }]} />
           </Panel>
         )}
       </div>
