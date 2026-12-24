@@ -194,7 +194,7 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         okAs(t.b(), 200, "PATCH", "/pos/settings",
                 Map.of("sharedDrawer", true, "capabilities", Map.of("blindClose", true)));
         String role = UUID.randomUUID().toString();
-        String[] permissions = {"pos:checkout", "pos:read"};
+        String[] permissions = {"pos:checkout", "pos:read", "cash_session:read"};
         jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
                         + " VALUES (?, ?, ?, false, ?, now())")
                 .params(role, t.b().org(), "Cashier-" + role, permissions).update();
@@ -211,6 +211,16 @@ class PosTillCurrencySaleIT extends PosTillCurrencyFixtures {
         assertThat(refused(t, 400, List.of(tender(t, null, 100000, 330000)), List.of(leg(t, t.usd(), 50))))
                 .as("the owner may approve a difference, so the drawer is not hidden from them")
                 .contains("The " + t.usd() + " drawer holds only 0");
+
+        // 25 USD (112,500) on a bill of 100,000: what the company's own drawer gave as change is part of its takings
+        baseSale(t);
+        checkout(t, List.of(tender(t, t.usd(), 100000, 25)), null);
+        String view = "/cash-sessions/" + t.sessionId() + "/reconciliation";
+        JsonNode hidden = okAs(cashier, 200, "GET", view, null).get("report").get("totals");
+        assertThat(hidden.get("cashCollected").isNull()).isTrue();
+        assertThat(hidden.get("changeForOtherCurrencies").isNull()).as(hidden.toString()).isTrue();
+        assertThat(okAs(t.b(), 200, "GET", view, null).get("report").get("totals").get("changeForOtherCurrencies")
+                .asString()).isEqualTo("12500");
     }
 
     // ------------------------------------------------------------------ refusals

@@ -90,6 +90,12 @@ export function tillCurrenciesOn(till: TillCurrencies | null | undefined): till 
   return !!till && till.enabled === true && till.currencies.length > 0;
 }
 
+/** Whether the till still takes `code` by this method: cash needs a drawer for it, anything else a rate. */
+export function takesCurrency(till: TillCurrencies | null | undefined, method: string, code: string): boolean {
+  return tillCurrenciesOn(till)
+    && till.currencies.some((c) => c.currencyCode === code && !!c.buy?.rateId && (method !== 'cash' || c.hasDrawer !== false));
+}
+
 export function findTillCurrency(till: TillCurrencies | null | undefined, code: string | null | undefined): TillCurrency | undefined {
   if (!till || !code) return undefined;
   const c = code.toUpperCase();

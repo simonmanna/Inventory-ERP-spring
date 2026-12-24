@@ -444,7 +444,13 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         <ReportCard title={tx('Net revenue')} value={hidden(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
         <ReportCard title={tx('Discounts')} value={fmt(t.discountTotal)} sub={tx('given this shift')} />
         <ReportCard title={tx('Cash collected')} value={hidden(t.cashCollected)} sub={tx('cash taken into the drawer')} />
-        <ReportCard title={tx('Expected cash')} value={hidden(t.expectedCash)} sub={tx('float + cash − refunds + cash in − cash out')} accent />
+        {t.changeForOtherCurrencies != null ? (
+          <ReportCard title={tx('Change for other currencies')} value={fmt(t.changeForOtherCurrencies)}
+            sub={tx('given out of this drawer for payments in other currencies')} />
+        ) : null}
+        <ReportCard title={tx('Expected cash')} value={hidden(t.expectedCash)}
+          sub={t.changeForOtherCurrencies != null ? tx('float + cash − change for other currencies − refunds + cash in − cash out')
+            : tx('float + cash − refunds + cash in − cash out')} accent />
         {kind === 'Z' && close.closingCounted != null ? (
           <>
             <ReportCard title={tx('Counted cash')} value={fmt(close.closingCounted)} sub={tx('in the drawer at the close')} />
@@ -907,8 +913,10 @@ const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: R
 /* ============== Shift handovers ============== */
 
 const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
-  const short = rows.filter((r) => Number(r.difference ?? 0) < 0).length;
-  const over = rows.filter((r) => Number(r.difference ?? 0) > 0).length;
+  /** Any of its drawers held less (-1) or more (1) than it should. */
+  const off = (r: ShiftHandoverRow, sign: 1 | -1) => [r, ...(r.currencies ?? [])].some((d) => Number(d.difference ?? 0) * sign > 0);
+  const short = rows.filter((r) => off(r, -1)).length;
+  const over = rows.filter((r) => off(r, 1)).length;
   const person = (key: string, header: string, pick: (r: ShiftHandoverRow) => string | null): ReportColumn<ShiftHandoverRow> => ({
     key, header, sort: (r) => pick(r) ?? '', cell: (r) => <span className="text-sm">{pick(r) ?? '—'}</span>, text: (r) => pick(r) ?? '—',
   });
@@ -916,8 +924,12 @@ const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; rang
     key, header, align: 'right', sort: (r) => Number(pick(r) ?? 0), cell: (r) => (pick(r) == null ? '—' : money(pick(r))),
     text: (r) => (pick(r) == null ? '—' : num(pick(r))), pdf: (r) => (pick(r) == null ? '—' : fmt(pick(r))),
   });
-  /** A drawer of another currency has its count next to the cash, in its own currency. */
-  const others = (r: ShiftHandoverRow) => (r.currencies ?? []).filter((c) => c.counted != null).map((c) => ccyAmount(Number(c.counted), c.currency)).join(', ');
+  /** The drawers of other currencies, each in its own: what was counted and handed over, and by how much it was off. */
+  const others = (r: ShiftHandoverRow) => (r.currencies ?? []).filter((c) => c.counted != null).map((c) => {
+    const by = Number(c.difference ?? 0);
+    return { currency: c.currency, counted: ccyAmount(Number(c.counted), c.currency), by, byText: by ? `${by > 0 ? '+' : ''}${ccyAmount(by, '')}` : '' };
+  });
+  const colour = (by: number) => (by < 0 ? 'text-rose-600' : by > 0 ? 'text-emerald-600' : '');
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
@@ -940,11 +952,20 @@ const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; rang
           person('approvedBy', tx('Approved by'), (r) => r.approvedByName),
           cash('opening', tx('Opening Cash'), (r) => r.openingFloat),
           cash('expected', tx('Expected Cash'), (r) => r.expected),
-          { ...cash('counted', tx('Cash handed over'), (r) => r.counted), cell: (r) => <>{moneyBold(r.counted)}{others(r) ? <div className="text-xs text-slate-500">{others(r)}</div> : null}</> },
+          { ...cash('counted', tx('Cash handed over'), (r) => r.counted), cell: (r) => moneyBold(r.counted) },
           {
             ...cash('difference', tx('Difference'), (r) => r.difference),
-            cell: (r) => <span className={'font-mono ' + (Number(r.difference) < 0 ? 'text-rose-600' : Number(r.difference) > 0 ? 'text-emerald-600' : '')}>{fmt(r.difference)}</span>,
+            cell: (r) => <span className={'font-mono ' + colour(Number(r.difference))}>{fmt(r.difference)}</span>,
           },
+          ...(rows.some((r) => others(r).length > 0) ? [{
+            key: 'others', header: tx('Other currencies'), align: 'right' as const,
+            cell: (r: ShiftHandoverRow) => others(r).map((o) => (
+              <div key={o.currency} className="whitespace-nowrap font-mono" dir="ltr">
+                {o.counted}{o.byText ? <span className={colour(o.by)}> ({o.byText})</span> : null}
+              </div>
+            )),
+            text: (r: ShiftHandoverRow) => others(r).map((o) => (o.byText ? `${o.counted} (${o.byText})` : o.counted)).join(', '),
+          }] : []),
           person('why', tx('Reason'), (r) => r.varianceReason),
           { key: 'slip', header: '', cell: (r) => (r.outgoingSessionId ? (
             <Button size="sm" variant="outline" className="no-print px-2" title={tx('Print slip')} aria-label={tx('Print slip')}

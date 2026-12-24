@@ -6,7 +6,7 @@ import {
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
 import {
-  amountCovering, amountWithin, ccyAmount, faces, quickTenderAmounts, tillCurrenciesOn, valueAt, type TillCurrency,
+  amountCovering, amountWithin, ccyAmount, faces, quickTenderAmounts, takesCurrency, tillCurrenciesOn, valueAt, type TillCurrency,
 } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
 // Multi-tender payment dialog. Maps directly to POST /pos/checkout with `tenders`.
@@ -275,6 +275,15 @@ export const PaymentDialog: React.FC<Props> = ({
     const most = kind === 'store_credit' ? Math.min(left, storeCreditBalance - sum(list.filter((t) => t.method === 'store_credit'))) : left;
     return most > EPS ? String(Number(most.toFixed(baseDecimals))) : '';
   };
+
+  // The currency of the cash is no longer taken (switched off while the dialog is open): the box goes back to the
+  // company's own, or 12 dollars would be read as 12 shillings.
+  const ccyGone = activeKind === 'cash' && !!cashCcy && !tenderCcy;
+  useEffect(() => {
+    if (!open || !ccyGone) return;
+    setCashCcy(''); setTendered(restFor('cash', tenders)); setTyped(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, ccyGone]);
 
   // A new total with nothing entered yet: keep the amount box on the amount due.
   useEffect(() => {
@@ -549,18 +558,22 @@ export const PaymentDialog: React.FC<Props> = ({
         tip,
       });
     } catch (e: any) {
-      const refusal = e?.response?.data;
-      if (refusal?.code === 'TILL_RATE_CHANGED') {
-        // The rate moved while the dialog was open: amounts in that currency were worked out at the old one.
-        const code = String(refusal.currency ?? '');
-        const keep = tenders.map((t) => t.tenderCurrency !== code);
-        setTenders((prev) => prev.filter((_, i) => keep[i]));
-        setTenderRaw((prev) => prev.filter((_, i) => keep[i]));
-        setTenderLabels((prev) => prev.filter((_, i) => keep[i]));
-        changeChoice.reset();
-        void refetchTill();
-      }
       setError(paymentErrorMessage(e, tx('Payment failed')));
+      const refusal = e?.response?.data;
+      if (named && refusal) {
+        // What the till takes may have changed while the dialog was open. What was worked out at a rate that moved, or is
+        // in a currency no longer taken, comes off the list.
+        const moved = refusal.code === 'TILL_RATE_CHANGED' ? String(refusal.currency ?? '') : '';
+        const now = (await refetchTill()).data;
+        const keep = tenders.map((t) => !t.tenderCurrency
+          || (t.tenderCurrency !== moved && takesCurrency(now, t.method, t.tenderCurrency)));
+        if (moved || keep.includes(false)) {
+          setTenders((prev) => prev.filter((_, i) => keep[i]));
+          setTenderRaw((prev) => prev.filter((_, i) => keep[i]));
+          setTenderLabels((prev) => prev.filter((_, i) => keep[i]));
+          changeChoice.reset();
+        }
+      }
     } finally {
       setBusy(false);
     }

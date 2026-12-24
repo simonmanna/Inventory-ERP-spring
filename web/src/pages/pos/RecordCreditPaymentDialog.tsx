@@ -105,6 +105,9 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
   const ccy = method === 'cash' ? cashCurrencies.find((c) => c.currencyCode === cashCcy)
     : accountCcy ? till?.currencies.find((c) => c.currencyCode === accountCcy && !!c.buy?.rateId) : undefined;
   const accountRefused = !!accountCcy && accountCcy !== baseCode && !ccy;
+  // Switched off while the window is open: back to the company's own, or 12 dollars would be read as 12 shillings.
+  const ccyGone = method === 'cash' && !!cashCcy && !ccy;
+  useEffect(() => { if (ccyGone) { setCashCcy(''); setTyped(null); } }, [ccyGone]);
   const shiftMissing = !openSession?.id && (method === 'cash' || !backOffice);
   const rule = useMemo(() => creditCashRule(posSettings?.retail?.cashRounding), [posSettings]);
 
@@ -181,8 +184,10 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
     } catch (err: any) {
       own.current = err?.operationKey ?? null;
       if (!own.current && await lookForEarlier()) return; // made in another window meanwhile
-      // The rate moved while the window was open: the amount stays, and counts at the rate that holds now.
-      if (err?.response?.data?.code === 'TILL_RATE_CHANGED') { change.reset(); void refetchTill(); }
+      // The rate moved while the window was open: the amount stays, and counts at the rate that holds now. Or the till no
+      // longer takes that currency (`ccyGone`).
+      if (err?.response?.data?.code === 'TILL_RATE_CHANGED') change.reset();
+      if (ccy) void refetchTill();
       setError(paymentErrorMessage(err, tx('Payment failed')));
     }
   };

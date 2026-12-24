@@ -241,6 +241,8 @@ export interface XReport {
     discountTotal: string;
     /** Cash actually collected into the drawer. */
     cashCollected: string;
+    /** ADR-S106: change given out of the drawer for payments in other currencies (absent without any, null in a blind close). */
+    changeForOtherCurrencies?: string | null;
     overridesTotal: string;
     payInsTotal: string;
     payOutsTotal: string;
