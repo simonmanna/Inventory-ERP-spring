@@ -315,9 +315,9 @@ interface NavItem {
 
 /** Names of bands and groups that only a variable carries further down, as phrases for the translation check. */
 export const MENU_TEXTS = () => [
-  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Operations'), tx('Categories'), tx('Cash and Banks'),
-  tx('Fleet and Transport'), tx('Transport & Dispatch'), tx('Weighbridge'), tx('Drivers'), tx('Fuel'), tx('Fleet Maintenance'), tx('Compliance & Safety'),
-  tx('My Work'),
+  tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Production'), tx('Categories'), tx('Cash and Banks'),
+  tx('Fleet and Transportation'), tx('Transport & Dispatch'), tx('Weighbridge'), tx('Drivers'), tx('Fuel'), tx('Fleet Maintenance'), tx('Compliance & Safety'),
+  tx('My Work'), tx('Assets & Maintenance'), tx('HR & Payroll'), tx('Attendance & Leave'), tx('Payroll'), tx('Recruitment & Talent'),
 ];
 
 interface NavSection {
@@ -660,21 +660,9 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/expenses/categories', label: tx('Expense Categories'), icon: Tag, permission: PERMISSIONS.expense.read, group: 'Configuration' },
     ],
   },
-  {
-    zone: 'Finance and Accounting',
-    title: 'Fixed Assets',
-    icon: Landmark,
-    items: [
-      { to: '/fixed-assets', label: tx('Asset Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.fixedAsset.read },
-      { to: '/fixed-assets/register', label: tx('Asset Register'), icon: Building2, permission: PERMISSIONS.fixedAsset.read },
-      { to: '/fixed-assets/depreciation', label: tx('Run Depreciation'), icon: TrendingDown, permission: PERMISSIONS.assetDepreciation.run },
-      { to: '/fixed-assets/import', label: tx('Opening Balances Import'), icon: FileSpreadsheet, permission: PERMISSIONS.fixedAsset.create, group: 'Configuration' },
-      { to: '/fixed-assets/categories', label: tx('Asset Categories'), icon: Tag, permission: PERMISSIONS.assetCategory.read, group: 'Configuration' },
-    ],
-  },
   // ── Make & Operate ──
   {
-    zone: 'Manufacturing & Operations',
+    zone: 'Manufacturing & Production',
     title: 'Production',
     icon: Factory,
     items: [
@@ -728,7 +716,7 @@ const NAV_SECTIONS: NavSection[] = [
   {
     // Product lifecycle management (ADR-S063), its own application since ADR-S086: an add-on of manufacturing,
     // gated by the `plm` feature (licensed with manufacturing) and the organization's PLM switch on the Modules screen.
-    zone: 'Manufacturing & Operations',
+    zone: 'Manufacturing & Production',
     title: 'PLM',
     icon: GitBranch,
     items: [
@@ -743,7 +731,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Quality management (ADR-S013): core-available, no module flag — items gated by quality:read.
-    zone: 'Manufacturing & Operations',
+    zone: 'Manufacturing & Production',
     title: 'Quality',
     icon: ShieldCheck,
     items: [
@@ -760,7 +748,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Quality control (ADR-S087): Odoo-style operator checks; core-available, items gated by quality_control:read.
-    zone: 'Manufacturing & Operations',
+    zone: 'Manufacturing & Production',
     title: 'Quality Control',
     icon: ClipboardCheck,
     items: [
@@ -778,7 +766,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Quarry & extraction (ADR-S012, Track C 2.2): sites, extraction into ROM stock, blasting, controlled explosives.
-    zone: 'Manufacturing & Operations',
+    zone: 'Manufacturing & Production',
     title: 'Quarry',
     icon: Mountain,
     items: [
@@ -798,7 +786,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'Manufacturing & Operations',
+    zone: 'Manufacturing & Production',
     title: 'Rentals',
     icon: KeyRound,
     items: [
@@ -810,8 +798,21 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/rental/catalog', label: tx('Rates & Packages'), icon: Package, permission: PERMISSIONS.rental.read, group: 'Configuration' },
     ],
   },
+  // ── Assets & Maintenance (owner 2026-12-24): the company's own assets, and repairs ──
   {
-    zone: 'Manufacturing & Operations',
+    zone: 'Assets & Maintenance',
+    title: 'Fixed Assets',
+    icon: Landmark,
+    items: [
+      { to: '/fixed-assets', label: tx('Asset Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.fixedAsset.read },
+      { to: '/fixed-assets/register', label: tx('Asset Register'), icon: Building2, permission: PERMISSIONS.fixedAsset.read },
+      { to: '/fixed-assets/depreciation', label: tx('Run Depreciation'), icon: TrendingDown, permission: PERMISSIONS.assetDepreciation.run },
+      { to: '/fixed-assets/import', label: tx('Opening Balances Import'), icon: FileSpreadsheet, permission: PERMISSIONS.fixedAsset.create, group: 'Configuration' },
+      { to: '/fixed-assets/categories', label: tx('Asset Categories'), icon: Tag, permission: PERMISSIONS.assetCategory.read, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Assets & Maintenance',
     title: 'Repair & Maintenance',
     icon: Wrench,
     items: [
@@ -825,10 +826,10 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/repair/labour', label: tx('Labour Catalog'), icon: Timer, permission: PERMISSIONS.repair.read, group: 'Configuration' },
     ],
   },
-  // ── Fleet and Transport (ADR-S009): one parent per job; the driver's own pages are under My Work ──
+  // ── Fleet and Transportation (ADR-S009): one parent per job; the driver's own pages are under My Work ──
   {
     // The vehicles and machines themselves.
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Fleet',
     icon: Truck,
     items: [
@@ -844,7 +845,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Moving goods: planning, trips and what transporters bill.
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Transport & Dispatch',
     icon: RouteIcon,
     items: [
@@ -858,7 +859,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Weighbridge',
     icon: Scale,
     items: [
@@ -870,7 +871,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Drivers',
     icon: IdCard,
     items: [
@@ -881,7 +882,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Fuel',
     icon: Fuel,
     items: [
@@ -894,7 +895,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Fleet 1.6 and tyres (1.7). Repairs for customers are under Repair & Maintenance.
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Fleet Maintenance',
     icon: CalendarCog,
     items: [
@@ -911,7 +912,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Papers that run out, accidents and fines.
-    zone: 'Fleet and Transport',
+    zone: 'Fleet and Transportation',
     title: 'Compliance & Safety',
     icon: ShieldAlert,
     items: [
@@ -921,9 +922,10 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/fleet/fines', label: tx('Traffic Fines'), icon: Banknote, permission: PERMISSIONS.fleetIncident.read },
     ],
   },
-  // ── People ──
+  // ── HR & Payroll (owner 2026-12-24): one parent per job ──
   {
-    zone: 'People',
+    // The staff file, the organization, and everybody's own pages.
+    zone: 'HR & Payroll',
     title: 'Human Resources',
     icon: Briefcase,
     flag: 'VITE_ENABLE_HR',
@@ -940,35 +942,59 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/hr/documents', label: tx('Documents'), icon: FileText, permission: PERMISSIONS.hr.document, group: 'Employees' },
       { to: '/hr/requests', label: tx('Employee Requests'), icon: ClipboardList, permission: PERMISSIONS.hr.employee, group: 'Employees' },
       { to: '/hr/separations', label: tx('Separations'), icon: ClipboardCheck, permission: PERMISSIONS.hr.separation, group: 'Employees' },
-      { to: '/hr/shifts', label: tx('Shifts'), icon: Clock, permission: PERMISSIONS.hr.attendance, group: 'Time' },
-      { to: '/hr/attendance', label: tx('Attendance'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance, group: 'Time' },
-      { to: '/hr/attendance/check', label: tx('Attendance Check'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance, group: 'Time' },
-      { to: '/hr/timesheets', label: tx('Timesheets'), icon: FileClock, permission: PERMISSIONS.hr.timesheet, group: 'Time' },
-      { to: '/hr/leave', label: tx('Leave'), icon: CalendarDays, permission: PERMISSIONS.hr.leave, group: 'Time' },
-      { to: '/hr/holidays', label: tx('Holidays'), icon: CalendarHeart, permission: PERMISSIONS.hr.holiday, group: 'Time' },
-      { to: '/hr/time/review', label: tx('Time Review'), icon: Clock, permission: PERMISSIONS.hr.attendance, group: 'Time' },
-      { to: '/hr/leave/policies', label: tx('Leave Policies'), icon: CalendarDays, permission: PERMISSIONS.hr.leave, group: 'Time' },
-      { to: '/hr/payroll', label: tx('Payroll'), icon: Wallet, permission: PERMISSIONS.hr.payroll, group: 'Payroll' },
-      { to: '/hr/payslips', label: tx('Payslips'), icon: FileText, permission: PERMISSIONS.hr.payslip, group: 'Payroll' },
-      { to: '/hr/advances-loans', label: tx('Advances & Loans'), icon: HandCoins, permission: PERMISSIONS.hr.payroll, group: 'Payroll' },
-      { to: '/hr/payroll/operations', label: tx('Payroll Operations'), icon: Wallet, permission: PERMISSIONS.hr.payroll, group: 'Payroll' },
-      { to: '/hr/compensation', label: tx('Compensation'), icon: HandCoins, permission: PERMISSIONS.hr.compensation, group: 'Payroll' },
-      { to: '/hr/recruitment', label: tx('Recruitment'), icon: Users2, permission: PERMISSIONS.hr.recruitment, group: 'Talent' },
-      { to: '/hr/onboarding', label: tx('Onboarding'), icon: ClipboardList, permission: PERMISSIONS.hr.recruitment, group: 'Talent' },
-      { to: '/hr/training', label: tx('Training'), icon: GraduationCap, permission: PERMISSIONS.hr.training, group: 'Talent' },
-      { to: '/hr/reviews', label: tx('Performance Reviews'), icon: ClipboardCheck, permission: PERMISSIONS.hr.performance, group: 'Talent' },
-      { to: '/hr/talent', label: tx('Performance Cycles'), icon: GraduationCap, permission: PERMISSIONS.hr.talent, group: 'Talent' },
       { to: '/hr/reports', label: tx('HR Reports'), icon: BarChart3, permission: PERMISSIONS.hr.report, reportId: 'hr.reports', group: 'Reporting' },
       { to: '/hr/analytics', label: tx('Workforce Analytics'), icon: BarChart3, permission: PERMISSIONS.hr.report, group: 'Reporting' },
       { to: '/hr/departments', label: tx('Departments'), icon: Building2, permission: PERMISSIONS.hr.employee, group: 'Configuration' },
       { to: '/hr/teams', label: tx('Teams'), icon: Users2, permission: PERMISSIONS.hr.read, group: 'Configuration' },
       { to: '/hr/positions', label: tx('Positions'), icon: Briefcase, permission: PERMISSIONS.hr.employee, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'HR & Payroll',
+    title: 'Attendance & Leave',
+    icon: CalendarClock,
+    flag: 'VITE_ENABLE_HR',
+    items: [
+      { to: '/hr/shifts', label: tx('Shifts'), icon: Clock, permission: PERMISSIONS.hr.attendance },
+      { to: '/hr/attendance', label: tx('Attendance'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance },
+      { to: '/hr/attendance/check', label: tx('Attendance Check'), icon: ClipboardCheck, permission: PERMISSIONS.hr.attendance },
+      { to: '/hr/timesheets', label: tx('Timesheets'), icon: FileClock, permission: PERMISSIONS.hr.timesheet },
+      { to: '/hr/leave', label: tx('Leave'), icon: CalendarDays, permission: PERMISSIONS.hr.leave },
+      { to: '/hr/holidays', label: tx('Holidays'), icon: CalendarHeart, permission: PERMISSIONS.hr.holiday },
+      { to: '/hr/time/review', label: tx('Time Review'), icon: Clock, permission: PERMISSIONS.hr.attendance },
+      { to: '/hr/leave/policies', label: tx('Leave Policies'), icon: CalendarDays, permission: PERMISSIONS.hr.leave, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'HR & Payroll',
+    title: 'Payroll',
+    icon: HandCoins,
+    flag: 'VITE_ENABLE_HR',
+    items: [
+      { to: '/hr/payroll', label: tx('Payroll'), icon: Wallet, permission: PERMISSIONS.hr.payroll },
+      { to: '/hr/payslips', label: tx('Payslips'), icon: FileText, permission: PERMISSIONS.hr.payslip },
+      { to: '/hr/advances-loans', label: tx('Advances & Loans'), icon: HandCoins, permission: PERMISSIONS.hr.payroll },
+      { to: '/hr/payroll/operations', label: tx('Payroll Operations'), icon: Wallet, permission: PERMISSIONS.hr.payroll },
+      { to: '/hr/compensation', label: tx('Compensation'), icon: HandCoins, permission: PERMISSIONS.hr.compensation },
       { to: '/hr/payroll/settings', label: tx('Payroll Settings'), icon: SettingsIcon, permission: PERMISSIONS.hr.payroll, group: 'Configuration' },
     ],
   },
   {
+    zone: 'HR & Payroll',
+    title: 'Recruitment & Talent',
+    icon: GraduationCap,
+    flag: 'VITE_ENABLE_HR',
+    items: [
+      { to: '/hr/recruitment', label: tx('Recruitment'), icon: Users2, permission: PERMISSIONS.hr.recruitment },
+      { to: '/hr/onboarding', label: tx('Onboarding'), icon: ClipboardList, permission: PERMISSIONS.hr.recruitment },
+      { to: '/hr/training', label: tx('Training'), icon: GraduationCap, permission: PERMISSIONS.hr.training },
+      { to: '/hr/reviews', label: tx('Performance Reviews'), icon: ClipboardCheck, permission: PERMISSIONS.hr.performance },
+      { to: '/hr/talent', label: tx('Performance Cycles'), icon: GraduationCap, permission: PERMISSIONS.hr.talent },
+    ],
+  },
+  {
     // Performance and goals (ADR-S104): an add-on of HR with its own switch on the Modules screen.
-    zone: 'People',
+    zone: 'HR & Payroll',
     title: 'Performance & Goals',
     icon: Target,
     items: [
@@ -981,6 +1007,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },
+  // ── People ──
   {
     // Project management (ADR-S062): projects, task boards, timesheets and reports.
     zone: 'People',

@@ -278,18 +278,32 @@ Rules: [`performance.md`](performance.md), sections 3 and 7. No NestJS counterpa
 - **Teams** (`HrTeam`, `HrTeamMember`): any department can have teams with a leader, members and their first and last
   day. `GET /hr/teams[/{id}]` (`hr:read`); `POST/PUT/DELETE /hr/teams`, `…/{id}/members[/{memberId}]` (`hr:employee`).
   Sales teams are still edited on the Sales Teams screen; their organisation team follows in the same transaction
-  (`HrSalesTeamLink`) and is read-only here. Screen: HR → Teams.
+  (`HrSalesTeamLink`) and is read-only here. Screen: Human Resource → Teams.
 - **Attendance check list**: `GET /hr/attendance/performance-summary` lists every employee of a period with working
   days, leave, off days, expected, present, absent and late days and what needs HR's attention;
   `…/performance-summary/{employeeId}` shows the same day by day. `GET/PUT /hr/attendance/performance-rules` holds the
   company's two answers (is a day without a record an absence; are shifts used) with who confirmed them. All
-  `hr:attendance`. Screen: HR → Attendance Check. `GET /hr/attendance/summary` is unchanged.
+  `hr:attendance`. Screen: Attendance & Leave → Attendance Check. `GET /hr/attendance/summary` is unchanged.
 - **Employee form**: line manager and branch can be chosen. Refused: yourself as line manager, somebody who already
   reports to you, an unknown person or branch. A transfer can change the branch.
 - **Departments**: the list shows the manager, and the form chooses one from all employees.
 - **Lists**: screens that offer a list of employees show up to 200 people (the server's limit for one page) instead of
   50. The new employee picker searches all of them.
 - Tests: `HrAttendanceFiguresTest` (the examples of ATT-6, ATT-7, ATT-9, ATT-14), `HrAttendanceCheckIT`, `HrTeamsIT`.
+
+## Side menu (2026-12-24)
+
+Section **HR & Payroll**, one parent per job (sub-headings in brackets). Before, everything was in one list of 33 pages.
+
+| Parent | Pages |
+|---|---|
+| Human Resource | HR Dashboard, My HR, My Pay & Requests, My Team; [Employees] Employees, Contracts, Documents, Employee Requests, Separations; [Reporting] HR Reports, Workforce Analytics; [Configuration] Departments, Teams, Positions |
+| Attendance & Leave | Shifts, Attendance, Attendance Check, Timesheets, Leave, Holidays, Time Review; [Configuration] Leave Policies |
+| Payroll | Payroll, Payslips, Advances & Loans, Payroll Operations, Compensation; [Configuration] Payroll Settings |
+| Recruitment & Talent | Recruitment, Onboarding, Training, Performance Reviews, Performance Cycles |
+| Performance & Goals | see `performance.md` |
+
+`VITE_ENABLE_HR` hides the first four. `menu-guard.test.ts` guards the grouping.
 
 ## Status
 

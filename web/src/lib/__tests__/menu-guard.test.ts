@@ -10,8 +10,21 @@ import { sectionEnabled } from '@/lib/features';
 
 const SRC = join(__dirname, '../..');
 
-/** Sections already regrouped, with the module switch that hides them. Add a section here when its turn comes. */
-const DONE: Record<string, string> = { 'Fleet and Transport': 'fleet' };
+/**
+ * Sections already regrouped: their parents in menu order, each with the module switch that hides it (null: HR has none,
+ * only the build flag). Add a section here when its turn comes.
+ */
+const DONE: Record<string, Record<string, string | null>> = {
+  'Assets & Maintenance': { 'Fixed Assets': 'assets', 'Repair & Maintenance': 'repair' },
+  'Fleet and Transportation': {
+    Fleet: 'fleet', 'Transport & Dispatch': 'fleet', Weighbridge: 'fleet', Drivers: 'fleet', Fuel: 'fleet',
+    'Fleet Maintenance': 'fleet', 'Compliance & Safety': 'fleet',
+  },
+  'HR & Payroll': {
+    'Human Resources': null, 'Attendance & Leave': null, Payroll: null, 'Recruitment & Talent': null,
+    'Performance & Goals': 'performance',
+  },
+};
 
 /** Parents that still show a sub-heading twice, until their turn comes. Take a parent out once it is put in order. */
 const UNSORTED = ['Expenses'];
@@ -19,8 +32,11 @@ const UNSORTED = ['Expenses'];
 /** Pages two jobs share on purpose. */
 const SHARED = ['/fleet/delivery-orders'];
 
+/** Different pages with the same name, until the other section's turn comes: hours of employees and of projects. */
+const SAME_NAME = ['Timesheets'];
+
 interface Link { to: string; label: string; group?: string; feature?: string }
-interface Parent { zone: string; title: string; links: Link[] }
+interface Parent { zone: string; title: string; flag?: string; links: Link[] }
 
 const shell = readFileSync(join(SRC, 'components/layout/app-shell.tsx'), 'utf8');
 const menu: Parent[] = shell
@@ -30,6 +46,7 @@ const menu: Parent[] = shell
   .map((block) => ({
     zone: /^ {4}zone: '([^']+)'/m.exec(block)?.[1] ?? '',
     title: /^ {4}title: '([^']+)'/m.exec(block)?.[1] ?? '',
+    flag: /^ {4}flag: '([^']+)'/m.exec(block)?.[1],
     links: [...block.matchAll(/\{ to: '([^']+)', label: tx\('([^']+)'\)(.*)\}/g)].map(([, to, label, rest]) => ({
       to, label, group: /group: (?:SALES_GROUPS\.|')([^',]+)/.exec(rest)?.[1], feature: /feature: '([^']+)'/.exec(rest)?.[1],
     })),
@@ -58,25 +75,27 @@ describe('side menu', () => {
     expect(twice.map((p) => p.title)).toEqual(UNSORTED);
   });
 
-  describe.each(Object.entries(DONE))('%s', (zone, feature) => {
+  describe.each(Object.entries(DONE))('%s', (zone, switches) => {
     const parents = menu.filter((p) => p.zone === zone);
     const own = parents.flatMap((p) => p.links);
 
-    it('has parents with links, each to a page that exists', () => {
+    it('has its parents, with links that each lead to a page', () => {
       const pages = new Set(pagesIn(SRC));
-      expect(parents.length).toBeGreaterThan(1);
+      expect(parents.map((p) => p.title)).toEqual(Object.keys(switches));
       parents.forEach((p) => expect(p.links.length, p.title).toBeGreaterThan(0));
       expect(own.filter((l) => !pages.has(l.to))).toEqual([]);
     });
 
     it('lists every page once and gives no two pages the same name', () => {
       expect(own.filter((l) => links.filter((o) => o.to === l.to).length !== (SHARED.includes(l.to) ? 2 : 1))).toEqual([]);
-      expect(own.filter((l) => links.some((o) => o.label === l.label && o.to !== l.to))).toEqual([]);
+      expect(own.filter((l) => !SAME_NAME.includes(l.label) && links.some((o) => o.label === l.label && o.to !== l.to))).toEqual([]);
     });
 
-    it('is hidden as a whole by its module switch and by the licence', () => {
-      parents.forEach(({ title }) => {
+    it('hides each parent by its module switch and by the licence, or by the build flag', () => {
+      parents.forEach(({ title, flag }) => {
+        const feature = switches[title];
         expect(sectionEnabled({}, title), title).toBe(true);
+        if (!feature) return expect(flag, title).toBe('VITE_ENABLE_HR');
         expect(sectionEnabled({ [feature]: false }, title), title).toBe(false);
         expect(sectionEnabled({}, title, ['crm']), title).toBe(false);
       });
@@ -85,7 +104,8 @@ describe('side menu', () => {
     it('has headings the translation check knows', () => {
       const phrases = JSON.parse(readFileSync(join(SRC, 'lib/i18n/phrases/sw.json'), 'utf8')) as Record<string, string>;
       const headings = [zone, ...parents.map((p) => p.title), ...own.flatMap((l) => l.group ?? [])];
-      expect(headings.filter((h) => !(h in phrases))).toEqual([]);
+      const named = (h: string) => h in phrases || shell.includes(`  '${h}': 'nav.`); // or by a name of the locale files
+      expect(headings.filter((h) => !named(h))).toEqual([]);
     });
   });
 
