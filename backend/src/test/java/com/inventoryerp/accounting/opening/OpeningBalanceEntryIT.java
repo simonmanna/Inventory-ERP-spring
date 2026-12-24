@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -215,7 +216,7 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
         switches.set(true, true, false);
         try {
             assertThat(refused(400, tryEnter(b, with(line, "vat", with(evidence, "amount", 180_000)))))
-                    .contains("the VAT in 1000000 is 152542.37, not 180000");
+                    .contains("the VAT in 1,000,000 is 152,542.37, not 180,000");
             assertThat(refused(400, tryEnter(b, with(line, "vat", Map.of("status", "declared"))))).contains("Choose the"
                     + " VAT rate").contains("and 2 more to correct");
             assertThat(refused(400, tryEnter(b, with(line, "vat", with(evidence, "month", today(b).substring(0, 7))))))
@@ -274,7 +275,7 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
         Books b = migrating();
         String c = customer(b, "Totals Ltd");
         postOld(b, debt(c, 400_000));
-        assertThat(refused(400, tryEnter(b, debt(c, 100_000)))).contains("Totals Ltd has an old debt already: 400000"
+        assertThat(refused(400, tryEnter(b, debt(c, 100_000)))).contains("Totals Ltd has an old debt already: 400,000"
                 + " UGX").contains("add to the existing balance");
         assertThat(refused(400, tryEnter(b, debt(c, 100_000, "OLD-9")))).contains("add to the existing balance");
         JsonNode added = postOld(b, with(debt(c, 100_000), "addToExisting", true));
@@ -285,7 +286,7 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
 
         JsonNode p = good(as(b, "POST", "/opening-balances/preview", lines(with(debt(c, 1), "addToExisting", true))));
         assertThat(p.get("valid").asBoolean()).isTrue();
-        assertThat(p.get("warnings").toString()).contains("Totals Ltd has old debts of 500000 UGX already");
+        assertThat(p.get("warnings").toString()).contains("Totals Ltd has old debts of 500,000 UGX already");
         ledgerIsSound(b);
     }
 
@@ -301,7 +302,7 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
         cutOff(b, cutOffDay());
         assertThat(refused(400, tryEnter(b, with(debt(c, 1_000_000, "OLD 001"), "reference", "old-001"))))
                 .contains("was entered already, in " + before.get("invoices").get(0).get("documentNumber").asString());
-        assertThat(refused(400, tryEnter(b, debt(total, 70_000)))).contains("has an old debt already: 70000 UGX");
+        assertThat(refused(400, tryEnter(b, debt(total, 70_000)))).contains("has an old debt already: 70,000 UGX");
         assertThat(tryEnter(b, debt(c, 5, "OLD-002")).status()).isEqualTo(201);
 
         assertThat(refused(409, moneyAs(b, "POST", "/opening-balances", Map.of("date", cutOffDay().toString(),
@@ -468,6 +469,47 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
         ledgerIsSound(b);
     }
 
+    @Test
+    @DisplayName("an entry that is shown again or corrected keeps its rate, unless somebody types another one or the"
+            + " cut-off date moved")
+    void rateOfACorrection() {
+        Books b = migrating();
+        String c = customer(b, "Same Rate Ltd");
+        good(rate(b, "USD", "UGX", cutOffDay().minusDays(3).toString(), "3650"));
+        JsonNode waiting = enter(b, with(debt(c, 100, "OLD-1"), "currencyCode", "USD"));
+        assertThat(line(waiting, 1).get("exchangeRate").asString()).isEqualTo("3650");
+        // from now on only the table's rate counts, and the table says something else
+        okAs(b, 200, "PUT", "/fx-rate-policies/opening_balance", Map.of("allowStatedRate", false));
+        good(rate(b, "USD", "UGX", cutOffDay().minusDays(2).toString(), "3700"));
+
+        Map<String, Object> same = with(with(debt(c, 120, "OLD-1"), "currencyCode", "USD"), "exchangeRate", 3_650);
+        Map<String, Object> shown = lines(same);
+        shown.put("entryId", id(waiting));
+        JsonNode preview = good(as(b, "POST", "/opening-balances/preview", shown));
+        assertThat(preview.get("problems")).as("what the approver sees is what approving would do").isEmpty();
+        assertThat(preview.get("lines").get(0).get("baseAmount").asString()).isEqualTo("438000");
+        assertThat(good(as(b, "POST", "/opening-balances/preview", lines(with(same, "reference", "OLD-2"))))
+                .get("problems")).as("a new entry takes the table's rate").hasSize(1);
+        Map<String, Object> body = lines(with(same, "exchangeRate", 3_651));
+        body.put("version", 1);
+        assertThat(refused(400, moneyAs(b, "PUT", ENTRIES + "/" + id(waiting), body))).contains("rate");
+
+        body = lines(same);
+        body.put("version", 1);
+        JsonNode corrected = good(moneyAs(b, "PUT", ENTRIES + "/" + id(waiting), body));
+        assertThat(line(corrected, 1).get("baseAmount").asString()).isEqualTo("438000");
+
+        cutOff(b, cutOffDay().minusDays(1));
+        body = lines(same);
+        body.put("version", 2);
+        assertThat(refused(400, moneyAs(b, "PUT", ENTRIES + "/" + id(waiting), body))).as("the rate was that of another"
+                + " day").contains("rate");
+        body = lines(with(debt(c, 120, "OLD-1"), "currencyCode", "USD"));
+        body.put("version", 2);
+        assertThat(line(good(moneyAs(b, "PUT", ENTRIES + "/" + id(waiting), body)), 1).get("exchangeRate").asString())
+                .isEqualTo("3700");
+    }
+
     // ------------------------------------------------------------------ what is refused
 
     @Test
@@ -606,6 +648,44 @@ class OpeningBalanceEntryIT extends OpeningMigrationFixtures {
         assertThat(jdbc.sql("SELECT count(*) FROM \"AuditLog\" WHERE \"organizationId\" = ? AND \"entityId\" = ? AND"
                 + " entity = 'OpeningBalanceBatch'").params(b.org(), id(first)).query(Long.class).single())
                 .as("entered, corrected, approved").isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("who did what with an entry: also a correction, a decision about VAT and the reversal of one line")
+    void history() {
+        Books b = migrating();
+        Books clerk = person(b, "opening_balance:create");
+        String c = customer(b, "History Ltd");
+        JsonNode waiting = enter(clerk, debt(c, 700, "OLD-1"));
+        String path = ENTRIES + "/" + id(waiting);
+        good(moneyAs(b, "POST", path + "/return", Map.of("reason", "The amount is 800")));
+        Map<String, Object> body = lines(debt(c, 800, "OLD-1"), debt(c, 90, "OLD-2"), advance(c, 50, "unknown"));
+        body.put("version", 1);
+        JsonNode posted = approve(b, good(moneyAs(clerk, "PUT", path, body)));
+        good(moneyAs(b, "POST", path + "/lines/" + id(line(posted, 3)) + "/vat", Map.of("status", "not_applicable")));
+        good(tryReverse(b, posted, id(line(posted, 2))));
+        good(tryReverse(b, posted));
+
+        List<String> steps = new ArrayList<>();
+        entry(b, id(posted)).get("history").forEach(s -> steps.add(String.join(" | ", s.get("what").asString(),
+                s.get("byName").asString(), s.get("lines").toString(), s.get("vatStatus").asString(""), s.get("reason")
+                        .asString(""))));
+        String me = name(b);
+        String them = name(clerk);
+        assertThat(steps).containsExactly("entered | " + them + " | [] |  | ", "returned | " + me
+                + " | [] |  | The amount is 800", "corrected | " + them + " | [] |  | ", "approved | " + me
+                + " | [] |  | ", "vat_decided | " + me + " | [3] | not_applicable | ", "reversed | " + me
+                + " | [2] |  | Wrong list", "reversed | " + me + " | [1,3] |  | Wrong list");
+
+        JsonNode dropped = enter(clerk, debt(c, 1, "OLD-3"));
+        good(moneyAs(clerk, "POST", ENTRIES + "/" + id(dropped) + "/cancel", Map.of("reason", "Twice")));
+        assertThat(entry(b, id(dropped)).get("history")).extracting(s -> s.get("what").asString()).containsExactly(
+                "entered", "cancelled");
+    }
+
+    private String name(Books b) {
+        return jdbc.sql("SELECT trim(\"firstName\" || ' ' || coalesce(\"lastName\", '')) FROM \"User\" WHERE id = ?")
+                .param(b.ownerId()).query(String.class).single();
     }
 
     // ------------------------------------------------------------------ not a sale
