@@ -166,10 +166,27 @@ Additive; no migration, no new op type. An app that does not know a row stores i
 - **What a phone sends** are the members the web till sends, in the ops that were there: `tenders[]` with `tenderCurrency`,
   `tenderAmount`, `rateId`, and `change[]` (`sale.checkout`); `openingCurrencies[]` (`cash_session.open`); `currency`
   (`cash_session.movement`); `closingCurrencies[]` (`cash_session.close`). `expectedTotal` is the bill as the till rounded it.
+- **`cashRounding`** on `sale.checkout`, `sale.refund` and `sale.void` is new: `{increment, mode, appliesTo}`, the rule the till
+  rounded the cash by. It holds for that operation instead of the company's present one when the company has had it
+  (`OfflineReplay.CASH_ROUNDING`, `PosRounding.rule`; ADR-S106, section 12): a change of the setting keeps the rule it replaces
+  in the POS settings (`retail.earlierCashRounding`, not part of `GET /pos/settings`). `{"increment": 0}` says that the till did
+  not round. An app that was not told how to round does not send it.
+- **`tillExpected`** on `cash_session.close` is new: `{cash, currencies: {code: amount}, accounts: {accountId: amount}}`, what the
+  till expected by its own records for each thing it counted (`OfflineReplay.TILL_EXPECTED`). A reason and an approval in the
+  same operation are about the differences to these figures. When the books expect something else where the count is off, the
+  shift is closed with `varianceStatus` `pending_review`; the reason gets the note "(the books expected another amount than the
+  till)" and `approvedById` stays (`CashSessionService.validateClosing`). Without the member a close is judged as before.
 - **The day of a phone, checked in both directions.** `contract-tests/sync-protocol/till-currency/pull.json` is what the
   server sends; `android.json` is the batch a phone then records with it (float, sales, change, a pay-out, refunds, counts).
   `PosTillCurrencyPhoneIT` keeps the first current and replays the second: every bill at the phone's total, no price note, no
-  difference in any drawer. The Android test `TillCurrencyGoldenTest` does the other half.
+  difference in any drawer. The Android test `TillCurrencyGoldenTest` does the other half. `refunds-pull.json` and
+  `refunds.json` are the same for a café's day of refunds (`RefundDayTest`): next to the operations the second file has
+  `told`, what the phone said to give back for each refund, which has to be what the server books on each payment. The rule
+  for the cash changes several times during that day.
+- **A close from a device** whose count is not what the books hold, for a reason the device could not know (a sale booked at
+  another price, an account to count that it was not told of), is `applied`: the shift is closed with `varianceStatus`
+  `pending_review` (ADR-S106, section 12). It was a permanent `failed` before. So is a close that counted an account the
+  office has removed since.
 - The sums themselves are held together by one file of cases, `android/app/src/test/resources/till-currency-vectors.json`
   (written by `tools/till-currency-vectors/generate.py`, which shares no code with any of the three):
   `TillCurrencyVectorParityTest` (server), `till-currency-vectors.test.ts` (web), `TillCurrencyEngineTest` (Android).

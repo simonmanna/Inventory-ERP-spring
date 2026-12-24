@@ -11,12 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ListPageHeader } from '@/components/list';
 import { OverrideDialog } from '@/pages/pos/OverrideDialog';
 import { money, currencyDecimals, date, useOrgCurrency } from '@/lib/format';
-import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
+import { notifyPayout, notifyRefundTips } from '@/features/pos/refund-tip-toasts';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { tx } from '@/lib/i18n/tx';
 import { usePosSettings } from '@/features/pos/api';
 import { cashRuleFor, refundTotal } from '@/features/pos/retail-money';
-import { ccyAmount } from '@/features/pos/till-currency';
 import type { RefundPolicy } from '@/features/pos/till-currency-api';
 import {
   CHANNEL_LABEL, useCreateReturn, useOpenRegisters, useReturnableInvoice, useReturnableInvoices,
@@ -187,9 +186,7 @@ export function ReturnForm({ invoice, onChangeSale, tillSessionId, onDone }: {
         ...(policyOffered ? { refundPolicy: chosenPolicy } : {}),
       });
       toast.success(`${tx('Return recorded')} · ${money(res.amount, currency, currencyDecimals(currency))}`);
-      if ((res.payoutLines ?? []).length > 0) {
-        toast.info(tx('Hand back {{amounts}}', { amounts: res.payoutLines!.map((l) => ccyAmount(l.amount, l.currency, 6)).join(' + ') }), { duration: 15000 });
-      }
+      notifyPayout(res.payoutLines);
       notifyRefundTips(res.tips, (v) => money(v, currency, currencyDecimals(currency)));
       if (onDone) onDone(res.refundId);
       else navigate(`/returns/${res.refundId}`, { replace: true });

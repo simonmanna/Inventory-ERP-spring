@@ -174,9 +174,6 @@ class EscPosTest {
         assertTrue(ReceiptPrinter.paysCash(listOf(SaleRepository.Tender("card", 500.0), SaleRepository.Tender("cash", 500.0))))
         assertFalse(ReceiptPrinter.paysCash(listOf(SaleRepository.Tender("card", 1000.0))))
         assertFalse(ReceiptPrinter.paysCash(listOf(SaleRepository.Tender("cash", 0.0))))
-        assertTrue(ReceiptPrinter.refundPaysCash(saleHadCash = true, refundAmount = 10.0))
-        assertFalse(ReceiptPrinter.refundPaysCash(saleHadCash = true, refundAmount = 0.0))
-        assertFalse(ReceiptPrinter.refundPaysCash(saleHadCash = false, refundAmount = 10.0))
     }
 
     @Test

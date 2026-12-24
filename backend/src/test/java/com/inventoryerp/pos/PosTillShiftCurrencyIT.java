@@ -280,6 +280,32 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         holds(t, t.ugxDrawer(), "26000", "31200");
     }
 
+    @Test
+    @DisplayName("a difference in another currency alone is listed, reviewed and only then final, like one in shillings")
+    void aDifferenceInDollarsIsReviewed() {
+        Till t = till();
+        exampleA(t);
+        Res done = close(t, t.sessionId(), 31000, List.of(count(t.usd(), 9), count(t.ugx(), 20000)), "One note short", null);
+        assertThat(done.status()).as(done.raw().body()).isEqualTo(200);
+        assertThat(new BigDecimal(done.body().get("closingDifference").asString())).isEqualByComparingTo("0");
+        assertThat(done.body().get("varianceStatus").asString()).isEqualTo("pending_review");
+
+        String email = jdbc.sql("SELECT email FROM \"User\" WHERE id = ?").param(manager(t.b(), "5678").id())
+                .query(String.class).single();
+        String token = login(t.b().code(), email, "Mgr@12345");
+        String path = "/cash-sessions/" + t.sessionId();
+        Res early = call("PATCH", path + "/reconcile", Map.of(), token);
+        assertThat(early.status()).as(early.raw().body()).isEqualTo(400);
+        assertThat(early.body().get("message").asString()).contains("unresolved variance");
+        Res review = call("PATCH", path + "/variance", Map.of("reason", "Found in the safe", "status", "approved"), token);
+        assertThat(review.status()).as(review.raw().body()).isEqualTo(200);
+        assertThat(review.body().get("varianceStatus").asString()).isEqualTo("approved");
+        goodsAreBooked(t);
+        Res last = call("PATCH", path + "/reconcile", Map.of(), token);
+        assertThat(last.status()).as(last.raw().body()).isEqualTo(200);
+        assertThat(last.body().get("status").asString()).isEqualTo("reconciled");
+    }
+
     // ------------------------------------------------------------------ open
 
     @Test

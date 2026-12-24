@@ -154,12 +154,6 @@ class ReceiptPrinter @Inject constructor(private val transport: PrinterTransport
 
         /** A sale opens the drawer when cash changed hands (a cash leg). */
         fun paysCash(tenders: List<SaleRepository.Tender>): Boolean = tenders.any { it.method == "cash" && it.amount > 0 }
-
-        /**
-         * A refund opens the drawer when money goes back and the sale took cash: the server returns a refund through
-         * the sale's own payments, pro rata, so a sale with a cash leg pays part of it out of the drawer.
-         */
-        fun refundPaysCash(saleHadCash: Boolean, refundAmount: Double): Boolean = saleHadCash && refundAmount > 0.0
     }
 }
 

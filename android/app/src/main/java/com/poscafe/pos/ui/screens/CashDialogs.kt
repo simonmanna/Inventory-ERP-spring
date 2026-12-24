@@ -81,6 +81,8 @@ fun OpenSessionDialog(
     ) -> Unit,
     onDismiss: () -> Unit,
     properties: DialogProperties = DialogProperties(),
+    /** What was confirmed is being recorded: it is not confirmed a second time. */
+    busy: Boolean = false,
 ) {
     val registers = options?.registers.orEmpty()
     var registerId by remember(registers) { mutableStateOf(registers.firstOrNull()?.id) }
@@ -188,7 +190,7 @@ fun OpenSessionDialog(
         },
         confirmButton = {
             Button(
-                enabled = registerId != null && floatValue != null && added >= -0.005 &&
+                enabled = !busy && registerId != null && floatValue != null && added >= -0.005 &&
                     (added <= 0.005 || sourceId != null) && others.all { it.ready } && (!asksReason || notes.isNotBlank()),
                 shape = MaterialTheme.shapes.medium,
                 onClick = {
@@ -220,6 +222,8 @@ fun MovementDialog(
     onSave: (amount: Double, reason: String, counterpartAccountId: String?, managerPin: String?, currency: String?) -> Unit,
     onDismiss: () -> Unit,
     properties: DialogProperties = DialogProperties(),
+    /** What was confirmed is being recorded: it is not confirmed a second time. */
+    busy: Boolean = false,
 ) {
     var amount by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
@@ -272,7 +276,7 @@ fun MovementDialog(
         },
         confirmButton = {
             Button(
-                enabled = amountValue != null && amountValue > 0 && reason.isNotBlank() &&
+                enabled = !busy && amountValue != null && amountValue > 0 && reason.isNotBlank() &&
                     (!needsAccount || counterpart != null) && (!needsManager || pin.length >= 4),
                 shape = MaterialTheme.shapes.medium,
                 onClick = { onSave(amountValue ?: 0.0, reason, counterpart, pin.takeIf { needsManager }, currency) },
@@ -290,6 +294,7 @@ fun NoSaleDialog(
     error: String?,
     onSave: (note: String?) -> Unit,
     onDismiss: () -> Unit,
+    busy: Boolean = false,
 ) {
     var note by remember { mutableStateOf("") }
     AlertDialog(
@@ -315,7 +320,7 @@ fun NoSaleDialog(
             }
         },
         confirmButton = {
-            Button(shape = MaterialTheme.shapes.medium, onClick = { onSave(note.takeIf { it.isNotBlank() }) }) {
+            Button(enabled = !busy, shape = MaterialTheme.shapes.medium, onClick = { onSave(note.takeIf { it.isNotBlank() }) }) {
                 Text("Open drawer")
             }
         },
@@ -374,6 +379,8 @@ fun CloseSessionDialog(
     onClose: (CloseRequest) -> Unit,
     onDismiss: () -> Unit,
     properties: DialogProperties = DialogProperties(),
+    /** What was confirmed is being recorded: it is not confirmed a second time. */
+    busy: Boolean = false,
 ) {
     // Blind: what a refused try to close asked for. Not worked out while the cashier types, which would tell the figure.
     var asked by remember { mutableStateOf<CloseNeeds?>(null) }
@@ -536,7 +543,7 @@ fun CloseSessionDialog(
         },
         confirmButton = {
             Button(
-                enabled = ready,
+                enabled = ready && !busy,
                 shape = MaterialTheme.shapes.medium,
                 onClick = {
                     if (blind && needs.unmet(reason, pin)) {

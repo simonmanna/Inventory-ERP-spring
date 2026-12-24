@@ -77,6 +77,7 @@ class CheckoutSheetTest {
         PaymentMethodEntity("t-cash", "CASH", "Cash", "cash", null, null, false, false, 0),
         PaymentMethodEntity("t-mm", "MM", "Mobile money", "mobile_money", "wallet", "Wallet", false, true, 1),
         PaymentMethodEntity("t-usd", "USDB", "USD transfer", "bank", "usd-bank", "USD bank", false, true, 2, "USD"),
+        PaymentMethodEntity("t-visa", "VISA", "Visa USD", "card", "usd-card", "USD card", false, true, 3, "USD"),
     )
 
     @Before
@@ -140,6 +141,40 @@ class CheckoutSheetTest {
         shown("SSP 1,000 + UGX 3,400")
         press("Complete payment")
         assertEquals("SSP 1000 ssp-sell + UGX 3400 null", charged!!.change.text())
+    }
+
+    @Test
+    fun `the shillings of the change have to be in the drawer`() {
+        open(35_000.0, desk(usd(), holds = mapOf("UGX" to BigDecimal("3000"), "USD" to BigDecimal("20"))))
+        tap("currency-USD")
+        press("USD 10")
+        shown("The UGX drawer does not hold that much")
+        button("Complete payment").assertIsNotEnabled()
+        tap("change-USD")
+        gone("The UGX drawer does not hold that much")
+        press("Complete payment")
+        assertEquals("USD 1 usd-sell + UGX 100 null", charged!!.change.text())
+    }
+
+    @Test
+    fun `half a shilling, or a card account held in dollars, is stopped before the payment`() {
+        open(40_000.0, desk(usd()))
+        tap("currency-USD")
+        type("tendered", "10")
+        press("Add payment")
+        tap("currency-UGX")
+        type("tendered", "1000.5")
+        shown("UGX amounts have no decimals")
+        button("Add payment").assertIsNotEnabled()
+        type("tendered", "1000")
+        gone("UGX amounts have no decimals")
+        press("Visa USD")
+        shown("A card payment is taken in UGX only, and the account of Visa USD is held in USD. Choose another payment.")
+        button("Add payment").assertIsNotEnabled()
+        press("Cash")
+        tap("currency-UGX")
+        press("Complete payment")
+        assertEquals(listOf("USD", null), charged!!.tenders.map { it.currency })
     }
 
     @Test

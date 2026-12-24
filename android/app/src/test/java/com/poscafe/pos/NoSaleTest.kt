@@ -45,7 +45,7 @@ class NoSaleTest {
 
     private fun repo() = CashSessionRepository(
         db.cashSessionDao(), db.saleDao(), db.refundDao(), db.opQueueDao(), db.registerDao(),
-        db.cashInventoryDao(), db.tabDao(), config, db.settingsDao(),
+        db.cashInventoryDao(), db.tabDao(), config, db.settingsDao(), db,
     )
 
     private suspend fun openShift(cashier: String) = db.cashSessionDao().insert(

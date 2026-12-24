@@ -2,6 +2,9 @@ package com.poscafe.pos.ui.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -176,6 +179,30 @@ class CashDialogsTest {
         tap("USD safe")
         button("Record").assertIsEnabled().performClick()
         assertEquals("10.5 USD from USD safe: Change, null", saved)
+    }
+
+    @Test
+    fun `what is being recorded is not confirmed a second time`() {
+        var busy by mutableStateOf(false)
+        var saved = 0
+        val context = CashContext(
+            drawer = account("d", "cash", 50_000.0, "drawer"), floatSources = listOf(safe), payInAccounts = listOf(safe, owner),
+            payOutAccounts = listOf(safe, owner), shortOver = null, trackedTenders = emptyList(),
+            otherDrawers = emptyList(), accounts = listOf(safe, owner),
+        )
+        show {
+            MovementDialog(
+                "pay_in", context, null, onSave = { _, _, _, _, _ -> saved++; busy = true }, onDismiss = {}, properties = wide, busy = busy,
+            )
+        }
+        type("Amount", "5000")
+        type("Reason", "Change")
+        tap("Shop safe")
+        button("Record").assertIsEnabled().performClick()
+        button("Record").assertIsNotEnabled().performClick()
+        assertEquals(1, saved)
+        busy = false // refused: the cashier corrects it and tries again
+        button("Record").assertIsEnabled()
     }
 
     // ------------------------------------------------------------------ closing

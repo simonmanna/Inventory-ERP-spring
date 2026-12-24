@@ -217,8 +217,9 @@ class SyncRepository @Inject constructor(
     /**
      * A manager gives up on a rejected op (e.g. its idempotency key is burned
      * server-side, so no retry can ever succeed). The server keeps its own
-     * dead-letter row; locally the op and its sale/refund/expense row become
-     * 'discarded', drop out of shift totals and stop blocking shift close.
+     * dead-letter row; locally the op and its sale/refund/expense/drawer row
+     * (and the tip that came or went back with it) become 'discarded', drop out
+     * of shift totals and stop blocking shift close.
      * Returns false when the op was not (or no longer) rejected.
      */
     suspend fun discardRejected(opId: String, approverName: String): Boolean = lock.withLock {
@@ -227,8 +228,10 @@ class SyncRepository @Inject constructor(
         val note = "Discarded by $approverName — ${op.lastError ?: "rejected"}"
         if (dao.discard(opId, note) == 0) return@withLock false
         val row = op.rowId ?: opId
+        val tip = db.saleDao().byId(row)?.let { SaleRepository.tipReason(it.provisionalNumber) }
         db.saleDao().markSync(row, "discarded", null, null, note)
         db.refundDao().markSync(row, "discarded", null, note)
+        db.cashSessionDao().discardMovements(row, tip)
         db.messageDao().markState(row, "failed", note)
         db.expenseDao().markSync(row, "discarded", note)
         db.purchaseDao().markSync(row, "discarded")

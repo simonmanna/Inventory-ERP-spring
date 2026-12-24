@@ -72,7 +72,16 @@ class MoreViewModel @Inject constructor(
     /** Error shown inside the open/close/movement dialog that is on screen. */
     var dialogError by mutableStateOf<String?>(null); private set
 
+    /** A drawer action is being recorded (the PIN check takes a moment): a second tap must not record it again. */
+    var busy by mutableStateOf(false); private set
+
     val cashier get() = auth.current
+
+    private fun record(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch { action() }.invokeOnCompletion { busy = false }
+    }
 
     fun refreshXReport() {
         viewModelScope.launch { xReport = sessions.xReport() }
@@ -103,7 +112,7 @@ class MoreViewModel @Inject constructor(
         onDone: () -> Unit,
     ) {
         val user = auth.current ?: return
-        viewModelScope.launch {
+        record {
             runCatching { sessions.open(user.userId, registerId, float, sourceId, notes, others) }
                 .onFailure { dialogError = it.message }
                 .onSuccess { dialogError = null; error = null; refreshXReport(); onDone() }
@@ -112,7 +121,7 @@ class MoreViewModel @Inject constructor(
 
     fun closeSession(req: CloseRequest, onDone: () -> Unit) {
         val user = auth.current ?: return
-        viewModelScope.launch {
+        record {
             runCatching {
                 // The approver is verified here against the synced PIN hashes and
                 // again by the server when the close replays.
@@ -130,7 +139,7 @@ class MoreViewModel @Inject constructor(
     /** "No sale": record a drawer opening without a sale on the open shift (LP2b). */
     fun recordNoSale(note: String?, onDone: () -> Unit) {
         val user = auth.current ?: return
-        viewModelScope.launch {
+        record {
             runCatching { sessions.recordNoSale(user.userId, note) }
                 .onFailure { dialogError = it.message }
                 .onSuccess {
@@ -155,7 +164,7 @@ class MoreViewModel @Inject constructor(
         onDone: () -> Unit,
     ) {
         val user = auth.current ?: return
-        viewModelScope.launch {
+        record {
             runCatching {
                 val approval = managerPin?.let { pin ->
                     val mgr = auth.verifyPinFor(pin, "cash_session:cash_out", excludeCurrent = true).getOrThrow()
@@ -451,6 +460,7 @@ fun MoreScreen(
         OpenSessionDialog(
             options = vm.opening,
             error = vm.dialogError,
+            busy = vm.busy,
             onOpen = { id, float, sourceId, notes, others -> vm.openSession(id, float, sourceId, notes, others) { showOpen = false } },
             onDismiss = { showOpen = false },
         )
@@ -462,6 +472,7 @@ fun MoreScreen(
             trackedTenders = vm.cashContext?.trackedTenders.orEmpty(),
             blocker = vm.closeBlocker,
             error = vm.dialogError,
+            busy = vm.busy,
             blind = hidden.cash,
             till = vm.till,
             onClose = { req -> vm.closeSession(req) { showClose = false } },
@@ -474,6 +485,7 @@ fun MoreScreen(
             type = type,
             context = vm.cashContext,
             error = vm.dialogError,
+            busy = vm.busy,
             onSave = { amount, reason, counterpart, pin, currency ->
                 vm.recordMovement(type, amount, reason, counterpart, pin, currency) { showMovement = null }
             },
@@ -484,6 +496,7 @@ fun MoreScreen(
     if (showNoSale) {
         NoSaleDialog(
             error = vm.dialogError,
+            busy = vm.busy,
             onSave = { note -> vm.recordNoSale(note) { showNoSale = false } },
             onDismiss = { showNoSale = false },
         )

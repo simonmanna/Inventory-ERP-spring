@@ -108,7 +108,10 @@ class PaymentSums(private val total: BigDecimal, private val tip: BigDecimal, pr
         val problem: String?,
     )
 
-    /** [taken] with [change] handed back; [change] null: not chosen yet. */
+    /**
+     * [taken] with [change] handed back; [change] null: not chosen yet. With another currency in the sale no part of the
+     * change may be more than its drawer can give, the company's own included; a till that must not say so lets it pass.
+     */
     fun result(taken: List<SaleRepository.Tender>, change: List<TillCurrencyEngine.ChangeLeg>? = null): Result {
         val handed = TillPayment.settle(total, taken, terms)
         val complete = handed.covered && handed.over >= tip
@@ -128,6 +131,9 @@ class PaymentSums(private val total: BigDecimal, private val tip: BigDecimal, pr
         if (problem == null) {
             problem = if (complete) TillPayment.problem(settled, cashTip, change.orEmpty(), terms) else tooMuch(taken, handed)
         }
+        if (problem == null && change != null && TillPayment.isNamed(settled, change, terms)) {
+            problem = TillCurrencyEngine.shortIn(change, drawers(settled))?.let(TillCurrencyEngine::tooLittleIn)
+        }
         return Result(taken, t, settled, settled.over.subtract(cashTip).max(BigDecimal.ZERO), complete, problem)
     }
 
@@ -139,11 +145,11 @@ class PaymentSums(private val total: BigDecimal, private val tip: BigDecimal, pr
 
     /** The ways to give the change of [r] back, the first preselected; none when nothing goes back. */
     fun changeWays(r: Result): List<ChangeWay> = TillCurrencyEngine.suggestChange(
-        r.changeDue, desk.base, desk.change, r.settled.overCurrency, r.settled.inOther, terms.rule, drawers(r))
+        r.changeDue, desk.base, desk.change, r.settled.overCurrency, r.settled.inOther, terms.rule, drawers(r.settled))
 
     /** The change with an amount typed per other currency, the rest in the company's. */
     fun typedChange(r: Result, amounts: Map<String, BigDecimal>): TillCurrencyEngine.TypedChange = TillCurrencyEngine.changeFromAmounts(
-        r.changeDue, desk.base, desk.change, amounts, r.settled.inOther, terms.rule, drawers(r))
+        r.changeDue, desk.base, desk.change, amounts, r.settled.inOther, terms.rule, drawers(r.settled))
 
-    private fun drawers(r: Result) = Drawers(desk.holds, r.settled.cashIn(desk.base.code))
+    private fun drawers(s: TillPayment.Settled) = Drawers(desk.holds, s.cashIn(desk.base.code))
 }

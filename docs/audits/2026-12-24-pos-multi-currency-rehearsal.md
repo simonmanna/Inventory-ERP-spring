@@ -84,5 +84,5 @@ and the way back (flow 8) brought these:
 ## Limits
 
 - No real drawer, receipt printer or customer display was used. That is the trial day in the shop.
-- The Android till does not take other currencies yet; it has its own step.
+- The Android till was not part of this rehearsal; it has its own step (ADR-S106, section 19).
 - A refund on the phone or without a receipt is paid out in the company's currency.

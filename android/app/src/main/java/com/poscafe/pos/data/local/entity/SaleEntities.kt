@@ -75,10 +75,18 @@ data class LocalCashMovementEntity(
     val amount: Double,
     val reason: String?,
     val occurredAt: Long,
+    /** queued | with_sale (a tip: booked with its sale or refund) | discarded */
     val syncStatus: String,
     /** ADR-S106: the currency of the drawer the money moved in or out of; null = the company's own. */
     val currencyCode: String? = null,
-)
+    /** The account the money came from or went to; null for a tip, and for a row from before it was kept. */
+    val counterpartAccountId: String? = null,
+) {
+    companion object {
+        /** Ends the id of a tip's row: the id of the sale it came with, or of the refund it went back with. */
+        const val TIP = ":tip"
+    }
+}
 
 /**
  * Parked (held) order stored locally. These are cart snapshots that the
@@ -141,6 +149,12 @@ data class LocalRefundEntity(
      * recorded before the till rounded: its share of the sale's cash.
      */
     val cashAmount: Double? = null,
+    /**
+     * What went back on each payment of the sale, a tip that was not cash included: JSON like the sale's `tendersJson`,
+     * with the position of the payment in it. For cash it is what came off the bill; [cashAmount] was handed over. Null for
+     * a refund recorded before it was kept.
+     */
+    val tendersJson: String? = null,
 )
 
 /**

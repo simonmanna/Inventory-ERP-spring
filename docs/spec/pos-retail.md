@@ -100,17 +100,21 @@ With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:
   A bill rounded down could not be refunded whole at all ("Refund exceeds remaining invoice value"), one rounded up stayed
   open for the difference unless the line was named, and *Return everything* could not restock.
   `GET /returns/invoices/{id}` → `lines[].lineKind` (`rounding`, `service_charge`; left out for goods) lets the screen
-  leave it out.
+  leave it out. Things that were free and goods worth less than the rounding do not hold the refund of the others up either
+  (2026-12-24; [pos.md](pos.md), "On the server, for the web till and the return screen as well").
 - **The ledger.** The difference is on "Rounding Differences" in the entry of the sale or the refund, untaxed. The bill,
   its payment, the drawer, the X and Z report and the ledger carry the same amounts. The revenue taken back by a refund
   (X/Z report, sales summary, till-to-ledger reconciliation) includes what it was rounded by, as the revenue of a sale
   does; a partly returned bill showed a difference of up to one unit there.
 - **On the till** the payment window shows the rounded amount as the total due while *Cash* is chosen, the exact amount for
   the other ways to pay, and below it the bill, its cash and what is rounded. The receipt has a row for it.
-- **Without a connection** the till rounds by the setting. A device that does not round (the Android till) is booked at the
-  cash it took: no price difference is noted, and nothing is left owing.
+- **Without a connection** the till rounds by the setting. A device that does not round (an Android till of before
+  2026-12-24) is booked at the cash it took: no price difference is noted, and nothing is left owing. An Android till that
+  rounds says by which rule, and its sales and refunds are booked by it when the company has changed the setting since
+  ([sync.md](sync.md), `cashRounding`).
 - **Money in another currency** counts at its value, like mobile money; the cash next to it, the change and a refund in the
-  company's currency are rounded, and so are the shares of a split bill
+  company's currency are rounded (all refunds of a bill together to no more than its cash, rounded once), and so are the
+  shares of a split bill
   ([pos.md](pos.md), "Cash rounding next to another currency").
 - **A later payment of a sale on account.** The bill was posted to the shilling. The cash that closes it is a round amount
   (39,285 is closed with 39,300), and the difference goes to "Rounding Differences" with the payment. The exact amount is

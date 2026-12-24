@@ -90,6 +90,8 @@ class OrdersViewModel @Inject constructor(
     var refundable by mutableStateOf<List<RefundRepository.Refundable>>(emptyList()); private set
     var pinPrompt by mutableStateOf<PinPrompt?>(null); private set
     var actionMessage by mutableStateOf<String?>(null); private set
+    /** The PIN is being checked and the refund recorded: a second tap must not record it again. */
+    var refunding by mutableStateOf(false); private set
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -128,6 +130,8 @@ class OrdersViewModel @Inject constructor(
     fun confirmAction(reason: String, pin: String, quantities: Map<Int, Double>, disposition: String) {
         val prompt = pinPrompt ?: return
         val cashier = auth.current ?: return
+        if (refunding) return
+        refunding = true
         viewModelScope.launch {
             actionMessage = null
             if (reason.isBlank()) {
@@ -148,22 +152,23 @@ class OrdersViewModel @Inject constructor(
                         .map { (i, q) -> RefundRepository.RefundLine(i, q) }
                     refunds.refund(cashier.userId, prompt.sale.id, reason, override.userId, pin, lines, disposition)
                 }
-            }.onSuccess { refund ->
+            }.onSuccess { done ->
                 loadRefundable(prompt.sale.id)
                 pinPrompt = null
-                printMessage = if (prompt.kind == "void") "Sale voided — queued for sync" else "Refund queued for sync"
+                printMessage = listOfNotNull(
+                    RefundRepository.handBack(done, config.currencyCode),
+                    if (prompt.kind == "void") "Sale voided — queued for sync" else "Refund queued for sync",
+                ).joinToString(". ")
                 // Cash goes back through the drawer: open it once the refund is recorded. A printer that does not
                 // answer never undoes the record.
-                val paidCash = detail?.takeIf { it.first.id == prompt.sale.id }?.second?.tenders
-                    ?.any { it.method == "cash" && it.amount.signum() > 0 } == true
-                if (ReceiptPrinter.refundPaysCash(paidCash, refund.cashAmount ?: refund.amount)) {
+                if (done.paysCash) {
                     config.printerTarget()?.let { target ->
                         runCatching { printer.kickDrawer(target) }
                             .onFailure { printMessage = "$printMessage — drawer did not open: ${it.message}" }
                     }
                 }
             }.onFailure { actionMessage = it.message ?: "Failed" }
-        }
+        }.invokeOnCompletion { refunding = false }
     }
 
     /** Rebuild cart lines from the stored checkout payload. Accompaniment
@@ -193,7 +198,7 @@ class OrdersViewModel @Inject constructor(
                 note = o["note"]?.jsonPrimitive?.content,
             )
         }
-        return ParsedSale(lines, TillPayment.tendersOf(sale.tendersJson), TillPayment.changeOf(sale.changeJson))
+        return ParsedSale(lines, TillPayment.paidOf(sale.tendersJson, sale.total), TillPayment.changeOf(sale.changeJson))
     }
 
     fun reprint() {
@@ -209,7 +214,7 @@ class OrdersViewModel @Inject constructor(
                 occurredAt = Instant.ofEpochMilli(sale.occurredAt),
                 rounding = sale.roundingAmount ?: 0.0,
                 changeLegs = parsed.change,
-                tip = TillPayment.tipOf(java.math.BigDecimal.valueOf(sale.total), parsed.tenders),
+                tip = TillPayment.tipOf(parsed.tenders),
             )
             runCatching {
                 printer.printReceipt(
@@ -344,7 +349,7 @@ fun OrdersScreen(onMenu: (() -> Unit)? = null, vm: OrdersViewModel = hiltViewMod
             printMessage = vm.printMessage,
             refunded = sale.id in vm.refundedSaleIds,
             partlyRefunded = vm.partlyRefunded,
-            canRefund = sale.syncStatus != "failed",
+            canRefund = sale.syncStatus != "failed" && sale.syncStatus != "discarded",
             onRefund = { vm.requestAction("refund") },
             onVoid = { vm.requestAction("void") },
             onReprint = { vm.reprint() },
@@ -358,6 +363,7 @@ fun OrdersScreen(onMenu: (() -> Unit)? = null, vm: OrdersViewModel = hiltViewMod
             refundable = vm.refundable,
             paidInOther = vm.detail?.second?.tenders.orEmpty().any { it.method == "cash" && it.currency != null },
             message = vm.actionMessage,
+            busy = vm.refunding,
             onConfirm = { reason, pin, qty, disposition -> vm.confirmAction(reason, pin, qty, disposition) },
             onDismiss = { vm.cancelPin() },
         )
@@ -583,6 +589,7 @@ private fun OverridePinDialog(
     /** Part of the sale was paid with cash of another currency: it goes back in the company's. */
     paidInOther: Boolean,
     message: String?,
+    busy: Boolean,
     onConfirm: (reason: String, pin: String, quantities: Map<Int, Double>, disposition: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -668,7 +675,7 @@ private fun OverridePinDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(reason, pin, quantities.toMap(), disposition) },
-                enabled = pin.length >= 4 && anySelected,
+                enabled = !busy && pin.length >= 4 && anySelected,
                 shape = MaterialTheme.shapes.medium,
                 colors = if (isVoid) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
             ) { Text(if (isVoid) "Void" else "Refund") }

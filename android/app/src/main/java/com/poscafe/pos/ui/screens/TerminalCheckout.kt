@@ -134,6 +134,7 @@ internal fun CheckoutSheet(
     // Review M2: a tip is collected with the payment but never changes the bill.
     var tipText by remember { mutableStateOf("") }
     val tipAmount = if (tipsEnabled) tipText.toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0 else 0.0
+    val tip = java.math.BigDecimal.valueOf(tipAmount)
     val sums = remember(total, tipAmount, desk) { PaymentSums(total, tipAmount, desk) }
     // A rate changed, or grew too old, while the payment was being taken: what was counted at it is taken off again.
     var notice by remember { mutableStateOf<String?>(null) }
@@ -180,8 +181,13 @@ internal fun CheckoutSheet(
     val pending = tendered.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
     val amountError = when {
         covered -> null
+        // the server takes a card in the company's currency only, whatever its account is held in
+        held != null && method !in TillCurrencyEngine.FOREIGN_METHODS ->
+            "${TillPayment.ownCurrencyOnly(method, desk.base.code)}, and the account of ${tile?.label} is held in $held. Choose another payment."
         held != null && rate == null -> desk.blocked ?: "There is no $held rate on this till. Choose another payment, or sync."
-        code != null && pending.stripTrailingZeros().scale() > decimals -> "$code amounts take at most $decimals decimals"
+        code != null -> TillCurrencyEngine.decimalsProblem(pending, code, decimals)
+        // money of another currency may come next to it, and then only amounts that can be handed over are booked
+        desk.offered.isNotEmpty() -> listOf(pending, tip).firstNotNullOfOrNull { TillCurrencyEngine.decimalsProblem(it, desk.base.code, decimals) }
         else -> null
     }
     val leg = if (covered || pending.signum() <= 0 || amountError != null) null else SaleRepository.Tender(
@@ -205,7 +211,6 @@ internal fun CheckoutSheet(
     val problem = amountError ?: open.problem ?: typed?.error ?: if (open.complete) sums.result(taken, change).problem else null
     val dueNow = sums.toCollect(legs, method, code != null)
     val bill = sums.bill
-    val tip = java.math.BigDecimal.valueOf(tipAmount)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

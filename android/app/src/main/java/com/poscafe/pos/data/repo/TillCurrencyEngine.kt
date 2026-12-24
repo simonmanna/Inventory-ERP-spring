@@ -5,7 +5,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -145,6 +147,18 @@ object TillCurrencyEngine {
         val o = obj(valueJson) ?: return false to null
         val increment = o.dec("increment")?.takeIf { it.signum() > 0 } ?: return true to null
         return true to CashRule(increment, o.str("mode") ?: "nearest", o.str("appliesTo") == "all")
+    }
+
+    /**
+     * [rule] in the shape of the setting, as a sale or refund names it: the company may round otherwise by the time it is
+     * sent, and the books have to hold what was handed over.
+     */
+    fun ruleJson(rule: CashRule?): JsonObject = buildJsonObject {
+        put("increment", TillPayment.num(rule?.increment ?: BigDecimal.ZERO))
+        if (rule != null) {
+            put("mode", rule.mode)
+            put("appliesTo", if (rule.everyTotal) "all" else "cash")
+        }
     }
 
     // ------------------------------------------------------------------ when other currencies are taken
@@ -347,18 +361,22 @@ object TillCurrencyEngine {
         for (c in currencies) {
             val amount = amounts[c.code]?.takeIf { it.signum() > 0 } ?: continue
             val sell = c.sell ?: return TypedChange(emptyList(), "Change cannot be given in ${c.code}")
-            if (amount.stripTrailingZeros().scale() > c.decimals) {
-                return TypedChange(emptyList(), "${c.code} amounts take at most ${c.decimals} decimals")
-            }
-            if (drawers.canGive(c.code)?.let { amount > it } == true) {
-                return TypedChange(emptyList(), "The ${c.code} drawer does not hold that much")
-            }
+            decimalsProblem(amount, c.code, c.decimals)?.let { return TypedChange(emptyList(), it) }
+            if (drawers.canGive(c.code)?.let { amount > it } == true) return TypedChange(emptyList(), tooLittleIn(c.code))
             legs += ChangeLeg(c.code, amount, valueAt(amount, sell.rate, base.decimals), sell.rateId, sell.rate)
         }
         val rest = changeDue.subtract(legs.fold(BigDecimal.ZERO) { a, l -> a.add(l.value) })
         if (rest.signum() < 0) return TypedChange(emptyList(), "That is more than the change due")
         return TypedChange(legs + ownLeg(base, if (paidInOther || legs.isNotEmpty()) ownPart(rest, rule) else rest))
     }
+
+    /**
+     * The currency these parts of the change need more of than its drawer can give, or null. Also the company's own: with
+     * dollars taken, the shillings that go back were in the drawer before. Nothing is known without [Drawers.holds].
+     */
+    fun shortIn(legs: List<ChangeLeg>, drawers: Drawers): String? = legs.groupBy { it.currency }.entries.firstOrNull { (code, parts) ->
+        drawers.canGive(code)?.let { parts.fold(BigDecimal.ZERO) { a, l -> a.add(l.amount) } > it } == true
+    }?.key
 
     /** [changeDue] all in the company's currency [code], next to money in another: in steps, so possibly nothing. */
     fun ownChange(changeDue: BigDecimal, code: String, rule: CashRule?): List<ChangeLeg> {
@@ -374,6 +392,16 @@ object TillCurrencyEngine {
     }
 
     // ------------------------------------------------------------------ text
+
+    /** No figure: it would tell a cashier who counts blind what the drawer holds. */
+    fun tooLittleIn(code: String): String = "The $code drawer does not hold that much"
+
+    /** Why [amount] is no amount of [code], which has [decimals], or null. */
+    fun decimalsProblem(amount: BigDecimal, code: String, decimals: Int): String? = when {
+        amount.stripTrailingZeros().scale() <= decimals -> null
+        decimals == 0 -> "$code amounts have no decimals"
+        else -> "$code amounts take at most $decimals decimals"
+    }
 
     /** An amount with its currency and no more decimals than it needs ("USD 22.5", "UGX 20,000"), the same in every locale. */
     fun text(amount: BigDecimal, code: String): String = "$code ${number(amount)}"

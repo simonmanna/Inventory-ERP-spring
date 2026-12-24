@@ -237,7 +237,8 @@ object PosReport {
     fun toSale(e: LocalSaleEntity, lookups: Lookups): Sale {
         val tenders = parse(e.tendersJson).map {
             val o = it.jsonObject
-            Tender(o["method"]?.jsonPrimitive?.content ?: "cash", o["amount"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
+            fun num(key: String) = o[key]?.jsonPrimitive?.doubleOrNull ?: 0.0
+            Tender(o["method"]?.jsonPrimitive?.content ?: "cash", num("amount") - num("tip"))
         }
         // Stored legs already settle exactly, but older builds kept the overpay on cash: take it off.
         val change = (tenders.sumOf { it.amount } - e.total).coerceAtLeast(0.0)
@@ -247,7 +248,8 @@ object PosReport {
             else minOf(t.amount, left).let { cut -> left -= cut; t.copy(amount = t.amount - cut) }
         }.reversed().filter { it.amount > 0.0049 }
 
-        data class Raw(val name: String, val menu: String?, val product: String?, val qty: Double, val list: Double, val price: Double)
+        // price: what the line was sold for; in a sale from before that was kept, by its price alone
+        data class Raw(val name: String, val menu: String?, val product: String?, val qty: Double, val discount: Double, val price: Double)
         val raw = parse(e.linesJson).map {
             val o = it.jsonObject
             val qty = o["quantity"]?.jsonPrimitive?.doubleOrNull ?: 1.0
@@ -257,13 +259,14 @@ object PosReport {
             } ?: 0.0
             val disc = o["discountPercent"]?.jsonPrimitive?.doubleOrNull ?: 0.0
             val list = qty * (unit + mods)
+            val booked = o["subtotal"]?.jsonPrimitive?.doubleOrNull?.plus(o["taxAmount"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
             Raw(
                 name = o["description"]?.jsonPrimitive?.content ?: "Item",
                 menu = o["menuItemId"]?.jsonPrimitive?.content?.takeIf { s -> s.isNotBlank() },
                 product = o["productId"]?.jsonPrimitive?.content?.takeIf { s -> s.isNotBlank() },
                 qty = qty,
-                list = list,
-                price = list * (1 - disc / 100.0),
+                discount = list * (disc / 100.0),
+                price = booked ?: (list * (1 - disc / 100.0)),
             )
         }
         val priced = raw.sumOf { it.price }
@@ -276,7 +279,7 @@ object PosReport {
                 group = lookups.groupOf(r.menu, r.product),
                 qty = r.qty,
                 amount = e.total * share,
-                lineDiscount = r.list - r.price,
+                lineDiscount = r.discount,
                 cost = r.qty * lookups.unitCostOf(r.menu, r.product),
             )
         }

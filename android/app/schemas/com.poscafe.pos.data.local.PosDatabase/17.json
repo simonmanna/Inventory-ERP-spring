@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 17,
-    "identityHash": "a0149dd6c6db091559f8b97cf14e52af",
+    "identityHash": "921b059e9496e6250f8fb757075d51b8",
     "entities": [
       {
         "tableName": "menu_categories",
@@ -795,7 +795,7 @@
       },
       {
         "tableName": "local_refunds",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `saleLocalId` TEXT NOT NULL, `serverInvoiceId` TEXT, `type` TEXT NOT NULL, `reason` TEXT, `amount` REAL NOT NULL, `overrideById` TEXT, `cashSessionLocalId` TEXT, `occurredAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `lastError` TEXT, `linesJson` TEXT, `stockDisposition` TEXT, `cashAmount` REAL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `saleLocalId` TEXT NOT NULL, `serverInvoiceId` TEXT, `type` TEXT NOT NULL, `reason` TEXT, `amount` REAL NOT NULL, `overrideById` TEXT, `cashSessionLocalId` TEXT, `occurredAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `lastError` TEXT, `linesJson` TEXT, `stockDisposition` TEXT, `cashAmount` REAL, `tendersJson` TEXT, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -872,6 +872,11 @@
             "fieldPath": "cashAmount",
             "columnName": "cashAmount",
             "affinity": "REAL"
+          },
+          {
+            "fieldPath": "tendersJson",
+            "columnName": "tendersJson",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -972,7 +977,7 @@
       },
       {
         "tableName": "local_cash_movements",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionLocalId` TEXT NOT NULL, `movementType` TEXT NOT NULL, `amount` REAL NOT NULL, `reason` TEXT, `occurredAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `currencyCode` TEXT, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionLocalId` TEXT NOT NULL, `movementType` TEXT NOT NULL, `amount` REAL NOT NULL, `reason` TEXT, `occurredAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `currencyCode` TEXT, `counterpartAccountId` TEXT, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1018,6 +1023,11 @@
           {
             "fieldPath": "currencyCode",
             "columnName": "currencyCode",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "counterpartAccountId",
+            "columnName": "counterpartAccountId",
             "affinity": "TEXT"
           }
         ],
@@ -2669,7 +2679,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a0149dd6c6db091559f8b97cf14e52af')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '921b059e9496e6250f8fb757075d51b8')"
     ]
   }
 }

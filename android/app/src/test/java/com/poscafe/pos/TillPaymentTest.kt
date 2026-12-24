@@ -220,7 +220,53 @@ class TillPaymentTest {
         assertEquals("0", plain(r.changeDue))
     }
 
+    @Test
+    fun `mobile money of more than the rest sends the cash before it back`() {
+        val d = desk()
+        fun paid(vararg taken: Tender) = PaymentSums(dec("15250"), BigDecimal.ZERO, d).result(taken.toList())
+        fun legs(r: PaymentSums.Result) = r.settled.legs.joinToString { "${it.tender.method} ${plain(it.pays)}" }
+        val r = paid(own("cash", "10000"), own("mobile_money", "10000"))
+        assertNull(r.problem)
+        assertEquals("the cash pays the rest, in steps", "cash 5300, mobile_money 10000", legs(r))
+        assertEquals("15300" to "4700", plain(r.settled.due) to plain(r.changeDue))
+        assertEquals("""[{"method":"cash","amount":5300},{"method":"mobile_money","amount":10000}]""",
+            wire(d, "15250", listOf(own("cash", "10000"), own("mobile_money", "10000"))).tenders)
+        assertEquals("the first cash first", "cash 5000, cash 300, mobile_money 10000",
+            legs(paid(own("cash", "5000"), own("cash", "2000"), own("mobile_money", "10000"))))
+        val tooMuch = "A mobile money payment cannot be more than what is owed"
+        assertEquals("the cash does not reach the next step", tooMuch, paid(own("cash", "5260"), own("mobile_money", "10000")).problem)
+        assertEquals("nothing is left for the cash", tooMuch, paid(own("cash", "5000"), own("mobile_money", "15250")).problem)
+        assertEquals("next to dollars every payment says what it paid", tooMuch,
+            PaymentSums(dec("50000"), BigDecimal.ZERO, desk(usd("3900"))).result(listOf(other(usd("3900"), "5"), own("cash", "20000"), own("mobile_money", "20000"))).problem)
+    }
+
     // ------------------------------------------------------------------ what is refused
+
+    @Test
+    fun `what the server would never take is refused at the till`() {
+        val c = usd("3900")
+        val sums = PaymentSums(dec("40000"), BigDecimal.ZERO, desk(c))
+        assertEquals("A card payment is taken in UGX only", sums.result(listOf(other(c, "10", "card", "usd-card"), own("cash", "1000"))).problem)
+        assertEquals("UGX amounts have no decimals", sums.result(listOf(other(c, "10"), own("cash", "1000.5"))).problem)
+        assertEquals("a tip as well", "UGX amounts have no decimals",
+            PaymentSums(dec("40000"), dec("500.5"), desk(c)).result(listOf(other(c, "10"), own("cash", "2000"))).problem)
+        assertNull("in shillings alone the bill is settled as always", sums.result(listOf(own("cash", "40000.5"))).problem)
+        val cents = PaymentDesk(TillPayment.Terms("EUR", 2, null), Currency("EUR", 2), listOf(c), listOf(c), listOf(c))
+        assertEquals("EUR amounts take at most 2 decimals",
+            PaymentSums(dec("40000"), BigDecimal.ZERO, cents).result(listOf(other(c, "10"), own("cash", "1000.555"))).problem)
+    }
+
+    @Test
+    fun `a cash tip is never taken out of what the dollars were too much`() {
+        val c = usd("3900")
+        // 12 dollars are 5,925 over a bill of 40,875; 1,000 shillings on top are no tip of 6,000
+        val r = PaymentSums(dec("40875"), dec("6000"), desk(c)).result(listOf(other(c, "12"), own("cash", "1000")))
+        assertTrue(r.complete)
+        assertTrue("${r.problem}", r.problem!!.startsWith("A cash tip is kept from cash in UGX"))
+        val shillings = PaymentSums(dec("40875"), dec("6000"), desk(c)).result(listOf(other(c, "10"), own("cash", "8000")))
+        assertNull("the shillings pay the rest and the tip", shillings.problem)
+        assertEquals("cash", shillings.tip!!.method)
+    }
 
     @Test
     fun `payments that do not add up are refused in words`() {
@@ -287,24 +333,6 @@ class TillPaymentTest {
         assertTrue("$sales sales", sales > 2000)
     }
 
-    // ------------------------------------------------------------------ refunds
-
-    private fun refund(amount: String, cashLeft: String, otherLeft: String, foreign: Boolean, all: Boolean, rule: CashRule? = hundred) =
-        TillPayment.refund(dec(amount), dec(cashLeft), dec(otherLeft), foreign, all, TillPayment.Terms("UGX", 0, rule))
-            .let { plain(it.amount) to plain(it.cash) }
-
-    @Test
-    fun `a refund goes back in shillings, in steps like the cash of a sale`() {
-        assertEquals("a sale in shillings goes back as it was taken", "39285" to "39285", refund("39285", "39285", "0", false, true))
-        assertEquals("dollars go back as shillings", "120875" to "120900", refund("120875", "120875", "0", true, true))
-        assertEquals("part of it", "13100" to "13100", refund("13095.4", "39300", "0", false, false))
-        assertEquals("half the bill by mobile money", "30000" to "15000", refund("30000", "50000", "50000", false, false))
-        assertEquals("only the cash is rounded", "30025" to "15000", refund("30050", "50000", "50000", false, false))
-        assertEquals("never up to all that is left while goods are out", "39290" to "39290", refund("39290", "39300", "0", false, false))
-        assertEquals("a card sale takes nothing out of the drawer", "5000" to "0", refund("5000", "0", "39285", false, false))
-        assertEquals("a till that does not round", "13095" to "13095", refund("13095.4", "39285", "0", false, false, null))
-    }
-
     // ------------------------------------------------------------------ what the phone kept
 
     @Test
@@ -318,11 +346,29 @@ class TillPaymentTest {
 
     @Test
     fun `what the payments cover above the bill is the tip on the card`() {
-        fun tip(total: String, tenders: String) = TillPayment.tipOf(dec(total), TillPayment.tendersOf(tenders))
+        fun tip(total: String, tenders: String) = TillPayment.tipOf(TillPayment.paidOf(tenders, total.toDouble()))
         val card = """{"method":"card","amount":22000.0,"accountId":"a"}"""
         assertEquals(SaleRepository.Tip(2_000.0, "card"), tip("35000", """[{"method":"cash","amount":15000},$card]"""))
         assertNull("no tip", tip("37000", """[{"method":"cash","amount":15000},$card]"""))
         assertNull("the change is not one", tip("35000", """[{"method":"cash","amount":35000,"tenderAmount":50000}]"""))
         assertNull("a fraction of a cent is none", tip("104.390997", """[{"method":"card","amount":104.391,"accountId":"a"}]"""))
+        // kept with its payment since: nothing to guess, also when a second wallet took it
+        val two = """[{"method":"mobile_money","amount":2000,"tip":2000,"accountId":"a"},{"method":"mobile_money","amount":35000,"accountId":"b"}]"""
+        val paid = TillPayment.paidOf(two, 35_000.0)
+        assertEquals(SaleRepository.Tip(2_000.0, "mobile_money"), TillPayment.tipOf(paid))
+        assertEquals("what each paid of the bill", "a 0, b 35000", paid.joinToString { "${it.accountId} ${plain(it.ofBill)}" })
+    }
+
+    @Test
+    fun `the payment the change comes from is booked last, as the server does`() {
+        val usd = usd("3750")
+        val d = desk(usd, ssp("0.6"))
+        val w = wire(d, "74285", listOf(own("cash", "10000"), other(usd, "20")))
+        assertEquals("""[{"method":"cash","amount":10000},{"method":"cash","amount":64285,"tenderCurrency":"USD","tenderAmount":20,"rateId":"usd-buy"}]""", w.tenders)
+        // mobile money takes the place of cash taken before it: the change comes from the cash, here in dollars
+        val dollars = listOf(ChangeLeg("USD", dec("2"), dec("7500"), "usd-sell", dec("3750")), ChangeLeg("UGX", dec("3200"), dec("3200")))
+        val back = wire(d, "74285", listOf(own("cash", "50000"), own("mobile_money", "35000", "wallet")), change = dollars)
+        assertEquals("""[{"method":"mobile_money","amount":35000,"accountId":"wallet"},{"method":"cash","amount":39300,"tenderAmount":50000}]""", back.tenders)
+        assertEquals(mapOf("UGX" to "46800", "USD" to "-2"), back.moves)
     }
 }

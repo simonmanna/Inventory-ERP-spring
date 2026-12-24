@@ -884,6 +884,21 @@ public class SyncPushService {
                 () -> runOpBody(device, op, clientIdMap));
     }
 
+    /**
+     * What a device says of how it handled the money of an op ({@code OfflineReplay.stated}): its cash rounding, and
+     * what it expected at the close of a shift.
+     */
+    private static Map<String, Object> stated(Map<String, Object> payload) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String key : List.of(com.inventoryerp.kernel.common.OfflineReplay.CASH_ROUNDING,
+                com.inventoryerp.kernel.common.OfflineReplay.TILL_EXPECTED)) {
+            if (payload.get(key) != null) {
+                out.put(key, payload.get(key));
+            }
+        }
+        return out;
+    }
+
     private Map<String, Object> runOpBody(Device device, Op op, Map<String, String> clientIdMap) {
         Map<String, Object> payload = resolveRefsDurable(device, op.payload() == null ? Map.of() : op.payload(),
                 clientIdMap);
@@ -915,7 +930,7 @@ public class SyncPushService {
                 }
                 // ADR-S106: the drawer was counted and the shift left at the till. A till that counts no other currency
                 // is not refused for it (OfflineReplay): that drawer stays uncounted, its money on the ledger.
-                Map<String, Object> closed = com.inventoryerp.kernel.common.OfflineReplay.run(
+                Map<String, Object> closed = com.inventoryerp.kernel.common.OfflineReplay.run(Set.of(), stated(payload),
                         () -> cashSessions.close(new CashSessionService.CloseInput(
                         obj(payload.get("closingAccounts")), obj(payload.get("uncountedAccounts")), null,
                         decimal(payload.get("closingCounted")), str(payload.get("notes")), str(payload.get("varianceReason")),
@@ -957,7 +972,9 @@ public class SyncPushService {
                         hints.add(h);
                     }
                 }
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, () -> pos.checkout(checkout));
+                checkout.remove(com.inventoryerp.kernel.common.OfflineReplay.CASH_ROUNDING);
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, stated(payload),
+                        () -> pos.checkout(checkout));
                 stampSale(res, device.id(), str(provisional));
                 m.put("id", res.get("invoiceId"));
                 m.put("mapping", mapOf("invoiceId", res.get("invoiceId"), "orderId", res.get("orderId"),
@@ -1006,13 +1023,15 @@ public class SyncPushService {
                 // (ADR-S106), whatever the return window says and out of whichever drawer the device names.
                 boolean held = holdStock;
                 List<Map<String, Object>> returned = lines;
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(() -> held
-                        ? billing.refundWithHeldStock(invoiceId, reason, str(payload.get("overrideById")),
-                                str(payload.get("overridePin")), str(payload.get("cashSessionId")), returned,
-                                str(payload.get("refundPolicy")))
-                        : billing.refund(invoiceId, reason, str(payload.get("overrideById")),
-                                str(payload.get("overridePin")), disposition, str(payload.get("cashSessionId")), returned,
-                                null, str(payload.get("refundPolicy"))));
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(Set.of(), stated(payload),
+                        () -> held
+                                ? billing.refundWithHeldStock(invoiceId, reason, str(payload.get("overrideById")),
+                                        str(payload.get("overridePin")), str(payload.get("cashSessionId")), returned,
+                                        str(payload.get("refundPolicy")))
+                                : billing.refund(invoiceId, reason, str(payload.get("overrideById")),
+                                        str(payload.get("overridePin")), disposition,
+                                        str(payload.get("cashSessionId")), returned, null,
+                                        str(payload.get("refundPolicy"))));
                 if (holdStock) {
                     stockOps.holdRefundRestock(stockCtx(device, op), invoiceId, res == null ? null
                             : (String) res.get("refundId"), lines);

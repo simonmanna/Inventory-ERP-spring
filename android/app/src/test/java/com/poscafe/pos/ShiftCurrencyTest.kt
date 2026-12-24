@@ -49,7 +49,7 @@ class ShiftCurrencyTest {
         config.lastPullAt = System.currentTimeMillis()
         shifts = CashSessionRepository(
             db.cashSessionDao(), db.saleDao(), db.refundDao(), db.opQueueDao(), db.registerDao(),
-            db.cashInventoryDao(), db.tabDao(), config, db.settingsDao(),
+            db.cashInventoryDao(), db.tabDao(), config, db.settingsDao(), db,
         )
         db.registerDao().upsertAll(listOf(CashRegisterEntity("reg", "T1", "Till 1", defaultAccountId = "drawer")))
         books(drawer = 50_000.0, usd = "20")

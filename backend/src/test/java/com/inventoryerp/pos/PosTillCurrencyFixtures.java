@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.accounting.application.TillCurrencySwitch;
 import com.inventoryerp.accounting.support.AccountingFixtures;
+import com.inventoryerp.pos.application.PosInvoiceService;
 import com.inventoryerp.pos.application.PosService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -29,6 +30,9 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
 
     @Autowired
     PosService pos;
+
+    @Autowired
+    PosInvoiceService billing;
 
     record Till(Books b, String base, String usd, String ugx, String usdDrawer, String ugxDrawer, String baseDrawer,
             String registerId, String sessionId, String productId, String customerId) {}
@@ -79,7 +83,10 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
 
     /** The same with a shift that was opened then. */
     Till till(Instant openedAt) {
-        Books b = freshBooks();
+        return till(freshBooks(), openedAt);
+    }
+
+    Till till(Books b, Instant openedAt) {
         String usd = testCurrency();
         String ugx = testCurrency();
         okAs(b, 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false));
@@ -249,14 +256,34 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
     BigDecimal[] held(Till t, String account) {
         return inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT coalesce(sum(l.debit - l.credit), 0),"
                         + " coalesce(sum(l.\"baseDebit\" - l.\"baseCredit\"), 0) FROM \"JournalLine\" l JOIN"
-                        + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"accountId\" = ? AND e.status ="
-                        + " 'posted'").param(account)
+                        + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"accountId\" = ? AND"
+                        + " e.status::text IN ('posted', 'reversed')").param(account)
                 .query((rs, n) -> new BigDecimal[] {rs.getBigDecimal(1), rs.getBigDecimal(2)}).single());
     }
 
     void reconciles(Till t) {
         JsonNode rec = okAs(t.b(), 200, "GET", "/cash-sessions/" + t.sessionId() + "/reconciliation", null);
         assertThat(rec.get("issues")).as("the shift reconciles: " + rec.get("issues")).isEmpty();
+    }
+
+    /** The goods of a sale are booked after it: on a busy machine a shift may be closed and reviewed before that. */
+    void goodsAreBooked(Till t) {
+        // the company of a till has no warehouse yet, and without one no sale is deducted from the stock
+        okAs(t.b(), 201, "POST", "/inventory/locations", Map.of("code", "MC-WH-" + sfx(), "name", "Shelf", "type",
+                "warehouse"));
+        Instant until = Instant.now().plusSeconds(60);
+        List<String> open;
+        while (!(open = inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT id FROM \"StockPostingJob\" WHERE"
+                + " \"organizationId\" = ? AND status <> 'done'").param(t.b().org()).query(String.class).list())).isEmpty()
+                && Instant.now().isBefore(until)) {
+            for (String job : open) {
+                inTenant(t.b().org(), t.b().ownerId(), () -> {
+                    billing.processStockPostingJob(job); // left alone while another runner has it
+                    return null;
+                });
+            }
+        }
+        assertThat(open).as("stock jobs still open").isEmpty();
     }
 
     JsonNode refund(Till t, String invoiceId, String policy) {

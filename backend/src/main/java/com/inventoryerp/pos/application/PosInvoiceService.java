@@ -1995,10 +1995,14 @@ public class PosInvoiceService {
             for (BigDecimal[] done : refundedValue.values()) {
                 roundedBefore = roundedBefore.subtract(done[0]).subtract(done[1]);
             }
-            if (rounding != null && (everythingBack
-                    ? total.subtract(leftOnInvoice).subtract(roundedBefore).abs().compareTo(unit) < 0
-                    : roundedTotal.compareTo(leftOnInvoice) > 0
-                            && total.subtract(leftOnInvoice).abs().compareTo(unit) < 0)) {
+            // With goods still out, their value can be more than is left of the bill by what it and those refunds were
+            // rounded by, when what stays out is worth less than that (a bag of 10 on a bill rounded down by 35): the
+            // refund then takes all that is left.
+            BigDecimal byRounding = everythingBack ? roundedBefore
+                    : roundedBefore.subtract(roundingOut(invItems, requested)).max(BigDecimal.ZERO);
+            BigDecimal over = total.subtract(leftOnInvoice).subtract(byRounding);
+            if (rounding != null && (everythingBack ? over.abs().compareTo(unit) < 0
+                    : roundedTotal.compareTo(leftOnInvoice) > 0 && over.compareTo(unit) < 0)) {
                 roundedTotal = leftOnInvoice;
             }
             BigDecimal residual = SqlRows.dec(inv, "amountResidual");
@@ -2006,7 +2010,8 @@ public class PosInvoiceService {
                     + " p.\"paymentMethod\", p.\"accountId\", p.\"paymentNumber\", p.\"tenderCurrencyId\""
                     + " FROM \"PaymentAllocation\" a JOIN \"Payment\" p"
                     + " ON p.id = a.\"paymentId\" WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ?"
-                    + " AND p.direction::text = 'inbound' AND p.status::text <> 'cancelled' ORDER BY a.id ASC").params(invoiceId, orgId));
+                    + " AND p.direction::text = 'inbound' AND p.status::text <> 'cancelled' ORDER BY p.\"createdAt\","
+                    + " length(p.\"paymentNumber\"), p.\"paymentNumber\"").params(invoiceId, orgId));
             RefundPayout plan = RefundPayout.of(allocs, roundedTotal.subtract(residual.min(roundedTotal)),
                     builder.moneyScale());
             if (rounding != null && !everythingBack && !toStoreCredit) {
@@ -2060,8 +2065,6 @@ public class PosInvoiceService {
             List<com.inventoryerp.accounting.application.TillTenderService.Leg> payoutLegs = new ArrayList<>();
             boolean tillPayout = false;
             BigDecimal payoutBase = BigDecimal.ZERO;
-            com.inventoryerp.accounting.application.TillTenderService.OwnCash ownCash =
-                    com.inventoryerp.accounting.application.TillTenderService.OwnCash.NONE;
             BigDecimal payoutTotal = payout;
             if (toStoreCredit && payout.signum() > 0) {
                 // R-series (exchange flow): the money stays with the business as the customer's store credit.
@@ -2076,6 +2079,8 @@ public class PosInvoiceService {
             boolean otherDrawerOk = com.inventoryerp.kernel.common.OfflineReplay.active()
                     || (posSettings != null && posSettings.sharedDrawer())
                     || com.inventoryerp.kernel.tenancy.TenantContext.has(Permissions.CASH_SESSION__CASH_OUT);
+            com.inventoryerp.accounting.application.TillTenderService.OwnCash ownCash = till == null ? null
+                    : till.ownCash(invoiceId, plan.byPayment());
             for (RefundPayout.Share s : payout.signum() > 0 ? plan.ownFirst() : List.<RefundPayout.Share>of()) {
                 Map<String, Object> a = s.allocation();
                 BigDecimal share = s.amount();
@@ -2098,9 +2103,12 @@ public class PosInvoiceService {
                     tillPayout = true;
                     payoutLegs.addAll(side.legs());
                     ownCash = ownCash.plus(side.baseLegTotal().subtract(side.rounding()), side.baseLegTotal());
+                    for (com.inventoryerp.accounting.application.TillTenderService.Leg l : side.legs()) {
+                        ownCash = s.cash() && l.foreign() ? ownCash.inNotes(l.value()) : ownCash;
+                    }
                 } else {
                     payoutBase = payoutBase.add(share);
-                    if (s.cash()) {
+                    if (s.cash() && ownCash != null) {
                         ownCash = ownCash.plus(share, share);
                     }
                 }
@@ -2210,13 +2218,18 @@ public class PosInvoiceService {
         return value.signum() < 0 ? rest.min(BigDecimal.ZERO) : rest.max(BigDecimal.ZERO);
     }
 
-    /** Whether this refund takes back all that is left of the bill, the lines {@code but} aside. */
+    /**
+     * Whether this refund takes back all that is left of the bill, the lines {@code but} aside. An item that was free
+     * holds nothing back: with everything that was paid for returned, the bill is refunded in full.
+     */
     private static boolean allBack(List<Map<String, Object>> invItems, List<Map<String, Object>> requested,
             java.util.function.Predicate<Map<String, Object>> but) {
         Map<String, BigDecimal> asked = new HashMap<>();
         requested.forEach(r -> asked.merge(String.valueOf(r.get("lineId")), dec(r.get("quantity")), BigDecimal::add));
-        return invItems.stream().filter(it -> !but.test(it)).allMatch(it -> SqlRows.dec(it, "refundedQty")
-                .add(asked.getOrDefault((String) it.get("id"), BigDecimal.ZERO)).compareTo(SqlRows.dec(it, "quantity")) >= 0);
+        return invItems.stream().filter(it -> !but.test(it) && (SqlRows.dec(it, "subtotal").signum() != 0
+                        || SqlRows.dec(it, "taxAmount").signum() != 0))
+                .allMatch(it -> SqlRows.dec(it, "refundedQty").add(asked.getOrDefault((String) it.get("id"),
+                        BigDecimal.ZERO)).compareTo(SqlRows.dec(it, "quantity")) >= 0);
     }
 
     /**
@@ -2234,6 +2247,14 @@ public class PosInvoiceService {
         if (left.signum() > 0 && allBack(invItems, requested, it -> it.get("lineKind") != null)) {
             requested.add(Obj.of("lineId", line.get("id"), "quantity", left));
         }
+    }
+
+    /** What the bill was rounded by, unless this refund or one before it takes it back. */
+    private static BigDecimal roundingOut(List<Map<String, Object>> invItems, List<Map<String, Object>> requested) {
+        return invItems.stream().filter(it -> PosRounding.LINE_KIND.equals(it.get("lineKind"))
+                        && SqlRows.dec(it, "refundedQty").signum() == 0
+                        && requested.stream().noneMatch(r -> it.get("id").equals(r.get("lineId"))))
+                .map(it -> SqlRows.dec(it, "subtotal")).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /**

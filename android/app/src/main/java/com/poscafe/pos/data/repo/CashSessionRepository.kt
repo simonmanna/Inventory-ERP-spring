@@ -1,6 +1,8 @@
 package com.poscafe.pos.data.repo
 
+import androidx.room.withTransaction
 import com.poscafe.pos.data.DeviceConfig
+import com.poscafe.pos.data.local.PosDatabase
 import com.poscafe.pos.data.local.dao.CashInventoryDao
 import com.poscafe.pos.data.local.dao.CashSessionDao
 import com.poscafe.pos.data.local.dao.OpQueueDao
@@ -26,6 +28,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -52,6 +55,10 @@ import kotlin.math.abs
  * ADR-S106: a register can keep a drawer per other currency (USD, SSP) next to
  * its own. The shift opens with a float in each, money goes in and out of the
  * one it is in, and each is counted at the close.
+ *
+ * Every write checks and records in one transaction: two of them started at once
+ * (a double tap) run one after the other, and a crash leaves no record without
+ * its op.
  */
 @Singleton
 class CashSessionRepository @Inject constructor(
@@ -64,6 +71,7 @@ class CashSessionRepository @Inject constructor(
     private val tabDao: TabDao,
     private val config: DeviceConfig,
     private val settingsDao: SettingsDao,
+    private val db: PosDatabase,
 ) {
 
     fun openSession(): Flow<LocalCashSessionEntity?> = dao.openFlow()
@@ -185,7 +193,7 @@ class CashSessionRepository @Inject constructor(
         notes: String? = null,
         /** ADR-S106: the counts of the register's other drawers; one left out opens with what the books hold in it. */
         others: List<OpeningCount> = emptyList(),
-    ): LocalCashSessionEntity {
+    ): LocalCashSessionEntity = db.withTransaction {
         check(dao.open() == null) { "A session is already open on this device" }
         // Android review A2 (B3): the till used to treat a shift as closed the moment it queued the close. When the
         // server then refused that close, a new shift was refused too and every later sale failed. A rejected close
@@ -256,7 +264,7 @@ class CashSessionRepository @Inject constructor(
             }
             notes?.takeIf { it.isNotBlank() }?.let { put("notes", it.trim()) }
         })
-        return session
+        session
     }
 
     /** What the drawer [d] opens with, under the rules of the till's own drawer: not below the books, more only from a source. */
@@ -300,7 +308,7 @@ class CashSessionRepository @Inject constructor(
         opId: String = UUID.randomUUID().toString(),
         /** ADR-S106: the other currency the money is in ([amount] is in it); null for the company's own. */
         currency: String? = null,
-    ) {
+    ): Unit = db.withTransaction {
         val session = dao.open() ?: error("No open session")
         require(movementType in setOf("pay_in", "pay_out", "adjustment")) { "Unknown movement type" }
         require(amount != 0.0 && (movementType == "adjustment" || amount > 0)) { "Enter a positive amount" }
@@ -339,6 +347,7 @@ class CashSessionRepository @Inject constructor(
                 occurredAt = now.toEpochMilli(),
                 syncStatus = "queued",
                 currencyCode = currency,
+                counterpartAccountId = counterpart,
             ),
         )
         enqueue(opId, "cash_session.movement", actorUserId, now, buildJsonObject {
@@ -422,7 +431,7 @@ class CashSessionRepository @Inject constructor(
         approval: Approval? = null,
         /** ADR-S106: what was counted in each drawer of another currency. */
         others: Map<String, BigDecimal> = emptyMap(),
-    ) {
+    ): Unit = db.withTransaction {
         val session = dao.open() ?: error("No open session")
         require(closingCounted >= 0) { "Counted cash cannot be negative" }
         require(others.values.all { it.signum() >= 0 }) { "Counted cash cannot be negative" }
@@ -481,6 +490,16 @@ class CashSessionRepository @Inject constructor(
                 put("approvedById", it.managerId)
                 put("managerPin", it.pin)
             }
+            // What the reason and the approval are about: the books may expect something else by the time this arrives,
+            // and a difference that nobody saw here is then reviewed. Not for a server from before it asked for it.
+            if (x != null && settingsDao.byKey(TillCurrencyEngine.ROUNDING_KEY) != null) putJsonObject("tillExpected") {
+                fun amount(v: Double) = TillPayment.num(BigDecimal.valueOf(v).setScale(config.currencyDecimals, RoundingMode.HALF_UP))
+                put("cash", amount(x.expectedCash))
+                if (drawers.isNotEmpty()) putJsonObject("currencies") { drawers.forEach { put(it.currency, TillPayment.num(it.expected)) } }
+                if (closingAccounts.isNotEmpty()) putJsonObject("accounts") {
+                    closingAccounts.keys.forEach { put(it, amount(x.expectedByAccount[it] ?: 0.0)) }
+                }
+            }
         })
     }
 
@@ -513,7 +532,10 @@ class CashSessionRepository @Inject constructor(
         val openingFloat: Double,
         /** Cash the drawer should hold: float + cash takings − cash refunds ± movements. */
         val expectedCash: Double,
-        /** Electronic takings per receiving account (shift-tracked wallets). */
+        /**
+         * What the shift put on each account payments go to (its wallets are counted at the close): takings, tips
+         * included, less what refunds sent back, and the drawer's cash that was taken there or fetched from it.
+         */
         val expectedByAccount: Map<String, Double> = emptyMap(),
         /** ADR-S106: the drawers of other currencies. */
         val others: List<CurrencyDrawer> = emptyList(),
@@ -525,21 +547,22 @@ class CashSessionRepository @Inject constructor(
         val session = dao.open() ?: return null
         val sales = saleDao.forSession(session.id)
         val takings = tenderTotals(sales)
-        val cashRefunds = cashRefunds(session.id)
+        val refunds = refundDao.forSession(session.id)
         val movements = dao.movements(session.id)
-        val movementNet = movements.filter { it.currencyCode == null }.sumOf {
-            when (it.movementType) {
-                "pay_in" -> it.amount
-                "pay_out" -> -it.amount
-                else -> it.amount
-            }
+        val own = movements.filter { it.currencyCode == null }
+        fun intoDrawer(m: LocalCashMovementEntity) = if (m.movementType == "pay_out") -m.amount else m.amount
+        val byAccount = takings.byAccount.toMutableMap()
+        for (t in refunds.flatMap { TillPayment.tendersOf(it.tendersJson) }) {
+            if (t.method != "cash" && t.currency == null && t.accountId != null) byAccount.merge(t.accountId, -t.amount.toDouble(), Double::plus)
         }
+        val tenderAccounts = refs.paymentMethods().mapNotNull { it.accountId }.toSet()
+        for (m in own) if (m.counterpartAccountId in tenderAccounts) byAccount.merge(m.counterpartAccountId!!, -intoDrawer(m), Double::plus)
         return LocalXReport(
             salesCount = sales.size,
             salesTotal = sales.sumOf { it.total },
             openingFloat = session.openingFloat,
-            expectedCash = session.openingFloat + takings.cash - cashRefunds + movementNet,
-            expectedByAccount = takings.byAccount,
+            expectedCash = session.openingFloat + takings.cash - cashRefunds(refunds) + own.sumOf(::intoDrawer),
+            expectedByAccount = byAccount,
             others = currencyDrawers(session, sales, movements, config.currencyCode),
         )
     }
@@ -569,7 +592,7 @@ class CashSessionRepository @Inject constructor(
         val payIn = own.filter { it.movementType == "pay_in" }.sumOf { it.amount }
         val payOut = own.filter { it.movementType == "pay_out" }.sumOf { it.amount }
         val adjust = own.filter { it.movementType == "adjustment" }.sumOf { it.amount }
-        val expected = s.openingFloat + takings.cash - cashRefunds(s.id) + payIn - payOut + adjust
+        val expected = s.openingFloat + takings.cash - cashRefunds(refundDao.forSession(s.id)) + payIn - payOut + adjust
         return LocalZReport(
             session = s,
             salesCount = sales.size,
@@ -601,8 +624,8 @@ class CashSessionRepository @Inject constructor(
     }
 
     /** The cash refunds took out of the drawer, always in the company's currency. */
-    private suspend fun cashRefunds(sessionLocalId: String): Double =
-        refundDao.forSession(sessionLocalId).sumOf { r -> cashRefund(r, saleDao.byId(r.saleLocalId)) }
+    private suspend fun cashRefunds(refunds: List<LocalRefundEntity>): Double =
+        refunds.sumOf { r -> cashRefund(r, saleDao.byId(r.saleLocalId)) }
 
     // ---------------------------------------------------------------- helpers
 

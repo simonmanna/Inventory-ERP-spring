@@ -1,7 +1,9 @@
 package com.poscafe.pos
 
 import com.poscafe.pos.data.repo.PaymentDesk
+import com.poscafe.pos.data.repo.PaymentSums
 import com.poscafe.pos.data.repo.SaleRepository
+import com.poscafe.pos.data.repo.TillCurrencyEngine.ChangeLeg
 import com.poscafe.pos.data.repo.TillCurrencyEngine.Currency
 import com.poscafe.pos.data.repo.TillCurrencyEngine.Drawer
 import com.poscafe.pos.data.repo.TillCurrencyEngine.Rate
@@ -62,6 +64,23 @@ class PaymentDeskTest {
             assertNull(d.blocked)
             assertEquals("UGX", d.base.code)
         }
+    }
+
+    @Test
+    fun `no part of the change is more than its drawer can give, the shillings included`() {
+        val tenDollars = listOf(SaleRepository.Tender("cash", 39_000.0, currency = "USD", tenderAmount = BigDecimal.TEN, rateId = "USD-buy", rate = BigDecimal("3900")))
+        fun shillings(amount: Int) = listOf(ChangeLeg("UGX", BigDecimal(amount), BigDecimal(amount)))
+        fun sums(holds: Map<String, BigDecimal>?) = PaymentSums(BigDecimal("35000"), BigDecimal.ZERO, desk().copy(holds = holds))
+        val little = sums(mapOf("UGX" to BigDecimal("3000"), "USD" to BigDecimal("20")))
+        assertNull("not chosen yet", little.result(tenDollars).problem)
+        assertEquals("The UGX drawer does not hold that much", little.result(tenDollars, shillings(4_000)).problem)
+        val dollar = listOf(ChangeLeg("USD", BigDecimal.ONE, BigDecimal("3950"), "USD-sell"), ChangeLeg("UGX", BigDecimal("50"), BigDecimal("50")))
+        assertNull("a dollar and 50 shillings are there", little.result(tenDollars, dollar).problem)
+        assertNull(sums(mapOf("UGX" to BigDecimal("4000"))).result(tenDollars, shillings(4_000)).problem)
+        assertNull("a cashier who closes blind is not told what is in it", sums(null).result(tenDollars, shillings(4_000)).problem)
+        // cash of this sale is in the drawer when its change leaves it
+        val cash = listOf(SaleRepository.Tender("cash", 50_000.0))
+        assertNull("a sale in shillings alone stays as it was", sums(mapOf("UGX" to BigDecimal.ZERO)).result(cash, shillings(15_000)).problem)
     }
 
     @Test

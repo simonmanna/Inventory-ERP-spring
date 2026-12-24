@@ -86,6 +86,11 @@
           }
         ],
         "expectedTotal": 35000.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "cashSessionId": "$id1",
         "orderType": "takeaway",
         "provisionalNumber": "D1-000001",
@@ -123,6 +128,11 @@
           }
         ],
         "expectedTotal": 120875.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "cashSessionId": "$id1",
         "orderType": "takeaway",
         "provisionalNumber": "D1-000002",
@@ -171,6 +181,11 @@
           }
         ],
         "expectedTotal": 74300.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "cashSessionId": "$id1",
         "orderType": "takeaway",
         "provisionalNumber": "D1-000003",
@@ -200,6 +215,11 @@
         ],
         "amountTendered": 50000,
         "expectedTotal": 39300.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "cashSessionId": "$id1",
         "orderType": "takeaway",
         "provisionalNumber": "D1-000004",
@@ -233,6 +253,11 @@
           }
         ],
         "expectedTotal": 78000.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "cashSessionId": "$id1",
         "orderType": "takeaway",
         "provisionalNumber": "D1-000005",
@@ -262,6 +287,11 @@
         ],
         "amountTendered": 40000,
         "expectedTotal": 35000.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "cashSessionId": "$id1",
         "orderType": "takeaway",
         "tip": {
@@ -301,7 +331,12 @@
         "cashSessionId": "$id1",
         "overrideById": "{{manager}}",
         "overridePin": "{{managerPin}}",
-        "stockDisposition": "no_return"
+        "stockDisposition": "no_return",
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        }
       }
     },
     {
@@ -317,10 +352,15 @@
         "overrideById": "{{manager}}",
         "overridePin": "{{managerPin}}",
         "stockDisposition": "no_return",
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
         "lines": [
           {
             "lineNumber": 2,
-            "quantity": 1.0
+            "quantity": 1
           }
         ]
       }
@@ -328,14 +368,182 @@
     {
       "opId": "$id13",
       "deviceSeq": 13,
-      "type": "cash_session.close",
+      "type": "sale.refund",
       "actorUserId": "{{cashier}}",
       "occurredAt": "{{t13}}",
       "payload": {
+        "invoiceId": "$id9",
+        "reason": "Wrong bottle",
+        "cashSessionId": "$id1",
+        "overrideById": "{{manager}}",
+        "overridePin": "{{managerPin}}",
+        "stockDisposition": "no_return",
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        }
+      }
+    },
+    {
+      "opId": "$id14",
+      "deviceSeq": 14,
+      "type": "sale.checkout",
+      "actorUserId": "{{cashier}}",
+      "occurredAt": "{{t14}}",
+      "payload": {
+        "lines": [
+          {
+            "productId": "{{p35000}}",
+            "description": "Bottle 35000",
+            "quantity": 1.0,
+            "unitPrice": 35000.0
+          }
+        ],
+        "tenders": [
+          {
+            "method": "mobile_money",
+            "amount": 35000,
+            "reference": "REF-36500",
+            "accountId": "{{wallet}}"
+          }
+        ],
+        "expectedTotal": 35000.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
+        "cashSessionId": "$id1",
+        "orderType": "takeaway",
+        "tip": {
+          "amount": 1500.0,
+          "method": "mobile_money",
+          "accountId": "{{wallet}}"
+        },
+        "provisionalNumber": "D1-000007",
+        "clientId": "$id14"
+      }
+    },
+    {
+      "opId": "$id15",
+      "deviceSeq": 15,
+      "type": "sale.checkout",
+      "actorUserId": "{{cashier}}",
+      "occurredAt": "{{t15}}",
+      "payload": {
+        "lines": [
+          {
+            "productId": "{{p39285}}",
+            "description": "Bottle 39285",
+            "quantity": 1.0,
+            "unitPrice": 39285.0
+          },
+          {
+            "productId": "{{p35000}}",
+            "description": "Bottle 35000",
+            "quantity": 1.0,
+            "unitPrice": 35000.0
+          }
+        ],
+        "tenders": [
+          {
+            "method": "mobile_money",
+            "amount": 30000,
+            "reference": "REF-30000",
+            "accountId": "{{wallet}}"
+          },
+          {
+            "method": "cash",
+            "amount": 44300
+          }
+        ],
+        "amountTendered": 80000,
+        "expectedTotal": 74300.0,
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
+        "cashSessionId": "$id1",
+        "orderType": "takeaway",
+        "provisionalNumber": "D1-000008",
+        "clientId": "$id15"
+      }
+    },
+    {
+      "opId": "$id16",
+      "deviceSeq": 16,
+      "type": "sale.void",
+      "actorUserId": "{{cashier}}",
+      "occurredAt": "{{t16}}",
+      "payload": {
+        "invoiceId": "$id14",
+        "reason": "Never handed over",
+        "cashSessionId": "$id1",
+        "overrideById": "{{manager}}",
+        "overridePin": "{{managerPin}}",
+        "stockDisposition": "no_return",
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        }
+      }
+    },
+    {
+      "opId": "$id17",
+      "deviceSeq": 17,
+      "type": "sale.refund",
+      "actorUserId": "{{cashier}}",
+      "occurredAt": "{{t17}}",
+      "payload": {
+        "invoiceId": "$id15",
+        "reason": "Broken",
+        "cashSessionId": "$id1",
+        "overrideById": "{{manager}}",
+        "overridePin": "{{managerPin}}",
+        "stockDisposition": "no_return",
+        "cashRounding": {
+          "increment": 100,
+          "mode": "nearest",
+          "appliesTo": "cash"
+        },
+        "lines": [
+          {
+            "lineNumber": 2,
+            "quantity": 1
+          }
+        ]
+      }
+    },
+    {
+      "opId": "$id18",
+      "deviceSeq": 18,
+      "type": "cash_session.movement",
+      "actorUserId": "{{cashier}}",
+      "occurredAt": "{{t18}}",
+      "payload": {
         "sessionId": "$id1",
-        "closingCounted": 264200.0,
+        "movementType": "pay_out",
+        "amount": 25000.0,
+        "reason": "To the agent",
+        "counterpartAccountId": "{{wallet}}",
+        "approvedById": "{{manager}}",
+        "managerPin": "{{managerPin}}"
+      }
+    },
+    {
+      "opId": "$id19",
+      "deviceSeq": 19,
+      "type": "cash_session.close",
+      "actorUserId": "{{cashier}}",
+      "occurredAt": "{{t19}}",
+      "payload": {
+        "sessionId": "$id1",
+        "closingCounted": 225600.0,
         "closingAccounts": {
-          "{{wallet}}": 101375.0
+          "{{wallet}}": 142243.1
         },
         "closingCurrencies": [
           {
@@ -346,7 +554,17 @@
             "currency": "{{weak}}",
             "counted": 30000
           }
-        ]
+        ],
+        "tillExpected": {
+          "cash": 225600,
+          "currencies": {
+            "{{strong}}": 44,
+            "{{weak}}": 30000
+          },
+          "accounts": {
+            "{{wallet}}": 142243.1
+          }
+        }
       }
     }
   ]

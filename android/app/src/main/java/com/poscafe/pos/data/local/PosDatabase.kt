@@ -381,9 +381,9 @@ abstract class PosDatabase : RoomDatabase() {
 
         /**
          * v16 → v17 (ADR-S106, other currencies): the change of a sale by currency and what its total was rounded by, what
-         * the drawers of other currencies opened and were counted with, the currency of a cash movement, the cash a
-         * refund handed out, and the currency a payment method's account is held in. Additive; rows from before mean
-         * the company's own currency.
+         * the drawers of other currencies opened and were counted with, the currency and the other account of a cash
+         * movement, how a refund was paid out, and the currency a payment method's account is held in. Additive; rows
+         * from before mean the company's own currency.
          */
         val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -398,7 +398,9 @@ abstract class PosDatabase : RoomDatabase() {
             "ALTER TABLE `local_cash_sessions` ADD COLUMN `openingCurrenciesJson` TEXT",
             "ALTER TABLE `local_cash_sessions` ADD COLUMN `closingCurrenciesJson` TEXT",
             "ALTER TABLE `local_cash_movements` ADD COLUMN `currencyCode` TEXT",
+            "ALTER TABLE `local_cash_movements` ADD COLUMN `counterpartAccountId` TEXT",
             "ALTER TABLE `local_refunds` ADD COLUMN `cashAmount` REAL",
+            "ALTER TABLE `local_refunds` ADD COLUMN `tendersJson` TEXT",
             "ALTER TABLE `payment_methods` ADD COLUMN `accountCurrency` TEXT",
         )
 

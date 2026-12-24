@@ -98,9 +98,11 @@ public class SessionReconciliation {
             if (amount.signum() < 0) {
                 throw ApiException.badRequest("Account balances must be non-negative numbers");
             }
+            // A device counted it hours ago; the office may have removed the account since (ADR-S106 rule 12).
             Map<String, Object> account = SqlRows.one(jdbc.sql("SELECT a.id, a.code, a.name, c.key FROM \"Account\" a"
                             + " LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.id = ? AND a.\"organizationId\" = ?"
-                            + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL").params(id, organizationId));
+                            + " AND (? OR a.\"isActive\" = true AND a.\"deletedAt\" IS NULL)").params(id, organizationId,
+                                    com.inventoryerp.kernel.common.OfflineReplay.active()));
             String key = account == null ? null : (String) account.get("key");
             if (account == null || !List.of("bank", "mobile_money", "current_asset").contains(key == null ? "" : key)) {
                 throw ApiException.badRequest("Select a bank, wallet or card clearing account");

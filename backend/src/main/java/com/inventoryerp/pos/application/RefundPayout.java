@@ -11,7 +11,8 @@ import java.util.function.UnaryOperator;
 
 /**
  * What a POS refund gives back on each payment of its bill: in proportion to what is left of the payments, in whole
- * currency units, the last one taking the rest.
+ * currency units, the last one taking the rest. The payments come in the order they were taken: an Android till works
+ * the same shares out on its own ({@code RefundEngine}), hours before the refund reaches the server.
  */
 record RefundPayout(List<Share> shares) {
 
@@ -87,6 +88,12 @@ record RefundPayout(List<Share> shares) {
         List<Share> out = new ArrayList<>(shares);
         out.sort(java.util.Comparator.comparing(Share::foreign));
         return out;
+    }
+
+    /** What goes back on each payment, by its id. */
+    Map<String, BigDecimal> byPayment() {
+        return shares.stream().collect(java.util.stream.Collectors.toMap(s -> (String) s.allocation().get("paymentId"),
+                Share::amount, BigDecimal::add));
     }
 
     BigDecimal total() {
