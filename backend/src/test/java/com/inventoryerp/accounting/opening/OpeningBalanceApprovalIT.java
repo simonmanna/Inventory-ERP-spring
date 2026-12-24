@@ -35,7 +35,8 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
     @DisplayName("each permission alone against every route: only the stated ones open it, 403 for all others")
     void permissions() {
         Books b = migrating();
-        JsonNode waiting = enter(b, debt(customer(b, "Matrix Ltd"), 100));
+        String customer = customer(b, "Matrix Ltd");
+        JsonNode waiting = enter(b, debt(customer, 100));
         List<List<String>> anyOf = List.of(List.of(READ), List.of(CREATE), List.of(APPROVE), List.of(CLOSE));
         Map<String, Object> line = lines(debt("nobody", 5));
         Map<String, Object> reason = Map.of("reason", "Test");
@@ -45,6 +46,8 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
                 new Route("PUT", "/opening-balances/migration", Map.of("cutOffDate", cutOffDay().toString()),
                         List.of(List.of(CLOSE))),
                 new Route("POST", "/opening-balances/preview", line, List.of(List.of(CREATE), List.of(APPROVE))),
+                new Route("GET", "/opening-balances/summary", null, anyOf),
+                new Route("GET", "/opening-balances/customers/" + customer, null, List.of(List.of("invoice:read"))),
                 new Route("GET", ENTRIES, null, anyOf),
                 new Route("GET", ENTRIES + "/" + id(waiting), null, anyOf),
                 new Route("POST", ENTRIES, line, List.of(List.of(CREATE))),
@@ -57,6 +60,7 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
                         List.of(List.of(APPROVE))));
         List<List<String>> people = List.of(List.of(), List.of(READ), List.of(CREATE), List.of(APPROVE), List.of(CLOSE),
                 List.of("opening_balance:post"), List.of(REVERSE), List.of(APPROVE, REVERSE), List.of(CREATE, REVERSE),
+                List.of("invoice:read"),
                 List.of("invoice:post", "invoice:cancel", "invoice:create", "partner:update"));
         List<String> wrong = new ArrayList<>();
         for (List<String> held : people) {

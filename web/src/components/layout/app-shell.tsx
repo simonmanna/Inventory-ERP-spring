@@ -152,6 +152,7 @@ import {
 import { useAuthStore } from '@/stores/auth.store';
 import { useSidebarStore } from '@/lib/sidebar.store';
 import { useOrgFeatures, useSidebarTagline } from '@/lib/use-org-features';
+import { OPENING_ENTRY_PERMISSIONS, useOpeningEntriesOn } from '@/features/opening-balances/api';
 import { useModuleCatalog } from '@/lib/use-module-catalog';
 import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable } from '@/lib/features';
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
@@ -295,6 +296,8 @@ interface NavItem {
   icon: typeof LayoutDashboard;
   /** One permission, or a list of which any one suffices. */
   permission?: string | string[];
+  /** Any of these opens the item too, once this installation takes opening balance entries (ADR-S108). */
+  openingEntryPermissions?: string[];
   /**
    * Configurable report this item opens. Hidden when Settings → Report
    * Permissions turns the report off for the signed-in user's roles.
@@ -590,7 +593,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/journal-entries', label: tx('Journal Entries'), icon: ScrollText, permission: PERMISSIONS.journalEntry.read, group: 'Entries' },
       { to: '/recurring-entries', label: tx('Recurring Entries'), icon: CalendarClock, permission: PERMISSIONS.recurringEntry.read, group: 'Entries' },
       { to: '/deferrals', label: tx('Deferrals'), icon: CalendarClock, permission: PERMISSIONS.deferral.read, group: 'Entries' },
-      { to: '/opening-balances', label: tx('Opening Balances'), icon: FileInput, permission: PERMISSIONS.openingBalance.read, group: 'Entries' },
+      { to: '/opening-balances', label: tx('Opening Balances'), icon: FileInput, permission: PERMISSIONS.openingBalance.read, openingEntryPermissions: OPENING_ENTRY_PERMISSIONS, group: 'Entries' },
       { to: '/fiscal-years', label: tx('Fiscal Years'), icon: CalendarDays, permission: PERMISSIONS.fiscalPeriod.read, group: 'Entries' },
       { to: '/fiscal-periods', label: tx('Fiscal Periods'), icon: CalendarDays, permission: PERMISSIONS.fiscalPeriod.read, group: 'Entries' },
       { to: '/year-end-close', label: tx('Period Close'), icon: Lock, permission: PERMISSIONS.fiscalPeriod.update, group: 'Entries' },
@@ -1204,6 +1207,7 @@ export function AppShell() {
   const { data: posSettings } = usePosSettings();
   // Add-on applications (PLM) also follow the organization's switch on the Modules screen (ADR-S086).
   const { data: moduleCatalog } = useModuleCatalog();
+  const openingEntries = useOpeningEntriesOn();
   const sections = VISIBLE_SECTIONS.filter((s) =>
     sectionEnabled(orgFeatures, s.title, license?.features, posSettings?.posMode, moduleCatalog),
   );
@@ -1359,7 +1363,8 @@ export function AppShell() {
                         posModeAllows(i.posModes, posSettings?.posMode) &&
                         (!i.posVisibility || posSettings?.[i.posVisibility] !== false) &&
                         (!i.permission ||
-                          (Array.isArray(i.permission) ? i.permission.some((p) => hasPermission(p)) : hasPermission(i.permission))) &&
+                          (Array.isArray(i.permission) ? i.permission.some((p) => hasPermission(p)) : hasPermission(i.permission)) ||
+                          (openingEntries && !!i.openingEntryPermissions?.some((p) => hasPermission(p)))) &&
                         (!i.reportId ||
                           (Array.isArray(i.reportId)
                             ? i.reportId.some((id) => canViewReport(id))

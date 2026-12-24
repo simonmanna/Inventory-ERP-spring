@@ -2,9 +2,9 @@
 
 - Status: **accepted as a design** (owner, 2026-12-23, plan version 4; order of the steps changed on 2026-12-24, version 5).
   **Built so far: step 1**, the ledger rule and the backend for old customer debts and advances, **step 2a**, the reports
-  (section 11), and **step 2b**, no reminders and credit blocks (section 12). No screen enters old balances through it yet.
-  Each step below is its own pull request, and the step that builds a rule updates this file. The feature is off until the
-  installation switches it on (section 9)
+  (section 11), **step 2b**, no reminders and credit blocks (section 12), and **step 3**, the screens for customers (section
+  13). Each step below is its own pull request, and the step that builds a rule updates this file. The feature is off until
+  the installation switches it on (section 9)
 - Builds on: [ADR-S005](ADR-S005-accounting-completion.md) (the Opening Balances page, `OpeningBalanceService`),
   [ADR-S080](ADR-S080-foreign-currency-deposits.md) (customer deposits), [ADR-S090](ADR-S090-opening-stock-import.md)
   (opening stock import), [ADR-S103](ADR-S103-fixed-asset-ledger.md) (asset import),
@@ -44,9 +44,9 @@ time zone. Everything before it belongs to the old books, everything from then o
   with a cut-off date every other entry dated before it is held against the books lock once more when its transaction ends
   (constraint trigger `journal_entry_opening_lock`, V878). Either the first balance finds the entry, or the entry finds the
   books locked. The work of the day goes on while the first balance is being posted.
-- It can change only while no opening entry stands; `fixedBecause` says why it cannot. An entry that was saved for another
-  date has to be saved again. Opening stock cannot be reversed (neither a submitted count nor an import), so once it is
-  posted the date is final.
+- It can change only while no opening entry stands; `fixedBecause` and `fixedBy` say why it cannot. An entry that was
+  saved for another date has to be saved again. Opening stock cannot be reversed (neither a submitted count nor an
+  import), so once it is posted the date is final.
 - It can lie in the future: entries are prepared before, and posted from that day on.
 - The company's time zone cannot change in a way that moves the boundary or a posted entry to another day. The database
   has to know the zone for certain, so a company with a cut-off date uses UTC or a name with region and city
@@ -288,6 +288,59 @@ starts: debts of the earlier round stay in collection, and those added now wait.
   later: it was not entered for the move, and it is in collection already.
 - The start date for reminder and fee days after finishing comes with step 5a.
 
+### 13. Screens for customers (step 3)
+
+Nobody has to know debit and credit to enter an old balance. The screens ask who owes whom, and show the journal only to
+those who open the preview.
+
+| Screen | Content |
+|---|---|
+| Opening Balances (menu; `create`, `approve` or `close`) | The cut-off date: while one is chosen, what still lies before it, and later why it can no longer change; the company at a glance; the entries with their state; a dialog to enter one |
+| One entry | Its lines, who entered, approved and reversed it, the journal; correct, cancel, approve, send back, reverse as a whole or line by line, decide the VAT status of an advance |
+| New customer (`create`) | A section "Opening balance": owes us, paid in advance, or nothing; one amount or a table of old invoices; preview |
+| Customer page (`invoice:read`) | What the old balance was, what was paid, what is left, each old invoice, and the history in plain words. The tab appears only in a company with a cut-off date |
+| Approvals inbox | Such a request opens its entry |
+
+Routes added. They only read; there is no new table and no new permission.
+
+| Route | Permission |
+|---|---|
+| `GET /opening-balances/summary` | any of `read`, `create`, `approve`, `close` |
+| `GET /opening-balances/customers/{partnerId}` | `invoice:read` |
+
+- **Preview for a customer who is not saved yet.** `POST /opening-balances/preview` takes an optional `newPartner` (name,
+  receivable account); lines without a customer are theirs. So a mistake in the balance is found before the customer is
+  created. If saving the balance fails after that, the page offers "Try again" and "Continue without it". It never creates
+  the customer twice. If the customer's own settings were refused, among them their receivable account, the balance is not
+  posted before the user has seen the new preview.
+- **What somebody confirms is what they saw.** Correcting, approving and reversing work on the entry as it was when the
+  dialog was opened. If somebody else changed it meanwhile, the server refuses (409) instead of overwriting it.
+- **Who did what.** `GET /opening-balances/entries/{id}` also returns `history`: entered, corrected, sent back, approved,
+  VAT decided, cancelled, reversed; by whom, when, why, and which lines. It is read from the audit trail, which nobody can
+  change and which knows what the entry no longer shows, because a correction replaces its lines.
+- **A saved exchange rate is not judged again** when its entry is shown or corrected, just as at the approval. Another
+  rate, or a new cut-off date, is checked as usual.
+- **The history is read from what is recorded anyway:** the payments, credit notes and uses of an advance. It covers the old
+  balances only. The customer statement would have shown everything, but its route needs `report:ar`, which the people who
+  enter old balances (Bookkeeper, Sales Manager) do not hold.
+- Amounts of the page are in the company's currency at the rate of the old balance. A step is worth the difference between
+  what was open before and after it, so the steps add up to what is left to the cent, in a foreign currency too. A debit
+  note to the customer is `added`. A line keeps its own currency.
+- An old debt that was paid from an advance says so ("Paid from an advance"): no money came in.
+- Balances of a record that was merged into the customer belong to them, and so do those entered on the older page before the
+  cut-off date was set.
+- **An advance with declared VAT** cannot be chosen yet (section 6). The form points to "I don't know", which keeps it
+  unused until somebody decides.
+- "Post it right away" is offered to people with `approve`, unless the two-person rule applies or the cut-off date is still to
+  come. Where a company has an approval workflow, the entry waits for it.
+- "Opening Balances" is offered as a document type for approval rules only where the feature is on, or where there is such a
+  rule already.
+- **The older page** stays as it is for a company without a cut-off date. With one, only the list of what was entered on it
+  is left. Its list (`GET /opening-balances`) leaves the entries of the new way out.
+- **Switched off, no menu item, section or tile appears.** The only traces are two small requests: one when a customer
+  page is opened (users with `invoice:read`), and at most one every five minutes to ask whether the feature is on (users with
+  a permission for opening balances).
+
 ## Steps
 
 | Step | Content | Status |
@@ -295,7 +348,7 @@ starts: debts of the earlier round stay in collection, and those added now wait.
 | 1 | Ledger rule, cut-off date, entries for customer debts and advances | Built |
 | 2a | Old balances are no sales, and the two dates in every report | Built |
 | 2b | No reminders, fees or credit blocks for old debts until finishing | Built |
-| 3 | Customer screens, financial history and the screen for the cut-off date | Planned |
+| 3 | Customer screens, financial history and the screen for the cut-off date | Built |
 | 6a | The same for suppliers, bank and cash, old tax debts and other accounts | Planned |
 | | **First use:** a company can enter all its old balances | |
 | 4 | Import from Excel and CSV | Planned |

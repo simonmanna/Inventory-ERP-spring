@@ -2597,11 +2597,17 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Step 2b: old debts wait until the move is finished: no reminder, fee, statement run or credit refusal over them. No
   new route and no new column. Optional fields `oldDebts` (credit, till, quotation, follow-up card, statement run) and
   `oldDebt` (its lines), only where such debts exist
-- [ ] Step 3: customer screens; step 6a: suppliers, bank, cash, old tax debts, other accounts; then the first use
+- [x] Step 3: screens for customers (cut-off date, entries and their approval, section on the customer form, tab on the
+  customer page). `POST /opening-balances/preview` takes an optional `newPartner`; `GET /opening-balances/migration` says
+  `twoPersonRule`; `GET /opening-balances` leaves the entries of the new way out
+  - [x] GET /api/v1/opening-balances/summary
+  - [x] GET /api/v1/opening-balances/customers/{partnerId} (`invoice:read`)
+- [ ] Step 6a: suppliers, bank, cash, old tax debts, other accounts; then the first use
 - [ ] Step 4: Excel; steps 5a and 5b: finishing, late balances; step 6b: stock and fixed assets; step 2c: VAT on old advances
 - Tests: `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`, `OpeningMigrationIT`; nothing changes without a migration:
   `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`; reports: `OldBalancesInReportsIT`,
-  `OldBalancesAreOpeningIT`, `OldBalancesElsewhereIT`; collection and credit: `OldDebtsWaitIT`
+  `OldBalancesAreOpeningIT`, `OldBalancesElsewhereIT`; collection and credit: `OldDebtsWaitIT`; the screens' figures:
+  `OpeningBalanceOverviewIT`, web `features/opening-balances/form.test.ts`
 
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 

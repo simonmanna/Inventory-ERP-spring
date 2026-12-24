@@ -364,6 +364,11 @@ These are additive routes the owner asked for. Nest has no counterpart.
     the invoice is locked, the order in which the entry's own reversal takes them.
   - An old advance is a customer deposit with `source = opening_balance`. It cannot be used or refunded while the VAT
     status of its line is `unknown` or `declared`, and it is reversed in its entry, not with `/void`.
+  - `GET /opening-balances/summary` counts what was brought over and what waits. `GET /opening-balances/customers/{id}`
+    returns one customer's old balances: `debt` and `advance` (total, how it went down, left; `added`, `other` and
+    `overdue` only when there is something), `lines`, `entries` and `history`, oldest step first. 404 "Customer not found"
+    for a customer of another company. `GET /opening-balances/entries/{id}` returns the entry's own `history`, from the
+    audit trail (ADR, section 13).
 - **Old invoices and bills in figures (ADR-S108, step 2a),** whichever of the two ways they were entered:
   - `shared.persistence.OpeningDocument` holds the condition, the old number and the old date. Sales, tax and purchase
     figures leave such documents out: `/reports/ar/sales-analysis`, `/revenue-by-*`, `/reports/tax/*`, the sales, supplier

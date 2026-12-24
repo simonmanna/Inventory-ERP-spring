@@ -166,7 +166,7 @@ function pendingInfo(error: unknown, slot: Slot, release: () => void): Idempoten
   };
 }
 
-async function send<T>(method: 'post' | 'patch', url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
+async function send<T>(method: 'post' | 'patch' | 'put', url: string, body?: unknown, config?: AxiosRequestConfig): Promise<T> {
   const name = fingerprint(method, url, body);
   const s = store();
   const slot = readSlot(s, name) ?? { k: newKey(), h: 'none' as History };
@@ -205,3 +205,4 @@ async function send<T>(method: 'post' | 'patch', url: string, body?: unknown, co
 
 export const idempotentPost = <T = any>(url: string, body?: unknown, config?: AxiosRequestConfig) => send<T>('post', url, body, config);
 export const idempotentPatch = <T = any>(url: string, body?: unknown, config?: AxiosRequestConfig) => send<T>('patch', url, body, config);
+export const idempotentPut = <T = any>(url: string, body?: unknown, config?: AxiosRequestConfig) => send<T>('put', url, body, config);

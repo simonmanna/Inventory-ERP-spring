@@ -48,6 +48,8 @@ import {
 } from '@/features/approvals/api';
 import { blockText } from '@/features/approvals/blocks';
 import { DelegationsDialog } from '@/features/approvals/DelegationsDialog';
+import { OPENING_ENTRY_PERMISSIONS } from '@/features/opening-balances/api';
+import { useAuthStore } from '@/stores/auth.store';
 
 // ---- presentation helpers ----------------------------------------------------------------------------------------
 
@@ -423,6 +425,7 @@ function InboxItem({ card, active, onClick }: { card: InboxCard; active: boolean
 function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void }) {
   const timeline = useTimeline(id);
   const decide = useDecide();
+  const mayOpenEntry = useAuthStore((s) => OPENING_ENTRY_PERMISSIONS.some((p) => s.permissions.includes(p)));
   const [comment, setComment] = useState('');
 
   useEffect(() => setComment(''), [id]);
@@ -496,6 +499,10 @@ function RequestDetail({ id, onDecided }: { id: string; onDecided: () => void })
           <Meta label={r.title ? tx('Party / Subject') : tx('Rule')}>{r.title ?? t.workflow?.name ?? '—'}</Meta>
           <Meta label={tx('Submitted')}>{date(r.createdAt)}</Meta>
         </div>
+        {/* ADR-S108: the old invoices one by one, and what approving posts */}
+        {r.entityType === 'opening_balance' && mayOpenEntry && (
+          <Link to={`/opening-balances/${r.entityId}`} className="inline-block text-sm font-medium text-primary hover:underline">{tx('Open the entry')}</Link>
+        )}
       </div>
 
       {/* stepper */}

@@ -343,7 +343,7 @@ class InvoicingIT extends ApiTestSupport {
         // Finance audit B2: +1 (opening-balance batch reverse).
         // IPR F1: + POST /invoices/{id}/issue-undelivered.
         // ADR-S108: +12 (opening balances with a cut-off date: migration 2, preview 1, entries 9).
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.invoicing")).isEqualTo(95);
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.invoicing")).isEqualTo(97);
         // ADR-S052: +2 expense return/submit, +6 limits/settings, +18 claims/advances, +7 petty cash,
         // +14 schedules, +8 reports. EXP-R2: +2 petty-cash count approve / reject.
         assertThat(assertAuthorizationMatrix("com.inventoryerp.expenses")).isEqualTo(75);

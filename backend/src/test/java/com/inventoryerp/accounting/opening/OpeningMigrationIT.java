@@ -266,6 +266,7 @@ class OpeningMigrationIT extends OpeningMigrationFixtures {
         JsonNode same = cutOff(b, day.minusDays(1));
         assertThat(same.get("canChange").asBoolean()).as("the same date is no change").isFalse();
         assertThat(same.get("fixedBecause").asString()).as("the page says so before anybody tries").isEqualTo(reason);
+        assertThat(same.get("fixedBy").asString()).isEqualTo("entries");
         good(tryReverse(b, posted));
         assertThat(okAs(b, 200, "GET", MIGRATION, null).get("fixedBecause").isNull()).isTrue();
         assertThat(cutOff(b, day).get("cutOffDate").asString()).isEqualTo(day.toString());

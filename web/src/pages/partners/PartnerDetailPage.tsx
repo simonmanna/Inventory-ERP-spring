@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ChevronRight, ArrowLeft, Users, Building2, Mail, Phone, Pencil, Save, SlidersHorizontal, Landmark,
-  MapPin, FileText, DollarSign, ShoppingCart, BookOpen, Activity, Receipt, Handshake, ShieldCheck,
+  MapPin, FileInput, FileText, DollarSign, ShoppingCart, BookOpen, Activity, Receipt, Handshake, ShieldCheck,
 } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Input } from '@/components/ui/input';
@@ -33,12 +33,14 @@ import {
 import { FollowupPanel } from './FollowupTab';
 import { CustomerProfileTab } from './CustomerProfileTab';
 import { AddressesTab } from './AddressesTab';
+import { OpeningBalanceTab } from './OpeningBalanceTab';
 import { StatementPanel } from './StatementPanel';
 import { QualificationBadge, type SupplierBalance } from './SuppliersList';
 import { formatAmount } from '@/components/money/money-ui';
 import { useOpenCreditInvoices } from '@/pages/pos/api';
 import { RecordCreditPaymentDialog, type CreditPaymentTarget } from '@/pages/pos/RecordCreditPaymentDialog';
 import { useSupplierLedger } from '@/features/invoicing/api';
+import { useCustomerOldBalances } from '@/features/opening-balances/api';
 import { useQuery } from '@tanstack/react-query';
 import { CrmPartnerTab } from '@/features/crm/partner-tab';
 import { tx } from '@/lib/i18n/tx';
@@ -819,6 +821,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     enabled: canSupplierFinance && !!partnerId,
     retry: false,
   });
+  const { data: oldBalances } = useCustomerOldBalances(partnerId, partnerType === 'customer' && hasPermission(PERMISSIONS.invoice.read));
   // `?edit=1` (from the list's Edit action) opens the general form once the record has loaded.
   const [editRequested, setEditRequested] = useState(searchParams.get('edit') === '1');
   useEffect(() => {
@@ -903,6 +906,8 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     tabs.push({ value: 'ledger', label: tx('Ledger'), icon: BookOpen });
   }
   if (!isCustomer && canCompliance) tabs.push({ value: 'compliance', label: tx('Compliance'), icon: ShieldCheck });
+  // ADR-S108: only in a company that moves its balances from other books
+  if (oldBalances?.cutOffDate) tabs.push({ value: 'opening-balance', label: tx('Opening balance'), icon: FileInput });
 
   return (
     <div className="space-y-5 px-2 md:px-4 py-3 mx-auto">
@@ -1076,6 +1081,12 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
         <TabsContent value={isCustomer ? 'invoices' : 'expenses-purchases'} className="mt-5">
           {isCustomer ? <TabInvoices partnerId={partner.id} /> : <TabExpensesPurchases partnerId={partner.id} />}
         </TabsContent>
+
+        {oldBalances?.cutOffDate && (
+          <TabsContent value="opening-balance" className="mt-5">
+            <OpeningBalanceTab key={partner.id} customer={{ id: partner.id, name: partner.name }} data={oldBalances} />
+          </TabsContent>
+        )}
 
         <TabsContent value="payments" className="mt-5 space-y-5">
           {isCustomer && canFollowup && <FollowupPanel partnerId={partner.id} canManage={canManageFollowup} />}

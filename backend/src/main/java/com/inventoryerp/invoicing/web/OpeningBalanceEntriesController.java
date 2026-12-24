@@ -4,7 +4,9 @@ import com.inventoryerp.accounting.application.OpeningMigrationService;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.EntryInput;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.LineInput;
+import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.NewPartnerInput;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.VatInput;
+import com.inventoryerp.invoicing.application.OpeningBalanceOverviewService;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
@@ -95,10 +97,21 @@ public class OpeningBalanceEntriesController {
         }
     }
 
-    /** {@code POST …/preview}; {@code entryId} when an entry is being corrected. */
+    /** A customer who is on the form and not saved yet. */
+    public record NewPartnerRequest(@Size(max = 500, message = LONG) String name, String receivableAccountId) {
+
+        NewPartnerInput toInput() {
+            return new NewPartnerInput(name, receivableAccountId);
+        }
+    }
+
+    /**
+     * {@code POST …/preview}; {@code entryId} when an entry is being corrected. With a {@code newPartner} the lines
+     * without a {@code partnerId} are theirs.
+     */
     public record PreviewRequest(@NotNull(message = "must be given")
             @Size(min = 1, max = OpeningBalanceEntryService.MAX_LINES, message = "must have between 1 and 100 entries")
-            @Valid List<LineRequest> lines, String entryId) {}
+            @Valid List<LineRequest> lines, String entryId, @Valid NewPartnerRequest newPartner) {}
 
     /** {@code version}: the version the approver has read. */
     public record ApproveRequest(@NotNull(message = "must be given") Integer version,
@@ -118,10 +131,13 @@ public class OpeningBalanceEntriesController {
 
     private final OpeningMigrationService migrations;
     private final OpeningBalanceEntryService entries;
+    private final OpeningBalanceOverviewService overview;
 
-    public OpeningBalanceEntriesController(OpeningMigrationService migrations, OpeningBalanceEntryService entries) {
+    public OpeningBalanceEntriesController(OpeningMigrationService migrations, OpeningBalanceEntryService entries,
+            OpeningBalanceOverviewService overview) {
         this.migrations = migrations;
         this.entries = entries;
+        this.overview = overview;
     }
 
     private static LocalDate day(String value) {
@@ -158,7 +174,22 @@ public class OpeningBalanceEntriesController {
             anyOf = true)
     public Map<String, Object> preview(@Valid @RequestBody PreviewRequest dto) {
         return entries.preview(new EntryInput(null, null, dto.lines().stream().map(LineRequest::toInput).toList()),
-                dto.entryId());
+                dto.entryId(), dto.newPartner() == null ? null : dto.newPartner().toInput());
+    }
+
+    /** How far the move is: customers, receivables and advances that are posted, and what still waits for somebody. */
+    @GetMapping("/summary")
+    @RequirePermissions(value = {Permissions.OPENING_BALANCE__READ, Permissions.OPENING_BALANCE__CREATE,
+            Permissions.OPENING_BALANCE__APPROVE, Permissions.OPENING_BALANCE__CLOSE}, anyOf = true)
+    public Map<String, Object> summary() {
+        return overview.summary();
+    }
+
+    /** What one customer brought along from the old books, and what became of it. */
+    @GetMapping("/customers/{partnerId}")
+    @RequirePermissions(Permissions.INVOICE__READ)
+    public Map<String, Object> customer(@PathVariable String partnerId) {
+        return overview.customer(partnerId);
     }
 
     @GetMapping("/entries")

@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.AccountResolverService.AccountMeta;
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
@@ -48,14 +49,16 @@ public class OpeningMigrationService {
     private final OpeningMigrationSwitches switches;
     private final AccountResolverService accounts;
     private final AuditService audit;
+    private final SegregationOfDutiesService sod;
 
     public OpeningMigrationService(JdbcClient jdbc, OpeningEntries entries, OpeningMigrationSwitches switches,
-            AccountResolverService accounts, AuditService audit) {
+            AccountResolverService accounts, AuditService audit, SegregationOfDutiesService sod) {
         this.jdbc = jdbc;
         this.entries = entries;
         this.switches = switches;
         this.accounts = accounts;
         this.audit = audit;
+        this.sod = sod;
     }
 
     private static String org() {
@@ -73,17 +76,20 @@ public class OpeningMigrationService {
         LocalDate cutOff = m == null ? null : m.cutOffDate();
         LocalDate asked = candidate != null ? candidate : cutOff;
         Standing standing = standing();
-        String fixed = m == null ? null : fixedBecause(m, standing);
+        String fixedBy = m == null ? null : fixedBy(m, standing);
         Map<String, Object> out = Obj.of("enabled", switches.migration(), "declaredVatEnabled", switches.declaredVat(),
                 "cutOffDate", cutOff == null ? null : cutOff.toString(), "status", m == null ? null : m.status(),
                 "round", m == null ? null : m.round(), "timezone", zone.getId(),
                 "boundary", asked == null ? null : AccountingDay.start(asked, zone),
                 "booksLockedThrough", jdbc.sql("SELECT to_char(\"booksLockDate\", 'YYYY-MM-DD') AS d FROM"
                         + " \"Organization\" WHERE id = ?").param(org()).query().singleRow().get("d"),
-                "postedEntries", standing.entries(), "canChange", fixed == null);
-        out.put("fixedBecause", fixed);
+                "postedEntries", standing.entries(), "canChange", fixedBy == null);
+        out.put("fixedBy", fixedBy);
+        out.put("fixedBecause", fixedBy == null ? null : fixedBecause(fixedBy, m, standing));
         out.put("equityAccount", m == null ? null : account(m.equityAccountId()));
         out.put("journalCode", m == null ? null : m.journalCode());
+        // whoever enters a balance may approve it too, unless the company has switched this rule on
+        out.put("twoPersonRule", sod.enforced(SegregationOfDutiesService.OPENING_BALANCE));
         out.put("entriesBefore", asked == null ? 0 : countBefore(asked, zone));
         out.put("firstEntriesBefore", asked == null ? List.of() : listBefore(asked, zone));
         return out;
@@ -148,31 +154,33 @@ public class OpeningMigrationService {
     }
 
     private void assertChangeable(OpeningMigration m) {
-        String fixed = fixedBecause(m, standing());
-        if (fixed != null) {
-            throw ApiException.conflict(fixed);
+        Standing standing = standing();
+        String fixedBy = fixedBy(m, standing);
+        if (fixedBy != null) {
+            throw ApiException.conflict(fixedBecause(fixedBy, m, standing));
         }
     }
 
     /**
-     * Why the cut-off date cannot change now, or null while it can. Old invoices, advances and an asset import can be
-     * reversed first; opening stock cannot, neither a submitted opening count nor an opening stock import.
+     * What keeps the cut-off date from changing now, or null while it can. Old invoices, advances and an asset import
+     * can be reversed first; opening stock cannot, neither a submitted opening count nor an opening stock import.
      */
-    private static String fixedBecause(OpeningMigration m, Standing standing) {
-        if (!m.isOpen()) {
+    private static String fixedBy(OpeningMigration m, Standing standing) {
+        return !m.isOpen() ? "finished" : standing.stock() > 0 ? "stock" : standing.entries() > 0 ? "entries" : null;
+    }
+
+    private static String fixedBecause(String fixedBy, OpeningMigration m, Standing standing) {
+        if ("finished".equals(fixedBy)) {
             return "The move from the old books is finished: its cut-off date cannot change";
         }
-        if (standing.stock() > 0) {
+        if ("stock".equals(fixedBy)) {
             return "The cut-off date is " + m.cutOffDate() + " and opening stock is posted for it. Opening stock cannot"
                     + " be reversed, so this date is final.";
         }
-        if (standing.entries() > 0) {
-            boolean one = standing.entries() == 1;
-            return "The cut-off date is " + m.cutOffDate() + " and " + standing.entries()
-                    + (one ? " opening entry is" : " opening entries are") + " posted for it. Reverse "
-                    + (one ? "it" : "them") + " before changing the date.";
-        }
-        return null;
+        boolean one = standing.entries() == 1;
+        return "The cut-off date is " + m.cutOffDate() + " and " + standing.entries()
+                + (one ? " opening entry is" : " opening entries are") + " posted for it. Reverse "
+                + (one ? "it" : "them") + " before changing the date.";
     }
 
     /** The old invoices of a company on EFRIS must not reach the tax authority as new ones; that is not tested yet. */
