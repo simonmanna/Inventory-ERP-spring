@@ -324,6 +324,31 @@ class SalesUnbilledAccrualIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("what the customer did not accept, and what was decided not to be billed, is not accrued once it is known")
+    void onlyWhatCanBeInvoiced() {
+        String so = order(customer(), 5, Map.of());
+        JsonNode trip = dispatch(so, 5);
+        assertThat(dec(line(preview(today), so).get("quantity"))).as("on the road").isEqualByComparingTo("5");
+        money("/sales/deliveries/" + trip.get("id").asString() + "/confirm", Map.of("receiverName", "Site agent", "lines",
+                List.of(Map.of("loadLineId", trip.get("lines").get(0).get("id").asString(), "deliveredQty", 4, "damagedQty", 1,
+                        "reason", "damaged"))));
+        drainOutboxFully();
+        JsonNode l = line(preview(today), so);
+        assertThat(dec(l.get("qtyDispatched"))).isEqualByComparingTo("5");
+        assertThat(dec(l.get("qtyNotBillable"))).as("broken on the way").isEqualByComparingTo("1");
+        assertThat(dec(l.get("quantity"))).isEqualByComparingTo("4");
+        assertThat(dec(l.get("amount"))).isEqualByComparingTo("400");
+
+        ok(200, "POST", "/sales/orders/" + so + "/lines/" + lineId(so) + "/billable", Map.of("quantity", 3, "reason",
+                "One is a sample"));
+        l = line(preview(today), so);
+        assertThat(dec(l.get("qtyNotBillable"))).isEqualByComparingTo("2");
+        assertThat(dec(l.get("quantity"))).isEqualByComparingTo("3");
+        invoice(so);
+        assertThat(line(preview(today), so)).as("invoiced for all that can be").isNull();
+    }
+
+    @Test
     @DisplayName("AC-3 a foreign sale is accrued at its rate in the functional currency")
     void foreignSaleAtItsRate() {
         String ccy = "XUB";
@@ -336,6 +361,26 @@ class SalesUnbilledAccrualIT extends ApiTestSupport {
         assertThat(l.get("currencyCode").asString()).isEqualTo(ccy);
         assertThat(dec(l.get("exchangeRate"))).isEqualByComparingTo("3700");
         assertThat(dec(l.get("amount"))).isEqualByComparingTo("740000");
+    }
+
+    @Test
+    @DisplayName("the lines of the preview and of the posted accrual name the sale's branch")
+    void linesNameTheirBranch() {
+        String branch = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Branch\" (id, \"organizationId\", code, name, \"updatedAt\") VALUES (?, ?, ?, ?, now())")
+                .params(branch, demoOrg, "UBB-" + sfx, "Quarry gate " + sfx).update();
+        String so = order(customer(), 1, Map.of("branchId", branch));
+        dispatch(so, 1);
+        assertThat(line(preview(today), so).get("branchName").asString()).isEqualTo("Quarry gate " + sfx);
+        cancelPosted(today);
+        String id = money("/sales/unbilled-accruals", Map.of("periodEnd", today.toString())).get("id").asString();
+        try {
+            JsonNode l = line(ok(200, "GET", "/sales/unbilled-accruals/" + id, null), so);
+            assertThat(l.get("branchId").asString()).isEqualTo(branch);
+            assertThat(l.get("branchName").asString()).isEqualTo("Quarry gate " + sfx);
+        } finally {
+            money("/sales/unbilled-accruals/" + id + "/cancel", Map.of("reason", "branch names done"));
+        }
     }
 
     @Test

@@ -11,7 +11,7 @@
   ],
   "charts": [
     { "tab": "Overview", "name": "Net sales", "viz": "kpi_trend", "dataset": "sales_lines", "metric": "SUM(\"signedSubtotal\")", "width": 3 },
-    { "tab": "Overview", "name": "Invoices", "viz": "kpi_trend", "dataset": "sales_invoices", "metric": "COUNT(DISTINCT \"documentId\")", "width": 3 },
+    { "tab": "Overview", "name": "Invoices", "viz": "kpi_trend", "dataset": "sales_invoices", "metric": "COUNT(DISTINCT \"documentId\")", "where": "NOT \"isOpeningBalance\"", "width": 3 },
     { "tab": "Overview", "name": "Average invoice", "viz": "kpi_trend", "dataset": "sales_lines", "metric": "SUM(\"signedSubtotal\") / NULLIF(COUNT(DISTINCT \"documentId\"), 0)", "width": 3 },
     { "tab": "Overview", "name": "Active customers", "viz": "kpi_trend", "dataset": "sales_lines", "metric": "COUNT(DISTINCT \"partnerId\")", "width": 3 },
     { "tab": "Overview", "name": "Net sales by month and branch", "viz": "bar_time", "dataset": "sales_lines", "metric": "SUM(\"signedSubtotal\")", "series": "branchName", "width": 8 },
@@ -29,7 +29,7 @@
 
     { "tab": "Receivables", "name": "Receivables outstanding", "viz": "kpi", "dataset": "sales_invoices", "metric": "SUM(\"amountResidual\")", "subheader": "still to collect", "width": 4 },
     { "tab": "Receivables", "name": "Receivables overdue", "viz": "kpi", "dataset": "sales_invoices", "metric": "SUM(CASE WHEN \"daysOverdue\" > 0 THEN \"amountResidual\" ELSE 0 END)", "subheader": "past due date", "width": 4 },
-    {"tab": "Receivables", "name": "Collected", "viz": "kpi", "dataset": "sales_invoices", "metric": "SUM(\"amountPaid\") / NULLIF(SUM(\"totalAmount\"), 0)", "format": ".1%", "width": 4, "subheader": "of invoiced value paid"},
+    {"tab": "Receivables", "name": "Collected", "viz": "kpi", "dataset": "sales_invoices", "metric": "SUM(\"amountPaid\") / NULLIF(SUM(\"totalAmount\"), 0)", "where": "NOT \"isOpeningBalance\"", "format": ".1%", "width": 4, "subheader": "of invoiced value paid"},
     { "tab": "Receivables", "name": "Receivables aging", "viz": "bar", "dataset": "sales_invoices", "x": "agingBucket", "metric": "SUM(\"amountResidual\")", "where": "\"amountResidual\" > 0", "order": "x", "vertical": true, "width": 5 },
     { "tab": "Receivables", "name": "Outstanding by customer", "viz": "bar", "dataset": "sales_invoices", "x": "customerName", "series": "agingBucket", "metric": "SUM(\"amountResidual\")", "where": "\"amountResidual\" > 0", "width": 7 },
     { "tab": "Receivables", "name": "Overdue invoices", "viz": "list", "dataset": "sales_invoices", "columns": ["documentNumber", "customerName", "issueDate", "dueDate", "daysOverdue", "totalAmount", "amountResidual"], "orderBy": [["daysOverdue", false]], "where": "\"amountResidual\" > 0 AND \"daysOverdue\" > 0", "limit": 100, "width": 12, "height": 60 }

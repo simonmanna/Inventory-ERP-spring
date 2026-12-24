@@ -11,6 +11,7 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.security.JwtTokenService;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.PosEligibility;
 import com.inventoryerp.kernel.web.JsonConfig;
 import com.inventoryerp.shared.events.DomainEvents;
@@ -52,17 +53,27 @@ public class PosAuthService {
         this.tx = new TransactionTemplate(txm);
     }
 
-    /** Active staff eligible for the tills. */
+    /** SQL: the user {@code u} holds the permission given as parameter. */
+    private static final String HOLDS = "EXISTS (SELECT 1 FROM \"_UserRoles\" ur JOIN \"Role\" r ON r.id = ur.\"A\""
+            + " WHERE ur.\"B\" = u.id AND ? = ANY(r.permissions))";
+
+    /**
+     * Active staff eligible for the tills. {@code canSell} and {@code canApproveShift} (additive, docs/spec/pos-retail.md)
+     * let the handover offer only cashiers who can take payments and managers who can approve it.
+     */
     public List<Map<String, Object>> listStaff() {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT u.id, u.\"firstName\", u.\"lastName\", u.email,"
                 + " u.\"pinHash\" IS NOT NULL AS \"hasPin\", ARRAY(SELECT r.name FROM \"_UserRoles\" ur JOIN \"Role\" r"
-                + " ON r.id = ur.\"A\" WHERE ur.\"B\" = u.id ORDER BY r.id) AS roles FROM \"User\" u"
+                + " ON r.id = ur.\"A\" WHERE ur.\"B\" = u.id ORDER BY r.id) AS roles, " + HOLDS + " AS \"canSell\", " + HOLDS
+                + " AS \"canApproveShift\" FROM \"User\" u"
                 + " WHERE u.\"organizationId\" = ? AND u.\"isActive\" = true AND u.\"deletedAt\" IS NULL AND "
-                + PosEligibility.ELIGIBLE_USER_SQL + " ORDER BY u.id").param(org()));
+                + PosEligibility.ELIGIBLE_USER_SQL + " ORDER BY u.id")
+                .params(Permissions.POS__CHECKOUT, Permissions.CASH_SESSION__APPROVE_VARIANCE, org()));
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             out.add(Obj.of("id", r.get("id"), "firstName", r.get("firstName"), "lastName", r.get("lastName"),
-                    "email", r.get("email"), "hasPin", r.get("hasPin"), "roles", r.get("roles")));
+                    "email", r.get("email"), "hasPin", r.get("hasPin"), "roles", r.get("roles"), "canSell",
+                    r.get("canSell"), "canApproveShift", r.get("canApproveShift")));
         }
         return out;
     }

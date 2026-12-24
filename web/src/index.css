@@ -567,3 +567,8 @@ html.theme-anim *::after {
 /* Top bar while the next screen's code loads (components/page-loading.tsx); hidden for the first 120 ms. */
 @keyframes page-opening { from { transform: scaleX(0); } to { transform: scaleX(0.9); } }
 .page-opening-bar { transform: scaleX(0); animation: page-opening 4s cubic-bezier(0.1, 0.7, 0.2, 1) 120ms forwards; }
+
+/* Runs along the top of figures that are being read again after a filter changed (pages/sales/reports/ReportStatus.tsx). */
+@keyframes figures-loading { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.figures-loading-bar { width: 33%; animation: figures-loading 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .figures-loading-bar { width: 100%; } }

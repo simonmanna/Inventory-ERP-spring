@@ -148,6 +148,49 @@ From the Android POS release review (findings B2, B3, H1–H4, H8). Protocol-2 a
   adds `code: DEVICE_REVOKED`; the Android till wipes staff/enrollment only on that code.
 - Tests: `SyncAndroidReplayIT` (6), `SyncProtocolContractIT`.
 
+### Other currencies and cash rounding on the Android till (ADR-S106, 2026-12-24, awaiting owner approval)
+
+Additive; no migration, no new op type. An app that does not know a row stores it and goes on as before.
+
+- **Two more rows of the `settings` pull scope,** sent with every settings pull (`SyncPullService.withTillSettings`):
+  - `pos.cashRounding`: `{increment, mode, appliesTo}` as in the POS settings; `increment` 0 rounds nothing.
+  - `pos.tillCurrencies`: `{enabled, baseCurrency, currencies[], drawers[], rateOldAfterHours}`. The currencies are those of
+    `GET /pos/till-currencies` with the rates in force and their ids. `drawers[]` names the drawers of other currencies a
+    shift would open with (offered at the tills, or still holding money): `cashRegisterId`, `currencyCode`, `decimals`,
+    `accountId` and `balance`, what the ledger holds in it. `enabled` is false while the release switch is off.
+- **Accounts held in another currency** (`ledgerAccounts` scope): `currencyCode`, the `balance` in that currency, and roles
+  that carry it (`pay_in:USD`, `pay_out:USD`, `float_source:USD`, `drawer:USD`). They have none of the plain roles and never
+  `expense_payment`. A till of before offered such an account for a movement in the company's currency, which the server
+  refuses; now it does not find it. A payment method whose account is held in another currency has `accountCurrency`, as in
+  `GET /pos/payment-methods`.
+- **What a phone sends** are the members the web till sends, in the ops that were there: `tenders[]` with `tenderCurrency`,
+  `tenderAmount`, `rateId`, and `change[]` (`sale.checkout`); `openingCurrencies[]` (`cash_session.open`); `currency`
+  (`cash_session.movement`); `closingCurrencies[]` (`cash_session.close`). `expectedTotal` is the bill as the till rounded it.
+- **`cashRounding`** on `sale.checkout`, `sale.refund` and `sale.void` is new: `{increment, mode, appliesTo}`, the rule the till
+  rounded the cash by. It holds for that operation instead of the company's present one when the company has had it
+  (`OfflineReplay.CASH_ROUNDING`, `PosRounding.rule`; ADR-S106, section 12): a change of the setting keeps the rule it replaces
+  in the POS settings (`retail.earlierCashRounding`, not part of `GET /pos/settings`). `{"increment": 0}` says that the till did
+  not round. An app that was not told how to round does not send it.
+- **`tillExpected`** on `cash_session.close` is new: `{cash, currencies: {code: amount}, accounts: {accountId: amount}}`, what the
+  till expected by its own records for each thing it counted (`OfflineReplay.TILL_EXPECTED`). A reason and an approval in the
+  same operation are about the differences to these figures. When the books expect something else where the count is off, the
+  shift is closed with `varianceStatus` `pending_review`; the reason gets the note "(the books expected another amount than the
+  till)" and `approvedById` stays (`CashSessionService.validateClosing`). Without the member a close is judged as before.
+- **The day of a phone, checked in both directions.** `contract-tests/sync-protocol/till-currency/pull.json` is what the
+  server sends; `android.json` is the batch a phone then records with it (float, sales, change, a pay-out, refunds, counts).
+  `PosTillCurrencyPhoneIT` keeps the first current and replays the second: every bill at the phone's total, no price note, no
+  difference in any drawer. The Android test `TillCurrencyGoldenTest` does the other half. `refunds-pull.json` and
+  `refunds.json` are the same for a café's day of refunds (`RefundDayTest`): next to the operations the second file has
+  `told`, what the phone said to give back for each refund, which has to be what the server books on each payment. The rule
+  for the cash changes several times during that day.
+- **A close from a device** whose count is not what the books hold, for a reason the device could not know (a sale booked at
+  another price, an account to count that it was not told of), is `applied`: the shift is closed with `varianceStatus`
+  `pending_review` (ADR-S106, section 12). It was a permanent `failed` before. So is a close that counted an account the
+  office has removed since.
+- The sums themselves are held together by one file of cases, `android/app/src/test/resources/till-currency-vectors.json`
+  (written by `tools/till-currency-vectors/generate.py`, which shares no code with any of the three):
+  `TillCurrencyVectorParityTest` (server), `till-currency-vectors.test.ts` (web), `TillCurrencyEngineTest` (Android).
+
 ## Extensions (ADR-S083 O0, owner-approved 2026-11-20)
 
 Spring-only, additive. Every Nest route and member is unchanged. Full rules are in
@@ -164,6 +207,10 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
 - **Push results** carry `code` and `retryable` on failed ops.
   - Ops may send `originChain` and `supersedesOpId`.
   - A batch `Idempotency-Key` is honoured.
+  - One request per device works on ops at a time, and nothing runs behind an op that is still pending: a batch sent again
+    while the first one is running answers `replayed` or `OPERATION_PENDING` per op (ADR-S083, "A batch sent again while
+    the first one is still running").
+  - The receipt of a sale carries the device and the number the till printed, like its invoice and order.
   - A `stock.count` 409 is `COUNT_CONFLICT`, definitive.
 - **Dead-letter workflow** `open → investigating → resolved | retried | discarded`.
   - New routes `POST /sync/dead-letters/{id}/investigate`, `/retry` and `/recover` (POS__OVERRIDE).
@@ -210,7 +257,9 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
   and `varianceTolerance`. New routes `GET /sync/sales-reviews`, `POST /sync/sales-reviews/{id}/resolve`,
   `GET /sync/payment-reconciliation`. V597: `recordedOffline` / `occurredAt` on `SalesOrder`, `SalesQuotation`,
   `Payment` (+ `offlineActorId`), table `SyncReviewItem`, `guard_payment` allows the one-time stamp. See ADR-S083
-  "O5 as built".
+  "O5 as built". `GET /sync/payment-reconciliation` gives amounts in the company's currency, at the rate each payment
+  was booked at; refused payments in another currency have no rate, so they are counted in `refusedForeign` and are not
+  in `refusedAmount` (2026-12-22).
 - **Android alignment (O6):** a protocol-2 push refuses a `deviceSeq` already used by another opId of the same device
   (409 `SEQ_REUSED`, dead letter, not retryable; V598 index). Protocol-1 clients are exempt. Android now sends
   protocol 2 (rotation, tombstones, S1 retries, corrections with `supersedesOpId`). Web/Android parity fixtures:

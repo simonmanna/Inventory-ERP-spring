@@ -365,7 +365,9 @@ public class SyncSalesService {
 
     /**
      * Offline payments per rep and day of the company (by {@code occurredAt}): received, allocated as requested, allocated as
-     * applied, left on account, and payments refused (dead letters) with what they claimed.
+     * applied, left on account, and payments refused (dead letters) with what they claimed. Amounts are in the company's
+     * currency, a payment in another one at the rate it was booked at; a refused one was never booked at any, so
+     * {@code refusedForeign} counts those and {@code refusedAmount} leaves them out.
      */
     public List<Map<String, Object>> paymentReconciliation(String from, String to, String userId, String deviceId) {
         LocalDate f = from == null || from.isBlank() ? BusinessZone.today().minusDays(30) : LocalDate.parse(from);
@@ -388,13 +390,12 @@ public class SyncSalesService {
         }
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT p.\"offlineActorId\" AS \"userId\","
-                + " company_day(p.\"occurredAt\") AS day, count(*) AS payments, COALESCE(sum(p.amount) FILTER (WHERE p.status::text <> 'cancelled'), 0) AS"
-                + " received, COALESCE(sum(p.\"allocatedAmount\") FILTER (WHERE p.status::text <> 'cancelled'), 0) AS allocated,"
-                + " COALESCE(sum(p.\"unallocatedAmount\") FILTER (WHERE p.status::text <> 'cancelled'), 0) AS unallocated,"
-                + " count(*) FILTER (WHERE p.status::text = 'cancelled') AS voided,"
-                + " COALESCE(sum((SELECT COALESCE(sum(r.\"expectedAmount\" - r.\"actualAmount\"), 0) FROM \"SyncReviewItem\" r"
-                + " WHERE r.\"organizationId\" = p.\"organizationId\" AND r.kind = 'payment_allocation' AND r.\"documentId\""
-                + " = p.id)), 0) AS \"notApplied\" FROM \"Payment\" p WHERE p.\"organizationId\" = ? AND"
+                + " company_day(p.\"occurredAt\") AS day, count(*) AS payments, " + inCompanyMoney("p.amount") + " AS received, "
+                + inCompanyMoney("p.\"allocatedAmount\"") + " AS allocated, " + inCompanyMoney("p.\"unallocatedAmount\"")
+                + " AS unallocated, count(*) FILTER (WHERE p.status::text = 'cancelled') AS voided, "
+                + inCompanyMoney("(SELECT sum(r.\"expectedAmount\" - r.\"actualAmount\") FROM \"SyncReviewItem\" r"
+                        + " WHERE r.\"organizationId\" = p.\"organizationId\" AND r.kind = 'payment_allocation' AND"
+                        + " r.\"documentId\" = p.id)") + " AS \"notApplied\" FROM \"Payment\" p WHERE p.\"organizationId\" = ? AND"
                 + " p.\"recordedOffline\" AND p.\"occurredAt\" >= ? AND p.\"occurredAt\" < ?" + filter
                 + " GROUP BY 1, 2").params(params))) {
             Map<String, Object> row = row(byKey, str(r.get("userId")), String.valueOf(r.get("day")));
@@ -408,23 +409,27 @@ public class SyncSalesService {
         List<Object> dl = new ArrayList<>(List.of(org(), SqlRows.ts(lo), SqlRows.ts(hi)));
         String dlFilter = "";
         if (userId != null && !userId.isBlank()) {
-            dlFilter += " AND \"actorUserId\" = ?";
+            dlFilter += " AND q.\"actorUserId\" = ?";
             dl.add(userId);
         }
         if (deviceId != null && !deviceId.isBlank()) {
-            dlFilter += " AND \"deviceId\" = ?";
+            dlFilter += " AND q.\"deviceId\" = ?";
             dl.add(deviceId);
         }
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT \"actorUserId\" AS \"userId\", company_day(\"occurredAt\")"
-                + " AS day, count(*) AS n, COALESCE(sum(CASE WHEN payload->>'amount' ~ '^[0-9]+(\\.[0-9]+)?$' THEN"
-                + " (payload->>'amount')::numeric END), 0) AS amount, count(*) FILTER (WHERE status IN ('open',"
-                + " 'investigating')) AS open FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND \"opType\" ="
-                + " 'payment.receive' AND \"occurredAt\" >= ? AND \"occurredAt\" < ?" + dlFilter + " GROUP BY 1, 2")
+        String own = "upper(COALESCE(NULLIF(q.payload->>'currencyCode', ''), o.\"currencyCode\")) = upper(o.\"currencyCode\")";
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT q.\"actorUserId\" AS \"userId\","
+                + " company_day(q.\"occurredAt\") AS day, count(*) AS n, COALESCE(sum(CASE WHEN q.payload->>'amount' ~"
+                + " '^[0-9]+(\\.[0-9]+)?$' THEN (q.payload->>'amount')::numeric END) FILTER (WHERE " + own + "), 0) AS amount,"
+                + " count(*) FILTER (WHERE NOT (" + own + ")) AS other, count(*) FILTER (WHERE q.status IN ('open',"
+                + " 'investigating')) AS open FROM \"SyncOpDeadLetter\" q JOIN \"Organization\" o ON o.id ="
+                + " q.\"organizationId\" WHERE q.\"organizationId\" = ? AND q.\"opType\" = 'payment.receive' AND"
+                + " q.\"occurredAt\" >= ? AND q.\"occurredAt\" < ?" + dlFilter + " GROUP BY 1, 2")
                 .params(dl))) {
             Map<String, Object> row = row(byKey, str(r.get("userId")), String.valueOf(r.get("day")));
             row.put("refused", ((Number) r.get("n")).intValue());
             row.put("refusedOpen", ((Number) r.get("open")).intValue());
             row.put("refusedAmount", PosSql.js(r.get("amount")));
+            row.put("refusedForeign", ((Number) r.get("other")).intValue());
         }
         Map<String, String> names = new LinkedHashMap<>();
         List<Map<String, Object>> out = new ArrayList<>(byKey.values());
@@ -458,8 +463,14 @@ public class SyncSalesService {
             r.put("refused", 0);
             r.put("refusedOpen", 0);
             r.put("refusedAmount", 0);
+            r.put("refusedForeign", 0);
             return r;
         });
+    }
+
+    /** Total of {@code amount} of the payments {@code p} that still stand, at the rate each was booked at. */
+    private static String inCompanyMoney(String amount) {
+        return "round(COALESCE(sum(" + amount + " * p.\"exchangeRate\") FILTER (WHERE p.status::text <> 'cancelled'), 0), 6)";
     }
 
     // ------------------------------------------------------------------------------------------------------ helpers

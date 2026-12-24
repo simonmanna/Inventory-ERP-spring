@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 import { CheckCircle2, Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,10 +10,14 @@ import { tx } from '@/lib/i18n/tx';
 /** Hosted website lead form (CRM enhancements T3a): a page a company can link to instead of embedding the form. */
 export function PublicLeadFormPage() {
   const { formKey = '' } = useParams();
+  const [params] = useSearchParams();
+  /** The campaign whose link brought the visitor here (?c=CODE, ADR-S109). */
+  const campaign = params.get('c')?.trim();
   const base = `${getApiBaseUrl()}/public/crm/forms/${encodeURIComponent(formKey)}`;
-  const [info, setInfo] = useState<{ name: string; company: string; thankYouMessage: string; submitToken?: string } | null>(null);
+  const [info, setInfo] = useState<{ name: string; company: string; thankYouMessage: string; submitToken?: string; askConsent?: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [values, setValues] = useState({ name: '', email: '', phone: '', company: '', message: '', _hp: '' });
+  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -31,7 +35,7 @@ export function PublicLeadFormPage() {
     setError(null);
     try {
       const body = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== ''));
-      const r = await fetch(`${base}/submit`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, _t: info?.submitToken, pageUrl: window.location.href }) });
+      const r = await fetch(`${base}/submit`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(campaign ? { campaign } : {}), ...(info?.askConsent ? { consent } : {}), _t: info?.submitToken, pageUrl: window.location.href }) });
       const out = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(out.message || (r.status === 429 ? tx('Too many attempts. Please wait a minute and try again.') : tx('Something went wrong. Please try again.')));
       setDone(out.message);
@@ -67,6 +71,9 @@ export function PublicLeadFormPage() {
             <label className="block text-sm"><span className="mb-1 block font-medium">{tx('Company')}</span><Input maxLength={200} autoComplete="organization" value={values.company} onChange={set('company')} /></label>
             <label className="block text-sm"><span className="mb-1 block font-medium">{tx('How can we help?')}</span><Textarea rows={4} maxLength={5000} value={values.message} onChange={set('message')} /></label>
             <input name="_hp" tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[9999px] h-px w-px opacity-0" value={values._hp} onChange={set('_hp')} />
+            {info.askConsent && (
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{tx('Yes, send me offers and news by email, SMS and WhatsApp. I can stop them at any time.')}</label>
+            )}
             <p className="text-xs text-muted-foreground">{tx('Please give an email address or a phone number so we can reply.')}</p>
             {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy || !values.name.trim() || (!values.email.trim() && !values.phone.trim())}>

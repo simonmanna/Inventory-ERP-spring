@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { ListPageHeader } from '@/components/list';
 import { useAuthStore } from '@/stores/auth.store';
 import { apiErrorMessage } from '@/lib/api-error';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
@@ -179,6 +180,7 @@ export function CreditPanel({ partnerId }: { partnerId: string }) {
       <div className="mt-1 border-t pt-1"><Row l={tx('Exposure')} v={e.exposure} /></div>
       {e.headroom != null && <div className={cn('flex justify-between font-medium', over && 'text-rose-600')}><span>{tx('Headroom')}</span><span className="tabular-nums">{money(e.headroom)}</span></div>}
       {e.overdue.amount > 0 && <p className="mt-1 text-xs text-rose-600">{tx('Overdue')}: {money(e.overdue.amount)} · {e.overdue.maxDays} {tx('days')}</p>}
+      <OldDebtsNote amount={e.oldDebts?.amount} className="mt-1" />
     </div>
   );
 }

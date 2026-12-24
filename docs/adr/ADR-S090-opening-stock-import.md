@@ -118,6 +118,9 @@ Per batch and run: Σ ledger `totalValue` of the batch's rows = stock-account de
   adjustment. There is no "reverse import" route; the generic journal reversal refuses the entry (it names the source).
 - An opening import is dated **now** (posting date and effective time); there is no "as at" date. A go-live after the
   books' opening date must post in an open period.
+- In a company that has set a cut-off date ([ADR-S108](ADR-S108-opening-balances-and-migration.md)) the journal goes to
+  Opening Balance Equity in the journal `OPENING` and carries the balance date; the posting date stays now. The preview
+  shows it. After the migration is finished the import is refused.
 
 ## Owner sign-off items
 

@@ -41,8 +41,9 @@ public class SalesReportCenterController {
 
     @GetMapping("/lookups")
     @RequirePermissions(Permissions.SALES__REPORT_READ)
-    public Map<String, Object> lookups() {
-        return reports.lookups();
+    public Map<String, Object> lookups(@RequestParam(required = false) String kind,
+            @RequestParam(required = false) String search) {
+        return kind == null ? reports.lookups() : reports.search(kind, search);
     }
 
     @GetMapping("/run/{key}")

@@ -216,4 +216,38 @@ class PosCashDrawerIT extends ApiTestSupport {
         assertThat(jdbc.sql("SELECT count(*) FROM \"LpEvent\" WHERE \"organizationId\" = ? AND \"sourceEventId\" = ?")
                 .params(demoOrg, "cash-drawer-opening:" + openingId).query(Long.class).single()).isEqualTo(1);
     }
+
+    @Test
+    @Order(7)
+    @DisplayName("where a no-sale needs a manager, one made offline without is recorded as such; at the counter it is refused")
+    void offlineWithoutApproval() {
+        JsonNode device = ok(201, "POST", "/sync/devices/register", Map.of("name", "Drawer tablet 2", "platform",
+                "android"));
+        ok(200, "PATCH", "/pos/settings", Map.of("retail", Map.of("noSaleRequiresApproval", true)));
+        try {
+            long before = openings(sessionId);
+            Map<String, Object> body = Map.of("sessionId", sessionId, "reason", "no_sale", "note",
+                    "Coins for the parking");
+            Res counter = keyed(cashier, "POST", PATH, body, UUID.randomUUID().toString());
+            assertThat(counter.status()).as(counter.raw().body()).isEqualTo(403);
+            assertThat(counter.body().get("message").asString())
+                    .isEqualTo("Opening the drawer without a sale requires manager approval and PIN");
+            assertThat(openings(sessionId)).as("nothing recorded at the counter").isEqualTo(before);
+
+            Map<String, Object> op = Map.of("opId", "op-" + UUID.randomUUID(), "deviceSeq", 1, "type",
+                    "cash_drawer.open", "actorUserId", cashierId, "occurredAt", Instant.now().toString(), "payload",
+                    body);
+            Res r = call("POST", "/sync/push", Map.of("deviceId", device.get("id").asString(), "ops", List.of(op)),
+                    Map.of("X-Device-Token", device.get("deviceToken").asString()));
+            assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
+            assertThat(r.body().get("results").get(0).get("status").asString()).as(r.raw().body()).isEqualTo("applied");
+            assertThat(openings(sessionId)).isEqualTo(before + 1);
+            assertThat(jdbc.sql("SELECT note FROM \"CashDrawerOpening\" WHERE \"cashSessionId\" = ? ORDER BY"
+                    + " \"createdAt\" DESC LIMIT 1").param(sessionId).query(String.class).single())
+                    .isEqualTo("Coins for the parking | Offline no-sale without approval");
+        } finally {
+            ok(200, "PATCH", "/pos/settings", Map.of("retail", Map.of("noSaleRequiresApproval", false)));
+            ok(201, "POST", "/sync/devices/" + device.get("id").asString() + "/revoke", null);
+        }
+    }
 }

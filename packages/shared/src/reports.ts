@@ -78,6 +78,9 @@ export const REPORT_CATALOG: readonly ReportDescriptor[] = [
   posTab('monthly', 'Monthly Sales'),
   posTab('hourly', 'Sales by Hour'),
   posTab('top', 'Top Items'),
+  posTab('below-cost', 'Sales Below Cost'),
+  posTab('handovers', 'Shift Handovers'),
+  posTab('currencies', 'Other Currencies'),
   posTab('x', 'X-Report'),
   posTab('z', 'Z-Report'),
 

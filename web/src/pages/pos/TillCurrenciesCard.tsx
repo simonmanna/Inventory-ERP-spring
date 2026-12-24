@@ -20,9 +20,9 @@ import { companyInstant } from '@/lib/dates';
 import { dateTime } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
-import { rateText } from '@/features/pos/till-currency';
+import { largeRateChanges, rateChangePct, rateChangeText, rateText, type LargeRateChange } from '@/features/pos/till-currency';
 import {
-  useDecideTillRate, useDenominations, useEnterTillRate, useSaveDenominations, useSaveRefundPolicies,
+  useDecideTillRate, useDenominations, useEnterTillRate, useSaveDenominations, useSaveMultiCurrency,
   useSaveTillCurrency, useSaveTillRatePolicy, useTillCurrencySetup, useTillRateHistory,
   type RefundPolicy, type TillCurrencySetupRow, type TillRateHistoryRow,
 } from '@/features/pos/till-currency-api';
@@ -49,6 +49,37 @@ export function rateEntries(rows: TillRateHistoryRow[]): RateEntry[] {
   return [...out.values()];
 }
 
+/** Whether `now` is further from `before` than a rate may be without being confirmed. */
+const farApart = (before: number | string | null | undefined, now: number | string | null | undefined, limitPct: number) =>
+  Math.abs(rateChangePct(before, now) ?? 0) > limitPct;
+
+/** A number of the settings: saved when the field is left or Enter is pressed. */
+function NumberSetting({ id, label, unit, hint, value, max, step = 1, disabled, onSave }: {
+  id: string; label: string; unit: string; hint: string; value: number; max: number; step?: number; disabled: boolean;
+  onSave: (value: number) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = async () => {
+    const n = Number(draft);
+    if (draft.trim() !== '' && n === value) return;
+    const valid = draft.trim() !== '' && n >= 0 && n <= max && (step < 1 || Number.isInteger(n));
+    if (!valid || !(await onSave(n))) setDraft(String(value));
+  };
+  return (
+    <div className="text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={id}>{label}</label>
+        <Input id={id} type="number" min={0} max={max} step={step} inputMode="decimal" className="h-8 w-20 text-right font-mono"
+          value={draft} disabled={disabled} onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void commit(); } }} />
+        <span>{unit}</span>
+      </div>
+      <p className="text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
+}
+
 export function TillCurrenciesCard() {
   const { data: setup, isLoading } = useTillCurrencySetup();
   const { data: settings } = usePosSettings();
@@ -59,7 +90,7 @@ export function TillCurrenciesCard() {
   const { data: catalogue = [] } = useCurrencies();
   const save = useSaveTillCurrency();
   const savePolicy = useSaveTillRatePolicy();
-  const saveRefunds = useSaveRefundPolicies();
+  const saveMulti = useSaveMultiCurrency();
   const [adding, setAdding] = useState('');
   const [rateFor, setRateFor] = useState<TillCurrencySetupRow | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
@@ -70,18 +101,18 @@ export function TillCurrenciesCard() {
   const addable = (catalogue as Array<{ code: string; name?: string; isActive?: boolean }>)
     .filter((c) => c.code !== base && !taken.has(c.code) && c.isActive !== false);
 
-  const multi = ((settings as any)?.multiCurrency ?? {}) as { refundPolicies?: RefundPolicy[]; defaultRefundPolicy?: RefundPolicy };
+  const multi = settings?.multiCurrency ?? {};
   const allowed = multi.refundPolicies?.length ? multi.refundPolicies : (['base_original'] as RefundPolicy[]);
   const defaultPolicy = multi.defaultRefundPolicy ?? 'base_original';
 
-  const run = async (work: Promise<unknown>, done: string) => {
-    try { await work; notify.success(done); } catch (e) { notify.error(apiErrorMessage(e, tx('Could not save'))); }
+  const run = async (work: Promise<unknown>, done: string): Promise<boolean> => {
+    try { await work; notify.success(done); return true; } catch (e) { notify.error(apiErrorMessage(e, tx('Could not save'))); return false; }
   };
 
   const togglePolicy = (key: RefundPolicy, on: boolean) => {
     const next = REFUND_POLICIES.map((p) => p.key).filter((k) => (k === key ? on : allowed.includes(k)));
     if (next.length === 0) { notify.error(tx('Keep at least one way to pay a refund out.')); return; }
-    void run(saveRefunds.mutateAsync({
+    void run(saveMulti.mutateAsync({
       refundPolicies: next, defaultRefundPolicy: next.includes(defaultPolicy) ? defaultPolicy : next[0],
     }), tx('Refund rule saved'));
   };
@@ -190,27 +221,40 @@ export function TillCurrenciesCard() {
         <div className="space-y-2 border-t border-slate-100 pt-3">
           <label className="flex cursor-pointer items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 rounded" checked={setup.requireRateApproval} disabled={!canPolicy || savePolicy.isPending}
-              onChange={(e) => run(savePolicy.mutateAsync(e.target.checked), tx('Saved'))} />
+              onChange={(e) => run(savePolicy.mutateAsync({ requireApproval: e.target.checked }), tx('Saved'))} />
             <span>
               {tx('A new rate needs a second person\'s approval')}
               <span className="block text-xs text-muted-foreground">{tx('The person who enters a rate cannot approve it. Switch off only in a shop with one manager.')}</span>
             </span>
           </label>
+          {/* Absent on an older server, which would refuse the field. */}
+          {setup.largeChangePct != null ? (
+            <NumberSetting id="till-rate-limit" label={tx('Ask twice when a new rate differs from the one in force by more than')} unit="%"
+              hint={tx('Catches typing errors, such as 37,500 for 3,750.')} value={Number(setup.largeChangePct)} max={1000} step={0.1}
+              disabled={!canPolicy || savePolicy.isPending}
+              onSave={(n) => run(savePolicy.mutateAsync({ requireApproval: setup.requireRateApproval, largeChangePct: n }), tx('Saved'))} />
+          ) : null}
+          {multi.rateOldAfterHours != null ? (
+            <NumberSetting id="till-rate-old" label={tx('Show a rate as old after')} unit={tx('hours')}
+              hint={tx('The payment window then tells the cashier to ask a manager. The sale goes on. 0 = never.')}
+              value={multi.rateOldAfterHours} max={720} disabled={!canConfigure || saveMulti.isPending}
+              onSave={(n) => run(saveMulti.mutateAsync({ rateOldAfterHours: n }), tx('Saved'))} />
+          ) : null}
         </div>
 
         <div className="space-y-2 border-t border-slate-100 pt-3" data-testid="refund-policies">
           <div className="text-sm font-semibold">{tx('Refund of a sale paid in another currency')}</div>
           {REFUND_POLICIES.map((p) => (
             <label key={p.key} className="flex cursor-pointer items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-0.5 rounded" checked={allowed.includes(p.key)} disabled={!canConfigure || saveRefunds.isPending}
+              <input type="checkbox" className="mt-0.5 rounded" checked={allowed.includes(p.key)} disabled={!canConfigure || saveMulti.isPending}
                 onChange={(e) => togglePolicy(p.key, e.target.checked)} />
               <span>{p.label()}<span className="block text-xs text-muted-foreground">{p.hint()}</span></span>
             </label>
           ))}
           <label className="flex items-center gap-2 text-sm">
             {tx('Offered first')}
-            <select className={selectCls} value={defaultPolicy} disabled={!canConfigure || saveRefunds.isPending}
-              onChange={(e) => run(saveRefunds.mutateAsync({ refundPolicies: allowed, defaultRefundPolicy: e.target.value as RefundPolicy }), tx('Refund rule saved'))}>
+            <select className={selectCls} value={defaultPolicy} disabled={!canConfigure || saveMulti.isPending}
+              onChange={(e) => run(saveMulti.mutateAsync({ refundPolicies: allowed, defaultRefundPolicy: e.target.value as RefundPolicy }), tx('Refund rule saved'))}>
               {REFUND_POLICIES.filter((p) => allowed.includes(p.key)).map((p) => <option key={p.key} value={p.key}>{p.label()}</option>)}
             </select>
           </label>
@@ -223,8 +267,11 @@ export function TillCurrenciesCard() {
         </div>
       </CardContent>
 
-      {rateFor ? <NewRateDialog currency={rateFor} base={base} needsApproval={setup.requireRateApproval} onClose={() => setRateFor(null)} /> : null}
-      {historyFor ? <RateHistoryDialog code={historyFor} base={base} onClose={() => setHistoryFor(null)} /> : null}
+      {rateFor ? (
+        <NewRateDialog currency={rateFor} base={base} needsApproval={setup.requireRateApproval} limitPct={Number(setup.largeChangePct ?? 10)}
+          onClose={() => setRateFor(null)} />
+      ) : null}
+      {historyFor ? <RateHistoryDialog code={historyFor} base={base} limitPct={Number(setup.largeChangePct ?? 10)} onClose={() => setHistoryFor(null)} /> : null}
       {notesFor ? <DenominationsDialog code={notesFor} canSave={canConfigure} onClose={() => setNotesFor(null)} /> : null}
     </Card>
   );
@@ -232,8 +279,19 @@ export function TillCurrenciesCard() {
 
 /* ------------------------------------------------------------------ a new rate */
 
-function NewRateDialog({ currency, base, needsApproval, onClose }: {
-  currency: TillCurrencySetupRow; base: string; needsApproval: boolean; onClose: () => void;
+/** What is in force now, and how far the typed rate is from it. */
+function RateNow({ now, typed, limitPct }: { now?: number | string; typed: string; limitPct: number }) {
+  if (now == null) return null;
+  const change = rateChangeText(now, typed);
+  return (
+    <p className={`mt-1 text-xs ${farApart(now, typed, limitPct) ? 'font-semibold text-amber-700' : 'text-muted-foreground'}`}>
+      {tx('Now {{rate}}', { rate: rateText(now) })}{change ? <span dir="ltr"> · {change}</span> : null}
+    </p>
+  );
+}
+
+function NewRateDialog({ currency, base, needsApproval, limitPct, onClose }: {
+  currency: TillCurrencySetupRow; base: string; needsApproval: boolean; limitPct: number; onClose: () => void;
 }) {
   const enter = useEnterTillRate();
   const two = currency.rateMode === 'buy_sell';
@@ -242,6 +300,9 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
   const [reason, setReason] = useState('');
   const [startsAt, setStartsAt] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  // The server refused the rate as far from the one in force: the next press says it is right. Another rate asks again.
+  const [large, setLarge] = useState<LargeRateChange[]>([]);
+  useEffect(() => setLarge([]), [buy, sell]);
 
   const submit = async () => {
     setErr(null);
@@ -258,13 +319,16 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
         currencyCode: currency.currencyCode, buyRate: b, sellRate: two ? s : undefined, reason: reason.trim(),
         // ADR-S105: the start time is typed on the company's clock, wherever this device is
         effectiveAt: at ? companyInstant(startsAt) : undefined,
+        ...(large.length > 0 ? { confirmLargeChange: true } : {}),
       });
       notify.success(res?.status === 'pending'
         ? tx('Rate entered. It takes effect once another person approves it.')
         : tx('Rate entered. The tills use it from its start time.'));
       onClose();
     } catch (e) {
-      setErr(apiErrorMessage(e, tx('Could not enter the rate')));
+      const changes = largeRateChanges(e);
+      if (changes.length > 0) setLarge(changes);
+      else setErr(apiErrorMessage(e, tx('Could not enter the rate')));
     }
   };
 
@@ -284,6 +348,7 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
               <Input id="till-rate-buy" type="number" min={0} step="any" inputMode="decimal" className="text-right font-mono" value={buy} onChange={(e) => setBuy(e.target.value)} autoFocus />
               <span className="text-sm font-bold">{base}</span>
             </div>
+            <RateNow now={currency.buy?.rate} typed={buy} limitPct={limitPct} />
           </div>
           {two ? (
             <div>
@@ -292,6 +357,7 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
                 <Input id="till-rate-sell" type="number" min={0} step="any" inputMode="decimal" className="text-right font-mono" value={sell} onChange={(e) => setSell(e.target.value)} />
                 <span className="text-sm font-bold">{base}</span>
               </div>
+              <RateNow now={currency.sell?.rate} typed={sell} limitPct={limitPct} />
               <p className="mt-1 text-xs text-muted-foreground">{tx('Not lower than the rate for taking payment.')}</p>
             </div>
           ) : null}
@@ -308,11 +374,31 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
               {tx('This rate waits for another person\'s approval. The tills keep the present rate until then.')}
             </p>
           ) : null}
+          {large.length > 0 ? (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert" data-testid="rate-far-off">
+              <p className="font-semibold">
+                {large.every((c) => c.comparedWith === 'buyRate') ? tx('The two rates are far apart. Is this right?') : tx('This is far from the rate in force. Is it right?')}
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {large.map((c) => (
+                  <li key={c.side}>
+                    {c.comparedWith === 'buyRate'
+                      ? tx('Giving change {{rate}}, taking payment {{other}}', { rate: rateText(c.rate), other: rateText(c.other) })
+                      : c.side === 'buy' ? tx('Taking payment: {{rate}} instead of {{other}}', { rate: rateText(c.rate), other: rateText(c.other) })
+                        : tx('Giving change: {{rate}} instead of {{other}}', { rate: rateText(c.rate), other: rateText(c.other) })}
+                    <span dir="ltr"> ({rateChangeText(c.other, c.rate)})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {err ? <p className="text-sm text-rose-600" role="alert">{err}</p> : null}
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={enter.isPending}>{tx('Cancel')}</Button>
-          <Button onClick={submit} disabled={enter.isPending}>{enter.isPending ? tx('Saving...') : tx('Enter rate')}</Button>
+          <Button onClick={submit} disabled={enter.isPending} variant={large.length > 0 ? 'destructive' : 'default'}>
+            {enter.isPending ? tx('Saving...') : large.length > 0 ? tx('It is right: enter it') : tx('Enter rate')}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -321,7 +407,7 @@ function NewRateDialog({ currency, base, needsApproval, onClose }: {
 
 /* ------------------------------------------------------------------ rate history */
 
-function RateHistoryDialog({ code, base, onClose }: { code: string; base: string; onClose: () => void }) {
+function RateHistoryDialog({ code, base, limitPct, onClose }: { code: string; base: string; limitPct: number; onClose: () => void }) {
   const { data: rows = [], isLoading } = useTillRateHistory(code);
   const decide = useDecideTillRate();
   const canApprove = useAuthStore((s) => s.hasPermission(PERMISSIONS.currency.approve));
@@ -353,6 +439,9 @@ function RateHistoryDialog({ code, base, onClose }: { code: string; base: string
             {entries.map((e) => {
               const row = (e.buy ?? e.sell)!;
               const mine = !!me && row.enteredBy === me;
+              const changes = [...new Set([rateChangeText(e.buy?.previousRate, e.buy?.rate), rateChangeText(e.sell?.previousRate, e.sell?.rate)])]
+                .filter(Boolean).join(' / ');
+              const far = farApart(e.buy?.previousRate, e.buy?.rate, limitPct) || farApart(e.sell?.previousRate, e.sell?.rate, limitPct);
               return (
                 <li key={e.key} className="space-y-1 py-2.5 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,7 +456,12 @@ function RateHistoryDialog({ code, base, onClose }: { code: string; base: string
                     </span>
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {e.buy?.previousRate != null ? <span dir="ltr">{tx('Before:')} {rateText(e.buy.previousRate)}{e.sell?.previousRate != null ? ` / ${rateText(e.sell.previousRate)}` : ''} · </span> : null}
+                    {e.buy?.previousRate != null ? (
+                      <span dir="ltr">
+                        {tx('Before:')} {rateText(e.buy.previousRate)}{e.sell?.previousRate != null ? ` / ${rateText(e.sell.previousRate)}` : ''}
+                        {changes ? <span className={far ? 'font-semibold text-amber-700' : undefined}> ({changes})</span> : null} ·{' '}
+                      </span>
+                    ) : null}
                     {tx('From')} {dateTime(row.inForceSince ?? row.effectiveAt)}
                     {' · '}{tx('Entered by')} {row.enteredByName ?? '—'}
                     {row.approvedByName ? <> · {row.status === 'rejected' ? tx('Rejected by') : tx('Approved by')} {row.approvedByName}</> : null}

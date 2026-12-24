@@ -41,7 +41,7 @@ export function InspectionsPage() {
   const { data, isLoading, isError } = useInspections({ page: list.page, pageSize: list.pageSize, result: list.filters.result || undefined });
   return (
     <div className="space-y-4">
-      <ListPageHeader icon={ClipboardCheck} title={tx('Inspections')}
+      <ListPageHeader icon={ClipboardCheck} title={tx('Vehicle Inspections')}
         description={tx('Pre-trip and periodic checks by drivers and inspectors.')}
         actions={canInspect && <Button onClick={() => navigate('/fleet/inspections/new')}><Plus className="mr-1.5 h-4 w-4" /> {tx('New inspection')}</Button>} />
       <ListToolbar>

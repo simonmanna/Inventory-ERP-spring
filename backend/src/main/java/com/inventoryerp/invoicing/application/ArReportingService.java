@@ -7,6 +7,7 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.text.Collator;
 import java.time.Instant;
@@ -23,7 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Accounts-receivable reports (port of {@code ar-reporting.service.ts}): aging, customer balances, outstanding
- * invoices (manual documents + POS invoices), revenue by customer and by month.
+ * invoices (manual documents + POS invoices), revenue by customer and by month. A balance from other books (ADR-S108)
+ * is open like any invoice, with the number and date of the old one, but it is no revenue.
  */
 @Service
 @Transactional(readOnly = true)
@@ -45,7 +47,9 @@ public class ArReportingService {
     private List<Map<String, Object>> open(boolean ordered) {
         List<Map<String, Object>> out = new ArrayList<>(SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentNumber\","
                 + " d.\"partnerId\", p.name AS \"partnerName\", d.\"issueDate\", d.\"dueDate\", d.\"totalAmount\","
-                + " d.\"amountResidual\", d.\"paymentStatus\"::text AS \"paymentStatus\" FROM \"Document\" d"
+                + " d.\"amountResidual\", d.\"paymentStatus\"::text AS \"paymentStatus\", " + OpeningDocument.is("d")
+                + " AS old, " + OpeningDocument.oldNumber("d") + " AS \"oldNumber\", " + OpeningDocument.oldDate("d")
+                + " AS \"oldDate\" FROM \"Document\" d"
                 + " JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ?"
                 + " AND d.\"documentType\" = 'sales_invoice' AND d.status IN ('posted', 'paid') AND d.\"amountResidual\" > 0"
                 + (ordered ? " ORDER BY d.\"dueDate\" ASC NULLS LAST" : "")).param(org())));
@@ -70,7 +74,19 @@ public class ArReportingService {
         return out;
     }
 
-    /** AR aging by due date relative to {@code asOf} (default now). */
+    /** {@code row} with the number and date of the old invoice, for a balance from other books that has them. */
+    private static Map<String, Object> named(Map<String, Object> row, Map<String, Object> d) {
+        for (String k : List.of("oldNumber", "oldDate")) {
+            if (d.get(k) != null) {
+                row.put(k, d.get(k));
+            }
+        }
+        return row;
+    }
+
+    /**
+     * AR aging by due date relative to {@code asOf} (default now). An old balance without a due date is never overdue.
+     */
     public Map<String, Object> aging(String asOfStr) {
         Instant asOf = asOfStr != null && !asOfStr.isEmpty() ? EntityPatch.toInstant(asOfStr) : Instant.now();
         Map<String, BigDecimal> buckets = new LinkedHashMap<>();
@@ -80,16 +96,17 @@ public class ArReportingService {
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal total = Money.ZERO;
         for (Map<String, Object> d : open(true)) {
-            Instant due = (Instant) (d.get("dueDate") != null ? d.get("dueDate") : d.get("issueDate"));
-            long days = BusinessZone.daysBetween(due, asOf);
+            Instant due = (Instant) (d.get("dueDate") != null || Boolean.TRUE.equals(d.get("old")) ? d.get("dueDate")
+                    : d.get("issueDate"));
+            long days = due == null ? 0 : BusinessZone.daysBetween(due, asOf);
             String bucket = days <= 0 ? "current" : days <= 30 ? "d1_30" : days <= 60 ? "d31_60" : days <= 90 ? "d61_90"
                     : "d90_plus";
             BigDecimal residual = Money.dec(d.get("amountResidual"));
             buckets.merge(bucket, residual, BigDecimal::add);
             total = total.add(residual);
-            rows.add(Obj.of("documentId", d.get("id"), "documentNumber", d.get("documentNumber"), "partnerName",
+            rows.add(named(Obj.of("documentId", d.get("id"), "documentNumber", d.get("documentNumber"), "partnerName",
                     d.get("partnerName"), "dueDate", due, "daysOverdue", Math.max(0, days), "residual",
-                    JsNumbers.dec(residual), "bucket", bucket));
+                    JsNumbers.dec(residual), "bucket", bucket), d));
         }
         Map<String, Object> b = new LinkedHashMap<>();
         buckets.forEach((k, v) -> b.put(k, JsNumbers.dec(v)));
@@ -115,10 +132,10 @@ public class ArReportingService {
     public List<Map<String, Object>> outstandingInvoices() {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> d : open(true)) {
-            out.add(Obj.of("documentId", d.get("id"), "documentNumber", d.get("documentNumber"), "partnerName",
+            out.add(named(Obj.of("documentId", d.get("id"), "documentNumber", d.get("documentNumber"), "partnerName",
                     d.get("partnerName"), "issueDate", d.get("issueDate"), "dueDate", d.get("dueDate"), "total",
                     JsNumbers.dec(Money.dec(d.get("totalAmount"))), "residual",
-                    JsNumbers.dec(Money.dec(d.get("amountResidual"))), "paymentStatus", d.get("paymentStatus")));
+                    JsNumbers.dec(Money.dec(d.get("amountResidual"))), "paymentStatus", d.get("paymentStatus")), d));
         }
         return out;
     }
@@ -126,7 +143,7 @@ public class ArReportingService {
     private List<Map<String, Object>> posted(String from, String to) {
         List<Object> params = new ArrayList<>(List.of(org()));
         StringBuilder where = new StringBuilder(" d.\"organizationId\" = ? AND d.\"documentType\" = 'sales_invoice'"
-                + " AND d.status IN ('posted', 'paid')");
+                + " AND d.status IN ('posted', 'paid') AND " + OpeningDocument.not("d"));
         if (from != null && !from.isEmpty()) {
             where.append(" AND company_day(d.\"issueDate\") >= ?");
             params.add(BusinessZone.date(from));

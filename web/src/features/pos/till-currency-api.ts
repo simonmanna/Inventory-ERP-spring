@@ -7,11 +7,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
+import type { MultiCurrencySettings } from './api';
 import { offlineRead } from './offline-reads';
 import type { TillCurrencies, TillCurrency } from './till-currency';
 
 /** What the till may take and give: `GET /pos/till-currencies`. With a shift it also says what each drawer holds. */
-export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?: string | null, enabled = true) {
+export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?: string | null, enabled = true, every?: number) {
   const org = useAuthStore((s) => s.organization?.id);
   return useQuery({
     queryKey: ['pos-till-currencies', org, cashRegisterId ?? null, cashSessionId ?? null],
@@ -24,7 +25,16 @@ export function useTillCurrencies(cashRegisterId?: string | null, cashSessionId?
     // With a shift the answer says what each drawer holds, and every sale changes that: it is read again each time a
     // screen asks. Without a shift it is rates and notes, which change a few times a day.
     staleTime: cashSessionId ? 0 : 30_000,
+    refetchInterval: (query) => (every && query.state.data?.enabled ? every : false),
   });
+}
+
+/**
+ * Keeps the rates of an open till fresh between two payments. A sale without a connection is made at the rates the till
+ * read last: without this at those of the payment window before, and on a new shift at yesterday's.
+ */
+export function useFreshTillRates(cashRegisterId?: string | null, cashSessionId?: string | null) {
+  useTillCurrencies(cashRegisterId, cashSessionId, !!cashSessionId, 5 * 60_000);
 }
 
 export interface TillCurrencySetupRow extends TillCurrency {
@@ -40,6 +50,8 @@ export interface TillCurrencySetup {
   enabled: boolean;
   baseCurrency: TillCurrency;
   requireRateApproval: boolean;
+  /** A new rate that differs by more percent from the one in force has to be confirmed (absent on an older server). */
+  largeChangePct?: number | string;
   currencies: TillCurrencySetupRow[];
 }
 
@@ -101,13 +113,20 @@ export function useTillRateHistory(currencyCode?: string, enabled = true) {
   });
 }
 
-/** Enter a new till rate. `sellRate` is left out by a currency that uses one rate for both directions. */
+/**
+ * Enter a new till rate. `sellRate` is left out by a currency that uses one rate for both directions. A rate far from the
+ * one in force is refused (`largeRateChanges`) until it is sent again with `confirmLargeChange`.
+ */
 export function useEnterTillRate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { currencyCode: string; buyRate: number; sellRate?: number; reason: string; effectiveAt?: string }) =>
-      (await api.post('/pos/till-rates', body)).data,
-    onSuccess: () => refreshSetup(qc),
+    mutationFn: async (body: {
+      currencyCode: string; buyRate: number; sellRate?: number; reason: string; effectiveAt?: string; confirmLargeChange?: boolean;
+    }) => (await api.post('/pos/till-rates', body)).data,
+    onSuccess: () => {
+      refreshSetup(qc);
+      qc.invalidateQueries({ queryKey: ['currency-rates'] });
+    },
   });
 }
 
@@ -124,11 +143,11 @@ export function useDecideTillRate() {
   });
 }
 
-/** Whether a till rate waits for a second person. */
+/** Whether a till rate waits for a second person, and from which change on it has to be confirmed (left out: as it is). */
 export function useSaveTillRatePolicy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (requireApproval: boolean) => (await api.put('/pos/till-rates/policy', { requireApproval })).data,
+    mutationFn: async (body: { requireApproval: boolean; largeChangePct?: number }) => (await api.put('/pos/till-rates/policy', body)).data,
     onSuccess: () => refreshSetup(qc),
   });
 }
@@ -197,12 +216,11 @@ export function useSetTillDrawer() {
 
 export type RefundPolicy = 'base_original' | 'tender_original' | 'tender_current';
 
-/** How a refund of a sale paid in another currency may be paid out (`multiCurrency` of the POS settings). */
-export function useSaveRefundPolicies() {
+/** Save part of `multiCurrency` of the POS settings: the refund rules, or when a rate gets old. The rest stays as it is. */
+export function useSaveMultiCurrency() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { refundPolicies: RefundPolicy[]; defaultRefundPolicy: RefundPolicy }) =>
-      (await api.patch('/pos/settings', { multiCurrency: body })).data,
+    mutationFn: async (body: MultiCurrencySettings) => (await api.patch('/pos/settings', { multiCurrency: body })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-settings'] }),
   });
 }

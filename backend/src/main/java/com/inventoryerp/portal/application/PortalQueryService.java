@@ -7,6 +7,7 @@ import com.inventoryerp.invoicing.application.StatementService;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
@@ -216,14 +217,15 @@ public class PortalQueryService {
         int size = size(pageSize);
         String balance = Boolean.TRUE.equals(open) ? " AND \"amountResidual\" > 0" : "";
         String union = """
-                SELECT id, "documentNumber" AS number, "issueDate", "dueDate", "totalAmount", "amountPaid",
-                       "amountResidual", status::text AS status
-                FROM "Document" WHERE "organizationId" = ? AND "partnerId" = ?
-                  AND "documentType"::text = 'sales_invoice' AND status::text IN ('posted', 'paid')""" + balance + """
+                SELECT d.id, d."documentNumber" AS number, d."issueDate", d."dueDate", d."totalAmount", d."amountPaid",
+                       d."amountResidual", d.status::text AS status, %s AS "oldNumber", %s AS "oldDate"
+                FROM "Document" d WHERE d."organizationId" = ? AND d."partnerId" = ?
+                  AND d."documentType"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')"""
+                .formatted(OpeningDocument.oldNumber("d"), OpeningDocument.oldDate("d")) + balance + """
 
                 UNION ALL
                 SELECT id, "invoiceNumber" AS number, "issueDate", "dueDate", "totalAmount", "amountPaid",
-                       "amountResidual", status::text AS status
+                       "amountResidual", status::text AS status, NULL, NULL
                 FROM "Invoice" WHERE "organizationId" = ? AND "partnerId" = ?
                   AND status::text IN ('posted', 'paid')""" + balance;
         long total = jdbc.sql("SELECT count(*) FROM (" + union + ") x").params(org(), partnerId, org(), partnerId)
@@ -231,7 +233,20 @@ public class PortalQueryService {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT * FROM (" + union + ") x ORDER BY"
                 + " \"issueDate\" DESC, id LIMIT ? OFFSET ?").params(org(), partnerId, org(), partnerId, size,
                 (p - 1) * size));
+        rows.forEach(PortalQueryService::withOldInvoice);
         return PageResult.of(rows, p, size, total);
+    }
+
+    /**
+     * Number and date of the old invoice only where there are any: on a balance taken over from other books (ADR-S108).
+     */
+    private static Map<String, Object> withOldInvoice(Map<String, Object> invoice) {
+        for (String field : List.of("oldNumber", "oldDate")) {
+            if (invoice.get(field) == null) {
+                invoice.remove(field);
+            }
+        }
+        return invoice;
     }
 
     /** One of my issued invoices with its lines. */
@@ -247,11 +262,14 @@ public class PortalQueryService {
                 }
             }
         }
-        return Obj.of("id", doc.get("id"), "number", doc.get("documentNumber"), "status", doc.get("status"),
+        return withOldInvoice(Obj.of("id", doc.get("id"), "number", doc.get("documentNumber"), "status",
+                doc.get("status"),
                 "issueDate", doc.get("issueDate"), "dueDate", doc.get("dueDate"), "subtotal", doc.get("subtotal"),
                 "discountTotal", doc.get("discountTotal"), "taxAmount", doc.get("taxAmount"),
                 "totalAmount", doc.get("totalAmount"), "amountPaid", doc.get("amountPaid"),
-                "amountResidual", doc.get("amountResidual"), "lines", lines);
+                "amountResidual", doc.get("amountResidual"), "lines", lines, "oldNumber", doc.get("oldNumber"),
+                "oldDate",
+                doc.get("oldDate")));
     }
 
     /** PDF of one of my issued invoices. */

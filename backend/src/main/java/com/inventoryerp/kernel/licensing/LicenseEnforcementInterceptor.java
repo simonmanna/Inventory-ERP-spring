@@ -1,5 +1,6 @@
 package com.inventoryerp.kernel.licensing;
 
+import com.inventoryerp.kernel.common.KeptPayment;
 import com.inventoryerp.kernel.modules.RequiresModule;
 import com.inventoryerp.kernel.security.AccessGuardInterceptor;
 import com.inventoryerp.kernel.web.ApiPathConfig;
@@ -62,7 +63,9 @@ public class LicenseEnforcementInterceptor implements HandlerInterceptor {
             "/health",
             "/actuator",
             "/metrics",
-            "/sync/");
+            "/sync/",
+            // whoever wants no more messages must be able to say so, with or without a licence (ADR-S109)
+            "/public/crm/marketing/");
 
     /** Exact paths that let a shop finish what it had already started. */
     private static final List<String> FINISH_OPEN_WORK = List.of(
@@ -76,7 +79,7 @@ public class LicenseEnforcementInterceptor implements HandlerInterceptor {
      * Header the web POS offline queue sets when replaying a sale it took while the server was
      * unreachable, carrying the moment the money actually changed hands.
      */
-    public static final String RECORDED_AT_HEADER = "X-Offline-Recorded-At";
+    public static final String RECORDED_AT_HEADER = KeptPayment.RECORDED_AT_HEADER;
 
     /** Routes the offline queue replays against (see {@code web/src/features/pos/offline-queue.ts}). */
     private static final List<String> REPLAYABLE = List.of(

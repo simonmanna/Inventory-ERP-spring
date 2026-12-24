@@ -923,8 +923,8 @@ public class SalesReturnService {
             }
         }
         if (!replacement.isEmpty()) {
-            Map<String, Object> rep = orders.create(Obj.of("partnerId", r.get("partnerId"), "locationId", o.get(
-                    "locationId"), "siteId", o.get("siteId"), "notes", "Replacement for " + r.get("number"), "lines",
+            Map<String, Object> rep = orders.create(Obj.of("partnerId", r.get("partnerId"), "locationId",
+                    access.warehouseOrNone(o.get("locationId")), "siteId", o.get("siteId"), "notes", "Replacement for " + r.get("number"), "lines",
                     replacement));
             replacementId = str(rep.get("id"));
         }

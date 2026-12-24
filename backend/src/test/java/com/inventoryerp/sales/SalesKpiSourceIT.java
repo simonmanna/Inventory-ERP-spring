@@ -274,7 +274,7 @@ class SalesKpiSourceIT extends SaleTestBase {
         Map<KpiFilter, String> f = Map.of(KpiFilter.CATEGORY, cat);
         assertThat(one("sales.units_sold", today, today, f, person(ann))).isEqualByComparingTo("48");
         assertThat(report("sales-by-salesperson", today, today, f).get("totals").get("quantity").asString())
-                .as("the report counts what was sold").isEqualTo("2");
+                .as("SRC-2: the report counts the same units, so boxes and pieces add up").isEqualTo("48");
     }
 
     String unit(String code) {
@@ -380,7 +380,7 @@ class SalesKpiSourceIT extends SaleTestBase {
         jdbc.sql("UPDATE \"Invoice\" SET \"waiterId\" = ? WHERE id = ?").params(ben, sale).update();
 
         String credit = money("/sales/credit-notes", body("partnerId", annsCustomer, "type", "billing_error", "reason",
-                "Overcharged", "reversedDocumentId", invoice, "lines", List.of(Map.of("productId", sold, "quantity", 1,
+                "Overcharged", "invoiceId", invoice, "lines", List.of(Map.of("productId", sold, "quantity", 1,
                         "unitPrice", 1500)))).get("id").asString();
         money("/sales/credit-notes/" + credit + "/refund", Map.of("paymentMethod", "bank"));
 
@@ -434,16 +434,11 @@ class SalesKpiSourceIT extends SaleTestBase {
                     .get("total").asString());
             BigDecimal refunded = new BigDecimal(report("refunds", from, today, Map.of()).get("totals").get("amount")
                     .asString());
-            BigDecimal leftOut = jdbc.sql("""
-                            SELECT COALESCE(sum(CASE WHEN pm.direction = 'inbound' THEN 1 ELSE -1 END
-                                                * round(pm.amount * pm."exchangeRate", 6)), 0)
-                              FROM "Payment" pm JOIN "Partner" p ON p.id = pm."partnerId"
-                             WHERE pm."organizationId" = ? AND pm."voidedAt" IS NULL AND pm.status NOT IN ('draft', 'cancelled')
-                               AND (pm."paymentMethod" IN ('gift_card', 'store_credit') AND (pm.direction = 'inbound' OR
-                                    pm."refundOfId" IS NOT NULL) OR pm.direction = 'inbound' AND NOT p."isCustomer"
-                                    AND NOT EXISTS (SELECT 1 FROM "PaymentAllocation" a WHERE a."paymentId" = pm.id))
-                               AND (pm."paymentDate" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Kampala')::date
-                                   BETWEEN ? AND ?""").params(demoOrg, from, today).query(BigDecimal.class).single();
+            // gift cards and store credit are in both reports by their method; that money came in earlier
+            String noCash = "?paymentMode=gift_card,store_credit&from=" + from + "&to=" + today;
+            BigDecimal leftOut = new BigDecimal(ok(200, "GET", "/sales/report-center/run/collection-summary" + noCash, null)
+                    .get("totals").path("total").asString("0")).subtract(new BigDecimal(ok(200, "GET",
+                            "/sales/report-center/run/refunds" + noCash, null).get("totals").path("amount").asString("0")));
             assertThat(one("sales.cash_collected", from, today, Map.of(), KpiOwner.company("c")).setScale(2,
                     java.math.RoundingMode.HALF_UP)).as("from " + from).isEqualByComparingTo(received.subtract(refunded)
                             .subtract(leftOut).setScale(2, java.math.RoundingMode.HALF_UP));

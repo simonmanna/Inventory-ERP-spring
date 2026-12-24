@@ -306,7 +306,7 @@ write to `CrmQuotation` is rejected; settings defaults; tenant isolation. Existi
   allowed) or below the minimum release. Agreement detail shows released / balance / % and the releases; the order
   shows its agreement (relations).
 - `SalesRevenueQuery`: product lines of posted invoices (+) and credit notes (−) with salesperson attribution
-  (invoice → its sales order owner → the reversed invoice's order owner → customer salesperson) and order team; the
+  (invoice → its sales order owner → the reversed invoice's salesperson and order owner → customer salesperson) and order team; the
   `paid` basis takes invoice lines pro rata to the allocations of the period.
 - `SalesRebateService`: programmes scoped by customer / customer category × product / product category, month /
   quarter / year, basis quantity or value, tiers (per unit or % of value; the highest tier reached applies to the whole
@@ -326,8 +326,11 @@ write to `CrmQuotation` is rejected; settings defaults; tenant isolation. Existi
   Web: Agreements & rebates page, Commissions & targets page, agreement select on the sales order.
 - Tests: `SalesAgreementIT` (3) — tier-0 price, balance, over-release approval, wrong customer, rebate delta postings
   / reversal / settlement / finality with AR and trial-balance tie-out, commission clawback + payroll earning, targets.
-- Deviations: amounts are in document currency (no FX conversion); commission margin uses the product's current cost,
-  not the issue cost; agreement delivery schedules and sites are stored but not enforced; rebate settlement credit
+- Since 2026-12-22 (ADR-S094 §9.4): a credit note claws back from whoever got the commission of its invoice, a target counts
+  the days it covers, `paid` uses the booked rate and the cost of the base units, and the commission report adds up months.
+- Deviations: amounts are in document currency (no FX conversion; superseded by ADR-S094 C7: company currency at the booked
+  rate); commission margin uses the product's current cost, not the issue cost (since C7 the issue cost where it is known on
+  the invoiced basis); agreement delivery schedules and sites are stored but not enforced; rebate settlement credit
   notes carry no VAT (accountant question Q-S9-1).
 
 ## S10 — as built
@@ -360,9 +363,11 @@ write to `CrmQuotation` is rejected; settings defaults; tenant isolation. Existi
   analytics tabs, portal link, portal page.
 
 ## Post-S10 — stakeholder presentation (as built)
-- `SalesPresentationService` (`GET /sales/analytics/presentation?from&to`, `sales:report:read`, default the last 7
-  days, max 366 days, `from` after `to` → 400): one read-only snapshot of the period against the previous period of
-  equal length — KPIs (net invoiced revenue / margin, invoices, active and new customers, quotations issued and
+- `SalesPresentationService` (`GET /sales/analytics/presentation?from&to[&branchId&salespersonId&teamId&customerCategoryId]`,
+  `sales:report:read`, default the last 7 days, max 366 days, `from` after `to` → 400): one read-only snapshot of the
+  period against the one before it (rule: [sales-reports.md](sales-reports.md) "Period comparison"; `olderPeriod` names the
+  one before that). With filters, sections that they cannot split are named in `leftOut` and their slides are left out.
+  KPIs (net invoiced revenue / margin, invoices, active and new customers, quotations issued and
   converted, orders confirmed, orders cancelled + quotations rejected/expired, cash collected), revenue by product
   category with top products (volume in the product's sales unit, revenue, share), trend (six equal periods up to 45
   days, else calendar months; top four categories stacked), top customers, salespeople, CRM pipeline (open / weighted,
@@ -382,8 +387,11 @@ write to `CrmQuotation` is rejected; settings defaults; tenant isolation. Existi
   images) and applies the pasted JSON reply — only editable fields, sanitised (`chatgpt.ts`); a deck reply can also
   add slides. No API key, nothing sent by the server. Look, edits and added slides live in the browser's local
   storage (per user and device). Tests: `chatgpt.test.ts`.
+- Edits belong to the period and filters they were made for (2026-12-22): another period starts with its own figures, and
+  the page offers to take the texts over.
 - Tests: `SalesInsightsIT.presentation` — period / previous period, revenue vs previous, 6 trend buckets, product in
   its category, monthly granularity for a year, 400 on reversed and over-long ranges.
+  `SalesReportFilterIT.presentationFilters` — filters and `leftOut`. Web: `deck-edits.test.ts`, `analysis.test.ts`.
 - Deviations: the "AI" assist is deterministic rules, not a language model, and does not draft quotations; costs
   are current product cost; own-fleet running cost is not in profitability until fleet trip costing (1.9); the
   forecast is not yet fed to MRP (manufacturing integration); the portal has no e-signature (acceptance is recorded

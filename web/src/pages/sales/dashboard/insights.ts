@@ -46,7 +46,7 @@ export function buildInsights(dash: ReportDashboard, summary: SalesSummary | und
     out.push({ key: 'margin', tone: 'info', report: 'gross-profit', text: `${tx('Gross profit is')} ${margin}% ${tx('of net sales.')}` });
   }
 
-  const customer = dash.topCustomers[0];
+  const customer = dash.topCustomers.find((c) => c.id);
   if (revenue > 0 && customer?.label) {
     out.push({ key: 'customer', tone: 'info', report: 'top-customers', text: `${customer.label} ${tx('is the biggest customer, at')} ${Math.round((Number(customer.revenue) / revenue) * 100)}% ${tx('of net sales.')}` });
   }

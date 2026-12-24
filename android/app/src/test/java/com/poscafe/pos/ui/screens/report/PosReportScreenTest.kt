@@ -8,8 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -203,7 +207,12 @@ class PosReportScreenTest {
         compose.onNodeWithText("UGX 780,000").assertIsDisplayed()
         // 8 receipts today, 3 yesterday.
         compose.onNodeWithText("8").assertIsDisplayed()
-        compose.onNodeWithText("UGX 3,080,000").assertIsDisplayed()
+        // Total Sales on its card, and again as the first of the three lines under the cards.
+        compose.onAllNodesWithText("UGX 3,080,000").assertCountEquals(2)
+        compose.onNode(hasText("Sales") and hasText("UGX 3,080,000")).assertIsDisplayed()
+        // The 135,000 refund given today comes off: 2,945,000 net sales.
+        compose.onNodeWithText("−UGX 135,000").assert(hasText("Refunds")).assertIsDisplayed()
+        compose.onNodeWithText("Net sales").assert(hasText("UGX 2,945,000")).assertIsDisplayed()
         // 3,080,000 against 2,445,000 yesterday; 8 receipts against 3.
         compose.onNodeWithText("+26.0%").assertIsDisplayed()
         compose.onNodeWithText("+166.7%").assertIsDisplayed()
@@ -238,7 +247,8 @@ class PosReportScreenTest {
     fun `bottom bar leads home, to the till and to settings`() {
         show()
         compose.onNodeWithText("Home").performClick()
-        compose.onNodeWithText("Sales").performClick()
+        // "Sales" is also the first line under the totals; the bottom bar's is the one that opens the till.
+        compose.onNode(hasText("Sales") and hasClickAction()).performClick()
         compose.onNodeWithText("Settings").performClick()
         assertEquals(listOf(1, 1, 1), listOf(home, salesNav, settings))
     }
@@ -277,6 +287,10 @@ class PosReportScreenTest {
     fun `overview tab`() {
         show(tab = ReportTab.Overview)
         compose.onNodeWithText("Sales trend").assertIsDisplayed()
+        // Net sales and refunds moved up to the three lines; the tiles left are after refunds.
+        compose.onNodeWithText("Gross margin").assertIsDisplayed()
+        compose.onNodeWithText("on 2.9M net sales").assertIsDisplayed()
+        compose.onNodeWithText("Refunds & voids").assertDoesNotExist()
         compose.onNodeWithText("Payment mix").assertIsDisplayed()
         snapshot("report-overview")
     }

@@ -47,6 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { cn } from '@/lib/utils';
 import { date as fmtDate, money, useOrgCurrency } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
@@ -442,6 +443,7 @@ export function CashFlowReportPage() {
           value={summary?.openingBalance}
           currency={currency}
           icon={Wallet}
+          sub={ofWhichOld(summary?.oldBalances, (v) => money(v, currency, decimals))}
           loading={isLoading}
         />
         <SummaryCard

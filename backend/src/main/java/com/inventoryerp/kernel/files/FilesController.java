@@ -3,12 +3,14 @@ package com.inventoryerp.kernel.files;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.Public;
 import com.inventoryerp.kernel.security.RequirePermissions;
+import com.inventoryerp.kernel.security.Throttle;
 import com.inventoryerp.shared.web.ApiException;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -71,14 +73,30 @@ public class FilesController {
         return files.signDownload(id);
     }
 
-    /** Public: the token proves the caller has the URL. */
+    /**
+     * Public: the token proves the caller has the URL. A page of pictures is one request per picture, so the download
+     * limit counts per file, not for all pictures of a till (or of a shop behind one address) together. A picture may be
+     * kept by the browser that loaded it until its address expires; any other file is not stored.
+     */
     @Public
+    @Throttle(limit = 100, ttlMs = 60_000, perPathVariable = "id")
     @GetMapping("/{id}/download")
     public ResponseEntity<InputStreamResource> download(@PathVariable String id,
             @RequestParam(required = false) String token, @RequestParam(required = false) String expires,
             @RequestParam(required = false) String inline) {
         FilesService.Download file = files.resolveSignedDownload(id, token, expires);
-        return stream(file, "true".equals(inline));
+        ResponseEntity<InputStreamResource> res = stream(file, "true".equals(inline));
+        if (!isPicture(file.contentType())) {
+            return res;
+        }
+        return ResponseEntity.status(res.getStatusCode()).headers(res.getHeaders())
+                .cacheControl(CacheControl.maxAge(FilesService.timeLeft(expires)).cachePrivate()).body(res.getBody());
+    }
+
+    /** A picture a page shows ({@link FilesService#INLINE_TYPES}); active content such as SVG is not one. */
+    private static boolean isPicture(String contentType) {
+        return contentType != null && contentType.toLowerCase().startsWith("image/")
+                && FilesService.INLINE_TYPES.contains(contentType.toLowerCase());
     }
 
     /** A download response; inline only for {@link FilesService#INLINE_TYPES}, never content-sniffed. */

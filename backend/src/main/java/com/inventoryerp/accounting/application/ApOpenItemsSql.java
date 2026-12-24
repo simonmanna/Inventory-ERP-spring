@@ -1,5 +1,7 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.shared.persistence.OpeningDocument;
+
 /**
  * One measure of what is owed to suppliers (purchase readiness fix B2, owner-approved 2026-11-27), shared by the AP
  * aging ({@code invoicing.ApAgingService}), its nightly snapshot ({@link ReportSnapshotService}), the AP open items of
@@ -91,11 +93,13 @@ public final class ApOpenItemsSql {
             + " 0), COALESCE(po.\"totalPaid\", 0)) - COALESCE(ap.applied, 0)) > 0.005";
 
     /**
-     * Open posted vendor bills: id, partnerId, partnerName, dueDate, issueDate, currency (null = base), residual
-     * (document currency), rate (carrying), base (residual × rate, 2 dp). One organisation parameter.
+     * Open posted vendor bills: id, partnerId, partnerName, dueDate, issueDate, due (the due date, else the issue date;
+     * null for an old balance without a due date, which is never overdue), currency (null = base), residual (document
+     * currency), rate (carrying), base (residual × rate, 2 dp). One organisation parameter.
      */
     public static final String OPEN_BILLS = "SELECT d.id, d.\"partnerId\", pt.name AS \"partnerName\", d.\"dueDate\","
-            + " d.\"issueDate\", " + currencyOf("d") + " AS currency, d.\"amountResidual\" AS residual, "
+            + " d.\"issueDate\", " + OpeningDocument.due("d") + " AS due, " + currencyOf("d")
+            + " AS currency, d.\"amountResidual\" AS residual, "
             + carryingRate("d") + " AS rate, round(d.\"amountResidual\" * " + carryingRate("d") + ", 2) AS base FROM"
             + " \"Document\" d JOIN \"Organization\" org ON org.id = d.\"organizationId\" LEFT JOIN \"Partner\" pt ON"
             + " pt.id = d.\"partnerId\" LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.\"organizationId\" = ?"

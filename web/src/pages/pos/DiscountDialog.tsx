@@ -31,6 +31,7 @@ interface Props {
   subtotal?: number;
 }
 
+const quickAmount = (v: number) => `${orgCur()} ${v.toLocaleString()}`;
 const QUICK_PERCENTS = [5, 10, 15, 20, 25, 50];
 const QUICK_FIXED = [5000, 10000, 20000, 50000];
 
@@ -68,8 +69,7 @@ export const DiscountDialog: React.FC<Props> = ({ open, initialPercent, onClose,
     onClose();
   };
 
-  const quickLabel = (v: number) =>
-    mode === 'percentage' ? `${v}%` : `${orgCur()} ${v.toLocaleString()}`;
+  const quickLabel = (v: number) => (mode === 'percentage' ? `${v}%` : quickAmount(v));
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -77,7 +77,9 @@ export const DiscountDialog: React.FC<Props> = ({ open, initialPercent, onClose,
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Tag className="h-4 w-4" /> {tx('Order-level discount')}</DialogTitle>
           <DialogDescription>
-            {tx('Choose percentage or fixed amount. Discounts ≥ 10% (or')} {orgCur()} {tx('50,000) need a manager override.')}
+            {thresholdAmount > 0
+              ? tx('A percentage or an amount off the whole sale. More than {{pct}}% or {{amount}} needs a manager.', { pct: thresholdPercent, amount: quickAmount(thresholdAmount) })
+              : tx('A percentage or an amount off the whole sale. More than {{pct}}% needs a manager.', { pct: thresholdPercent })}
           </DialogDescription>
         </DialogHeader>
 
@@ -118,7 +120,7 @@ export const DiscountDialog: React.FC<Props> = ({ open, initialPercent, onClose,
         </div>
 
         <div>
-          <Label>{mode === 'percentage' ? tx('Percent off (%)') : 'Amount off ({orgCur()})'}</Label>
+          <Label>{mode === 'percentage' ? tx('Percent off (%)') : tx('Amount off ({{v1}})', { v1: orgCur() })}</Label>
           <Input
             type="number"
             value={value}
