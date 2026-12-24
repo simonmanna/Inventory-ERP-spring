@@ -178,6 +178,10 @@ Order matters most at the end of the day, when a shift close follows its last sa
   so an op that fails after its drain frees its key and can run again.
 - **Clients.** The web sends at most 10 ops per request and the phone 20, so the answer comes in time. Both ask again after
   30 s at the latest for a pending op, and the phone does not count that towards its 8 automatic attempts.
+- **Hours without a connection do not lengthen the wait.** Every pass without an answer counted as a failed attempt, so
+  after a long outage the web waited up to 5 minutes before it sent, although the pull had already gone through. After no
+  answer at all it now waits 20 s at most, and the next pass (every 30 s) sends. The growing wait stays for a server that
+  answers with an error.
 
 Tests: `SyncResentBatchIT` (a resend while the first request books the sale, after a restart in the middle of a sale, a
 close that failed after its drain); `retry.test.ts`, `engine.test.ts`; `SyncRepositoryTest`.
@@ -250,7 +254,7 @@ O2), so O1 changes no existing behaviour.
 |---|---|
 | `store.ts` | IndexedDB per organization (`erp-offline:<orgId>`): `ops` outbox, `rows`, `staging`, `idmap`, `meta`. Enqueue + sequence counter, pull rows + cursor, snapshot activation are each one transaction. |
 | `engine.ts` | One pass = push, then pull (snapshot first when there is no cursor). Web Locks (`ifAvailable`) so one tab syncs; BroadcastChannel tells the others. |
-| `retry.ts` | S1 rules: same opId on no answer / 5xx / 429 / `retryable`; `rejected` never retried; `held` for quarantine; exponential backoff with jitter (2 s → 5 min; 30 s for an op the server is still working on); device order kept (a not-yet-due op holds back later ops). |
+| `retry.ts` | S1 rules: same opId on no answer / 5xx / 429 / `retryable`; `rejected` never retried; `held` for quarantine; exponential backoff with jitter (2 s → 5 min; at most 30 s for an op the server is still working on, 20 s after no answer at all); device order kept (a not-yet-due op holds back later ops). |
 | `snapshot.ts` + `checksum.ts` | C5 client: verified pages (raw bytes) staged with their progress; resume after a break; 410/409/404 restart once; activation only after `complete`. |
 | `session.ts` | C4: offline PIN login (bcrypt), persisted throttling (failures → lockout, doubling), offline window from the last sync (clock rolled back → read-only), idle timeout, permission snapshot stamped with the sync time. |
 | `vault.ts` | Encrypted device token. |

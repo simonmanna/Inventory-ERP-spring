@@ -3,7 +3,8 @@
  *
  * | Situation                                   | Client                                   |
  * |---------------------------------------------|------------------------------------------|
- * | No answer / 5xx / 429 for the whole batch   | back to `queued`, SAME opId, backoff     |
+ * | 5xx / 429 for the whole batch               | back to `queued`, SAME opId, backoff     |
+ * | No answer at all (no connection, timeout)   | the same, sent again by the next pass    |
  * | `applied` / `replayed`                      | `applied` (mapping + finalNumbers kept)  |
  * | `failed`, `retryable: true`                 | back to `queued`, SAME opId, backoff     |
  * | `failed`, `OPERATION_PENDING`               | the same, asked again after 30 s at most |
@@ -24,6 +25,11 @@ export const BASE_BACKOFF_MS = 2_000;
 export const MAX_BACKOFF_MS = 5 * 60_000;
 /** Longest wait before asking again for an op the server is still working on: nothing is wrong with it. */
 export const BUSY_WAIT_MS = 30_000;
+/**
+ * Longest wait after no answer at all, shorter than the 30 s between two passes: hours without a connection say
+ * nothing about the server, and once the line is back the till sends with its next pass.
+ */
+export const NO_ANSWER_WAIT_MS = 20_000;
 
 /**
  * Exponential backoff with full jitter: attempt 1 → up to 2 s, 2 → 4 s, ... capped at 5 min. `random` is injectable
@@ -68,13 +74,14 @@ export function applyResult(op: SyncOp, r: PushResult, now: number, random?: () 
   return { ...base, status: 'rejected', lastError: r.error ?? undefined };
 }
 
-/** The op after the batch got no usable answer (network, 5xx, 429): same opId, later. */
-export function applyTransientFailure(op: SyncOp, message: string, now: number, random?: () => number): SyncOp {
+/** The op after the batch got no usable answer (network, 5xx, 429): same opId, later, after `longest` ms at most. */
+export function applyTransientFailure(op: SyncOp, message: string, now: number, random?: () => number,
+    longest = MAX_BACKOFF_MS): SyncOp {
   return {
     ...op,
     status: 'queued',
     attempts: op.attempts + 1,
-    nextAttemptAt: now + backoffMs(op.attempts + 1, random),
+    nextAttemptAt: now + Math.min(longest, backoffMs(op.attempts + 1, random)),
     lastError: message,
     updatedAt: now,
   };

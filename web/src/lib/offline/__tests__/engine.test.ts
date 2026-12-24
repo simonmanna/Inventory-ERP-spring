@@ -241,6 +241,21 @@ describe('SyncEngine', () => {
     expect((await store.getOp(o.opId))?.status).toBe('applied');
   });
 
+  it('hours without a connection do not lengthen the wait: the next pass after the line is back sends everything', async () => {
+    let now = 1_000_000;
+    const { engine, store, server } = await registered(new FakeServer(), { clock: () => now });
+    server.offline = true;
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      ids.push((await engine.enqueue(op())).opId);
+      for (let k = 0; k < 10; k++) { await engine.sync(); now += 30_000; }
+    }
+    server.offline = false;
+    expect((await engine.sync())?.state).toBe('idle');
+    expect(server.pushCalls.flatMap((c) => c.ops.map((o) => o.opId))).toEqual(ids);
+    expect((await store.listOps(['queued', 'in_flight']))).toHaveLength(0);
+  });
+
   it('offline: nothing lost, state offline', async () => {
     const { engine, store, server } = await registered();
     server.offline = true;
