@@ -318,6 +318,7 @@ export const MENU_TEXTS = () => [
   tx('Procurement & Inventory'), tx('Finance and Accounting'), tx('Manufacturing & Production'), tx('Categories'), tx('Cash and Banks'),
   tx('Fleet and Transportation'), tx('Transport & Dispatch'), tx('Weighbridge'), tx('Drivers'), tx('Fuel'), tx('Fleet Maintenance'), tx('Compliance & Safety'),
   tx('My Work'), tx('Assets & Maintenance'), tx('HR & Payroll'), tx('Attendance & Leave'), tx('Payroll'), tx('Recruitment & Talent'),
+  tx('Projects & Office'),
 ];
 
 interface NavSection {
@@ -479,6 +480,19 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/settings/registers', label: tx('Registers and Devices'), icon: Banknote, permission: PERMISSIONS.cashRegister.read, group: 'Configuration' },
       { to: '/settings/devices', label: tx('Offline Devices'), icon: Smartphone, permission: PERMISSIONS.organization.read, group: 'Configuration' },
       { to: '/settings/sync-status', label: tx('Sync Status'), icon: Activity, permission: PERMISSIONS.organization.read, group: 'Configuration' },
+    ],
+  },
+  {
+    zone: 'Sales',
+    title: 'Rentals',
+    icon: KeyRound,
+    items: [
+      { to: '/rental', label: tx('Rental Dashboard'), icon: CalendarDays, permission: PERMISSIONS.rental.read },
+      { to: '/rental/agreements', label: tx('Agreements'), icon: FileText, permission: PERMISSIONS.rental.read },
+      { to: '/rental/returns', label: tx('Returns'), icon: ClipboardCheck, permission: PERMISSIONS.rental.read },
+      { to: '/rental/reports', label: tx('Rental Reports'), icon: BarChart3, permission: PERMISSIONS.rental.read, reportId: 'rental.reports', group: 'Reporting' },
+      { to: '/rental/units', label: tx('Rental Units'), icon: Boxes, permission: PERMISSIONS.rental.read, group: 'Configuration' },
+      { to: '/rental/catalog', label: tx('Rates & Packages'), icon: Package, permission: PERMISSIONS.rental.read, group: 'Configuration' },
     ],
   },
   // ── Buy & Stock ──
@@ -785,19 +799,6 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/quarry/settings', label: tx('Quarry Settings'), icon: Settings2, permission: PERMISSIONS.quarry.settings, group: 'Configuration' },
     ],
   },
-  {
-    zone: 'Manufacturing & Production',
-    title: 'Rentals',
-    icon: KeyRound,
-    items: [
-      { to: '/rental', label: tx('Rental Dashboard'), icon: CalendarDays, permission: PERMISSIONS.rental.read },
-      { to: '/rental/agreements', label: tx('Agreements'), icon: FileText, permission: PERMISSIONS.rental.read },
-      { to: '/rental/returns', label: tx('Returns'), icon: ClipboardCheck, permission: PERMISSIONS.rental.read },
-      { to: '/rental/reports', label: tx('Rental Reports'), icon: BarChart3, permission: PERMISSIONS.rental.read, reportId: 'rental.reports', group: 'Reporting' },
-      { to: '/rental/units', label: tx('Rental Units'), icon: Boxes, permission: PERMISSIONS.rental.read, group: 'Configuration' },
-      { to: '/rental/catalog', label: tx('Rates & Packages'), icon: Package, permission: PERMISSIONS.rental.read, group: 'Configuration' },
-    ],
-  },
   // ── Assets & Maintenance (owner 2026-12-24): the company's own assets, and repairs ──
   {
     zone: 'Assets & Maintenance',
@@ -1007,10 +1008,10 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/performance/setup', label: tx('Performance Setup'), icon: SettingsIcon, permission: PERMISSIONS.performance.configure, group: 'Configuration' },
     ],
   },
-  // ── People ──
+  // ── Projects & Office ──
   {
     // Project management (ADR-S062): projects, task boards, timesheets and reports.
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Projects',
     icon: FolderKanban,
     items: [
@@ -1024,7 +1025,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Task Management',
     icon: ClipboardList,
     items: [
@@ -1033,7 +1034,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Document management (ADR-S044): one place for every file attached across the ERP.
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Documents',
     icon: FolderOpen,
     items: [
@@ -1044,7 +1045,7 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     // Helpdesk and correspondence register (ADR-S045).
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Helpdesk',
     icon: LifeBuoy,
     items: [
@@ -1055,7 +1056,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    zone: 'People',
+    zone: 'Projects & Office',
     title: 'Communication',
     icon: MessagesSquare,
     items: [

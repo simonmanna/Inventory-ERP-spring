@@ -11,8 +11,8 @@ import { sectionEnabled } from '@/lib/features';
 const SRC = join(__dirname, '../..');
 
 /**
- * Sections already regrouped: their parents in menu order, each with the module switch that hides it (null: HR has none,
- * only the build flag). Add a section here when its turn comes.
+ * Sections already regrouped: their parents in menu order, each with what hides it: a module switch, a build flag, or
+ * nothing (null). Add a section here when its turn comes.
  */
 const DONE: Record<string, Record<string, string | null>> = {
   'Assets & Maintenance': { 'Fixed Assets': 'assets', 'Repair & Maintenance': 'repair' },
@@ -21,8 +21,11 @@ const DONE: Record<string, Record<string, string | null>> = {
     'Fleet Maintenance': 'fleet', 'Compliance & Safety': 'fleet',
   },
   'HR & Payroll': {
-    'Human Resources': null, 'Attendance & Leave': null, Payroll: null, 'Recruitment & Talent': null,
-    'Performance & Goals': 'performance',
+    'Human Resources': 'VITE_ENABLE_HR', 'Attendance & Leave': 'VITE_ENABLE_HR', Payroll: 'VITE_ENABLE_HR',
+    'Recruitment & Talent': 'VITE_ENABLE_HR', 'Performance & Goals': 'performance',
+  },
+  'Projects & Office': {
+    Projects: null, 'Task Management': 'taskBoard', Documents: null, Helpdesk: null, Communication: 'communication',
   },
 };
 
@@ -32,7 +35,7 @@ const UNSORTED = ['Expenses'];
 /** Pages two jobs share on purpose. */
 const SHARED = ['/fleet/delivery-orders'];
 
-/** Different pages with the same name, until the other section's turn comes: hours of employees and of projects. */
+/** Different pages with the same name: hours of employees and of projects. */
 const SAME_NAME = ['Timesheets'];
 
 interface Link { to: string; label: string; group?: string; feature?: string }
@@ -93,11 +96,13 @@ describe('side menu', () => {
 
     it('hides each parent by its module switch and by the licence, or by the build flag', () => {
       parents.forEach(({ title, flag }) => {
-        const feature = switches[title];
+        const by = switches[title];
+        const feature = by?.startsWith('VITE_') ? null : by;
+        expect(flag, title).toBe(feature ? undefined : by ?? undefined);
         expect(sectionEnabled({}, title), title).toBe(true);
-        if (!feature) return expect(flag, title).toBe('VITE_ENABLE_HR');
+        if (!feature) return;
         expect(sectionEnabled({ [feature]: false }, title), title).toBe(false);
-        expect(sectionEnabled({}, title, ['crm']), title).toBe(false);
+        expect(sectionEnabled({}, title, ['some other module']), title).toBe(false);
       });
     });
 
@@ -107,6 +112,11 @@ describe('side menu', () => {
       const named = (h: string) => h in phrases || shell.includes(`  '${h}': 'nav.`); // or by a name of the locale files
       expect(headings.filter((h) => !named(h))).toEqual([]);
     });
+  });
+
+  it('has Rentals as the last parent under Sales', () => {
+    const sales = menu.filter((p) => p.zone === 'Sales').map((p) => p.title);
+    expect(sales).toEqual(['CRM', 'Sales', 'Customers', 'POS', 'Rentals']); // POS shows as Point of Sale
   });
 
   it('keeps the module switch on links that stand outside their module', () => {
