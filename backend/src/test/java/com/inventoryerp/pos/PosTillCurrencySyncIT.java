@@ -285,7 +285,7 @@ class PosTillCurrencySyncIT extends PosTillCurrencyRoundingFixtures {
         Phone phone = phone(t);
         baseSale(t);
         String wallet = countedWallet(t);
-        okAs(t.b(), 200, "DELETE", "/accounts/" + wallet, null);
+        okAs(t.b(), 204, "DELETE", "/accounts/" + wallet, null);
         Map<String, Object> counted = Map.of("sessionId", t.sessionId(), "closingCounted", 100000, "closingAccounts",
                 Map.of(wallet, 0));
         Res counter = moneyAs(t.b(), "POST", "/cash-sessions/close", counted);

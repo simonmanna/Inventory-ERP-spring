@@ -340,6 +340,9 @@ class PosTillCurrencyRoundingIT extends PosTillCurrencyRoundingFixtures {
                 "overrideById", t.b().ownerId(), "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId",
                 t.sessionId(), "refundPolicy", policy, "lines", List.of(Map.of("lineId", line, "quantity", pieces))));
         assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+        if (!r.body().has("payoutLines")) {
+            return r.body().get("amountReturned").asString(); // named per currency only when it is not that amount
+        }
         List<String> out = new ArrayList<>();
         r.body().get("payoutLines").forEach(l -> out.add(l.get("amount").asString()));
         return String.join(" + ", out);
