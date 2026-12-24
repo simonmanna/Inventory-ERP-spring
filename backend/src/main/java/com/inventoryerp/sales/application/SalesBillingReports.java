@@ -812,26 +812,33 @@ class SalesBillingReports implements SalesReportSet {
     /** What each customer owes now. With a branch, only what that branch billed, credited and received. */
     private Report balances(Filter f) {
         Filter branch = f.justPick(BRANCH);
+        // old debts that wait for the end of the move from other books are owed, but use no credit yet (ADR-S108)
         Sql parts = new Sql("SELECT \"partnerId\", \"amountResidual\" AS invoices, CASE WHEN \"dueDate\" < company_today() THEN"
-                + " \"amountResidual\" ELSE 0 END AS overdue, 0 AS credits, 0 AS unallocated, 0 AS deposits FROM (")
+                + " \"amountResidual\" ELSE 0 END AS overdue, 0 AS credits, 0 AS unallocated, 0 AS deposits, CASE WHEN"
+                + " i.\"oldBalance\" AND " + OpeningDocument.waitsById("i.id") + " THEN \"amountResidual\" ELSE 0 END"
+                + " AS waiting FROM (")
                 .add(SalesBills.open(branch, INVOICE, null, ""))
-                .add(") i UNION ALL SELECT \"partnerId\", 0, 0, \"amountResidual\", 0, 0 FROM (")
+                .add(") i UNION ALL SELECT \"partnerId\", 0, 0, \"amountResidual\", 0, 0, 0 FROM (")
                 .add(SalesBills.open(branch, CREDIT_NOTE, null, ""))
-                .add(") c UNION ALL SELECT \"partnerId\", 0, 0, 0, \"unallocatedAmount\", 0 FROM (")
+                .add(") c UNION ALL SELECT \"partnerId\", 0, 0, 0, \"unallocatedAmount\", 0, 0 FROM (")
                 .add(paymentQuery(branch, false, " AND y.received AND NOT y.deposit AND y.\"unallocatedAmount\" > 0"))
                 .add(") u UNION ALL SELECT cd.\"partnerId\", 0, 0, 0, 0, (cd.amount - cd.\"appliedAmount\" -"
-                        + " cd.\"refundedAmount\") * cd.\"exchangeRate\" FROM \"CustomerDeposit\" cd LEFT JOIN \"SalesOrder\" so"
+                        + " cd.\"refundedAmount\") * cd.\"exchangeRate\", 0 FROM \"CustomerDeposit\" cd LEFT JOIN"
+                        + " \"SalesOrder\" so"
                         + " ON so.id = cd.\"salesOrderId\" WHERE cd.\"organizationId\" = ? AND cd.status = 'open'", org())
                 .in(DEPOSIT_BRANCH, f.pick(BRANCH));
         Listing all = perCustomer(f.without(BRANCH), parts, "sum(invoices) AS invoices, sum(overdue) AS overdue,"
                 + " sum(credits) AS credits, sum(unallocated) AS unallocated, sum(deposits) AS deposits,"
-                + " sum(invoices - credits - unallocated - deposits) AS net", "(z.invoices <> 0 OR z.net <> 0)");
-        Map<String, Object> t = all.totals("invoices", "overdue", "credits", "unallocated", "deposits", "net");
+                + " sum(waiting) AS waiting, sum(invoices - credits - unallocated - deposits) AS net",
+                "(z.invoices <> 0 OR z.net <> 0)");
+        Map<String, Object> t = all.totals("invoices", "overdue", "credits", "unallocated", "deposits", "waiting",
+                "net");
         long count = dec(t.get("count")).longValue();
         List<Map<String, Object>> rows = all.rows("x.net DESC, x.customer, x.\"partnerId\"", f.cap());
         rows.forEach(r -> {
             BigDecimal limit = dec(r.get("creditLimit"));
-            r.put("limitUsed", limit.signum() == 0 ? null : pct(dec(r.get("net")), limit));
+            BigDecimal used = dec(r.get("net")).subtract(dec(r.remove("waiting")));
+            r.put("limitUsed", limit.signum() == 0 ? null : pct(used, limit));
             SalesReportKit.drill(r, "outstanding-invoices", "partnerId", r.get("partnerId"));
         });
         Report rep = table(rows, "customer|Customer|text", "salesperson|Salesperson|text",
@@ -844,6 +851,9 @@ class SalesBillingReports implements SalesReportSet {
                 .kpi("credits", "Credits & deposits held", money(dec(t.get("credits")).add(dec(t.get("unallocated")))
                         .add(dec(t.get("deposits")))), "money");
         rep.chart("hbar", "customer", bar("net", "Net owed"), bar("overdue", "Overdue")).chartTop(rows, "net", 15);
+        if (dec(t.get("waiting")).signum() > 0) {
+            rep.note("Old debts use no credit limit until the move from the old books is finished.");
+        }
         return rep.note("Balances as of now from the posted documents; Accounting → Receivables is the ledger authority.");
     }
 

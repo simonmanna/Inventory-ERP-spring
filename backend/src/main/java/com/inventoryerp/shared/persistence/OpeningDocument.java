@@ -31,6 +31,25 @@ public final class OpeningDocument {
         return "COALESCE(" + d + ".\"dueDate\", CASE WHEN " + not(d) + " THEN " + d + ".\"issueDate\" END)";
     }
 
+    /**
+     * Document {@code d} is an old debt that waits: it was entered for a move from other books that is not finished yet.
+     * The customer owes it and it can be overdue. But nobody is reminded of it, charged a fee for it or refused credit
+     * over it before the balances have been compared with the old books. True or false, never null. A balance from the
+     * older Opening Balances page never waits.
+     */
+    public static String waits(String d) {
+        return "(" + is(d) + " AND " + waitsById(d + ".id") + ")";
+    }
+
+    /** {@link #waits} for a query that knows only the id of the document, such as one that reads it from a view. */
+    public static String waitsById(String id) {
+        return "EXISTS (SELECT 1 FROM \"OpeningBalanceLine\" ol JOIN \"OpeningBalanceBatch\" ob ON"
+                + " ob.id = ol.\"batchId\" JOIN \"OpeningBalanceMigration\" om ON om.id = ob.\"migrationId\" WHERE"
+                + " ol.\"documentId\" = " + id
+                // a finished move that is opened again starts a new round: what was in collection stays in collection
+                + " AND om.status = 'open' AND om.round = ob.round)";
+    }
+
     /** The number of the old invoice or bill where it is known, null for an ordinary document. */
     public static String oldNumber(String d) {
         // the older Opening Balances page writes its own text here when no number was entered
