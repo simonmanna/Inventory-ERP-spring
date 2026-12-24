@@ -54,8 +54,8 @@ export const VoidItemDialog: React.FC<Props> = ({ open, line, sentToKitchen, onC
 
   const submit = async () => {
     setErr(null);
-    if (!reason.trim()) { setErr('A reason is required'); return; }
-    if (!pin) { setErr('PIN is required'); return; }
+    if (!reason.trim()) { setErr(tx('A reason is required')); return; }
+    if (!pin) { setErr(tx('PIN is required')); return; }
     try {
       setBusy(true);
       await verify.mutateAsync(pin);

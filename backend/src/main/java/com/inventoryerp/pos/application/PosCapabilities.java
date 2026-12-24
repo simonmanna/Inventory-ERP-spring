@@ -20,20 +20,21 @@ public final class PosCapabilities {
      * the charge is taken only where this is on <em>and</em> the organisation's {@code serviceCharge} setting is enabled)
      * · tips (ADR-S100: a tip may be taken with a payment and paid out from the drawer) · price override (R-series:
      * a cashier may re-price a line with a reason, manager-approved without {@code pos:price_override}) · pricelists
-     * (R-series: the customer's sales pricelist prices POS lines).
+     * (R-series: the customer's sales pricelist prices POS lines) · blind sales (a blind close hides the sales totals of
+     * the open shift too: with the float they tell the cash of a shift that took only cash; no effect without blind close).
      */
     public static final List<String> KEYS = List.of("tables", "courses", "kds", "autoFireOnSave", "holdRecall",
-            "splitBySeat", "blindClose", "serviceCharge", "tips", "priceOverride", "pricelists");
+            "splitBySeat", "blindClose", "serviceCharge", "tips", "priceOverride", "pricelists", "blindSales");
 
     private static final Map<String, boolean[]> PROFILES = Map.of(
-            // tables courses kds autoFire hold seat blind service tips priceOverride pricelists
-            "cafe", new boolean[] {true, false, true, true, true, false, false, false, false, false, false},
-            "restaurant", new boolean[] {true, true, true, false, true, true, false, true, true, false, false},
-            "takeaway", new boolean[] {false, false, true, true, true, false, false, false, false, false, false},
-            "bar", new boolean[] {true, false, true, true, true, false, false, false, false, false, false},
+            // tables courses kds autoFire hold seat blind service tips priceOverride pricelists blindSales
+            "cafe", new boolean[] {true, false, true, true, true, false, false, false, false, false, false, true},
+            "restaurant", new boolean[] {true, true, true, false, true, true, false, true, true, false, false, true},
+            "takeaway", new boolean[] {false, false, true, true, true, false, false, false, false, false, false, true},
+            "bar", new boolean[] {true, false, true, true, true, false, false, false, false, false, false, true},
             // R-series (2026-12-01): a counter shop closes blind and may re-price lines / use customer pricelists.
-            "retail", new boolean[] {false, false, false, true, true, false, true, false, false, true, true},
-            "rental", new boolean[] {false, false, false, true, false, false, false, false, false, false, false});
+            "retail", new boolean[] {false, false, false, true, true, false, true, false, false, true, true, true},
+            "rental", new boolean[] {false, false, false, true, false, false, false, false, false, false, false, true});
 
     private PosCapabilities() {}
 
@@ -55,6 +56,14 @@ public final class PosCapabilities {
             });
         }
         return out;
+    }
+
+    /**
+     * A counter shop: every till sells for itself, and there is no floor of open orders its tills share. As the web's
+     * {@code terminalShell}, the one place that reads this from the mode.
+     */
+    public static boolean counterShop(Object mode) {
+        return "retail".equals(mode);
     }
 
     /** Refuse unknown capability keys or non-boolean values (a typo would silently change nothing). */

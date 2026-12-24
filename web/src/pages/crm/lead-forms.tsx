@@ -25,6 +25,11 @@ export interface LeadForm {
   teamName: string | null;
   ownerId: string | null;
   ownerName: string | null;
+  /** The campaign an enquiry belongs to when the link names none (ADR-S109). */
+  campaignId?: string | null;
+  campaignName?: string | null;
+  /** Shows a box to agree to marketing messages. */
+  askConsent?: boolean;
   tagIds: string[];
   allowedOrigins: string[];
   thankYouMessage: string | null;
@@ -48,7 +53,7 @@ function embedSnippet(f: LeadForm) {
   <input name="phone" placeholder="Phone">
   <input name="company" placeholder="Company">
   <textarea name="message" placeholder="How can we help?"></textarea>
-  <input name="_hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+${f.askConsent ? '  <label><input name="consent" type="checkbox"> Yes, send me offers and news by email, SMS and WhatsApp. I can stop them at any time.</label>\n' : ''}  <input name="_hp" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
   <button type="submit">Send</button>
   <p id="erp-lead-form-result" role="status"></p>
 </form>
@@ -59,7 +64,9 @@ document.getElementById('erp-lead-form').addEventListener('submit', async functi
   e.preventDefault();
   var data = Object.fromEntries(new FormData(this));
   data._t = erpLeadToken;
-  data.pageUrl = location.href;
+  data.pageUrl = location.href;${f.askConsent ? '\n  data.consent = data.consent === \'on\';' : ''}
+  var campaign = new URLSearchParams(location.search).get('c');
+  if (campaign) data.campaign = campaign;
   var r = await fetch('${url}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   var body = await r.json().catch(function () { return {}; });
   document.getElementById('erp-lead-form-result').textContent = body.message || (r.ok ? 'Thank you.' : 'Something went wrong.');
@@ -95,7 +102,7 @@ export function LeadFormsTab({ lk }: { lk: CrmLookups }) {
               <p className="font-medium">{f.name} {!f.isActive && <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{tx('Off')}</span>}</p>
               <p className="text-xs text-muted-foreground">
                 {f.submissions} {tx('enquiries')}{f.lastSubmittedAt ? ` · ${tx('last')} ${dateTime(f.lastSubmittedAt)}` : ''}
-                {f.sourceName ? ` · ${f.sourceName}` : ''}{f.ownerName ? ` · ${f.ownerName}` : ''}
+                {f.sourceName ? ` · ${f.sourceName}` : ''}{f.campaignName ? ` · ${f.campaignName}` : ''}{f.ownerName ? ` · ${f.ownerName}` : ''}
                 {f.allowedOrigins.length ? ` · ${f.allowedOrigins.join(', ')}` : ''}
               </p>
             </div>
@@ -148,9 +155,11 @@ function LeadFormDialog({ form, lk, onClose }: { form: Partial<LeadForm>; lk: Cr
     const body = {
       name: f.name, sourceId: f.sourceId || null, teamId: f.teamId || null, ownerId: f.ownerId || null, tagIds: f.tagIds ?? [],
       allowedOrigins: origins.split(/[\n,]/).map((s) => s.trim()).filter(Boolean), thankYouMessage: f.thankYouMessage || null, isActive: f.isActive ?? true, dailyLimit: f.dailyLimit ?? 200,
+      campaignId: f.campaignId || null, askConsent: !!f.askConsent,
     };
     return f.id ? api.patch(`/crm/config/lead-forms/${f.id}`, body) : api.post('/crm/config/lead-forms', body);
   });
+  const campaigns = (lk.campaigns ?? []).filter((c) => ['draft', 'active', 'paused'].includes(c.status) || c.id === f.campaignId);
   const toggleTag = (id: string) => set({ tagIds: (f.tagIds ?? []).includes(id) ? (f.tagIds ?? []).filter((t) => t !== id) : [...(f.tagIds ?? []), id] });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -182,6 +191,12 @@ function LeadFormDialog({ form, lk, onClose }: { form: Partial<LeadForm>; lk: Cr
           </Field>
           <Field label={tx('Thank-you message')} className="sm:col-span-2"><Input value={f.thankYouMessage ?? ''} placeholder={tx('Thank you, we will be in touch soon.')} onChange={(e) => set({ thankYouMessage: e.target.value })} /></Field>
           <Field label={tx('Enquiries per day (limit)')}><Input type="number" min={1} max={100000} value={f.dailyLimit ?? 200} onChange={(e) => set({ dailyLimit: Number(e.target.value) })} /></Field>
+          {campaigns.length > 0 && (
+            <Field label={tx('Campaign')} hint={tx('A link that ends in ?c=CODE counts for that campaign instead.')}>
+              <OptionalSelect value={f.campaignId ?? ''} onChange={(v) => set({ campaignId: v || null })} options={campaigns.map((c) => ({ value: c.id, label: c.name }))} placeholder={tx('None')} noneLabel={tx('None')} />
+            </Field>
+          )}
+          <label className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" className="mt-0.5" checked={!!f.askConsent} onChange={(e) => set({ askConsent: e.target.checked })} />{tx('Ask whether the person wants offers and news (needed for messages to people who must agree first)')}</label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isActive ?? true} onChange={(e) => set({ isActive: e.target.checked })} />{tx('Accepting enquiries')}</label>
         </div>
         <DialogFooter>

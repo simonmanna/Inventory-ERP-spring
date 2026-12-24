@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Period control (port of {@code posting/fiscal-period.service.ts}). A posting date is rejected when it is
@@ -102,9 +103,12 @@ public class FiscalPeriodControl {
                         + today + "); check the date");
             }
         }
-        jdbc.sql("SELECT id FROM \"FiscalPeriod\" WHERE \"organizationId\" = ? AND \"startDate\" <= ? AND \"endDate\" >= ?"
-                        + " FOR SHARE")
-                .params(orgId, ts(local), ts(local)).query(String.class).list();
+        // A preview writes nothing, so it has nothing to protect; the database refuses a row lock in its transaction.
+        if (!TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            jdbc.sql("SELECT id FROM \"FiscalPeriod\" WHERE \"organizationId\" = ? AND \"startDate\" <= ? AND"
+                    + " \"endDate\" >= ? FOR SHARE")
+                    .params(orgId, ts(local), ts(local)).query(String.class).list();
+        }
         record Period(String name, String status) {}
         // The most restrictive covering period decides (overlaps are refused since V512, but may predate it). A closed
         // or locked period keeps its dates closed even when soft-deleted: deleting one is refused since V512, so such a

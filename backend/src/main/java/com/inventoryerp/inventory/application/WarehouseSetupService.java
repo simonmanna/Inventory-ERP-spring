@@ -351,8 +351,10 @@ public class WarehouseSetupService {
     private List<Map<String, Object>> binStockRows(String locationId, String binId, String productId) {
         StringBuilder sql = new StringBuilder("SELECT s.\"binId\", b.code AS \"binCode\", b.usage, s.\"productId\","
                 + " p.name AS \"productName\", p.sku, s.\"variantKey\", s.\"batchKey\", ib.\"batchNumber\","
-                + " ib.\"expiryDate\", s.quantity FROM \"WarehouseBinStock\" s JOIN \"WarehouseBin\" b ON b.id = s.\"binId\""
+                + " pv.name AS \"variantName\", ib.\"expiryDate\", s.quantity FROM \"WarehouseBinStock\" s JOIN \"WarehouseBin\" b ON b.id = s.\"binId\""
                 + " JOIN \"Product\" p ON p.id = s.\"productId\""
+                + " LEFT JOIN \"ProductVariant\" pv ON pv.id = s.\"variantKey\" AND pv.\"organizationId\" ="
+                + " s.\"organizationId\""
                 + " LEFT JOIN \"InventoryBatch\" ib ON ib.id = s.\"batchKey\" WHERE s.\"organizationId\" = :org");
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("org", org());

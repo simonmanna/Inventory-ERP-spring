@@ -129,6 +129,14 @@ public class PosSplitService {
         return new PosServiceCharge.Priced(totals, serviceCharge.preview(inputs, totals, "dine_in"));
     }
 
+    private PosRounding rounding;
+
+    /** ADR-S106: a split bill is rounded like any other bill (setter, as below). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRounding(PosRounding rounding) {
+        this.rounding = rounding;
+    }
+
     private PosServiceCharge serviceCharge;
 
     /** ADR-S099. */
@@ -391,8 +399,12 @@ public class PosSplitService {
                 }
                 BigDecimal paid = PosSql.dec(invoice.get("amountPaid"));
                 BigDecimal tendered = invoice.get("amountTendered") != null ? PosSql.dec(invoice.get("amountTendered")) : paid;
+                Map<String, Object> receipt = receipts.resolveInvoice((String) bill.get("invoiceId"));
+                Object given = receipt.get("changeGiven"); // ADR-S106
                 return Obj.of("billId", billId, "invoiceId", bill.get("invoiceId"), "invoiceNumber", invoice.get("invoiceNumber"),
-                        "settlementStatus", "settled", "change", PosSql.js(Money.max(BigDecimal.ZERO, tendered.subtract(paid))), "tableClosed", false,
+                        "settlementStatus", "settled", "change", given != null ? given
+                                : PosSql.js(Money.max(BigDecimal.ZERO, tendered.subtract(paid)
+                                        .subtract(PosReceiptsService.cashTip(receipt)))), "tableClosed", false,
                         "alreadySettled", true);
             }
             Object[] tab = loadOpenTab((String) bill.get("tableId"));
@@ -414,8 +426,10 @@ public class PosSplitService {
             if (lines.isEmpty()) {
                 throw ApiException.badRequest("This bill has no items");
             }
-            double due = billTotals(lines).total().doubleValue();
-            if (dto.get("expectedTotal") != null && Math.abs(due - num(dto.get("expectedTotal"))) > 0.000001) {
+            BigDecimal due = billTotals(lines).total();
+            BigDecimal plain = rounding.target(due, PosRounding.Paid.NO_CASH);
+            if (dto.get("expectedTotal") != null && Math.abs(due.doubleValue() - num(dto.get("expectedTotal"))) > 0.000001
+                    && Math.abs(plain.doubleValue() - num(dto.get("expectedTotal"))) > 0.000001) {
                 throw ApiException.conflict("The split price changed. Refresh the bill before paying");
             }
             List<Resolved> resolved = new ArrayList<>();
@@ -424,10 +438,14 @@ public class PosSplitService {
                     "pos_split_bill", bill.get("partnerId") != null ? (String) bill.get("partnerId") : (String) order.get("partnerId"),
                     (String) cashSessionId, (String) order.get("branchId"), null, resolved);
             Map<String, Object> genDto = new LinkedHashMap<>();
-            genDto.put("expectedTotal", due);
+            genDto.put("expectedTotal", plain.doubleValue());
             genDto.put("cashSessionId", cashSessionId);
-            if (dto.get("occurredAt") != null) {
-                genDto.put("occurredAt", dto.get("occurredAt"));
+            genDto.put("paid", billing.paidBy(dto)); // rounded for what of it is paid in cash, like any other bill
+            // R-series: a manager's approval of this bill (a discount over the limit, a line below cost)
+            for (String k : List.of("occurredAt", "overrideById", "overridePin", "belowCostReason")) {
+                if (dto.get(k) != null) {
+                    genDto.put(k, dto.get(k));
+                }
             }
             Map<String, Object> invoice = billing.generatePosInvoice((String) billOrder.get("id"), genDto, true);
             Map<String, Object> pay = billing.receivePayment((String) invoice.get("id"), dto, true);
@@ -742,6 +760,7 @@ public class PosSplitService {
         List<Map<String, Object>> outBills = new ArrayList<>();
         double assignedTotal = 0;
         double paidTotal = 0;
+        List<String> paidInvoices = new ArrayList<>();
         int openBills = 0;
         for (Map<String, Object> b : bills) {
             List<Map<String, Object>> bi = new ArrayList<>();
@@ -760,18 +779,31 @@ public class PosSplitService {
             assignedTotal += total;
             if ("settled".equals(b.get("status"))) {
                 paidTotal += total;
+                paidInvoices.add((String) b.get("invoiceId"));
             }
             if ("open".equals(b.get("status"))) {
                 openBills++;
             }
-            outBills.add(Obj.of("id", b.get("id"), "label", b.get("label"), "status", b.get("status"),
+            Map<String, Object> bill = Obj.of("id", b.get("id"), "label", b.get("label"), "status", b.get("status"),
                     "splitType", b.get("splitType"), "partnerId", b.get("partnerId"), "invoiceId", b.get("invoiceId"),
-                    "totalAmount", PosSql.js(total), "amountPaid", PosSql.js(b.get("amountPaid")), "items", bi));
+                    "totalAmount", PosSql.js(total), "amountPaid", PosSql.js(b.get("amountPaid")), "items", bi);
+            if ("open".equals(b.get("status")) && rounding.active()) {
+                bill.put("rounding", rounding.quoteView(PosSql.dec(b.get("totalAmount")))); // as on a quote; additive
+            }
+            outBills.add(bill);
         }
         return Obj.of("tableId", tableId, "sourceOrderId", order == null ? null : order.get("id"), "lines", outLines,
                 "bills", outBills, "summary", summary(tableTotal + serviceChargeTotal(charged), assignedTotal,
-                        unassignedTotal, paidTotal, fully, openBills, charged),
+                        unassignedTotal, paidTotal, roundingOf(paidInvoices), fully, openBills, charged),
                 "splitActive", !bills.isEmpty());
+    }
+
+    /** What the settled bills were rounded by: more was paid than their share of the tab, or less. */
+    private double roundingOf(List<String> invoiceIds) {
+        return invoiceIds.isEmpty() ? 0 : jdbc.sql("SELECT coalesce(sum(total), 0) FROM \"InvoiceItem\" WHERE"
+                        + " \"invoiceId\" IN (:ids) AND \"organizationId\" = :org AND \"lineKind\" = :kind")
+                .param("ids", invoiceIds).param("org", org()).param("kind", PosRounding.LINE_KIND)
+                .query(BigDecimal.class).single().doubleValue();
     }
 
     /** The tab's whole service charge with its tax (0 when none applies). */
@@ -780,10 +812,11 @@ public class PosSplitService {
     }
 
     private static Map<String, Object> summary(double tableTotal, double assignedTotal, double unassignedTotal,
-            double paidTotal, boolean fully, int openBills, PosServiceCharge.Priced charged) {
+            double paidTotal, double paidRounding, boolean fully, int openBills, PosServiceCharge.Priced charged) {
         Map<String, Object> out = Obj.of("tableTotal", PosSql.js(tableTotal), "assignedTotal", PosSql.js(assignedTotal),
                         "unassignedTotal", PosSql.js(Math.max(0, unassignedTotal)), "paidTotal", PosSql.js(paidTotal),
-                        "outstandingTotal", PosSql.js(Math.max(0, tableTotal - paidTotal)), "fullyAssigned", fully,
+                        "outstandingTotal", PosSql.js(Math.max(0, tableTotal - (paidTotal - paidRounding))),
+                        "fullyAssigned", fully,
                         "openBills", openBills);
         if (charged.charge() != null) {
             out.put("serviceCharge", charged.charge().toMap()); // ADR-S099: additive

@@ -32,12 +32,13 @@ public class DirectStockService {
 
     /** One direct-stock line. */
     public record Line(String productId, String variantId, BigDecimal quantity, BigDecimal unitCost,
-            String batchNumber, String expiryDate, String distStrategy, String notes, String zeroCostReason) {
+            String batchNumber, String expiryDate, String distStrategy, String notes, String zeroCostReason,
+            List<String> serialNumbers) {
 
         /** A line without a zero-cost reason (stock-outs, offline sync). */
         public Line(String productId, String variantId, BigDecimal quantity, BigDecimal unitCost, String batchNumber,
                 String expiryDate, String distStrategy, String notes) {
-            this(productId, variantId, quantity, unitCost, batchNumber, expiryDate, distStrategy, notes, null);
+            this(productId, variantId, quantity, unitCost, batchNumber, expiryDate, distStrategy, notes, null, null);
         }
     }
 
@@ -147,6 +148,7 @@ public class DirectStockService {
             StockMove m = StockMove.of(item.productId(), dto.locationId(), item.quantity()).variant(item.variantId())
                     .unitCost(item.unitCost()).batch(item.batchNumber()).expiry(item.expiryDate())
                     .source("direct_stock_in", code).notes(notes)
+                    .serials(item.serialNumbers())
                     .people(dto.responsibleById(), dto.approvedById()).manual(); // IPR X-3
             Received res = stock.receiveForDocument(m,
                     StockService.GlReceiptContext.stockGain("direct_stock_in", code, Instant.now()));
@@ -217,6 +219,7 @@ public class DirectStockService {
                     .moveType("issue").strategy(item.distStrategy() != null ? item.distStrategy() : "FEFO")
                     .batch(item.batchNumber()).source("direct_stock_out", code).requireAvailable(!allowNegative && !offlineReplay)
                     .notes(item.notes() != null ? item.notes() : dto.notes())
+                    .serials(item.serialNumbers())
                     .people(dto.responsibleById(), dto.approvedById()).manual().honourReservations(null);
             m.acceptShortfall = offlineReplay;
             Issued res = stock.issue(m);

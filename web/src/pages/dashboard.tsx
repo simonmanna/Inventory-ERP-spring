@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useTheme } from '@/components/theme-provider';
 import { usePartnerStats } from '@/features/partners/api';
 import { useProducts } from '@/features/products/api';
+import { REPORT_TIMEOUT } from '@/features/sales/report-center-api';
 import { LedgerFindingsBanner } from '@/features/accounting/LedgerFindingsBanner';
 import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/lib/api';
@@ -114,10 +115,13 @@ interface ActivityItem { id: string; type: string; description: string; amount?:
 interface ReorderRow { productId: string; code: string; name: string; onHand: number; par: number; belowPar: boolean; suggestedOrderQty: number }
 /** `GET /sales/analytics/dashboard` (net invoiced revenue, ADR-S011 S10). */
 interface SalesDash {
-  revenueThisMonth: number; revenueLastMonth: number; growthPercent: number | null;
+  revenueThisMonth: number; revenueLastMonth: number;
+  /** Last month up to the same day, which `growthPercent` compares with; absent from an older API, which compared with all of it. */
+  revenueLastMonthToDate?: number; growthPercent: number | null;
   quotationsPending: { count: number; total: number }; ordersToDeliver: { count: number; total: number };
   ordersToInvoice: number; overdueReceivables: { customers: number; total: number };
-  chart: Array<{ month: string; revenue: number; margin: number }>;
+  /** `margin` is absent for a user who may not see cost. */
+  chart: Array<{ month: string; revenue: number; margin?: number }>;
   /** This month (Sales Analytics). */
   topCustomers: Array<{ partnerId: string; name: string; revenue: number }>;
   /** The chart's 12 months (this panel); absent from an older API, which falls back to this month. */
@@ -162,7 +166,7 @@ export function DashboardPage() {
   /* ── ERP sales (invoiced revenue, quotations, deliveries, receivables). Branch-scoped users get 403: hide. ── */
   const sales = useQuery<SalesDash>({
     queryKey: ['sales', 'analytics', 'dashboard'],
-    queryFn: async () => (await api.get<SalesDash>('/sales/analytics/dashboard')).data,
+    queryFn: async () => (await api.get<SalesDash>('/sales/analytics/dashboard', { timeout: REPORT_TIMEOUT, silentForbidden: true } as object)).data,
     enabled: canSales,
     retry: false,
     refetchInterval: 5 * 60_000,
@@ -239,14 +243,15 @@ export function DashboardPage() {
     const d = sales.data;
     kpis.push(
       { key: 'rev', label: tx('Revenue this month'), value: d ? compactMoney(num(d.revenueThisMonth), currency) : undefined,
-        sub: d ? `${tx('Last month')} ${compactMoney(num(d.revenueLastMonth), currency)}` : undefined, change: d?.growthPercent ?? null,
+        sub: d ? (d.revenueLastMonthToDate === undefined ? `${tx('Last month')} ${compactMoney(num(d.revenueLastMonth), currency)}`
+          : `${tx('Same days last month')} ${compactMoney(num(d.revenueLastMonthToDate), currency)}`) : undefined, change: d?.growthPercent ?? null,
         icon: TrendingUp, href: '/sales/analytics', spark: chart.map((c) => c.revenue), tone: 'blue' },
       ...(seesMargin ? [{ key: 'margin', label: tx('Gross margin'), value: thisMonth ? compactMoney(num(thisMonth.margin), currency) : undefined,
         sub: marginPct != null ? `${marginPct.toFixed(1)}% ${tx('of revenue')}` : tx('This month'), icon: CircleDollarSign, href: '/sales/analytics', tone: 'aqua' as const }] : []),
       { key: 'quotes', label: tx('Open quotations'), value: d ? String(d.quotationsPending.count) : undefined,
         sub: d ? `${compactMoney(num(d.quotationsPending.total), currency)} ${tx('in play')}` : undefined, icon: ClipboardList, href: '/sales/quotations', tone: 'yellow' },
       { key: 'deliver', label: tx('Orders to deliver'), value: d ? String(d.ordersToDeliver.count) : undefined,
-        sub: d ? `${compactMoney(num(d.ordersToDeliver.total), currency)} · ${d.ordersToInvoice} ${tx('to invoice')}` : undefined, icon: Truck, href: '/sales/orders', tone: 'orange' },
+        sub: d ? `${compactMoney(num(d.ordersToDeliver.total), currency)} · ${d.ordersToInvoice} ${tx('to invoice')}` : undefined, icon: Truck, href: '/sales/reports/orders?r=pending-deliveries', tone: 'orange' },
       { key: 'overdue', label: tx('Overdue receivables'), value: d ? compactMoney(num(d.overdueReceivables.total), currency) : undefined,
         sub: d ? `${d.overdueReceivables.customers} ${tx('customers')}` : undefined, icon: AlertCircle, href: '/ar-aging', tone: 'magenta' },
     );
@@ -364,7 +369,7 @@ export function DashboardPage() {
             </Panel>
 
             <Panel delay={120} icon={Users} title={tx('Top customers')} subtitle={tx('By revenue, last 12 months')}
-              action={<Link to="/partners" className="text-xs font-semibold text-primary hover:underline">{tx('Customers')}</Link>}>
+              action={<Link to="/customers" className="text-xs font-semibold text-primary hover:underline">{tx('Customers')}</Link>}>
               {sales.isLoading ? <Skeleton className="h-72 w-full" /> : !topCustomers.length ? (
                 <EmptyState icon={Users} label={tx('No customer revenue yet.')} />
               ) : (
@@ -374,7 +379,7 @@ export function DashboardPage() {
                     return (
                       <li key={c.partnerId} className="group">
                         <div className="flex items-baseline justify-between gap-2 text-sm">
-                          <Link to={`/partners/${c.partnerId}`} className="flex min-w-0 items-center gap-2 hover:underline">
+                          <Link to={`/customers/${c.partnerId}`} className="flex min-w-0 items-center gap-2 hover:underline">
                             <span className="w-4 shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">{i + 1}</span>
                             <span className="truncate font-medium">{c.name}</span>
                           </Link>

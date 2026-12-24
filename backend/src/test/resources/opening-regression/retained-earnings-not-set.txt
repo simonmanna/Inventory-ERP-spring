@@ -1,0 +1,193 @@
+# Journal entries
+
+SALES/{Y-1}/00001  journal SALES  {Y-1}-03-10 12:00:00.000  posted
+    description: Invoice INV-{Y-1}-000001
+    sourceType: invoice
+    sourceId: <invoice>
+    postingType: primary
+    postingKey: invoice:<invoice>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 1000000  Cr 0  partnerId=<Customer A>  description=Invoice INV-{Y-1}-000001  exchangeRate=1  baseDebit=1000000  baseCredit=0  lineNumber=1
+  4100 Sales Revenue  Dr 0  Cr 1000000  partnerId=<Customer A>  description=Revenue  exchangeRate=1  baseDebit=0  baseCredit=1000000  lineNumber=2
+
+# Documents
+number=INV-{Y-1}-000001  type=sales_invoice  status=posted  partnerId=<Customer A>  issueDate={Y-1}-03-10 03:00:00.000  exchangeRate=1  totalAmount=1000000  amountResidual=1000000  sourceKind=manual
+
+# Payments
+
+# Customer deposits
+
+# Stock ledger
+
+# Asset ledger
+
+# Events
+event=invoice.created  times=1
+event=invoice.post  times=1
+event=invoice.posted  times=1
+event=journal.posted  times=1
+event=partner.created  times=1
+event=user.logged_in  times=2
+
+# Audit
+entity=FiscalYear  action=create  times=1
+entity=Partner  action=create  times=1
+entity=SodCheck  action=approve  times=1
+entity=User  action=login  times=2
+entity=invoice  action=post  times=1
+
+# Added to the set-up
+
+# Removed from the set-up
+
+# Answers
+
+## Opening balance of an account
+status 400
+{
+  "message" : "Account mapping 'retained_earnings' is not configured. Set it under Accounting > Account Mapping.",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Opening balance of a customer
+status 400
+{
+  "message" : "Account mapping 'retained_earnings' is not configured. Set it under Accounting > Account Mapping.",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Opening count
+status 400
+{
+  "message" : "Account mapping 'retained_earnings' is not configured. Set it under Accounting > Account Mapping.",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Preview of an opening stock import
+status 200
+{
+  "valid" : false,
+  "previewToken" : null,
+  "rowCount" : 1,
+  "errorCount" : 1,
+  "globalErrors" : [ "Map the opening equity account (retained_earnings) in Accounting > Account mappings before importing opening stock" ],
+  "rows" : [ {
+    "rowNo" : 1,
+    "productId" : "<rice>",
+    "productCode" : "RICE",
+    "productName" : "Rice",
+    "variantId" : null,
+    "variantName" : null,
+    "locationId" : "<shop>",
+    "locationCode" : "SHOP",
+    "locationName" : "Shop",
+    "quantity" : "20",
+    "unitCost" : "3400",
+    "costSource" : "file",
+    "value" : "68000",
+    "batchNumber" : null,
+    "expiryDate" : null,
+    "serialNumbers" : [ ],
+    "errors" : [ ]
+  } ],
+  "errors" : [ ],
+  "batches" : [ {
+    "batchNo" : 1,
+    "locationId" : "<shop>",
+    "locationName" : "Shop",
+    "rowCount" : 1,
+    "totalValue" : "68000",
+    "batchToken" : null,
+    "journal" : {
+      "lines" : [ {
+        "accountId" : "<id 1>",
+        "accountCode" : "1400",
+        "accountName" : "Inventory / Stock Valuation",
+        "debit" : "68000",
+        "credit" : "0",
+        "productId" : "<rice>",
+        "productName" : "Rice"
+      }, {
+        "accountId" : null,
+        "accountCode" : null,
+        "accountName" : null,
+        "debit" : "0",
+        "credit" : "68000",
+        "productId" : null,
+        "productName" : null
+      } ],
+      "totalDebit" : "68000",
+      "totalCredit" : "68000"
+    }
+  } ],
+  "totalValue" : "68000",
+  "journal" : {
+    "journalCode" : "INV",
+    "sourceType" : "opening_stock_import",
+    "description" : "Opening stock (one entry per batch)",
+    "lines" : [ {
+      "accountId" : "<id 1>",
+      "accountCode" : "1400",
+      "accountName" : "Inventory / Stock Valuation",
+      "debit" : "68000",
+      "credit" : "0",
+      "productId" : null,
+      "productName" : null
+    }, {
+      "accountId" : null,
+      "accountCode" : null,
+      "accountName" : null,
+      "debit" : "0",
+      "credit" : "68000",
+      "productId" : null,
+      "productName" : null
+    } ],
+    "totalDebit" : "68000",
+    "totalCredit" : "68000"
+  }
+}
+
+## Preview of an asset import
+status 200
+{
+  "valid" : false,
+  "errors" : [ "Account mapping 'retained_earnings' is not configured. Set it under Accounting > Account Mapping." ],
+  "openingDate" : "{Y-1}-06-30",
+  "depreciatedThrough" : "{Y-1}-06",
+  "costAlreadyPosted" : false,
+  "rows" : [ {
+    "line" : 1,
+    "assetCode" : null,
+    "name" : "truck",
+    "categoryId" : "<category>",
+    "categoryName" : "Vehicles",
+    "cost" : "10000000",
+    "accumulatedDepreciation" : "6000000",
+    "bookValue" : "4000000",
+    "inServiceDate" : "{Y-3}-07-01",
+    "usefulLife" : 60,
+    "monthsUsed" : 24,
+    "salvageValue" : "0",
+    "errors" : [ ]
+  } ],
+  "totals" : {
+    "assets" : 1,
+    "cost" : "10000000",
+    "accumulatedDepreciation" : "6000000",
+    "bookValue" : "4000000"
+  },
+  "journal" : [ ],
+  "previewToken" : null
+}
+
+## Close March
+status 400
+{
+  "message" : "Cannot close 'Mar {Y-1}': no Retained Earnings account configured (set AccountMapping key 'retained_earnings' under Accounting > Account Mapping)",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}

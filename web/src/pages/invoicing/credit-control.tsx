@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { DataTable, type Column } from '@/components/data-table';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
@@ -48,7 +49,7 @@ export function CreditControlPage() {
       ),
     },
     { key: 'creditLimit', header: tx('Limit'), className: 'text-right', render: (r) => (r.creditLimit > 0 ? money(r.creditLimit) : tx('No limit')) },
-    { key: 'openReceivables', header: tx('Open invoices'), className: 'text-right', render: (r) => money(r.openReceivables) },
+    { key: 'openReceivables', header: tx('Open invoices'), className: 'text-right', render: (r) => <>{money(r.openReceivables)}<OldDebtsNote amount={r.oldDebts} className="ml-auto max-w-56 whitespace-normal" /></> },
     { key: 'overdueReceivables', header: tx('Overdue'), className: 'text-right', render: (r) => money(r.overdueReceivables) },
     { key: 'unbilledOrders', header: tx('Unbilled orders'), className: 'text-right', render: (r) => money(r.unbilledOrders + r.uninvoicedDeliveries) },
     { key: 'exposure', header: tx('Exposure'), className: 'text-right font-medium', render: (r) => money(r.exposure) },
@@ -141,6 +142,7 @@ function CreditDialog({ partnerId, onClose }: { partnerId: string; onClose: () =
               <dt className="text-muted-foreground">{tx('Unbilled orders')}</dt><dd className="text-right">{money(data.unbilledOrders)}</dd>
               <dt className="text-muted-foreground">{tx('Uninvoiced deliveries')}</dt><dd className="text-right">{money(data.uninvoicedDeliveries)}</dd>
             </dl>
+            <OldDebtsNote amount={data.oldDebts} />
             {canManage && (
               <div className="space-y-2 border-t pt-3">
                 <Label>{tx('Credit limit (0 = no limit)')}</Label>

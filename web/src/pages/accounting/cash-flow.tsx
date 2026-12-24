@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { useCashFlow, useAccountingMoney } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { firstOfMonth, localDay } from '@/lib/dates';
@@ -114,7 +115,10 @@ export function CashFlowPage() {
               ) : (
                 <>
                   <tr className="border-b">
-                    <td className="py-3 px-5 font-semibold text-xs text-muted-foreground">{tx('Opening Cash Balance')}</td>
+                    <td className="py-3 px-5 font-semibold text-xs text-muted-foreground">
+                      {tx('Opening Cash Balance')}
+                      <span className="block font-normal">{ofWhichOld(data.oldBalances, money)}</span>
+                    </td>
                     <td className="py-3 px-5 text-right font-bold text-lg">{money(data.openingCash)}</td>
                   </tr>
                   <tr className="bg-emerald-50/30">

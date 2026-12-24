@@ -39,15 +39,22 @@ export function money(value?: string | number | null, currency?: string, decimal
   }
 }
 
+const knownDecimals = new Map<string, number>();
+
 /** ISO 4217 minor units for a currency code per the browser's Intl data (fallback 2). */
 export function currencyDecimals(code?: string | null): number {
   if (!code) return 2;
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).resolvedOptions()
-      .maximumFractionDigits ?? 2;
-  } catch {
-    return 2;
+  let decimals = knownDecimals.get(code);
+  if (decimals === undefined) {
+    try {
+      decimals = new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).resolvedOptions()
+        .maximumFractionDigits ?? 2;
+    } catch {
+      decimals = 2;
+    }
+    knownDecimals.set(code, decimals);
   }
+  return decimals;
 }
 
 /**

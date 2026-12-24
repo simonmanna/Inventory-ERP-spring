@@ -4,7 +4,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { usePosChangePin } from '@/features/pos/api';
+import { wasNotified } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
+import { notify } from '@/lib/notify';
 
 interface Props {
   open: boolean;
@@ -28,10 +30,11 @@ export function PosChangePinDialog({ open, onOpenChange }: Props) {
   const handleSubmit = async () => {
     try {
       await changePin.mutateAsync({ currentPin, newPin });
+      notify.success(tx('PIN changed'));
       reset();
       onOpenChange(false);
-    } catch {
-      /* toast handled by interceptor */
+    } catch (e: any) {
+      if (!wasNotified(e)) notify.error(e?.response?.data?.message ?? tx('Failed'));
     }
   };
 

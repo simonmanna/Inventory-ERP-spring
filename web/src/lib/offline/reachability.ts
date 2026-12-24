@@ -1,11 +1,11 @@
 /**
  * ADR-S083 O3 — is the server reachable? One sticky answer for the whole app.
  *
- * A request that got no HTTP answer marks the server unreachable; any answered request (even a 4xx) or a successful
- * health probe marks it reachable again. While unreachable, a light probe runs every `PROBE_MS` so the app notices
- * the server coming back even when nothing else is requesting. Deliberately NOT `navigator.onLine` as the source of
- * truth: a till that hosts the API itself reads "offline" when the cable is out while the server is fine — the
- * browser's events only trigger a probe.
+ * A request that got no HTTP answer, or the error page of a web server in front of the API, marks the server
+ * unreachable; any request the API answered (even a 4xx) or a successful health probe marks it reachable again. While
+ * unreachable, a light probe runs every `PROBE_MS` so the app notices the server coming back even when nothing else is
+ * requesting. Deliberately NOT `navigator.onLine` as the source of truth: a till that hosts the API itself reads
+ * "offline" when the cable is out while the server is fine — the browser's events only trigger a probe.
  */
 import { useSyncExternalStore } from 'react';
 

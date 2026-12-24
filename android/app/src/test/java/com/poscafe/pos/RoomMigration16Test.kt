@@ -22,7 +22,7 @@ import java.io.File
 
 /**
  * v15 → v16 on the JVM: a database built from the exported v15 schema, with a product in it, is opened by Room at
- * v16 through [PosDatabase.MIGRATION_15_16] only. Room validates every table and index against v16 after migrating,
+ * today's version through [PosDatabase.ALL_MIGRATIONS]. Room validates every table and index against it after migrating,
  * so a wrong statement fails here; the product survives; the new indexes and table exist.
  * (The instrumented MigrationTest covers the whole chain on a device.)
  */
@@ -68,12 +68,12 @@ class RoomMigration16Test {
         createV15(file)
 
         val room = Room.databaseBuilder(context, PosDatabase::class.java, file.absolutePath)
-            .addMigrations(PosDatabase.MIGRATION_15_16)
+            .addMigrations(*PosDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {
-            val w = room.openHelper.writableDatabase // migrates and validates against v16
-            assertEquals(16, w.version)
+            val w = room.openHelper.writableDatabase // migrates and validates against the version of the app
+            assertTrue("version ${w.version}", w.version >= 16)
             val product = room.productDao().byCode("5012345678900")!!
             assertEquals("Soda", product.name)
             assertNull("the base unit arrives with the next full pull", product.uomId)

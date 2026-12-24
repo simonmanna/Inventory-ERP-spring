@@ -13,6 +13,7 @@ import {
 import { DataTable, type Column } from '@/components/data-table';
 import { DataTablePagination, ListCard, ListPageHeader, ListToolbar, FilterSelect } from '@/components/list';
 import { useAuthStore } from '@/stores/auth.store';
+import { useStockLocations } from '@/features/inventory/locations';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -304,11 +305,7 @@ function RuleDialog({ onClose }: { onClose: () => void }) {
   const { data: products } = useProducts({ page: 1, pageSize: 50, search: search || undefined });
   const { data: partners } = usePartners({ page: 1, pageSize: 1000 });
   const suppliers = (partners?.data ?? []).filter((p) => p.isSupplier);
-  const { data: locations } = useQuery({
-    queryKey: ['inventory-locations-options'],
-    queryFn: async () =>
-      (await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations')).data.data ?? [],
-  });
+  const { locations } = useStockLocations();
   const [form, setForm] = useState({
     productId: '', locationId: '', minQty: '', maxQty: '', reorderQty: '', supplierId: '', leadTimeDays: '0', autoRequisition: false,
     route: 'buy', sourceLocationId: '',

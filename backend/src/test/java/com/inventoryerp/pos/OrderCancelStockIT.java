@@ -455,4 +455,55 @@ class OrderCancelStockIT extends ApiTestSupport {
             resolver.invalidate(demoOrg);
         }
     }
+
+    // ------------------------------------------------------------------ INV-prod A4
+
+    @Test
+    @DisplayName("INV-prod A4: an order whose stock was issued at confirmation is billed, whatever is left on hand")
+    void issuedOrderIsBilled() {
+        issuedOrderIsBilled("post_commit");
+        // a strict availability check does not ask again for goods that have left either
+        ok(200, "PUT", "/settings/inventory.atpMode", Map.of("value", "strict"));
+        try {
+            issuedOrderIsBilled("strict");
+        } finally {
+            ok(200, "PUT", "/settings/inventory.atpMode", Map.of("value", "post_commit"));
+        }
+    }
+
+    private void issuedOrderIsBilled(String atpMode) {
+        String p = product("Last bottle", false);
+        jdbc.sql("UPDATE \"Product\" SET \"stockPolicy\" = 'block' WHERE id = ?").param(p).update();
+        ok(200, "PUT", "/settings/inventory.allowNegativeStock", Map.of("value", false, "scopeType", "product",
+                "scopeId", p));
+        receive(p, 2, 10, null);
+        String orderId = order(line(p, 2));
+        String job = enqueue(orderId);
+        process(job);
+        assertThat(jobStatus(job)).isEqualTo("done");
+        assertThat(quant(p)).isEqualByComparingTo("0");
+        Res paid = keyed("POST", "/pos/orders/" + orderId + "/settle", Map.of("cashSessionId", sessionId, "tenders",
+                List.of(Map.of("method", "cash", "amount", 200))));
+        assertThat(paid.status()).as(atpMode + " " + paid.raw().body()).isEqualTo(200);
+        assertThat(quant(p)).as("issued once").isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("INV-prod A4: a line added after the issue is still checked before the bill")
+    void lineAddedAfterTheIssueIsChecked() {
+        String p = product("Issued", false);
+        String extra = product("Sold out", false);
+        jdbc.sql("UPDATE \"Product\" SET \"stockPolicy\" = 'block' WHERE id IN (?, ?)").params(p, extra).update();
+        ok(200, "PUT", "/settings/inventory.allowNegativeStock", Map.of("value", false, "scopeType", "product",
+                "scopeId", extra));
+        receive(p, 1, 10, null);
+        String orderId = order(line(p, 1));
+        process(enqueue(orderId));
+        jdbc.sql("INSERT INTO \"OrderItem\" (id, \"organizationId\", \"orderId\", \"productId\", description, quantity,"
+                + " \"unitPrice\", \"updatedAt\") VALUES (?, ?, ?, ?, 'Extra', 1, 100, now())")
+                .params(UUID.randomUUID().toString(), demoOrg, orderId, extra).update();
+        Res bill = keyed("POST", "/pos/orders/" + orderId + "/invoice", Map.of("cashSessionId", sessionId));
+        assertThat(bill.status()).as(bill.raw().body()).isEqualTo(400);
+        assertThat(bill.body().get("message").asString()).startsWith("Insufficient stock for Sold out");
+    }
 }

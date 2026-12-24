@@ -25,6 +25,7 @@ import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
+import { landingPage } from '@/lib/landing-page';
 import { useTranslation } from 'react-i18next';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { tx } from '@/lib/i18n/tx';
@@ -140,7 +141,7 @@ export function LoginPage() {
       }
       setSession(data);
       notify.success(tx('Welcome back, {{firstName}}', { firstName: data.user.firstName }));
-      navigate('/');
+      navigate(landingPage(useAuthStore.getState().hasPermission));
     },
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Sign in failed')),
   });
@@ -151,7 +152,7 @@ export function LoginPage() {
     onSuccess: (data) => {
       setSession(data);
       notify.success(tx('Welcome back, {{firstName}}', { firstName: data.user.firstName }));
-      navigate('/');
+      navigate(landingPage(useAuthStore.getState().hasPermission));
     },
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Invalid MFA code')),
   });

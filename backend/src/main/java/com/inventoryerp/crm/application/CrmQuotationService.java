@@ -37,6 +37,10 @@ public class CrmQuotationService {
         return sales.credit(partnerId, extra);
     }
 
+    public Map<String, Object> creditOfCustomer(String partnerId) {
+        return sales.creditOfCustomer(partnerId);
+    }
+
     public Map<String, Object> create(Map<String, Object> in) {
         return sales.create(in);
     }

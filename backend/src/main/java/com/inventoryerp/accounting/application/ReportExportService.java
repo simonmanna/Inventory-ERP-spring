@@ -3,10 +3,12 @@ package com.inventoryerp.accounting.application;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.openpdf.text.Document;
@@ -100,23 +102,40 @@ public class ReportExportService {
         return new Export("trial-balance-" + java.time.LocalDate.ofInstant(date, zone) + ".csv", body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
+    /**
+     * Open customer invoices. With balances from other books (ADR-S108) two columns more: number and date of the old
+     * invoice.
+     */
     @Transactional(readOnly = true)
     public Export arAgingCsv() {
         String org = TenantContext.organizationId();
         Instant now = Instant.now();
-        List<List<Object>> rows = SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", p.name AS partner, d.\"issueDate\", d.\"dueDate\","
-                        + " d.\"totalAmount\", d.\"amountResidual\" FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\""
+        List<Map<String, Object>> open = SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", p.name AS partner, d.\"issueDate\", d.\"dueDate\","
+                        + " d.\"totalAmount\", d.\"amountResidual\", " + OpeningDocument.oldNumber("d")
+                        + " AS \"oldNumber\", "
+                        + OpeningDocument.oldDate("d")
+                        + " AS \"oldDate\" FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\""
                         + " WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice' AND d.status::text = 'posted'"
-                        + " AND d.\"amountResidual\" > 0 ORDER BY d.\"dueDate\" ASC").param(org))
-                .stream().map(d -> {
-                    Instant due = (Instant) d.get("dueDate");
-                    return List.<Object>of(d.get("documentNumber"), d.get("partner") != null ? d.get("partner") : "",
-                            day((Instant) d.get("issueDate")), due != null ? day(due) : "", bucket(due, now),
-                            toFixed2(SqlRows.dec(d, "totalAmount").doubleValue()),
-                            toFixed2(SqlRows.dec(d, "amountResidual").doubleValue()));
-                })
-                .toList();
-        String body = csv(List.of("documentNumber", "partner", "issueDate", "dueDate", "bucket", "amount", "residual"), rows);
+                        + " AND d.\"amountResidual\" > 0 ORDER BY d.\"dueDate\" ASC").param(org));
+        boolean old = open.stream().anyMatch(d -> d.get("oldNumber") != null || d.get("oldDate") != null);
+        List<List<Object>> rows = open.stream().map(d -> {
+            Instant due = (Instant) d.get("dueDate");
+            List<Object> row = new ArrayList<>(List.<Object>of(d.get("documentNumber"), d.get("partner") != null
+                    ? d.get("partner") : "", day((Instant) d.get("issueDate")), due != null ? day(due) : "",
+                    bucket(due, now), toFixed2(SqlRows.dec(d, "totalAmount").doubleValue()),
+                    toFixed2(SqlRows.dec(d, "amountResidual").doubleValue())));
+            if (old) {
+                row.add(d.get("oldNumber") == null ? "" : d.get("oldNumber"));
+                row.add(d.get("oldDate") == null ? "" : d.get("oldDate").toString());
+            }
+            return row;
+        }).toList();
+        List<String> header = new ArrayList<>(List.of("documentNumber", "partner", "issueDate", "dueDate", "bucket",
+                "amount", "residual"));
+        if (old) {
+            header.addAll(List.of("oldNumber", "oldDate"));
+        }
+        String body = csv(header, rows);
         return new Export("ar-aging-" + day(now) + ".csv", body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
@@ -146,7 +165,9 @@ public class ReportExportService {
         String org = TenantContext.organizationId();
         Map<String, Object> doc = SqlRows.one(jdbc.sql("SELECT d.*, d.\"documentType\"::text AS doc_type, p.name AS partner_name,"
                 + " p.\"taxNumber\" AS partner_tin, p.phone AS partner_phone, p.email AS partner_email,"
-                + " COALESCE(c.code, g.\"currencyCode\") AS currency, COALESCE(c.\"decimalPlaces\", gc.\"decimalPlaces\", 2) AS dp"
+                + " COALESCE(c.code, g.\"currencyCode\") AS currency, COALESCE(c.\"decimalPlaces\", gc.\"decimalPlaces\", 2) AS dp, "
+                + OpeningDocument.is("d") + " AS old, " + OpeningDocument.oldNumber("d") + " AS old_number, "
+                + OpeningDocument.oldDate("d") + " AS old_date"
                 + " FROM \"Document\" d LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\" JOIN \"Organization\" g ON g.id ="
                 + " d.\"organizationId\" LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") LEFT JOIN \"Currency\" gc ON gc.code ="
                 + " g.\"currencyCode\" WHERE d.\"organizationId\" = :org" + (id != null ? " AND d.id = :id" : "") + " LIMIT 1")
@@ -185,7 +206,9 @@ public class ReportExportService {
 
         String type = (String) doc.get("doc_type");
         boolean taxed = SqlRows.dec(doc, "taxAmount").signum() != 0;
-        String title = "sales_invoice".equals(type) ? (taxed ? "TAX INVOICE" : "INVOICE")
+        // a balance from other books (ADR-S108) is no invoice of this company: its paper is the old one
+        boolean old = Boolean.TRUE.equals(doc.get("old"));
+        String title = old ? "OPENING BALANCE" : "sales_invoice".equals(type) ? (taxed ? "TAX INVOICE" : "INVOICE")
                 : "credit_note".equals(type) ? "CREDIT NOTE" : type.toUpperCase();
         PdfPTable head = new PdfPTable(new float[] {3, 2});
         head.setWidthPercentage(100);
@@ -204,12 +227,16 @@ public class ReportExportService {
         PdfPCell meta = cell(null);
         meta.addElement(aligned(title, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 16), Element.ALIGN_RIGHT));
         meta.addElement(aligned("No. " + doc.get("documentNumber"), b10, Element.ALIGN_RIGHT));
+        if (doc.get("old_number") != null || doc.get("old_date") != null) {
+            meta.addElement(aligned("Old invoice" + (doc.get("old_number") == null ? "" : " " + doc.get("old_number"))
+                    + (doc.get("old_date") == null ? "" : " of " + doc.get("old_date")), b10, Element.ALIGN_RIGHT));
+        }
         meta.addElement(aligned("Date: " + docDay((Instant) doc.get("issueDate")), f10, Element.ALIGN_RIGHT));
         if (doc.get("dueDate") != null) {
             meta.addElement(aligned("Due: " + docDay((Instant) doc.get("dueDate")), f10, Element.ALIGN_RIGHT));
         }
         meta.addElement(aligned("Currency: " + cur, f10, Element.ALIGN_RIGHT));
-        if (doc.get("reference") != null && !((String) doc.get("reference")).isEmpty()) {
+        if (!old && doc.get("reference") != null && !((String) doc.get("reference")).isEmpty()) {
             meta.addElement(aligned("Reference: " + doc.get("reference"), f10, Element.ALIGN_RIGHT));
         }
         head.addCell(meta);

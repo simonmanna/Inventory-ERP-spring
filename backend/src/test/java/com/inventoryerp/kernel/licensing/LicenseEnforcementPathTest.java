@@ -58,6 +58,15 @@ class LicenseEnforcementPathTest {
     }
 
     @Test
+    void anybodyCanStopMarketingMessagesAtAnyTime() {
+        // The person on the other side has no part in the company's licence (ADR-S109).
+        assertThat(allowed("/public/crm/marketing/opt-out/token")).isTrue();
+        assertThat(allowed("/public/crm/marketing/unsubscribe/token")).isTrue();
+        assertThat(allowed("/crm/marketing/messages")).isFalse();
+        assertThat(allowed("/public/crm/forms/key/submit")).isFalse();
+    }
+
+    @Test
     void butItCannotCarryOnTradingUnlicensed() {
         // This is the line: finish the open order, do not start another.
         assertThat(allowed("/pos/orders")).isFalse();

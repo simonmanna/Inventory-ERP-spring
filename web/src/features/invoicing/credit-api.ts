@@ -17,6 +17,8 @@ export interface CreditPosition {
   overrideAmount: number;
   headroom: number | null;
   exceeded: boolean;
+  /** Owed from before the company moved to this ERP and in no other figure until that move is finished; absent without any. */
+  oldDebts?: number;
 }
 
 export interface CreditOverride {
