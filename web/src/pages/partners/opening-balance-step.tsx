@@ -6,7 +6,7 @@ import { PERMISSIONS } from '@erp/shared';
 import { OpeningBalanceFields, useMayPostNow, useOpeningDraft } from '@/components/accounting/opening-balance-form';
 import { Button } from '@/components/ui/button';
 import { previewOpeningBalance, refreshAfterOpeningBalance, useOpeningMigration } from '@/features/opening-balances/api';
-import { missingIn, openingLines } from '@/features/opening-balances/form';
+import { formWords, missingIn, openingLines, openKinds } from '@/features/opening-balances/form';
 import { describeApiError } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 import { announceOpeningBalance, saveOpeningBalance } from '@/pages/accounting/opening-balance-dialog';
@@ -14,12 +14,12 @@ import { useAuthStore } from '@/stores/auth.store';
 import { FormSection } from './profile-forms';
 
 /**
- * The opening balance on the form of a new customer (ADR-S108). The balance needs a customer who exists, so the form saves
- * in two steps: {@link check} asks the server about the balance before anything is saved, {@link save} enters it right
- * after the customer is there. Fails that, the customer stays and only the balance is tried again.
+ * The opening balance on the form of a new customer or supplier (ADR-S108). The balance needs somebody who exists, so the
+ * form saves in two steps: {@link check} asks the server about the balance before anything is saved, {@link save} enters it
+ * right after they are there. Fails that, the customer or supplier stays and only the balance is tried again.
  */
 export interface OpeningBalanceStep {
-  /** Something is filled in that has to be saved with the customer. */
+  /** Something is filled in that has to be saved with them. */
   wanted: boolean;
   /** The server would accept what is filled in now. */
   ready: boolean;
@@ -32,14 +32,20 @@ export interface OpeningBalanceStep {
   section: ReactNode;
 }
 
-/** @param customer what the form says about them, and their {@code id} as soon as they are saved */
-export function useOpeningBalanceStep(on: boolean, customer: { id?: string; name: string; receivableAccountId: string | null }): OpeningBalanceStep {
+/** @param partner what the form says about them, and their {@code id} as soon as they are saved */
+export function useOpeningBalanceStep(on: boolean, partner: {
+  whose: 'customer' | 'supplier'; id?: string; name: string; receivableAccountId: string | null; payableAccountId: string | null;
+}): OpeningBalanceStep {
   const qc = useQueryClient();
   const permissions = useAuthStore((s) => s.permissions);
-  const may = on && permissions.includes(PERMISSIONS.openingBalance.create);
+  const may = on && permissions.includes(PERMISSIONS.openingBalance.create) && openKinds(permissions).includes(partner.whose);
   const { data: migration } = useOpeningMigration(may);
-  const newPartner = { name: customer.name.trim() || undefined, receivableAccountId: customer.receivableAccountId ?? undefined };
-  const draft = useOpeningDraft(customer.id ? { partnerId: customer.id } : { newPartner });
+  const newPartner = {
+    name: partner.name.trim() || undefined,
+    ...(partner.whose === 'customer' ? { receivableAccountId: partner.receivableAccountId ?? undefined } : { payableAccountId: partner.payableAccountId ?? undefined }),
+  };
+  const words = formWords(partner.whose);
+  const draft = useOpeningDraft({ whose: partner.whose, ...(partner.id ? { partnerId: partner.id } : { newPartner }) });
   const mayPostNow = useMayPostNow(migration);
   const [busy, setBusy] = useState(false);
   /** Whether the cut-off date is reached, from the last {@link check}: the answer shown on the form may be on its way still. */
@@ -80,7 +86,7 @@ export function useOpeningBalanceStep(on: boolean, customer: { id?: string; name
   if (open) {
     section = (
       <FormSection title={tx('Opening balance')}>
-        <p className="pb-3 text-sm text-muted-foreground">{tx('Did this customer owe you money, or had they paid in advance, before you started here?')}</p>
+        <p className="pb-3 text-sm text-muted-foreground">{words.ask}</p>
         <OpeningBalanceFields draft={draft} migration={migration} />
       </FormSection>
     );
@@ -88,7 +94,7 @@ export function useOpeningBalanceStep(on: boolean, customer: { id?: string; name
     section = (
       <FormSection title={tx('Opening balance')}>
         <p className="text-sm text-muted-foreground">
-          {tx('To enter what customers owed before you started here, set the cut-off date first.')}{' '}
+          {words.noCutOff}{' '}
           <Link className="font-medium text-primary hover:underline" to="/opening-balances">{tx('Opening Balances')}</Link>
         </p>
       </FormSection>
@@ -97,7 +103,7 @@ export function useOpeningBalanceStep(on: boolean, customer: { id?: string; name
   return { wanted: open && draft.form.kind !== 'none', ready: open && draft.ready, busy, check, save, section };
 }
 
-/** Shown in place of the form when the customer is saved and the balance is not: nothing else can be changed or saved twice. */
+/** Shown in place of the form when the customer or supplier is saved and the balance is not: nothing else can be changed or saved twice. */
 export function OpeningBalanceRetry({ name, error, step, onRetry, onLeave }: {
   name: string; error: string; step: OpeningBalanceStep; onRetry: () => void; onLeave: () => void;
 }) {

@@ -15,7 +15,9 @@ import {
   approveOpeningEntry, cancelOpeningEntry, decideOpeningVat, returnOpeningEntry, reverseOpeningEntry, useOpeningAction, useOpeningEntry,
   useOpeningMigration, useOpeningPreview, type OpeningEntry, type OpeningEntryLine, type OpeningEntryWithHistory, type VatStatus,
 } from '@/features/opening-balances/api';
-import { VAT_ANSWERS, approvalStop, fitsForm, inputOf, savedText, statusText, stepText, vatText } from '@/features/opening-balances/form';
+import {
+  VAT_ANSWERS, approvalStop, areaText, entryParts, fitsForm, inputOf, mayEnterAll, savedText, statusText, stepText, vatText, whoseOf,
+} from '@/features/opening-balances/form';
 import { describeApiError } from '@/lib/api-error';
 import { localDay } from '@/lib/dates';
 import { date, dateTime, money, useOrgCurrency } from '@/lib/format';
@@ -44,8 +46,6 @@ export function OpeningBalanceEntryPage() {
 
 function Entry({ entry }: { entry: OpeningEntryWithHistory }) {
   const base = useOrgCurrency();
-  const debt = Number(entry.customerDebt);
-  const advance = Number(entry.customerAdvance);
   const open = entry.status === 'waiting_approval' || entry.status === 'returned';
   return (
     <>
@@ -55,8 +55,7 @@ function Entry({ entry }: { entry: OpeningEntryWithHistory }) {
             {entry.number} <StatusPill tone={ENTRY_TONE[entry.status]}>{statusText(entry.status)}</StatusPill>
           </h1>
           <p className="text-sm text-muted-foreground">{tx('Open in the old books at the start of {{v1}}', { v1: date(entry.cutOffDate) })}</p>
-          {debt > 0 && <p className="text-sm">{tx('Customers owed us')} <strong className="tabular-nums">{money(debt, base)}</strong></p>}
-          {advance > 0 && <p className="text-sm">{tx('Customers had paid in advance')} <strong className="tabular-nums">{money(advance, base)}</strong></p>}
+          {entryParts(entry).map((p) => <p key={p.label} className="text-sm">{p.label} <strong className="tabular-nums">{money(p.amount, base)}</strong></p>)}
           {(entry.reference || entry.notes) && <p className="text-sm text-muted-foreground">{[entry.reference, entry.notes].filter(Boolean).join(' · ')}</p>}
         </div>
         <Actions entry={entry} />
@@ -106,7 +105,7 @@ function Actions({ entry }: { entry: OpeningEntry }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap justify-end gap-2">
-        {editable && may(PERMISSIONS.openingBalance.create) && (
+        {editable && mayEnterAll(entry.lines, permissions) && (
           <>
             <Button size="sm" variant="outline" disabled={cancel.isPending}
               onClick={() => void withReason(tx('Cancel {{v1}}?', { v1: entry.number }), tx('Cancel the entry'), (reason) => cancel.mutateAsync({ id: entry.id, reason }), tx('{{v1}} is cancelled', { v1: entry.number }))}>
@@ -138,7 +137,7 @@ function Actions({ entry }: { entry: OpeningEntry }) {
         title={tx('Approve and post {{v1}}?', { v1: entry.number })}
         description={
           <>
-            <p>{tx('The balances appear on the customers’ accounts at once. A posted entry cannot be edited, only reversed.')}</p>
+            <p>{tx('The balances are in the books at once. A posted entry cannot be edited, only reversed.')}</p>
             {migration && migration.postedEntries === 0 && <p>{tx('This is the first opening balance: it locks the books before {{v1}}.', { v1: date(entry.cutOffDate) })}</p>}
           </>
         }
@@ -149,13 +148,21 @@ function Actions({ entry }: { entry: OpeningEntry }) {
         onOpenChange={(o) => { if (!o) close(); }}
       />
       {asked?.what === 'correct' && migration && (
-        <OpeningBalanceDialog migration={migration} correcting={asked.entry} customer={{ id: asked.entry.lines[0].partnerId, name: asked.entry.lines[0].partnerName }} onClose={close} />
+        <OpeningBalanceDialog migration={migration} correcting={asked.entry} partner={partnerOf(asked.entry.lines[0])} onClose={close} />
       )}
       {asked?.what === 'reverse' && <ReverseDialog entry={asked.entry} onClose={close} />}
       {dialog}
     </div>
   );
 }
+
+/** The customer or supplier of a line; none for an account. */
+function partnerOf(l: OpeningEntryLine) {
+  const whose = whoseOf(l.area);
+  return whose === 'account' || !l.partnerId ? undefined : { whose, id: l.partnerId, name: l.partnerName ?? '' };
+}
+
+const holderName = (l: OpeningEntryLine) => l.partnerName ?? `${l.accountCode ?? ''} ${l.accountName ?? ''}`.trim();
 
 /** Take a posted entry back, or some of its balances. The ledger keeps both, and the old numbers can be entered again. */
 function ReverseDialog({ entry, onClose }: { entry: OpeningEntry; onClose: () => void }) {
@@ -184,7 +191,7 @@ function ReverseDialog({ entry, onClose }: { entry: OpeningEntry; onClose: () =>
       <DialogContent className="max-h-[90vh] w-[calc(100vw-1.5rem)] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{tx('Reverse {{v1}}', { v1: entry.number })}</DialogTitle>
-          <DialogDescription>{tx('The balances disappear from the customers’ accounts, and both entries stay in the ledger. A balance that was paid or used already cannot be reversed.')}</DialogDescription>
+          <DialogDescription>{tx('The balances are taken out again, and both entries stay in the ledger. A balance that was paid or used already cannot be reversed.')}</DialogDescription>
         </DialogHeader>
         {standing.length > 1 && (
           <ul className="max-h-60 divide-y overflow-y-auto rounded-lg border">
@@ -196,7 +203,7 @@ function ReverseDialog({ entry, onClose }: { entry: OpeningEntry; onClose: () =>
                     if (e.target.checked) next.add(l.id); else next.delete(l.id);
                     setPicked(next);
                   }} />
-                  <span className="min-w-0 flex-1 truncate">{l.partnerName}{l.reference ? ` · ${l.reference}` : ''}</span>
+                  <span className="min-w-0 flex-1 truncate">{holderName(l)}{l.reference ? ` · ${l.reference}` : ''}</span>
                   <span className="tabular-nums">{money(l.amount, l.currencyCode)}</span>
                 </label>
               </li>
@@ -221,17 +228,19 @@ function ReverseDialog({ entry, onClose }: { entry: OpeningEntry; onClose: () =>
 
 function Lines({ entry }: { entry: OpeningEntry }) {
   const permissions = useAuthStore((s) => s.permissions);
-  // the page of the customer shows old balances to those who may see their invoices
-  const tab = permissions.includes(PERMISSIONS.invoice.read) ? '?tab=opening-balance' : '';
+  // the page of a customer or supplier shows old balances to those who may see their invoices or bills
+  const mayTab = { customer: permissions.includes(PERMISSIONS.invoice.read), supplier: permissions.includes(PERMISSIONS.expense.read) };
   const mayDecide = permissions.includes(PERMISSIONS.openingBalance.approve);
   const mayLedger = permissions.includes(PERMISSIONS.journalEntry.read);
   const { ask, dialog } = useAsk();
   const decide = useOpeningAction(decideOpeningVat);
   const head = 'px-3 py-2 text-start text-xs font-medium text-muted-foreground';
+  const kinds = new Set(entry.lines.map((l) => whoseOf(l.area)));
+  const about = kinds.size > 1 ? tx('For') : kinds.has('customer') ? tx('Customer') : kinds.has('supplier') ? tx('Supplier') : tx('Account');
 
   const decideVat = async (l: OpeningEntryLine) => {
     const status = await ask({
-      title: tx('VAT on the advance of {{v1}}', { v1: l.partnerName }),
+      title: tx('VAT on the advance of {{v1}}', { v1: holderName(l) }),
       description: tx('Was the VAT on this advance already declared to the tax authority?'),
       input: 'select',
       options: VAT_ANSWERS().filter((a) => a.value === 'not_declared' || a.value === 'not_applicable').map((a) => [a.value, a.label]),
@@ -251,29 +260,33 @@ function Lines({ entry }: { entry: OpeningEntry }) {
       <table className="w-full text-sm">
         <thead className="bg-muted/40">
           <tr>
-            <th className={head}>{tx('Customer')}</th><th className={head}>{tx('Old number')}</th><th className={head}>{tx('Date')}</th><th className={head}>{tx('Due date')}</th>
+            <th className={head}>{about}</th><th className={head}>{tx('Old number')}</th><th className={head}>{tx('Date')}</th><th className={head}>{tx('Due date')}</th>
             <th className={`${head} text-end`}>{tx('Amount')}</th><th className={`${head} text-end`}>{tx('Still open')}</th><th className={head}>{tx('Posted as')}</th>
           </tr>
         </thead>
         <tbody>
           {entry.lines.map((l) => {
-            const left = l.document?.amountResidual ?? l.deposit?.available;
+            const left = l.document?.amountResidual ?? l.deposit?.available ?? l.payment?.available;
             const gone = l.status === 'reversed';
+            const whose = whoseOf(l.area);
             return (
               <tr key={l.id} className="border-t align-top">
                 <td className="px-3 py-2">
-                  <Link className="font-medium text-primary hover:underline" to={`/customers/${l.partnerId}${tab}`}>{l.partnerName}</Link>
-                  <span className="block text-xs text-muted-foreground">{l.area === 'customer_debt' ? tx('Owes us') : tx('Paid in advance')}{l.description ? ` · ${l.description}` : ''}</span>
+                  {whose === 'account' ? <span className="font-medium">{holderName(l)}</span>
+                    : <Link className="font-medium text-primary hover:underline" to={`/${whose}s/${l.partnerId}${mayTab[whose] ? '?tab=opening-balance' : ''}`}>{holderName(l)}</Link>}
+                  <span className="block text-xs text-muted-foreground">{areaText(l)}{l.description ? ` · ${l.description}` : ''}</span>
                 </td>
-                <td className="px-3 py-2">{l.reference ?? <span className="text-muted-foreground">{tx('Old total')}</span>}</td>
+                <td className="px-3 py-2">{l.reference ?? <span className="text-muted-foreground">{whose === 'account' ? '-' : tx('Old total')}</span>}</td>
                 <td className="whitespace-nowrap px-3 py-2">{date(l.oldDate)}</td>
                 <td className="whitespace-nowrap px-3 py-2">{date(l.dueDate)}</td>
                 <td className={`whitespace-nowrap px-3 py-2 text-end tabular-nums ${gone ? 'line-through' : ''}`}>{money(l.amount, l.currencyCode)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{gone || left == null ? '-' : money(left, l.currencyCode)}</td>
                 <td className="px-3 py-2">
                   {gone ? <span className="text-muted-foreground">{tx('Reversed')}{l.reversal?.reason ? `: ${l.reversal.reason}` : ''}</span>
-                    : l.document ? <Link className="text-primary hover:underline" to={`/invoices/${l.document.id}`}>{l.document.number}</Link>
-                      : l.deposit ? <Link className="text-primary hover:underline" to="/sales/deposits">{l.deposit.number}</Link> : '-'}
+                    : l.document ? <Link className="text-primary hover:underline" to={`/${whose === 'supplier' ? 'vendor-bills' : 'invoices'}/${l.document.id}`}>{l.document.number}</Link>
+                      : l.deposit ? <Link className="text-primary hover:underline" to="/sales/deposits">{l.deposit.number}</Link>
+                        : l.payment ? <Link className="text-primary hover:underline" to={`/payments/${l.payment.id}`}>{l.payment.number}</Link>
+                          : l.journalEntry ? null : '-'}
                   {l.journalEntry && !gone && (
                     <span className="block text-xs text-muted-foreground">
                       {mayLedger ? <Link className="hover:underline" to={`/journal-entries/${l.journalEntry.id}`}>{l.journalEntry.entryNumber}</Link> : l.journalEntry.entryNumber}
@@ -326,7 +339,7 @@ function Trail({ entry: e }: { entry: OpeningEntryWithHistory }) {
 /** What approving would post, and what the server would object to. */
 function Preview({ entry }: { entry: OpeningEntry }) {
   const permissions = useAuthStore((s) => s.permissions);
-  const may = permissions.includes(PERMISSIONS.openingBalance.create) || permissions.includes(PERMISSIONS.openingBalance.approve);
+  const may = permissions.includes(PERMISSIONS.openingBalance.approve) || mayEnterAll(entry.lines, permissions);
   const body = useMemo(() => ({ lines: entry.lines.map(inputOf), entryId: entry.id }), [entry]);
   const { data, error } = useOpeningPreview(may ? body : null);
   if (error) {
