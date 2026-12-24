@@ -1427,6 +1427,8 @@ the same rule as `ProductVariantService.resolve`.
   customer". The screen switches Payment to Cash and disables "On credit" while the walk-in is selected.
 - **Label.** The sidebar, list title and breadcrumb say "Sales Orders", and one order is a "Sales Order" (owner
   2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
+- **Menu order.** Under Sales the sub-headings are Selling, Billing & Receipts, Delivery & Returns, Reporting,
+  Configuration (owner 2026-12-24; billing used to follow delivery).
 
 **Tests:** `SalesWalkInCustomerIT`.
 
