@@ -261,6 +261,124 @@ class TillRateIT extends AccountingFixtures {
         assertThat(okAs(s.b(), 200, "GET", "/pos/till-rates/history", null)).isEmpty();
     }
 
+    Map<String, Object> confirmed(Map<String, Object> body) {
+        body.put("confirmLargeChange", true);
+        return body;
+    }
+
+    @Test
+    @DisplayName("a rate far from the one in force is refused with both figures until it is confirmed")
+    void largeChange() {
+        Shop s = shop(false);
+        enter(s, 3750, 3800, "Opening rate");
+        enter(s, 4100, 4150, "Up by less than a tenth");
+
+        Res typo = as(s.b(), "POST", "/pos/till-rates", rate(s, 41000, 41500, "One zero too many"));
+        assertThat(typo.status()).as(typo.raw().body()).isEqualTo(409);
+        assertThat(typo.body().get("code").asString()).isEqualTo("TILL_RATE_LARGE_CHANGE");
+        assertThat(typo.body().get("message").asString()).isEqualTo("The new " + s.ccy() + " rate 41000 is 900 % above the"
+                + " one in force (4100). The new " + s.ccy() + " rate for giving change 41500 is 900 % above the one in"
+                + " force (4150). Check it, and confirm it if it is right");
+        assertThat(dec(typo.body().get("limitPct"))).isEqualByComparingTo("10");
+        JsonNode buy = typo.body().get("changes").get(0);
+        assertThat(buy.get("side").asString()).isEqualTo("buy");
+        assertThat(buy.get("comparedWith").asString()).isEqualTo("inForce");
+        assertThat(dec(buy.get("other"))).isEqualByComparingTo("4100");
+        assertThat(dec(buy.get("changePct"))).isEqualByComparingTo("900");
+        assertThat(typo.body().get("changes")).hasSize(2);
+
+        // one side alone, and down as well as up
+        Res down = as(s.b(), "POST", "/pos/till-rates", rate(s, 3500, 4150, "Fell overnight"));
+        assertThat(down.status()).as(down.raw().body()).isEqualTo(409);
+        assertThat(down.body().get("changes")).hasSize(1);
+        assertThat(down.body().get("message").asString()).contains("rate 3500 is 14.6 % below the one in force (4100)");
+        assertThat(okAs(s.b(), 200, "GET", "/pos/till-rates/history?currencyCode=" + s.ccy(), null))
+                .as("a refused rate is not stored").hasSize(4);
+
+        okAs(s.b(), 201, "POST", "/pos/till-rates", confirmed(rate(s, 3500, 4150, "Fell overnight")));
+        assertThat(dec(tillCurrency(s).get("buy").get("rate"))).isEqualByComparingTo("3500");
+    }
+
+    @Test
+    @DisplayName("the first rate of a currency replaces none: its two sides are held against each other")
+    void firstRateChecksItsSides() {
+        Shop s = shop(false);
+        Res typo = as(s.b(), "POST", "/pos/till-rates", rate(s, 3750, 38000, "Opening rate"));
+        assertThat(typo.status()).as(typo.raw().body()).isEqualTo(409);
+        assertThat(typo.body().get("changes")).hasSize(1);
+        assertThat(typo.body().get("changes").get(0).get("comparedWith").asString()).isEqualTo("buyRate");
+        assertThat(typo.body().get("message").asString()).startsWith("The new " + s.ccy() + " rate for giving change 38000"
+                + " is 913.3 % above the rate for taking payment (3750)");
+        assertThat(enter(s, 3750, 3800, "Opening rate").get("status").asString()).isEqualTo("approved");
+    }
+
+    @Test
+    @DisplayName("the company sets from which change on a rate is confirmed; saving the approval alone keeps it")
+    void ownLimit() {
+        Shop s = shop(false);
+        assertThat(dec(okAs(s.b(), 200, "GET", "/pos/till-rates/policy", null).get("largeChangePct")))
+                .isEqualByComparingTo("10");
+        enter(s, 100, 101, "Opening rate");
+        okAs(s.b(), 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false, "largeChangePct", 2.5));
+        assertThat(refused(s, 409, rate(s, 103, 104, "A small step"))).contains("TILL_RATE_LARGE_CHANGE");
+        okAs(s.b(), 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", true));
+        JsonNode policy = okAs(s.b(), 200, "GET", "/pos/till-rates/policy", null);
+        assertThat(policy.get("requireApproval").asBoolean()).isTrue();
+        assertThat(dec(policy.get("largeChangePct"))).as("kept").isEqualByComparingTo("2.5");
+        assertThat(dec(okAs(s.b(), 200, "GET", "/pos/till-currencies/setup", null).get("largeChangePct")))
+                .as("the settings screen shows it").isEqualByComparingTo("2.5");
+        okAs(s.b(), 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false, "largeChangePct", 50));
+        enter(s, 140, 141, "A large step this company does not ask about");
+        assertThat(as(s.b(), "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false, "largeChangePct", -1))
+                .status()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("who may approve is told that a rate waits, and sees the pair, the old rate, the reason and who asks")
+    void approversAreTold() {
+        Shop s = shop(true);
+        String checker = secondAdmin(s.b());
+        enter(s, 3750, 3800, "Opening rate");
+        String first = okAs(s.b(), 200, "GET", "/pos/till-rates/history?currencyCode=" + s.ccy(), null).get(0).get("id")
+                .asString();
+        assertThat(call("POST", "/currencies/rates/" + first + "/approve", null, checker).status()).isEqualTo(200);
+        enter(s, 3800, 3850, "Bank moved");
+
+        List<Map<String, Object>> told = inTenant(s.b().org(), s.b().ownerId(), () -> jdbc.sql("SELECT \"userId\", title,"
+                + " body, payload::text AS payload FROM \"Notification\" WHERE \"organizationId\" = ? AND payload ->>"
+                + " 'kind' = 'till_rate_pending' ORDER BY \"createdAt\"").param(s.b().org()).query().listOfRows());
+        assertThat(told).as("one notice per rate, to the approver only").hasSize(2);
+        assertThat(told).noneMatch(n -> s.b().ownerId().equals(n.get("userId")));
+        assertThat((String) told.get(1).get("title")).contains(s.ccy()).contains("waits for approval");
+        assertThat((String) told.get(1).get("body")).isEqualTo("1 " + s.ccy() + " = 3800 " + s.base() + ", for change 3850."
+                + " Now in force: 3750, for change 3800. Reason: Bank moved");
+        assertThat((String) told.get(1).get("payload")).contains("\"/currency\"");
+
+        Res waiting = call("GET", "/currencies/rates?status=pending", null, checker);
+        assertThat(waiting.status()).isEqualTo(200);
+        List<JsonNode> rows = new java.util.ArrayList<>();
+        waiting.body().forEach(r -> {
+            if (s.ccy().equals(r.path("fromCode").asString(""))) {
+                rows.add(r);
+            }
+        });
+        assertThat(rows).hasSize(2);
+        for (JsonNode r : rows) {
+            assertThat(r.get("toCode").asString()).isEqualTo(s.base());
+            assertThat(r.get("reason").asString()).isEqualTo("Bank moved");
+            assertThat(r.get("createdByName").asString()).isNotBlank();
+            assertThat(dec(r.get("previousRate"))).isEqualByComparingTo(
+                    "till_buy".equals(r.get("rateType").asString()) ? "3750" : "3800");
+        }
+
+        // nobody has to be told of a rate that is in force as entered
+        Shop alone = shop(false);
+        enter(alone, 100, 101, "Opening rate");
+        assertThat(inTenant(alone.b().org(), alone.b().ownerId(), () -> jdbc.sql("SELECT count(*) FROM \"Notification\""
+                + " WHERE \"organizationId\" = ? AND payload ->> 'kind' = 'till_rate_pending'").param(alone.b().org())
+                .query(Long.class).single())).isZero();
+    }
+
     @Test
     @DisplayName("a company sees and decides only its own till rates")
     void tenantIsolation() {

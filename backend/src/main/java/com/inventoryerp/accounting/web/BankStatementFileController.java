@@ -34,7 +34,7 @@ public class BankStatementFileController {
     @RequirePermissions(Permissions.BANK_ACCOUNT__UPDATE)
     public Map<String, Object> importFile(@RequestParam String bankAccountId,
             @RequestParam(required = false) String currencyCode,
-            @RequestParam(required = false) @OneOf({"auto", "csv", "mt940", "camt053"}) String format,
+            @RequestParam(required = false) @OneOf({"auto", "csv", "excel", "mt940", "camt053"}) String format,
             @RequestParam(required = false, defaultValue = "false") boolean dryRun,
             @RequestPart(value = "file", required = false) MultipartFile file) throws IOException {
         if (file == null) {

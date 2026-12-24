@@ -29,7 +29,7 @@ const ReturnDetailPage = lazy(() => import('./ReturnsPages').then((m) => ({ defa
 const ReturnsPage = lazy(() => import('./ReturnsPages').then((m) => ({ default: m.ReturnsPage })));
 const CollectionsPage = lazy(() => import('./CollectionsPage').then((m) => ({ default: m.CollectionsPage })));
 const AgreementsPage = lazy(() => import('./AgreementsPages').then((m) => ({ default: m.AgreementsPage })));
-const CommissionsPage = lazy(() => import('./AgreementsPages').then((m) => ({ default: m.CommissionsPage })));
+const CommissionsPage = lazy(() => import('./commissions/CommissionsPage').then((m) => ({ default: m.CommissionsPage })));
 const AnalyticsPage = lazy(() => import('./AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
 const PresentationPage = lazy(() => import('./PresentationPage').then((m) => ({ default: m.PresentationPage })));
 const PortalAccessPage = lazy(() => import('./PortalAccessPage').then((m) => ({ default: m.PortalAccessPage })));

@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -26,7 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * File storage + signed downloads (port of {@code files.service.ts}). Keys are
  * {@code <orgId>/<yyyy-mm-dd>/<32 hex><ext>}; download URLs are HMAC-SHA256(JWT_ACCESS_SECRET) over
- * {@code id:expires:organizationId}, valid one hour.
+ * {@code id:expires:organizationId}, valid up to one hour.
  *
  * <p>DM-0 hardening (ADR-S044, deviation from Nest): a signed URL is only issued for a file of the caller's
  * organization and the token is bound to the file's organization; executable and active-content uploads are refused.
@@ -35,6 +36,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class FilesService {
 
     private static final long SIGN_TTL_MS = 60 * 60 * 1000;
+
+    /**
+     * The signed address of a file stays the same for this long. A new address on every answer made a till download
+     * every product picture again each time it read its product list, until the download limit left all tiles empty.
+     */
+    private static final long SIGN_STEP_MS = 15 * 60 * 1000;
 
     /** Extensions never accepted (executables, scripts, active web content). */
     static final java.util.Set<String> BLOCKED_EXTENSIONS = java.util.Set.of(".exe", ".dll", ".bat", ".cmd", ".com",
@@ -124,12 +131,24 @@ public class FilesService {
         if (currentOrg != null && !fileOrg.isEmpty() && !fileOrg.equals(currentOrg)) {
             throw ApiException.notFound("File not found");
         }
-        long exp = System.currentTimeMillis() + SIGN_TTL_MS;
+        long exp = signExpiry(System.currentTimeMillis());
         String sig = hmac(fileId + ":" + exp + ":" + fileOrg);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("url", "/api/v1/files/" + fileId + "/download?token=" + sig + "&expires=" + exp);
         out.put("expiresAt", JsonConfig.toJsIso(Instant.ofEpochMilli(exp)));
         return out;
+    }
+
+    /** When a link signed at {@code now} expires: at most one hour, at least 45 minutes, equal within a quarter hour. */
+    static long signExpiry(long now) {
+        return now - Math.floorMod(now, SIGN_STEP_MS) + SIGN_TTL_MS;
+    }
+
+    /** How long a link with this {@code expires} still works; zero once it is over. */
+    static Duration timeLeft(String expires) {
+        double exp = com.inventoryerp.kernel.common.JsNumbers.number(expires);
+        long left = Double.isNaN(exp) || Double.isInfinite(exp) ? 0 : (long) exp - System.currentTimeMillis();
+        return Duration.ofSeconds(Math.max(0, left / 1000));
     }
 
     /** Verify the signed URL; the token is the authorization (public route). */

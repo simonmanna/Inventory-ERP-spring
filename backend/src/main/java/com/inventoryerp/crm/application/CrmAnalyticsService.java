@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -171,8 +172,8 @@ public class CrmAnalyticsService {
     public Map<String, Object> getPartner360(String partnerId) {
         Map<String, Object> completed = jdbc.sql("SELECT count(*) AS n, SUM(\"totalAmount\") AS total, MAX(\"issueDate\")"
                 + " AS last FROM \"Document\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND status::text IN"
-                + " ('posted', 'paid') AND \"documentType\"::text IN ('sales_invoice', 'proforma_invoice')")
-                .params(org(), partnerId).query().singleRow();
+                + " ('posted', 'paid') AND \"documentType\"::text IN ('sales_invoice', 'proforma_invoice') AND "
+                + OpeningDocument.not("\"Document\"")).params(org(), partnerId).query().singleRow();
         Object receivable = jdbc.sql("SELECT SUM(\"amountResidual\") AS total FROM \"Document\" WHERE \"organizationId\" = ? AND"
                 + " \"partnerId\" = ? AND status = 'posted' AND \"paymentStatus\"::text IN ('not_paid', 'partial')")
                 .params(org(), partnerId).query().listOfRows().getFirst().get("total");

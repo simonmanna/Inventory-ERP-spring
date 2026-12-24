@@ -378,6 +378,12 @@ class IprReview1IT extends InventoryAuditSupport {
             Res self = keyedRes(makerToken, "POST", "/inventory/opening-stock/import", body);
             assertThat(self.status()).as(self.raw().body()).isEqualTo(403);
             assertThat(self.body().get("message").asString()).startsWith("Separation of duties");
+            // the screen previews before every import: the second person checks the same file, then imports it
+            Res checked = call("POST", "/inventory/opening-stock/preview", Map.of("rows", rows), checkerToken);
+            assertThat(checked.body().get("previewToken").asString()).isEqualTo(token);
+            assertThat(call("POST", "/inventory/opening-stock/preview", Map.of("rows", rows), makerToken).status())
+                    .isEqualTo(200);
+            assertThat(keyedRes(makerToken, "POST", "/inventory/opening-stock/import", body).status()).isEqualTo(403);
             Res other = keyedRes(checkerToken, "POST", "/inventory/opening-stock/import", body);
             assertThat(other.status()).as(other.raw().body()).isIn(200, 201);
         } finally {

@@ -4,6 +4,7 @@ import { AddIcon } from '@/components/ui/add-icon';
 import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { DataTable, type Column } from '@/components/data-table';
+import { OldDocumentNote } from '@/components/accounting/old-balances';
 import {
   DataTablePagination, DateRangeFilter, ExportMenu, FilterChips, FilterSelect, ListCard,
   ListPageHeader, ListToolbar, SearchInput, StatusPill, dateRangeLabel, describeFilters,
@@ -105,6 +106,7 @@ export function InvoicesPage() {
       render: (inv) => (
         <Link to={`/invoices/${inv.id}`} className="font-medium text-primary hover:underline">
           {inv.documentNumber}
+          <OldDocumentNote doc={inv} />
         </Link>
       ),
     },

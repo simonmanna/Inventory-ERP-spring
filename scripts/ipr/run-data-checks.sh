@@ -69,7 +69,7 @@ set +e
 {
   printf "SET default_transaction_read_only = on;\nSET statement_timeout = '%s';\n" "${STATEMENT_TIMEOUT:-10min}"
   printf "BEGIN READ ONLY;\nSELECT current_database() AS database, now() AS checked_at, version() AS server;\n"
-  [[ -n "$flyway" ]] && printf "SELECT max(installed_rank) AS flyway_rows, max(version::int) FILTER (WHERE version ~ '^[0-9]+\$')\n  AS flyway_head FROM flyway_schema_history;\n"
+  [[ -n "$flyway" ]] && printf "SELECT max(installed_rank) AS flyway_rows, (array_agg(version ORDER BY string_to_array(version, '.')::int[] DESC)\n  FILTER (WHERE version ~ '^[0-9.]+\$'))[1] AS flyway_head FROM flyway_schema_history;\n"
   cat "$SQL"
   printf "\nROLLBACK;\n"
 } | run_psql --echo-queries >> "$OUT" 2>&1

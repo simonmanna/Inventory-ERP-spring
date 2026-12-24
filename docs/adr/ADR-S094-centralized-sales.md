@@ -393,6 +393,15 @@ AD-2 decides. **Nothing is built before AD-2.**
   trip → sale order of the delivery commands is unchanged. Test LO-1 holds the sale on a separate connection and shows
   that each reaction waits for it before it touches a line. Without the fix, the test fails with "could not obtain lock
   on row".
+
+  **Invoices take the sale first too (2026-12-23).** Posting or cancelling an invoice of a sale, and posting a credit
+  note on it, took the document, the gap-free number and the ledger first and reached the sale last, when they queued
+  the fiscal document (its foreign key takes a key-share lock on the sale). A reaction that held the sale and was
+  waiting for the ledger closed the circle: HTTP 409 on posting an invoice right after a delivery or another invoice of
+  the same sale (found in CI, `SalesDownPaymentVatIT`). `InvoicePostGuard.lockSource` is now called in those three
+  transactions before anything is locked (after the approval gate, which writes its request in a transaction of its
+  own), and sales locks the sale there. Test LO-2 shows that each of them waits for the sale before it holds the
+  document.
 - **Credit undelivered.** New route `POST /sales/orders/{id}/lines/{lineId}/credit-undelivered`:
   - needs `sales:order:close_short` **and** `sales:credit_note:write`; Idempotency-Key and reason required.
   - For each posted invoice of the line, newest first, it posts a quantity credit note against that invoice. The credit
@@ -434,7 +443,7 @@ F7  POS (unchanged): checkout journal + receipt; async stock job; refund = GL re
   zone, so the run can be made days later and still describe that day:
   - A = max(D − R − W − N, 0);
   - D = net dispatched: trip loads dispatched by then, less what came back on them by then (POD bring-back, whole-load
-    return);
+    return). Once the proof of delivery is in, D is what the sale can bill (revision 2026-12-22, §9.4);
   - R = goods received back on returns by then (received − rejected);
   - W = quantities credited without a return (write-off claims closed by then with a credit note or a refund);
   - N = net invoiced: regular invoice links less credit-note links. A document counts only if its journal was posted by
@@ -468,7 +477,8 @@ F7  POS (unchanged): checkout journal + receipt; async stock job; refund = GL re
   from 1 Dec. Without the accrual, November would carry the COGS and December the revenue.
 - **Records**: `SalesUnbilledAccrual` (number `UBA-<year>-nnnn`; one posted accrual per organization and period end,
   enforced by a partial unique index and an advisory lock) and `SalesUnbilledAccrualLine` (each sale line with its D,
-  R, W and N, the accrued quantity, rate, unit amount and amount). Both under row-level security.
+  R, W and N, the accrued quantity, rate, unit amount and amount). Both under row-level security. What was dispatched and
+  cannot be invoiced is D − R − W − N less the accrued quantity (`qtyNotBillable` in the answers).
 - **Cancel** (`POST /sales/unbilled-accruals/:id/cancel`, `journal_entry:reverse`, reason required): reverses both
   entries with `PostingService.reverse` (each on its entry's date while that period is open, else today). The row
   stays, as `cancelled`, and the day is free for a new accrual. A second accrual for a day that has one is refused:
@@ -1705,7 +1715,7 @@ V739; no route changed. Report keys and tests are named in `docs/PORT_STATUS.md`
   is a user.
 - POS refunds and settled voids are negative lines on the refund date, from `PosRefund.items`.
 - Cost comes from the POS stock issue (`pos_invoice`, `pos_order`), else the product's cost price.
-- POS lines without a product (menu items) stay out of the product-based fact; they are in `reporting.sales_register`.
+- POS lines without a product (menu items) were left out of the fact at first; see "Revision 2026-12-22" below.
 - Write-offs are bad debts, not returns. POS rows open `/pos/receipts`.
 
 **Functional amounts at the carrying rate** (refinement of the FX rule in §9.2):
@@ -1756,6 +1766,47 @@ branch-restricted users, read-only):
 - `bi.sales_lines` gains `channel` and `functionalSubtotal`, appended after its existing columns.
 - The channel rule is written out in each view, because the Superset reader reads only `bi`.
   `SalesCentralReportingIT` keeps the views in step with the report center.
+
+**Revision 2026-12-22** (report filters and reliability; no migration, no route or parameter removed):
+- **What is counted.** The fact holds every line that posts to revenue: products, menu items, the till's service charge
+  and invoice lines without a product. Net sales therefore equal the ledger (R5a + R5b) without a bridge. Item type
+  (`product`, `menu`, `charge`) is a filter and a dimension.
+- **Till sales in the billing reports.** Invoice, collection, tax, aging and return reports read documents and till sales
+  through one source (`SalesBills`), so their totals agree with R5a–R5d.
+- **Returns without a receipt** (`PosNoReceiptReturn`) are returns on their day (channel `pos`) in the fact, the return,
+  credit-note and refund reports and in R5b. Cash paid back this way lowers cash collected. They never touch a
+  commission: no sale is known.
+- **Cost of a return.** A return takes cost back only when the goods came back into stock. Goods thrown away or left with
+  the customer stay a cost, as in the ledger (R5e). What was invoiced and never left stock is taken back once.
+- **Paid, credited, written off.** Paid is the money kept, after refunds. A write-off is a bad debt, shown apart from
+  what was credited, on the invoice, billing and credit note reports.
+- **Deposits** are cash collected on the day they are received, as M4 (§9.1) says; paying one back is a refund and using it
+  on an invoice brings no new money. The reports, the collection targets, the presentation and the performance module read
+  it from one query (`SalesBillingReports.cashCollected`).
+- **Customers** are those who bought. One who only returned something is none, and an opening balance is no purchase.
+- **Quantities** are in the product's base unit.
+- **Balances on a past day** are rebuilt from receipts, credit notes, till refunds and write-offs up to that day. Columns
+  of today's balance say "now".
+- **Period comparison.** A week, month, quarter or year is compared with the one before it, a running one with the same
+  stretch of the one before; other days with as many days before (`SalesReportKit.Span`). What a period stands for is said by
+  the page that chose it (`span`), because in January the same dates are this month, this quarter and this year; only a custom
+  range is judged by its dates. Applies to the reports, the dashboards, the analytics and the presentation.
+- **Targets.** The actual of a target covers its own days up to today. Targets about the same sales are not added up.
+- **Who follows.** Target actuals, sales analytics, the presentation, the dashboards and the performance module read the
+  same fact, so their figures equal the reports. Commissions, rebates and the advisor stay on product lines, because
+  they decide what is paid.
+- **Commissions.** A credit note takes the commission back from whoever got it for the invoice, not from the customer's
+  own salesperson. On collected money, amounts use the rate the invoice was booked at, and a carton costs all of its
+  pieces. The commission report of several months adds up the months, each with its own rules and tiers.
+- **Accrual of deliveries not invoiced** (§3.8). Only what can be invoiced is accrued. Once the proof of delivery is in,
+  that is what the customer accepted. Before, a unit that broke on the way was accrued as revenue at every period end,
+  because no invoice ever covers it. A sale billed as ordered counts up to its order, an excess over the order only where
+  it is billed, and a quantity decided by hand as decided. The lines show the rest as "Not billable".
+- **To deliver, to invoice.** The dashboards count orders by the rules of the reports Pending Deliveries and Orders to
+  Invoice (new). An order that is invoiced in full and waits for its delivery is not "to invoice".
+- **Filters.** Every parameter a report offers is applied in SQL and named in the answer (`applied`); one it does not
+  offer is dropped, an unknown one refused. Tests: `SalesReportFilterIT`, `SalesReportFiguresIT`,
+  `SalesTillReportingIT`.
 
 **Not in C7**:
 - The §9.3 baselines (RP-2 on the rehearsal copy, RP-3 on live) are release tasks.
@@ -2112,7 +2163,7 @@ redesign.
 | ~~**C5** Migration + consumers + rollout tooling~~ | **Dropped by the owner (2026-11-28)**: no historical migration; legacy demo data is cleared at deploy. §10 and §11 stay as the reference if a real migration is ever needed. | — |
 | **C6** Web (built, no migration) | screens incl. approval submit / withdraw, tender panel (card, change), handover block, return serial / lot entry, outcome and settlement badges | build · i18n · e2e smoke F1 / F3 / F5 / F6 · no console errors |
 | **C7** Reporting | §9 | R5a–R5g = 0 · RP-1 and RP-2 bridges explained |
-| **C7b** Period-end accrual of delivered, not invoiced (AD-3) | §3.8 (built, V740) | accrual and next-period reversal ITs · R5f: `SalesUnbilledAccrualIT` (5) |
+| **C7b** Period-end accrual of delivered, not invoiced (AD-3) | §3.8 (built, V740) | accrual and next-period reversal ITs · R5f: `SalesUnbilledAccrualIT` (7) |
 | **Release** | C1a–C7b, when the owner asks for a deploy | standard pre-deploy dump; legacy cash-sale demo data cleared only after the owner confirms; WAL archiving enabled (OD-13); RP-3 after go-live |
 | **C8** Cleanup (next release) | drop legacy tables and code; command journal off after release closure | owner verification · one release elapsed · no reads of legacy tables · fresh backup |
 | Not built | C3d cash delivered later (AD-1 chose the interim path); C4f freight on the invoice (OD-4: no); kernel in-transaction outbox (OD-12: separate ADR) | — |

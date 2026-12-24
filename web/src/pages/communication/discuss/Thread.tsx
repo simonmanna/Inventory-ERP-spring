@@ -526,7 +526,7 @@ function ThreadHeader({
                     }
                   }}
                 >
-                  <LogOut className="mr-2 h-4 w-4" /> {tx('Leave')}
+                  <LogOut className="mr-2 h-4 w-4" /> {tx('Leave conversation')}
                 </DropdownMenuItem>
               </>
             )}

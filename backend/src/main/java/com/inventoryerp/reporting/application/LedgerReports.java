@@ -4,6 +4,8 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.reporting.application.LedgerAggregator.AccountInfo;
+import com.inventoryerp.reporting.application.LedgerAggregator.Entries;
+import com.inventoryerp.reporting.application.LedgerAggregator.OldBalances;
 import com.inventoryerp.reporting.application.StatementLayoutService.Layout;
 import com.inventoryerp.reporting.application.StatementLayoutService.Line;
 import com.inventoryerp.reporting.spi.FilterKey;
@@ -207,10 +209,21 @@ public class LedgerReports implements ReportProvider {
                     + " of period"));
             Map<String, Object> close = new LinkedHashMap<>(Map.of("label", "Cash and cash equivalents at end of"
                     + " period"));
+            Map<String, Object> old = new LinkedHashMap<>(Map.of("label", GlReports.OLD_BALANCES));
+            Map<String, Drill> oldLines = new LinkedHashMap<>();
             for (int i = 0; i < periods.size(); i++) {
                 ReportPeriod p = periods.get(i);
-                BigDecimal opening = cash(ctx, accounts, new ReportPeriod("O", "", null, p.from().minusDays(1)));
-                BigDecimal closing = cash(ctx, accounts, new ReportPeriod("C", "", null, p.to()));
+                LedgerAggregator.Opening carried = ledger.opening(ctx, p);
+                BigDecimal opening = GlReports.cash(accounts, carried.balances());
+                BigDecimal closing = GlReports.cash(accounts, ledger.balances(ctx, new ReportPeriod("C", "", null,
+                        p.to())));
+                BigDecimal entered = GlReports.cash(accounts, carried.old().amounts());
+                old.put(p.key(), round(entered, false));
+                if (entered.signum() != 0) {
+                    oldLines.put(p.key(), GlReports.oldLines(ctx, p, carried.old(), carried.old().amounts().keySet()
+                            .stream().filter(id -> StatementLayoutService.CASH_CATEGORIES.contains(accounts.get(id)
+                                    .category())).toList()));
+                }
                 open.put(p.key(), round(opening, false));
                 close.put(p.key(), round(closing, false));
                 BigDecimal net = cols.get(i).lines().get("NET");
@@ -224,6 +237,9 @@ public class LedgerReports implements ReportProvider {
                         "closingCash", round(closing, false)));
             }
             rows.add(new Row("OPENING_CASH", "subtotal", 0, true, open, Map.of()));
+            if (!oldLines.isEmpty()) {
+                rows.add(new Row("OLD_BALANCES", "kpi", 1, false, old, oldLines));
+            }
             rows.add(new Row("CLOSING_CASH", "total", 0, true, close, Map.of()));
         } else {
             for (int i = 0; i < periods.size(); i++) {
@@ -248,18 +264,6 @@ public class LedgerReports implements ReportProvider {
         }
         return new ReportBody(columns, rows, totals, checks, Obj.of("layoutCode", layout.code(), "layoutName",
                 layout.name(), "kind", kind));
-    }
-
-    /** Debit balance of the cash and cash-equivalent accounts at a point in time. */
-    private BigDecimal cash(ReportContext ctx, Map<String, AccountInfo> accounts, ReportPeriod p) {
-        BigDecimal sum = BigDecimal.ZERO;
-        for (Map.Entry<String, BigDecimal[]> b : ledger.balances(ctx, p).entrySet()) {
-            AccountInfo a = accounts.get(b.getKey());
-            if (a != null && StatementLayoutService.CASH_CATEGORIES.contains(a.category())) {
-                sum = sum.add(b.getValue()[0]).subtract(b.getValue()[1]);
-            }
-        }
-        return sum;
     }
 
     Column evaluate(Layout layout, Map<String, AccountInfo> accounts, Map<String, BigDecimal[]> balances) {
@@ -423,6 +427,10 @@ public class LedgerReports implements ReportProvider {
 
     // ---------------------------------------------------------------- journal lines
 
+    /**
+     * The lines of a period. Old balances entered in it are no movement: they are one line, in the opening balance of a
+     * single account. A drill from a balance starts at {@link #EARLIEST} and lists every line behind it.
+     */
     ReportBody journalLines(ReportContext ctx) {
         ReportRequest r = ctx.request();
         int limit = r.limit() == null ? DEFAULT_LIMIT : Math.max(1, Math.min(r.limit(), MAX_LIMIT));
@@ -430,19 +438,24 @@ public class LedgerReports implements ReportProvider {
         LocalDate from = ctx.current().from();
         LocalDate to = ctx.current().to();
         boolean single = r.accountIds().size() == 1;
-        Map<String, Object> totals = ledger.lineTotals(ctx.organizationId(), r, ctx.zone(), from, to);
+        boolean whole = from == null || from.toString().equals(EARLIEST);
+        Entries entries = whole ? Entries.ALL : Entries.MOVEMENTS;
+        OldBalances old = whole ? new OldBalances(Map.of(), List.of()) : ledger.oldBalances(ctx, ctx.current());
+        BigDecimal oldDebit = old.amounts().values().stream().map(v -> v[0]).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal oldCredit = old.amounts().values().stream().map(v -> v[1]).reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<String, Object> totals = ledger.lineTotals(ctx.organizationId(), r, ctx.zone(), from, to, entries);
         long count = ((Number) totals.get("n")).longValue();
 
         BigDecimal running = BigDecimal.ZERO;
         if (single) {
             if (from != null) {
                 Map<String, Object> before = ledger.lineTotals(ctx.organizationId(), r, ctx.zone(), null,
-                        from.minusDays(1));
-                running = SqlRows.dec(before, "d").subtract(SqlRows.dec(before, "c"));
+                        from.minusDays(1), Entries.ALL);
+                running = SqlRows.dec(before, "d").subtract(SqlRows.dec(before, "c")).add(oldDebit).subtract(oldCredit);
             }
             if (page > 1) {
                 Map<String, Object> skipped = ledger.skippedTotals(ctx.organizationId(), r, ctx.zone(), from, to,
-                        (page - 1) * limit);
+                        entries, (page - 1) * limit);
                 running = running.add(SqlRows.dec(skipped, "d")).subtract(SqlRows.dec(skipped, "c"));
             }
         }
@@ -469,7 +482,13 @@ public class LedgerReports implements ReportProvider {
             rows.add(new Row("opening", "subtotal", 0, true, Obj.of("description", "Opening balance", "balance",
                     round(running, false)), Map.of()));
         }
-        for (Map<String, Object> l : ledger.lines(ctx.organizationId(), r, ctx.zone(), from, to, limit,
+        if (!old.amounts().isEmpty() && page == 1) {
+            rows.add(new Row("old", "kpi", 1, false, single ? Obj.of("description", GlReports.OLD_BALANCES, "balance",
+                    round(oldDebit.subtract(oldCredit), false)) : Obj.of("description", "Old balances entered in this"
+                    + " period (no movement)", "debit", round(oldDebit, false), "credit", round(oldCredit, false)),
+                    Map.of("_row", GlReports.oldLines(ctx, ctx.current(), old, r.accountIds()))));
+        }
+        for (Map<String, Object> l : ledger.lines(ctx.organizationId(), r, ctx.zone(), from, to, entries, limit,
                 (page - 1) * limit)) {
             BigDecimal d = SqlRows.dec(l, "debit");
             BigDecimal c = SqlRows.dec(l, "credit");

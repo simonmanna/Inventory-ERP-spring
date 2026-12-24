@@ -112,6 +112,12 @@ public class PosPrintLifecycleService {
                 .params(userId, recordId, org()).update() > 0;
     }
 
+    /** The original did not come out of the printer: whoever prints it next still prints the original. */
+    public void releaseOriginalReceipt(String invoiceId) {
+        jdbc.sql("UPDATE \"Invoice\" SET \"receiptPrintCount\" = 0, \"updatedAt\" = " + NOW
+                + " WHERE id = ? AND \"organizationId\" = ? AND \"receiptPrintCount\" = 1").params(invoiceId, org()).update();
+    }
+
     public int getReceiptCopyNumber(String recordId) {
         String t = target(recordId);
         if ("Order".equals(t)) {

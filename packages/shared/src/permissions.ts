@@ -116,6 +116,10 @@ export const PERMISSIONS = {
   // stays bank_account:update.
   bankReconciliation: {
     approve: 'bank_reconciliation:approve',
+    // Owner decision 2026-12-22: reopening the latest lock, and approving that
+    // where a workflow asks for it, are controls of their own.
+    reopen: 'bank_reconciliation:reopen',
+    reopenApprove: 'bank_reconciliation:reopen_approve',
   },
   setting: {
     read: 'setting:read',
@@ -224,7 +228,12 @@ export const PERMISSIONS = {
   },
   openingBalance: {
     read: 'opening_balance:read',
+    /** Posts directly, in a company without a cut-off date. */
     post: 'opening_balance:post',
+    // ADR-S108, the move from the old books: enter; approve and post; the cut-off date
+    create: 'opening_balance:create',
+    approve: 'opening_balance:approve',
+    close: 'opening_balance:close',
   },
 
   // ---- Accounting (Phase 2) ----
@@ -804,6 +813,10 @@ export const PERMISSIONS = {
     /// Customer complaints and service requests (CRM-1).
     caseRead: 'crm:case:read',
     caseWrite: 'crm:case:write',
+    /// Marketing (ADR-S109). Read shows campaigns, results and the contact details in audiences; send reaches customers.
+    marketingRead: 'crm:marketing:read',
+    marketingWrite: 'crm:marketing:write',
+    marketingSend: 'crm:marketing:send',
   },
   // ---- Sales / order-to-cash (ADR-S011) ----
   sales: {

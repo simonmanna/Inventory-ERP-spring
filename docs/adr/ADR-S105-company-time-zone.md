@@ -45,7 +45,8 @@ in force on the day in question.
    | filter a column by dates | `from(at)`, `until(at)` | `company_between(column, from, until)` |
 
    Every database connection carries the zone of the company it works for (`app.time_zone`, set together with
-   `app.org_id`), so a query cannot use another company's. `company_between` still uses an index on the column.
+   `app.org_id`), so a query cannot use another company's. `company_between` still uses an index on the column, and
+   since V876 Postgres can estimate how many rows it keeps, so a report over a long period gets a plan that fits.
 4. **Views** read many companies at once, so each row uses the zone of its own company (`bi.company_zones`). The time
    filter of the dashboards ("today", "last month") uses the zone of the installation, because one dashboard server
    serves every company.

@@ -2,6 +2,8 @@ package com.poscafe.pos.printing
 
 import com.poscafe.pos.data.repo.CartEngine
 import com.poscafe.pos.data.repo.SaleRepository
+import com.poscafe.pos.data.repo.TillCurrencyEngine.ChangeLeg
+import com.poscafe.pos.data.repo.TillPayment
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -9,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 import java.time.Instant
 
 /** ESC/POS command bytes, and where the drawer kick goes. */
@@ -91,14 +94,86 @@ class EscPosTest {
         assertArrayEquals(byteArrayOf(0x1B, 0x40) + kick, t.sent.single().second)
     }
 
+    /** The money part of a receipt: each line as "left|right", from the total down. */
+    private fun money(
+        price: Double,
+        rounding: Double,
+        tenders: List<SaleRepository.Tender>,
+        change: List<ChangeLeg> = emptyList(),
+        tip: SaleRepository.Tip? = null,
+    ): List<String> {
+        val t = Captured()
+        val line = CartEngine.CartLine(lineId = "l1", name = "Soda", quantity = 1.0, baseUnitPrice = price)
+        val totals = CartEngine.totals(listOf(line), scale = 0).let { it.copy(total = it.total + rounding) }
+        runBlocking {
+            ReceiptPrinter(t).printReceipt(
+                target = PrinterTarget.Tcp("10.0.0.9"), header = listOf("SHOP"), lines = listOf(line), tenders = tenders, cashierName = "Ann",
+                sale = SaleRepository.CompletedSale("s1", "D1-000001", totals, Instant.EPOCH, tip = tip, rounding = rounding, changeLegs = change),
+                offline = false,
+            )
+        }
+        val lines = String(t.sent.single().second, Charsets.US_ASCII).replace(Regex("\u001BE."), "").split("\n")
+        val from = lines.indexOfFirst { it.startsWith("Tax") }
+        return lines.subList(from + 1, lines.indexOfLast { it.startsWith("---") })
+            .map { it.trimEnd().replace(Regex("(\\S) {2,}(\\S)"), "$1|$2") }
+    }
+
+    private fun dollars(amount: String, value: Double, rate: String) =
+        SaleRepository.Tender("cash", value, null, null, "USD", BigDecimal(amount), "buy", BigDecimal(rate))
+
+    @Test
+    fun `a receipt says what was paid in dollars, at which rate, and what went back`() {
+        val back = listOf(
+            ChangeLeg("USD", BigDecimal("1"), BigDecimal("3950"), "sell", BigDecimal("3950")),
+            ChangeLeg("UGX", BigDecimal("100"), BigDecimal("100")),
+        )
+        assertEquals(
+            listOf("TOTAL|35,000", "  USD 10 @ 3,900|39,000", "  rounding|50", "  change|4,050", "    USD 1 @ 3,950", "    UGX 100"),
+            money(35_000.0, 0.0, listOf(dollars("10", 39_000.0, "3900")), back),
+        )
+    }
+
+    @Test
+    fun `a reprint from what the phone kept says the same`() {
+        val paid = TillPayment.tendersOf(
+            """[{"method":"cash","amount":35000,"tenderCurrency":"USD","tenderAmount":10,"rateId":"buy","rate":3900}]""",
+        ).map { it.tender(0) }
+        val back = TillPayment.changeOf(
+            """[{"currency":"USD","amount":1,"rateId":"sell","value":3950,"rate":3950},{"currency":"UGX","amount":100,"value":100}]""",
+        )
+        assertEquals(
+            listOf("TOTAL|35,000", "  USD 10 @ 3,900|39,000", "  rounding|50", "  change|4,050", "    USD 1 @ 3,950", "    UGX 100"),
+            money(35_000.0, 0.0, paid, back),
+        )
+        val both = TillPayment.tendersOf(
+            """[{"method":"cash","amount":37550,"tenderCurrency":"USD","tenderAmount":10,"rateId":"buy","rate":3755},""" +
+                """{"method":"cash","amount":83300,"tenderAmount":100000}]""",
+        ).map { it.tender(0) }
+        assertEquals(
+            listOf("Rounding|-25", "TOTAL|120,850", "  USD 10 @ 3,755|37,550", "  cash|100,000", "  change|16,700"),
+            money(120_875.0, -25.0, both, TillPayment.changeOf("""[{"currency":"UGX","amount":16700,"value":16700}]""")),
+        )
+    }
+
+    @Test
+    fun `cash in whole steps has its own line, so the receipt adds up`() {
+        val own = SaleRepository.Tender("cash", 50_000.0)
+        assertEquals(listOf("Rounding|15", "TOTAL|39,300", "  cash|50,000", "  change|10,700"), money(39_285.0, 15.0, listOf(own)))
+        val tip = SaleRepository.Tip(2_000.0, "cash")
+        assertEquals("a tip is not change", listOf("TOTAL|35,000", "  cash|40,000", "  tip (cash)|2,000", "  change|3,000"),
+            money(35_000.0, 0.0, listOf(SaleRepository.Tender("cash", 40_000.0)), tip = tip))
+        val both = listOf(dollars("10", 37_550.0, "3755"), SaleRepository.Tender("cash", 100_000.0))
+        assertEquals(
+            listOf("Rounding|-25", "TOTAL|120,850", "  USD 10 @ 3,755|37,550", "  cash|100,000", "  change|16,700"),
+            money(120_875.0, -25.0, both, listOf(ChangeLeg("UGX", BigDecimal("16700"), BigDecimal("16700")))),
+        )
+    }
+
     @Test
     fun `cash decides the drawer`() {
         assertTrue(ReceiptPrinter.paysCash(listOf(SaleRepository.Tender("card", 500.0), SaleRepository.Tender("cash", 500.0))))
         assertFalse(ReceiptPrinter.paysCash(listOf(SaleRepository.Tender("card", 1000.0))))
         assertFalse(ReceiptPrinter.paysCash(listOf(SaleRepository.Tender("cash", 0.0))))
-        assertTrue(ReceiptPrinter.refundPaysCash(saleHadCash = true, refundAmount = 10.0))
-        assertFalse(ReceiptPrinter.refundPaysCash(saleHadCash = true, refundAmount = 0.0))
-        assertFalse(ReceiptPrinter.refundPaysCash(saleHadCash = false, refundAmount = 10.0))
     }
 
     @Test

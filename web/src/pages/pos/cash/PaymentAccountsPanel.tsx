@@ -22,7 +22,7 @@ import { useSessionReconciliation, type ReconAccount, type ReconCurrency } from 
 import { ccyAmount } from '@/features/pos/till-currency';
 import type { CashSession } from '../types';
 import { tx } from '@/lib/i18n/tx';
-import { dateAs } from '@/lib/format';
+import { dateTime } from '@/lib/format';
 
 import { orgCur } from '@/features/pos/currency';
 const num = (v: unknown) => {
@@ -177,6 +177,10 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
   }, [cashAccounts, posIds, reconByAccount, drawerAccountId, session, openingAccounts, totals, currencyDrawers]);
 
   const posCount = rows.filter((r) => r.inPos).length;
+  // Blind close: the server blanks the shift's sales and the cash among its payments.
+  const salesHidden = !!totals && totals.salesTotal == null;
+  const cashHidden = !!totals && totals.cashCollected == null;
+  const hiddenText = tx('Hidden until the count');
   const salesTotal = num(totals?.salesTotal);
   // Split the tender take from the payments themselves. Deriving non-cash as
   // (sales − cash collected) is wrong whenever the drawer holds cash from a
@@ -185,7 +189,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
   const cashSales = byMethod.filter((m) => m.method === 'cash').reduce((s, m) => s + num(m.total), 0);
   const nonCashSales = byMethod.filter((m) => m.method !== 'cash').reduce((s, m) => s + num(m.total), 0);
   const tenderTotal = cashSales + nonCashSales;
-  const pct = (part: number) => (tenderTotal > 0 ? `${Math.round((part / tenderTotal) * 100)}% of tenders taken` : '—');
+  const pct = (part: number) => (!cashHidden && tenderTotal > 0 ? `${Math.round((part / tenderTotal) * 100)}% of tenders taken` : '—');
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white">
@@ -218,18 +222,18 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
           <Tile
             label={tx('Opening float')}
             value={`${orgCur()} ${money(session.openingFloat)}`}
-            sub={`Open since ${session.openedAt ? dateAs(session.openedAt, { timeStyle: 'medium' }) : '—'}`}
+            sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
             icon={<span className="text-lg leading-none">💵</span>}
           />
           <Tile
             label={tx('Total sales')}
-            value={`${orgCur()} ${money(salesTotal)}`}
-            sub={`${num(totals?.saleCount)} transactions · ${orgCur()} ${money(tenderTotal)} tendered`}
+            value={salesHidden ? hiddenText : `${orgCur()} ${money(salesTotal)}`}
+            sub={salesHidden || cashHidden ? tx('{{n}} sales', { n: num(totals?.saleCount) }) : tx('{{count}} transactions · {{amount}} tendered', { count: num(totals?.saleCount), amount: `${orgCur()} ${money(tenderTotal)}` })}
             icon={<span className="text-lg leading-none">🧾</span>}
           />
           <Tile
             label={tx('Cash sales')}
-            value={`${orgCur()} ${money(cashSales)}`}
+            value={cashHidden ? hiddenText : `${orgCur()} ${money(cashSales)}`}
             sub={pct(cashSales)}
             tone="emerald"
             icon={<span className="text-lg leading-none">🟢</span>}

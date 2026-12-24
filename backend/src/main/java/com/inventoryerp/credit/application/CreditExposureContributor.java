@@ -19,9 +19,29 @@ public interface CreditExposureContributor {
         return contribute(partnerId);
     }
 
-    /** Bucket amounts plus the oldest overdue receivable. */
+    /**
+     * What the customer owes from before the company moved to this ERP, as long as that move is not finished (ADR-S108).
+     * It is shown beside the exposure and is no part of it, so it refuses no sale.
+     */
+    record OldDebts(BigDecimal amount, BigDecimal overdue, int overdueDays) {
+
+        public static final OldDebts NONE = new OldDebts(BigDecimal.ZERO, BigDecimal.ZERO, 0);
+
+        OldDebts plus(OldDebts o) {
+            return new OldDebts(amount.add(o.amount), overdue.add(o.overdue), Math.max(overdueDays, o.overdueDays));
+        }
+    }
+
+    /** Bucket amounts plus the oldest overdue receivable. {@code oldDebts} are in none of them. */
     record Contribution(BigDecimal undelivered, BigDecimal deliveredUninvoiced, BigDecimal receivables, BigDecimal other,
-            BigDecimal deposits, BigDecimal credits, BigDecimal overdueAmount, int overdueDays) {
+            BigDecimal deposits, BigDecimal credits, BigDecimal overdueAmount, int overdueDays, OldDebts oldDebts) {
+
+        /** For a contributor that holds no old debts. */
+        public Contribution(BigDecimal undelivered, BigDecimal deliveredUninvoiced, BigDecimal receivables,
+                BigDecimal other, BigDecimal deposits, BigDecimal credits, BigDecimal overdueAmount, int overdueDays) {
+            this(undelivered, deliveredUninvoiced, receivables, other, deposits, credits, overdueAmount, overdueDays,
+                    OldDebts.NONE);
+        }
 
         public static Contribution none() {
             return new Contribution(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
@@ -31,7 +51,8 @@ public interface CreditExposureContributor {
         public Contribution plus(Contribution o) {
             return new Contribution(undelivered.add(o.undelivered), deliveredUninvoiced.add(o.deliveredUninvoiced),
                     receivables.add(o.receivables), other.add(o.other), deposits.add(o.deposits), credits.add(o.credits),
-                    overdueAmount.add(o.overdueAmount), Math.max(overdueDays, o.overdueDays));
+                    overdueAmount.add(o.overdueAmount), Math.max(overdueDays, o.overdueDays),
+                    oldDebts.plus(o.oldDebts));
         }
     }
 }

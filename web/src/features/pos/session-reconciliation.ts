@@ -104,6 +104,8 @@ export function useSessionReconciliation(sessionId?: string, refetchMs = 20_000)
     enabled: !!sessionId,
     queryFn: async () =>
       (await api.get(`/cash-sessions/${sessionId}/reconciliation`)).data as SessionReconciliationData,
+    // Asked again each time a window opens: what it said half a minute ago may be paid or closed by now.
+    staleTime: 0,
     refetchInterval: refetchMs,
   });
 }
@@ -124,25 +126,27 @@ export interface BlockerGroup {
  * seven unverified payments would otherwise repeat the same advice seven times,
  * which reads as seven separate problems.
  */
-export function closeBlockers(recon?: SessionReconciliationData): BlockerGroup[] {
+export function closeBlockers(recon?: SessionReconciliationData, shop = false): BlockerGroup[] {
   if (!recon) return [];
   const out: BlockerGroup[] = [];
-  const s = (n: number) => (n === 1 ? '' : 's');
   const openCount = recon.openOrderCount ?? recon.unsettledOrders;
   if (openCount) {
     const listed = recon.openOrders ?? [];
-    const items = listed.map(openOrderLine);
-    if (openCount > listed.length && listed.length) items.push(`+${openCount - listed.length} more`);
+    const items = listed.map((o) => openOrderLine(o, shop));
+    if (openCount > listed.length && listed.length) items.push(tx('+{{n}} more', { n: openCount - listed.length }));
     out.push({
-      text: `${openCount} open order${s(openCount)} must be settled or voided`,
-      hint: tx('Settle them, or void them through the normal order controls (manager approval applies), then check again.'),
+      text: shop
+        ? openCount === 1 ? tx('1 parked sale must be paid or deleted') : tx('{{n}} parked sales must be paid or deleted', { n: openCount })
+        : openCount === 1 ? tx('1 open order must be settled or voided') : tx('{{n}} open orders must be settled or voided', { n: openCount }),
+      hint: shop ? tx('Call it back from Orders and take the payment, or delete it there with a reason. Then check again.')
+        : tx('Settle them, or void them through the normal order controls (manager approval applies), then check again.'),
       items: items.length ? items : undefined,
       count: openCount,
     });
   }
   if (recon.pendingPayments) {
     out.push({
-      text: `${recon.pendingPayments} sale${s(recon.pendingPayments)} not fully paid`,
+      text: recon.pendingPayments === 1 ? tx('1 sale is not fully paid') : tx('{{n}} sales are not fully paid', { n: recon.pendingPayments }),
       hint: tx('Take the balance, or move it to the customer’s house account.'),
     });
   }
@@ -152,7 +156,7 @@ export function closeBlockers(recon?: SessionReconciliationData): BlockerGroup[]
   const issues = recon.issues ?? [];
   if (issues.length) {
     out.push({
-      text: `${issues.length} bookkeeping check${s(issues.length)} did not pass`,
+      text: issues.length === 1 ? tx('1 bookkeeping check did not pass') : tx('{{n}} bookkeeping checks did not pass', { n: issues.length }),
       hint: tx('A manager needs to look at these before the drawer closes.'),
       items: issues,
     });
@@ -160,13 +164,12 @@ export function closeBlockers(recon?: SessionReconciliationData): BlockerGroup[]
   return out;
 }
 
-const ORDER_TYPE_LABEL: Record<string, string> = {
-  dine_in: tx('Dine-in'), takeaway: tx('Takeaway'), delivery: tx('Delivery'), counter: tx('Counter'),
-};
+const orderTypeLabel = (type: string | null): string =>
+  ({ dine_in: tx('Dine-in'), takeaway: tx('Takeaway'), delivery: tx('Delivery'), counter: tx('Counter') })[type ?? ''] ?? tx('Order');
 
-/** "Table 4 · ORD-123 · Mary · 45,000" — enough for a cashier to find it on the floor. */
-export function openOrderLine(o: OpenOrderSummary): string {
-  const where = o.tableName ? `Table ${o.tableName}` : ORDER_TYPE_LABEL[o.orderType ?? ''] ?? 'Order';
+/** "Table 4 · ORD-123 · Mary · 45,000": enough for a cashier to find it. A shop has neither tables nor order types. */
+export function openOrderLine(o: OpenOrderSummary, shop = false): string {
+  const where = shop ? null : o.tableName ? tx('Table {{name}}', { name: o.tableName }) : orderTypeLabel(o.orderType);
   const total = toNum(o.totalAmount).toLocaleString();
   return [where, o.orderNumber, o.waiterName, total].filter(Boolean).join(' · ');
 }
@@ -258,4 +261,15 @@ export function tenderAccountRows(input: {
       variance: counted == null ? null : counted - expected,
     };
   });
+}
+
+/**
+ * The wallet and bank balances a shift is closed with: what the cashier typed, and 0 for an account nothing went
+ * through. Nothing is filled in before the figures of the shift are there: a zero that comes too early stays, and
+ * reports all that account took in as missing. An account marked as not counted has no balance.
+ */
+export function closingBalances(rows: readonly TenderAccountRow[], typed: Record<string, number>,
+  notCounted: Record<string, string>, loaded: boolean): Record<string, number> {
+  const idle = loaded ? rows.filter((r) => r.expected === 0).map((r) => [r.accountId, 0] as const) : [];
+  return Object.fromEntries([...idle, ...Object.entries(typed)].filter(([id]) => !(id in notCounted)));
 }

@@ -18,8 +18,17 @@ import java.util.Map;
  *
  * <p>The value refunded is the same under every policy; the policy decides the currency and rate of the pay-out.
  * A company that never saved the setting allows {@code base_original} only.
+ *
+ * <p>{@code rateOldAfterHours}: from which age on a till shows the rate as an old one (0: never). It only says so; the
+ * sale goes on at that rate until somebody enters a new one.
  */
-public record MultiCurrencySettings(List<String> refundPolicies, String defaultRefundPolicy) {
+public record MultiCurrencySettings(List<String> refundPolicies, String defaultRefundPolicy, int rateOldAfterHours) {
+
+    /** A rate of yesterday is an old one. */
+    public static final int RATE_OLD_AFTER_HOURS = 24;
+
+    /** The longest age that can be set: 30 days. */
+    public static final int MAX_RATE_HOURS = 720;
 
     /** Every pay-out policy, in the order they are offered. */
     public static final List<String> REFUND_POLICIES = List.of("base_original", "tender_original", "tender_current");
@@ -40,7 +49,9 @@ public record MultiCurrencySettings(List<String> refundPolicies, String defaultR
         }
         Object chosen = m.get("defaultRefundPolicy");
         String def = chosen instanceof String s && allowed.contains(s) ? s : allowed.getFirst();
-        return new MultiCurrencySettings(List.copyOf(allowed), def);
+        int hours = m.get("rateOldAfterHours") instanceof Number n && n.intValue() >= 0 && n.intValue() <= MAX_RATE_HOURS
+                ? n.intValue() : RATE_OLD_AFTER_HOURS;
+        return new MultiCurrencySettings(List.copyOf(allowed), def, hours);
     }
 
     /**
@@ -78,6 +89,7 @@ public record MultiCurrencySettings(List<String> refundPolicies, String defaultR
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("refundPolicies", refundPolicies);
         m.put("defaultRefundPolicy", defaultRefundPolicy);
+        m.put("rateOldAfterHours", rateOldAfterHours);
         return m;
     }
 }

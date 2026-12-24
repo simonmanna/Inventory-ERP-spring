@@ -9,9 +9,11 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
+import jakarta.persistence.EntityManager;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -25,6 +27,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
+import org.apache.poi.xssf.usermodel.XSSFCell;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -91,15 +98,17 @@ public class ProductImportService {
     }
 
     private final JdbcClient jdbc;
+    private final EntityManager em;
     private final ProductService products;
     private final SequenceService seq;
     private final AuditService audit;
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
 
-    public ProductImportService(JdbcClient jdbc, ProductService products, SequenceService seq, AuditService audit,
-            PlatformTransactionManager txm) {
+    public ProductImportService(JdbcClient jdbc, EntityManager em, ProductService products, SequenceService seq,
+            AuditService audit, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
+        this.em = em;
         this.products = products;
         this.seq = seq;
         this.audit = audit;
@@ -494,6 +503,9 @@ public class ProductImportService {
                     products.update(c.productId(), c.change(), null);
                     updated.add(c.productId());
                 }
+                // Hibernate checks every product it still holds before each query: with 5,000 rows that took minutes.
+                em.flush();
+                em.clear();
             }
             return null;
         });
@@ -523,8 +535,8 @@ public class ProductImportService {
     // ================================================================== Excel
 
     /**
-     * The first sheet of an .xlsx file as a table of display strings (header row first), for the client to map like a
-     * CSV file. At most {@value #MAX_ROWS} data rows.
+     * The first sheet of an .xlsx file as a table of strings (header row first), for the client to map like a CSV file.
+     * At most {@value #MAX_ROWS} data rows.
      */
     public List<List<String>> readSheet(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
@@ -532,7 +544,8 @@ public class ProductImportService {
         }
         try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(bytes))) {
             var sheet = wb.getSheetAt(0);
-            var fmt = new org.apache.poi.ss.usermodel.DataFormatter(Locale.ROOT);
+            var fmt = new DataFormatter(Locale.ROOT);
+            fmt.setUseCachedValuesForFormulaCells(true);
             var eval = wb.getCreationHelper().createFormulaEvaluator();
             List<List<String>> out = new ArrayList<>();
             int width = 0;
@@ -543,7 +556,7 @@ public class ProductImportService {
                     int last = Math.max(row.getLastCellNum(), 0);
                     for (int c = 0; c < last; c++) {
                         var cell = row.getCell(c);
-                        cells.add(cell == null ? "" : fmt.formatCellValue(cell, eval).trim());
+                        cells.add(cell == null ? "" : text(cell, fmt, eval).trim());
                     }
                 }
                 if (out.isEmpty()) {
@@ -567,5 +580,25 @@ public class ProductImportService {
             }
             throw ApiException.badRequest("The file is not a readable .xlsx workbook");
         }
+    }
+
+    /**
+     * What a cell holds, not what Excel shows of it: a barcode of 13 digits is shown as 6.00123E+12, and a price of
+     * 1500.5 as 1,501 by a format without decimals. A formula gives the result stored with it, because it may refer to
+     * another file; it is worked out only when the file has no result.
+     */
+    private static String text(XSSFCell cell, DataFormatter fmt, FormulaEvaluator eval) {
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            type = cell.getRawValue() == null ? eval.evaluateFormulaCell(cell) : cell.getCachedFormulaResultType();
+        }
+        if (type != CellType.NUMERIC || DateUtil.isCellDateFormatted(cell)) {
+            return fmt.formatCellValue(cell);
+        }
+        BigDecimal held = new BigDecimal(cell.getRawValue()).round(new MathContext(15)).stripTrailingZeros();
+        // A format of zeros and text only, such as 00000 or "SKU-"000, is part of a code; any other is just the look.
+        boolean code = held.scale() <= 0
+                && !cell.getCellStyle().getDataFormatString().matches("General|.*[#?.,%E@;].*");
+        return code ? fmt.formatCellValue(cell) : held.toPlainString();
     }
 }

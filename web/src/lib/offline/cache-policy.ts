@@ -59,8 +59,12 @@ export const RULES: readonly Rule[] = [
     'opening-stock-runs', 'opening-stock-run', 'opening-stock-reconciliation',
     // IIP E3 product import runs: history of a write action, read fresh
     'product-import-runs',
+    // ADR-S108: entries of the move from the old books wait for a decision of somebody
+    'opening-balance-entries',
     // ADR-S103 fixed-asset go-live import batches: history of a write action, read fresh
     'fixed-assets-import',
+    // ADR-S109 marketing: what is being sent right now, who has opted out, the provider accounts
+    'crm-marketing-live',
     // ADR-S104 scorecards: they wait for decisions of other people, and say how somebody performed
     'performance',
   ]],

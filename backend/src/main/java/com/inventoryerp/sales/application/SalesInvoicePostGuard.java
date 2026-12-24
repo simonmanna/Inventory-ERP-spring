@@ -32,6 +32,11 @@ class SalesInvoicePostGuard implements InvoicePostGuard {
     }
 
     @Override
+    public void lockSource(String documentId) {
+        billing.lockSaleOf(documentId);
+    }
+
+    @Override
     public void beforePost(String documentId) {
         List<String> problems = new ArrayList<>(billing.postProblems(documentId));
         if (!problems.isEmpty()) {

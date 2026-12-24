@@ -35,15 +35,13 @@ import {
   Ban,
   User,
   Layers,
+  Loader2,
 } from "lucide-react";
 import { nextCourse, unsentCourses } from "@/features/pos/capabilities";
-import {
-  selectItemCount,
-  selectSubtotal,
-  selectTxDiscountAmount,
-  selectTotal,
-  useCartStore,
-} from "@/features/pos/cart.store";
+import { selectItemCount, useCartStore } from "@/features/pos/cart.store";
+import type { QuotedCart } from "@/features/pos/priced-cart";
+import { usePricedCart } from "@/features/pos/use-priced-cart";
+import { badgeQty } from "@/features/pos/stock-badge";
 import type { CartLine } from "@/features/pos/types";
 import {
   Dialog,
@@ -57,7 +55,8 @@ import { tx } from '@/lib/i18n/tx';
 export type OrderTypeOption = 'dine-in' | 'takeaway' | 'delivery';
 
 interface Props {
-  quotedTotal?: number;
+  /** The server's quote of this cart: the panel shows the prices it charges. Without one, the cart's own prices. */
+  quote?: QuotedCart | null;
   /** ADR-S099: the service charge the server quote carries (net of tax), shown as its own row. */
   serviceCharge?: { label: string; amount: number };
   customerName?: string;
@@ -112,6 +111,12 @@ interface Props {
   onQuantityEdit?: (line: CartLine) => void;
   /** Retail: till actions (No sale, Gift card, Returns, ...) shown in the More dialog, cart empty or not. */
   moreActions?: MoreAction[];
+  /** Retail: a scanned code the server has not answered yet. */
+  lookingUp?: string;
+  /** Retail: lines that ask for more than there is in stock, with what is left. A note, never a block. */
+  shortOf?: Map<string, number>;
+  /** Pay was pressed and the till waits for the server's price: the button says so and takes no second press. */
+  payPending?: boolean;
 }
 
 /** An extra tile the host terminal adds to the More Actions dialog. */
@@ -128,11 +133,13 @@ export interface MoreAction {
 // was the lone hard-coded UGX, so an org on another currency showed two symbols
 // on one screen.
 import { orgCur } from '@/features/pos/currency';
+import { currencyDecimals } from '@/lib/format';
 /** Cart rows omit the currency symbol (tight space); totals keep it. */
 const fmt = (n: number | string, withCurrency = true) =>
-  `${withCurrency ? orgCur() + ' ' : ''}${Number(n || 0).toLocaleString()}`;
+  `${withCurrency ? orgCur() + ' ' : ''}${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: currencyDecimals(orgCur()) })}`;
 
-const ORDER_TYPES: Array<{ key: 'dine-in' | 'takeaway' | 'delivery'; label: string }> = [
+/** Built when drawn: labels made while the module loads would keep the language of that moment. */
+const orderTypes = (): Array<{ key: OrderTypeOption; label: string }> => [
   { key: 'dine-in', label: tx('Dine In') },
   { key: 'takeaway', label: tx('Takeaway') },
   { key: 'delivery', label: tx('Delivery') },
@@ -162,7 +169,7 @@ const MoreCard: React.FC<{
 );
 
 export const OrderPanel: React.FC<Props> = ({
-  quotedTotal,
+  quote,
   serviceCharge,
   customerName,
   orderType,
@@ -196,15 +203,17 @@ export const OrderPanel: React.FC<Props> = ({
   onQuantityEdit,
   courses = false,
   onSendCourse,
+  payPending = false,
+  shortOf,
+  lookingUp,
 }) => {
   const setCourse = useCartStore((s) => s.setCourse);
   const lines = useCartStore((s) => s.lines);
   const transactionDiscountPercent = useCartStore((s) => s.transactionDiscountPercent);
-  const subtotal = useCartStore(selectSubtotal);
-  const txDisc = useCartStore(selectTxDiscountAmount);
-  const estimate = useCartStore(selectTotal);
-  const total = quotedTotal ?? estimate;
+  const transactionDiscountType = useCartStore((s) => s.transactionDiscountType);
   const itemCount = useCartStore(selectItemCount);
+  /* Every figure comes from the quote: price lists, quantity prices and the prices of sizes. */
+  const priced = usePricedCart(quote, serviceCharge?.amount ?? 0);
   const setQuantity = useCartStore((s) => s.setQuantity);
   const setDiscount = useCartStore((s) => s.setDiscount);
   const setUnitPrice = useCartStore((s) => s.setUnitPrice);
@@ -215,7 +224,7 @@ export const OrderPanel: React.FC<Props> = ({
   const zeroQtyLines = lines.filter((l) => !(l.quantity > 0));
   const hasZeroQty = zeroQtyLines.length > 0;
   const blockedReason = hasZeroQty
-    ? `Set a quantity for ${zeroQtyLines.map((l) => l.name).join(', ')} first`
+    ? tx('Set a quantity for {{items}} first', { items: zeroQtyLines.map((l) => l.name).join(', ') })
     : undefined;
   const cannotTransact = empty || hasZeroQty;
 
@@ -247,6 +256,17 @@ export const OrderPanel: React.FC<Props> = ({
     bufferRef.current = '';
     setEditing(false);
   }, []);
+
+  /* The line just added (or raised by one more of the same item) is the one the number pad, Disc and Void act on. It
+   * used to stay on the line picked before: scan an item, type 6, and another item became six. */
+  const lastAdded = useCartStore((s) => s.lastAdded);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!lastAdded || !useCartStore.getState().lines.some((l) => l.lineId === lastAdded.lineId)) return;
+    selectLine(lastAdded.lineId);
+    const row = Array.from(listRef.current?.children ?? []).find((el) => (el as HTMLElement).dataset.line === lastAdded.lineId);
+    row?.scrollIntoView({ block: 'nearest' });
+  }, [lastAdded, selectLine]);
 
   const pickMode = useCallback((m: NumMode) => {
     if (m === 'disc' && !canDiscount) return;
@@ -344,7 +364,7 @@ export const OrderPanel: React.FC<Props> = ({
     if (!selectedLine) return '';
     if (m === 'qty') return String(selectedLine.quantity);
     if (m === 'disc') return `${selectedLine.discountPercent || 0}%`;
-    return Number(selectedLine.unitPrice || 0).toLocaleString();
+    return Number(priced.lines[selectedLine.lineId]?.unitPrice ?? selectedLine.unitPrice ?? 0).toLocaleString();
   };
 
   const noSel = !selectedLine;
@@ -355,7 +375,7 @@ export const OrderPanel: React.FC<Props> = ({
       <div className="pos-order-head">
         <div className="flex items-center gap-2 min-w-0">
           <div className="pos-ord-num shrink-0">
-            {empty ? tx('No items') : `${itemCount} item${itemCount === 1 ? "" : "s"}`}
+            {empty ? tx('No items') : itemCount === 1 ? tx('1 item') : tx('{{n}} items', { n: itemCount })}
           </div>
         </div>
         {customerName ? (
@@ -364,7 +384,14 @@ export const OrderPanel: React.FC<Props> = ({
             {customerName}
           </div>
         ) : null}
-        <div className="pos-ord-actions">
+        {lookingUp ? (
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-white/90" role="status">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            <span className="truncate">{tx('Looking up {{code}}…', { code: lookingUp })}</span>
+          </div>
+        ) : null}
+        {/* A shop sells over the counter: only a café or restaurant chooses the order type. */}
+        {hideCafeFeatures ? null : <div className="pos-ord-actions">
           <div className="mr-1 pr-1.5 flex items-center">
             <select
               className="text-[13px] font-bold cursor-pointer appearance-none bg-white/15 text-white rounded-md px-2 py-1 pr-5 border border-white/20"
@@ -373,12 +400,12 @@ export const OrderPanel: React.FC<Props> = ({
               title={tx('Order type')}
               style={{ backgroundImage: 'url("data:image/svg+xml,%3csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3e%3cpath fill=%27%23fff%27 d=%27M5 6l3 3 3-3%27/%3e%3c/svg%3e")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 4px center', backgroundSize: '10px' }}
             >
-              {ORDER_TYPES.map((ot) => (
+              {orderTypes().map((ot) => (
                 <option key={ot.key} value={ot.key} className="text-slate-800">{ot.label}</option>
               ))}
             </select>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Lines list — tap to select; numpad edits the selected line. */}
@@ -395,17 +422,15 @@ export const OrderPanel: React.FC<Props> = ({
           </p>
         </div>
       ) : (
-        <div className="pos-order-list min-h-0">
+        <div className="pos-order-list min-h-0" ref={listRef}>
           {lines.map((it) => {
             const isCombo = Boolean(it.comboId);
-            // A-022: fixed-amount discounts must not display as a percentage off
-            const lineSub = it.discountType === 'fixed_amount'
-              ? it.quantity * it.unitPrice - (it.discountAmount ?? 0)
-              : it.quantity * it.unitPrice * (1 - it.discountPercent / 100);
+            const { unitPrice, amount } = priced.lines[it.lineId];
             const isSel = it.lineId === selectedLineId;
             return (
               <div
                 key={it.lineId}
+                data-line={it.lineId}
                 className={"pos-oline" + (isSel ? " selected" : "")}
                 onClick={() => selectLine(it.lineId)}
                 role="button"
@@ -413,16 +438,17 @@ export const OrderPanel: React.FC<Props> = ({
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectLine(it.lineId); } }}
               >
                 <div className="pos-oline-body">
-                  <div className="pos-oline-name truncate">
+                  <div className={"pos-oline-name " + (hideCafeFeatures ? "line-clamp-2" : "truncate")} title={it.name}>
                     {it.name}
                     {isCombo ? <span className="pos-oline-combo">{tx('COMBO')}</span> : null}
                     {courses && it.course ? <span className="pos-oline-combo">{tx('C{{n}}', { n: it.course })}</span> : null}
                   </div>
                   <div className="pos-oline-sub">
-                    @ {fmt(it.unitPrice, false)}
+                    @ {fmt(unitPrice, false)}
                     {it.discountPercent > 0 ? ` · −${it.discountPercent}%` : it.discountType === 'fixed_amount' && (it.discountAmount ?? 0) > 0 ? tx(' · −{{v1}} fixed', { v1: fmt(it.discountAmount!, false) }) : ""}
                   </div>
-                  {it.variantName && <div className="pos-oline-meta truncate">{it.variantName}</div>}
+                  {it.variantName && !(hideCafeFeatures && it.name.includes(it.variantName))
+                    ? <div className="pos-oline-meta truncate">{it.variantName}</div> : null}
                   {it.accompanimentNames && it.accompanimentNames.length > 0 && (
                     <div className="pos-oline-meta truncate">+ {it.accompanimentNames.join(", ")}</div>
                   )}
@@ -432,9 +458,14 @@ export const OrderPanel: React.FC<Props> = ({
                     </div>
                   ) : null}
                   {it.note ? <div className="pos-oline-note truncate">! {it.note}</div> : null}
+                  {shortOf?.has(it.lineId) ? (
+                    <div className="pos-oline-meta amber truncate" data-testid="line-short-of-stock">
+                      {shortOf.get(it.lineId)! > 0 ? tx('Only {{n}} in stock', { n: badgeQty(shortOf.get(it.lineId)!) }) : tx('Out of stock')}
+                    </div>
+                  ) : null}
                 </div>
                 <div className={"pos-oline-qty" + (it.quantity > 0 ? "" : " text-rose-500")}>{it.quantity}</div>
-                <div className="pos-oline-price">{fmt(lineSub, false)}</div>
+                <div className="pos-oline-price">{fmt(amount, false)}</div>
               </div>
             );
           })}
@@ -445,12 +476,13 @@ export const OrderPanel: React.FC<Props> = ({
       <div className="pos-order-totals">
         <div className="pos-totals-row">
           <span>{tx('Subtotal')}</span>
-          <span className="pos-amt">{fmt(subtotal)}</span>
+          <span className="pos-amt">{fmt(priced.subtotal)}</span>
         </div>
-        {transactionDiscountPercent > 0 ? (
-          <div className="pos-totals-row">
-            <span>{tx('Discount (')}{transactionDiscountPercent}%)</span>
-            <span className="pos-amt text-emerald-600">−{fmt(txDisc)}</span>
+        {priced.discount > 0 ? (
+          <div className="pos-totals-row" data-testid="pos-order-discount">
+            <span>{transactionDiscountType !== 'fixed_amount' && transactionDiscountPercent > 0
+              ? tx('Discount ({{percent}}%)', { percent: transactionDiscountPercent }) : tx('Discount')}</span>
+            <span className="pos-amt text-emerald-600">−{fmt(priced.discount)}</span>
           </div>
         ) : null}
         {serviceCharge && serviceCharge.amount > 0 ? (
@@ -459,9 +491,15 @@ export const OrderPanel: React.FC<Props> = ({
             <span className="pos-amt">{fmt(serviceCharge.amount)}</span>
           </div>
         ) : null}
+        {priced.tax !== 0 ? (
+          <div className="pos-totals-row" data-testid="pos-order-tax">
+            <span>{tx('Tax')}</span>
+            <span className="pos-amt">{priced.tax < 0 ? '−' : ''}{fmt(Math.abs(priced.tax))}</span>
+          </div>
+        ) : null}
         <div className="pos-totals-row big">
           <span>{tx('TOTAL')}</span>
-          <span className="pos-amt">{fmt(total)}</span>
+          <span className="pos-amt">{fmt(priced.total)}</span>
         </div>
       </div>
 
@@ -485,7 +523,7 @@ export const OrderPanel: React.FC<Props> = ({
             <DialogTrigger asChild>
               {/* Merge works on an empty table too (the items arrive from the
                   other table), so it must not be locked behind a non-empty cart. */}
-              <button type="button" className="pos-ctl-btn" disabled={noSel && empty && !onMergeTables && !moreActions?.length} title={tx('More actions')}>
+              <button type="button" className="pos-ctl-btn" disabled={noSel && empty && !onMergeTables && !moreActions?.length && !(hideCafeFeatures && (onHeldOrders || onHandover))} title={tx('More actions')}>
                 <MoreHorizontal className="h-4 w-4" /><span>{tx('More')}</span>
               </button>
             </DialogTrigger>
@@ -525,13 +563,14 @@ export const OrderPanel: React.FC<Props> = ({
                     {onHold && (
                       <MoreCard icon={Pause} label={tx('Hold')} title={tx('Park this order')} onClick={() => { setMoreOpen(false); onHold(); }} />
                     )}
-                    {onHeldOrders && (
-                      <MoreCard icon={Pause} label={tx('Held')} title={tx('Recall a parked order')} onClick={() => { setMoreOpen(false); onHeldOrders(); }} />
-                    )}
-                    {hideCafeFeatures && onHandover && (
-                      <MoreCard icon={ArrowLeftRight} label={tx('Handover')} title={tx('Hand over shift')} onClick={() => { setMoreOpen(false); onHandover(); }} />
-                    )}
                   </>
+                )}
+                {/* A shop calls a parked sale back, or hands the shift over, before anything is on the counter. */}
+                {onHeldOrders && (hideCafeFeatures || !empty) && (
+                  <MoreCard icon={Pause} label={tx('Held')} title={tx('Recall a parked order')} onClick={() => { setMoreOpen(false); onHeldOrders(); }} />
+                )}
+                {hideCafeFeatures && onHandover && (
+                  <MoreCard icon={ArrowLeftRight} label={tx('Handover')} title={tx('Hand over shift')} onClick={() => { setMoreOpen(false); onHandover(); }} />
                 )}
                 {/* Host till actions (retail) — available with an empty cart too. */}
                 {moreActions?.map((a) => (
@@ -582,7 +621,9 @@ export const OrderPanel: React.FC<Props> = ({
         <div className="flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-rose-700 bg-rose-50 border-t border-rose-200">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">
-            {zeroQtyLines.length === 1 ? tx('1 line has') : tx('{{length}} lines have', { length: zeroQtyLines.length })} {tx('no quantity. Set a quantity or void')} {zeroQtyLines.length === 1 ? 'it' : 'them'} {tx('to continue.')}
+            {zeroQtyLines.length === 1
+              ? tx('1 line has no quantity. Set a quantity or void it to continue.')
+              : tx('{{n}} lines have no quantity. Set a quantity or void them to continue.', { n: zeroQtyLines.length })}
           </span>
         </div>
       ) : null}
@@ -605,32 +646,34 @@ export const OrderPanel: React.FC<Props> = ({
       ) : null}
 
       {/* Primary actions — print + pay */}
-      <div className="pos-order-actions">
+      <div className="pos-order-actions" style={hideCafeFeatures ? { gridTemplateColumns: '1fr' } : undefined}>
         {!hideCafeFeatures && (
           <button type="button" className="pos-action-btn-pro bg-sky-600" onClick={onPrintKot} disabled={cannotTransact} title={blockedReason}>
             <Printer className="pos-action-icon" /> {tx('KOT')}
           </button>
         )}
 
-        <button
-          type="button"
-          className="pos-action-btn-pro bg-purple"
-          onClick={billAlreadyPrinted ? onPrintAdditionalBill : onPrintBill}
-          disabled={cannotTransact}
-          title={blockedReason ?? (billAlreadyPrinted ? tx('Print additional bill for new items') : tx('Print bill (F8)'))}
-        >
-          <Receipt className="pos-action-icon" /> {billAlreadyPrinted ? tx('Add Bill') : tx('Bill')}{' '}
-          {!billAlreadyPrinted && <span className="pos-kbd">F8</span>}
-        </button>
-
+        {/* A bill before payment is a restaurant's: a shop takes the money and prints the receipt. */}
+        {!hideCafeFeatures && (
+          <button
+            type="button"
+            className="pos-action-btn-pro bg-purple"
+            onClick={billAlreadyPrinted ? onPrintAdditionalBill : onPrintBill}
+            disabled={cannotTransact}
+            title={blockedReason ?? (billAlreadyPrinted ? tx('Print additional bill for new items') : tx('Print bill (F8)'))}
+          >
+            <Receipt className="pos-action-icon" /> {billAlreadyPrinted ? tx('Add Bill') : tx('Bill')}{' '}
+            {!billAlreadyPrinted && <span className="pos-kbd">F8</span>}
+          </button>
+        )}
 
         {tableId && onSettleTab ? (
           <button type="button" className="pos-action-btn-pro bg-emerald pos-pay" onClick={onSettleTab} disabled={cannotTransact} title={blockedReason ?? tx('Settle (pay) this table\'s order')}>
             <CreditCard className="pos-action-icon" /> {tx('Settle')}
           </button>
         ) : (
-          <button type="button" className="pos-action-btn-pro bg-emerald pos-pay" onClick={onCharge} disabled={cannotTransact} title={blockedReason}>
-            <CreditCard className="pos-action-icon" /> {tx('Pay')} <span className="pos-kbd">F2</span>
+          <button type="button" className="pos-action-btn-pro bg-emerald pos-pay" onClick={onCharge} disabled={cannotTransact || payPending} title={blockedReason}>
+            <CreditCard className="pos-action-icon" /> {payPending ? tx('Checking the price…') : tx('Pay')} <span className="pos-kbd">F2</span>
           </button>
         )}
       </div>

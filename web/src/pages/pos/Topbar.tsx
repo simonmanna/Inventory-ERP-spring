@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Search,
   Maximize2,
@@ -11,9 +11,16 @@ import {
   PowerCircle,
   PanelLeft,
   PanelLeftClose,
+  AlertTriangle,
+  Loader2,
+  LockKeyhole,
+  KeyRound,
+  Store,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, ChevronDown } from 'lucide-react';
+import { OwnPasswordDialog } from '@/components/change-password-dialog';
+import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useSidebarStore } from '@/lib/sidebar.store';
 import { api } from '@/lib/api';
@@ -35,6 +42,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { CashSession } from './types';
 import { tillUserCan } from './api';
+import { PosChangePasswordDialog } from './PosChangePasswordDialog';
+import { PosChangePinDialog } from './PosChangePinDialog';
 import { UserSwitcher } from './UserSwitcher';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { useTranslation } from 'react-i18next';
@@ -59,6 +68,8 @@ interface Props {
   staffName?: string;
   staffRole?: string;
   session: CashSession | null;
+  /** The server has not said yet whether a shift is open: neither "Open shift" nor "Close shift" is offered. */
+  shiftPending?: boolean;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onLogout: () => void;
@@ -69,6 +80,8 @@ interface Props {
   ordersCount?: number;
   /** Dine-in: show the table-selector button; takeaway/delivery: hide it. */
   orderType?: 'dine-in' | 'takeaway' | 'delivery';
+  /** Retail: which till this is and who is signed in on it, always in sight. */
+  till?: { name: string; person?: string; note?: string; attention?: boolean };
   /** Extra nodes pinned to the right cluster (e.g. the offline indicator). */
   rightExtras?: React.ReactNode;
   /** Logged-in app-level user (first/last/email/role) for the profile menu. */
@@ -97,6 +110,7 @@ export const Topbar: React.FC<Props> = ({
   staffName,
   staffRole,
   session,
+  shiftPending = false,
   fullscreen,
   onToggleFullscreen,
   onLogout,
@@ -106,18 +120,27 @@ export const Topbar: React.FC<Props> = ({
   ordersCount = 0,
   orderType,
   rightExtras,
+  till,
   user,
 }) => {
   const { t } = useTranslation();
   const shiftOpen = !!session && session.status === 'open';
   const collapsed = useSidebarStore((s) => s.collapsed);
 
+  // The person at the till (PIN) can be another one than the login of this device; PIN and password are the person's own.
+  const tillUser = usePosAuthStore((st) => st.user);
+  const loginId = useAuthStore((st) => st.user?.id);
+  const colleague = tillUser && tillUser.userId !== loginId ? tillUser : null;
+  const [pinOpen, setPinOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const canReadBranches = !!user && tillUserCan('branch:read');
+
   // App-level branch switcher (mirrors the app-shell header).
   const { currentBranchId, setCurrentBranch } = useAuthStore();
   const { data: branchData } = useQuery<{ data: { id: string; code: string; name: string }[] }>({
     queryKey: ['branches-switch'],
     queryFn: async () => (await api.get('/branches', { params: { pageSize: 200 } })).data,
-    enabled: !!user,
+    enabled: canReadBranches,
   });
   const branches = branchData?.data ?? [];
   const onSelectBranch = async (value: string) => {
@@ -221,9 +244,23 @@ export const Topbar: React.FC<Props> = ({
 
       <div className="flex-1" />
 
+      {till ? (
+        <div
+          className={'pos-staff-pill mr-2 hidden min-w-0 max-w-[260px] lg:inline-flex' + (till.attention ? ' !border-amber-300 !bg-amber-400/25' : '')}
+          title={till.note} data-testid="till-pill"
+        >
+          {till.attention ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-200" /> : <Store className="ml-1 h-4 w-4 shrink-0 opacity-80" />}
+          <span className="truncate">{till.person ? `${till.name} · ${till.person}` : till.name}</span>
+        </div>
+      ) : null}
+
       {/* Shift open/close — right cluster, just before Log off. W4: only for staff who may do it (a waiter
           neither opens nor closes the shift). */}
-      {tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
+      {shiftPending && !shiftOpen ? (
+        <span className="mr-2 inline-flex items-center gap-1.5 px-2 text-sm text-white/80" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" /> <span>{tx('Checking the shift…')}</span>
+        </span>
+      ) : tillUserCan(shiftOpen ? 'cash_session:close' : 'cash_session:open') ? (
         <button
           type="button"
           className={`pos-nav-btn mr-2 ${shiftOpen ? 'pos-nav-btn--open' : 'pos-nav-btn--closed'}`}
@@ -266,23 +303,42 @@ export const Topbar: React.FC<Props> = ({
                 {user.email}
               </span>
             </DropdownMenuLabel>
+            {canReadBranches && (
+              <>
+                <DropdownMenuSeparator />
+                <div className="px-2 py-1.5">
+                  <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    {tx('Active Branch')}
+                  </label>
+                  <Select value={currentBranchId ?? '__all__'} onValueChange={onSelectBranch}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder={tx('Select branch')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">{tx('All branches')}</SelectItem>
+                      {branches.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>{b.name} ({b.code})</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
+            )}
             <DropdownMenuSeparator />
-            <div className="px-2 py-1.5">
-              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                {tx('Active Branch')}
-              </label>
-              <Select value={currentBranchId ?? '__all__'} onValueChange={onSelectBranch}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder={tx('Select branch')} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">{tx('All branches')}</SelectItem>
-                  {branches.map((b) => (
-                    <SelectItem key={b.id} value={b.id}>{b.name} ({b.code})</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {colleague && (
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                {tx('Signed in at the till')}: {[colleague.firstName, colleague.lastName].filter(Boolean).join(' ')}
+              </DropdownMenuLabel>
+            )}
+            {/* After the menu has closed: two layers at once leave the page unclickable. */}
+            <DropdownMenuItem onSelect={() => setTimeout(() => setPinOpen(true), 50)} className="cursor-pointer">
+              <LockKeyhole className="mr-2 h-4 w-4" />
+              <span>{tx('Change PIN')}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setTimeout(() => setPasswordOpen(true), 50)} className="cursor-pointer">
+              <KeyRound className="mr-2 h-4 w-4" />
+              <span>{tx('Change password')}</span>
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onLogout} className="cursor-pointer text-destructive focus:text-destructive">
               <LogOut className="mr-2 h-4 w-4" />
@@ -291,6 +347,10 @@ export const Topbar: React.FC<Props> = ({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      <PosChangePinDialog open={pinOpen} onOpenChange={setPinOpen} />
+      {colleague
+        ? <PosChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
+        : <OwnPasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />}
 
       {/* Keep the compact logout icon as a fallback when no app-level user is present */}
       {!user && (
@@ -308,7 +368,7 @@ export const Topbar: React.FC<Props> = ({
 
       <button
         type="button"
-        className="pos-icon-btn ml-2"
+        className="pos-icon-btn pos-fullscreen-btn ml-2"
         onClick={onToggleFullscreen}
         title={fullscreen ? tx('Exit fullscreen') : tx('Fullscreen')}
       >

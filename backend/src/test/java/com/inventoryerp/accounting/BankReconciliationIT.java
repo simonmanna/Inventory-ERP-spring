@@ -29,9 +29,9 @@ class BankReconciliationIT extends ApiTestSupport {
                 .params(partner, demoOrg, "B-" + partner.substring(0, 8), "Bank Rec Partner " + partner).update();
     }
 
-    /** {@code Payment.accountId} has no foreign key, so each test owns a fresh account id and sees only its rows. */
-    static String account() {
-        return UUID.randomUUID().toString();
+    /** Each test owns a fresh bank account and sees only its rows. */
+    String account() {
+        return freshBankAccount();
     }
 
     String payment(String account, String direction, int amount) {
@@ -225,6 +225,6 @@ class BankReconciliationIT extends ApiTestSupport {
     @Test
     @DisplayName("authorization: every bank reconciliation route answers 401 / 403")
     void authorizationMatrix() {
-        assertThat(assertAuthorizationMatrix(BankReconciliationController.class)).isEqualTo(12);
+        assertThat(assertAuthorizationMatrix(BankReconciliationController.class)).isEqualTo(16);
     }
 }

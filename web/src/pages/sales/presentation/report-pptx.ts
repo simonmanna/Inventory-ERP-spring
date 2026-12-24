@@ -28,7 +28,7 @@ export async function exportReport(slides: ReportSlide[], fileName: string, orgN
   const pptx = new Pptx();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.company = orgName;
-  pptx.title = slides.find((s) => s.kind === 'cover')?.title ?? 'Sales & Marketing overview';
+  pptx.title = slides.find((s) => s.kind === 'cover')?.title.replace(/\s*\n\s*/g, ' · ') ?? 'Sales & Marketing overview';
   pptx.theme = { headFontFace: look.font, bodyFontFace: look.font };
   const ctx: Ctx = { pptx, c: look.c, style: look.style, font: look.font, arial: look.font === 'Calibri' ? 'Arial' : look.font };
   for (const s of slides.filter((x) => x.on)) await render(ctx, pptx.addSlide(), s);

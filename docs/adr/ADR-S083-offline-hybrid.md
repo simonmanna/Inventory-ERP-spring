@@ -161,6 +161,31 @@ After the correction no handler has a known duplicate-execution path. Remaining,
 `/sync/push` honours `Idempotency-Key` (scoped to the device). A resent batch with the same body returns the stored
 per-op results. A different body under the same key is 409.
 
+### A batch sent again while the first one is still running (2026-12-24)
+
+A client that gives up waiting for the answer (web 30 s, phone 60 s) sends its ops again under a new batch key, while the
+first request still works on them: a sale takes the server a second or two, and a day without a connection brings many.
+Order matters most at the end of the day, when a shift close follows its last sale. So:
+
+- **One request per device.** While one request works on ops of a device, another one runs nothing. An op that is done by
+  then answers `replayed`, every other one `OPERATION_PENDING`; no dead letter is written. A server process knows this
+  only of itself.
+- **Nothing runs behind a pending op.** When an op of a batch answers `OPERATION_PENDING`, the ops after it answer the
+  same and do not run. This also covers a restart in the middle of an op and a second server process: the op runs again
+  once its key is two minutes old, and what follows it runs after it.
+- **Pre-work leaves no trace on the key.** The stock-posting drains before `cash_session.close`, `stock.count` and a
+  restocking `sale.refund` are safe to repeat. They run outside the op's idempotency key as well as outside its ledger row,
+  so an op that fails after its drain frees its key and can run again.
+- **Clients.** The web sends at most 10 ops per request and the phone 20, so the answer comes in time. Both ask again after
+  30 s at the latest for a pending op, and the phone does not count that towards its 8 automatic attempts.
+- **Hours without a connection do not lengthen the wait.** Every pass without an answer counted as a failed attempt, so
+  after a long outage the web waited up to 5 minutes before it sent, although the pull had already gone through. After no
+  answer at all it now waits 20 s at most, and the next pass (every 30 s) sends. The growing wait stays for a server that
+  answers with an error.
+
+Tests: `SyncResentBatchIT` (a resend while the first request books the sale, after a restart in the middle of a sale, a
+close that failed after its drain); `retry.test.ts`, `engine.test.ts`; `SyncRepositoryTest`.
+
 ## S2 / C4 — Offline authentication and authorization
 
 Three separate concepts, each configured, enforced and tested on its own.
@@ -229,7 +254,7 @@ O2), so O1 changes no existing behaviour.
 |---|---|
 | `store.ts` | IndexedDB per organization (`erp-offline:<orgId>`): `ops` outbox, `rows`, `staging`, `idmap`, `meta`. Enqueue + sequence counter, pull rows + cursor, snapshot activation are each one transaction. |
 | `engine.ts` | One pass = push, then pull (snapshot first when there is no cursor). Web Locks (`ifAvailable`) so one tab syncs; BroadcastChannel tells the others. |
-| `retry.ts` | S1 rules: same opId on no answer / 5xx / 429 / `retryable`; `rejected` never retried; `held` for quarantine; exponential backoff with jitter (2 s → 5 min); device order kept (a not-yet-due op holds back later ops). |
+| `retry.ts` | S1 rules: same opId on no answer / 5xx / 429 / `retryable`; `rejected` never retried; `held` for quarantine; exponential backoff with jitter (2 s → 5 min; at most 30 s for an op the server is still working on, 20 s after no answer at all); device order kept (a not-yet-due op holds back later ops). |
 | `snapshot.ts` + `checksum.ts` | C5 client: verified pages (raw bytes) staged with their progress; resume after a break; 410/409/404 restart once; activation only after `complete`. |
 | `session.ts` | C4: offline PIN login (bcrypt), persisted throttling (failures → lockout, doubling), offline window from the last sync (clock rolled back → read-only), idle timeout, permission snapshot stamped with the sync time. |
 | `vault.ts` | Encrypted device token. |
@@ -351,8 +376,10 @@ refunds/voids, reservations and expenses stay online-only on the web (their ops 
   - Size cap (20 M characters serialized): the most recently fetched results are kept; "LRU" is approximated by
     fetch time.
 - **Reachability:** `reachability.ts`, one sticky answer. Unreachable from a request with no answer until any
-  answered request or a health probe (every 10 s while unreachable) succeeds. `navigator.onLine` events only trigger a
-  probe. `serverUnreachable()` (used by the POS routing of O2) now reads this sticky state instead of a 15 s window.
+  answered request or a health probe (every 10 s while unreachable) succeeds. The error page of a web server in front of
+  the API (502 and above, not JSON) is no answer either: the API is down or starting. `navigator.onLine` events only
+  trigger a probe. `serverUnreachable()` (used by the POS routing of O2) now reads this sticky state instead of a 15 s
+  window.
 - **React Query follows it** (`onlineManager`): while unreachable, queries pause and keep the cached data on screen
   instead of turning into error screens; they refetch when the server answers. Mutations run with
   `networkMode: 'always'`, so every write reports its outcome. This also fixes a latent O2 issue: with the browser

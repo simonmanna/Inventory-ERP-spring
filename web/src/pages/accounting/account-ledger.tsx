@@ -9,6 +9,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { useAccountLedger, useAccountingMoney } from '@/features/accounting/api';
 import { apiMessage } from '@/lib/notify';
 import { date } from '@/lib/format';
@@ -39,7 +40,7 @@ export function AccountLedgerPage() {
 
   const rows = data?.lines ?? [];
   const creditNormal = data?.normalBalance === 'credit';
-  const hasOpening = data?.openingBalance !== undefined && data?.openingBalance !== null && !!from && page === 1;
+  const hasOpening = data?.openingBalance !== undefined && data?.openingBalance !== null && (!!from || !!data?.oldBalances) && page === 1;
   const broughtForward = page > 1 ? data?.pageOpeningBalance : undefined;
 
   /**
@@ -146,7 +147,13 @@ export function AccountLedgerPage() {
                 {hasOpening && (
                   <TableRow className="bg-muted/10">
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">{from}</TableCell>
-                    <TableCell colSpan={4} className="text-xs font-semibold">{tx('Opening balance')}</TableCell>
+                    <TableCell colSpan={4} className="text-xs font-semibold">
+                      {tx('Opening balance')}
+                      <span className="block font-normal text-muted-foreground">{ofWhichOld(data?.oldBalances, (v) => {
+                        const n = Number(v);
+                        return `${money(Math.abs(n))} ${tx(n > 0 ? 'Dr' : 'Cr')}`;
+                      })}</span>
+                    </TableCell>
                     <TableCell className="text-right text-xs font-bold pr-5">{balanceCell(data?.openingBalance)}</TableCell>
                   </TableRow>
                 )}

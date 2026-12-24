@@ -47,7 +47,7 @@ function monthLong(label: string): string {
 const POPOVER: CSSProperties = { borderRadius: 10, fontSize: 12, background: 'hsl(var(--card))', borderColor: 'hsl(var(--border))', color: 'hsl(var(--card-foreground))' };
 
 /** 12-month net sales and gross profit, drawn in the hero's sidebar colours. Same unit, so one y-scale. */
-export function HeroTrend({ data, currency }: { data: Array<{ label: string; revenue: number; margin: number }>; currency?: string }) {
+export function HeroTrend({ data, currency }: { data: Array<{ label: string; revenue: number; margin?: number }>; currency?: string }) {
   const ink = 'var(--sb-text)';
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -56,8 +56,8 @@ export function HeroTrend({ data, currency }: { data: Array<{ label: string; rev
         <XAxis dataKey="label" tickFormatter={monthShort} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} minTickGap={4} />
         <YAxis tickFormatter={(v: number) => compactNumber(v)} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} width={44} tickCount={4} />
         <Tooltip contentStyle={POPOVER} cursor={{ fill: 'var(--sb-text)', fillOpacity: 0.07 }} labelFormatter={(l: string) => monthLong(l)} formatter={(v: number, name: string) => [money(v, currency), name]} />
-        <Bar dataKey="revenue" name={tx('Net sales')} fill="var(--sb-active-bar)" radius={[4, 4, 0, 0]} maxBarSize={30} />
-        <Line dataKey="margin" name={tx('Gross profit')} type="monotone" stroke="var(--sb-active)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
+        <Bar isAnimationActive={false} dataKey="revenue" name={tx('Net sales')} fill="var(--sb-active-bar)" radius={[4, 4, 0, 0]} maxBarSize={30} />
+        {data.some((m) => m.margin !== undefined) && <Line isAnimationActive={false} dataKey="margin" name={tx('Gross profit')} type="monotone" stroke="var(--sb-active)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />}
       </ComposedChart>
     </ResponsiveContainer>
   );
@@ -84,7 +84,7 @@ export function ChannelDonut({ rows, order, currency, total }: { rows: Dashboard
       <div className="relative h-44 w-44 shrink-0">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="revenue" nameKey="label" innerRadius="70%" outerRadius="100%" paddingAngle={data.length > 1 ? 2 : 0} stroke="hsl(var(--card))" strokeWidth={2}>
+            <Pie isAnimationActive={false} data={data} dataKey="revenue" nameKey="label" innerRadius="70%" outerRadius="100%" paddingAngle={data.length > 1 ? 2 : 0} stroke="hsl(var(--card))" strokeWidth={2}>
               {data.map((r, i) => <Cell key={r.id ?? i} fill={color(r, i)} />)}
             </Pie>
             <Tooltip contentStyle={POPOVER} formatter={(v: number, name: string) => [money(v, currency), name]} />
@@ -155,7 +155,7 @@ export function Leaderboard({ title, rows, href, currency, drillHref }: { title:
       <ol className="space-y-3">
         {rows.map((r, i) => {
           const revenue = Number(r.revenue) || 0;
-          const pct = revenue > 0 ? Math.round((Number(r.margin) / revenue) * 100) : null;
+          const pct = revenue > 0 && r.margin !== undefined ? Math.round((Number(r.margin) / revenue) * 100) : null;
           const to = drillHref(r);
           const body = (
             <>
