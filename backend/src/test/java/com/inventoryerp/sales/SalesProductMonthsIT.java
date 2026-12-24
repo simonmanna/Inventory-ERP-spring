@@ -48,7 +48,8 @@ class SalesProductMonthsIT extends SaleTestBase {
         assertThat(m.cost()).isEqualByComparingTo("4000");
         assertThat(m.returnQty()).isEqualByComparingTo("1");
         assertThat(m.returns()).isEqualByComparingTo("1000");
-        assertThat(m.returnCost()).isEqualByComparingTo("400");
+        // nothing came back to stock: the customer kept the goods, so their cost stays (the sales fact's rule, #259)
+        assertThat(m.returnCost()).isEqualByComparingTo("0");
         assertThat(m.lines()).isEqualTo(2);
         assertThat(m.actualCostLines()).isEqualTo(2); // both posted documents carry their own cost
 
