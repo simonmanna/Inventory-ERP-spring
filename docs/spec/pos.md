@@ -1890,6 +1890,17 @@ shows one block in the owner's order: POS Reports, Kitchen Reports (food service
 POS Returns, Receivables, Kitchen Display. Addresses and permissions are unchanged. `menu-guard.test.ts` checks that no
 parent repeats a sub-heading; Expenses, which still does, is listed there as open.
 
+### An item given away (2026-12-24, branch `fix/pos-free-items`; awaiting owner approval)
+
+Nest posts a journal line per income account of a bill, also one of 0, which the ledger refuses ("A line must have
+either a debit or a credit"). With income accounts on the product categories, a sale at the till with an item without a
+price or with 100 % off could therefore not be made when nothing else of the bill went to the account of that item, and
+no bill with such an item could be refunded as a whole. Such an account now gets no line, in the sale, the refund and
+the credit note of an invoice (the invoice of the office has done so since ADR-S094). Everything else about the item
+stays: its line on the bill, its stock and its cost. A bill on which everything is free is still refused.
+
+Tests: `PosFreeItemIT`.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,
