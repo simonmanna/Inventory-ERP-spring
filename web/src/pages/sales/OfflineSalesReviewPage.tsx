@@ -33,11 +33,16 @@ const KINDS: Record<string, string> = {
   payment_allocation: 'Payment left on account',
 };
 
+/** A till sale has no offline cap: there the kind stands for the customer's credit. */
+const kindLabel = (r: ReviewItem) => (r.documentType === 'pos_invoice' && r.kind === 'offline_cap' ? tx('Credit limit exceeded')
+  : tx(KINDS[r.kind] ?? r.kind));
+
 function documentLink(r: ReviewItem): string | null {
   if (!r.documentId) return null;
   if (r.documentType === 'sales_order') return `/sales/orders/${r.documentId}`;
   if (r.documentType === 'sales_quotation') return `/sales/quotations/${r.documentId}`;
   if (r.documentType === 'payment') return `/payments/${r.documentId}`;
+  if (r.documentType === 'pos_invoice') return `/invoices/${r.documentId}`;
   return null;
 }
 
@@ -96,7 +101,7 @@ export function OfflineSalesReviewPage() {
                 return (
                   <tr key={r.id} className="border-t align-top">
                     <td className="p-2 whitespace-nowrap">{dateTime(r.occurredAt ?? r.createdAt)}</td>
-                    <td className="p-2">{tx(KINDS[r.kind] ?? r.kind)}</td>
+                    <td className="p-2">{kindLabel(r)}</td>
                     <td className="p-2">{link ? <Link className="underline" to={link}>{r.documentNumber ?? r.documentId}</Link> : r.documentNumber ?? '—'}</td>
                     <td className="p-2">{r.partnerName ?? '—'}</td>
                     <td className="p-2">{r.actorName ?? '—'}{r.deviceName ? ` · ${r.deviceName}` : ''}</td>

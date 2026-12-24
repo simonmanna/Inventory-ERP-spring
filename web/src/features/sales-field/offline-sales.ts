@@ -22,7 +22,10 @@ export interface PriceItem {
   minQuantity?: number; branchId?: string | null; validFrom?: string | null; validTo?: string | null;
   compute: 'fixed' | 'discount' | 'surcharge' | string; value: number; priority?: number;
 }
-export interface PriceList { id: string; name: string; isDefault?: boolean; currencyCode?: string | null; items: PriceItem[] }
+export interface PriceList {
+  id: string; name: string; isDefault?: boolean; currencyCode?: string | null; items: PriceItem[]; branchId?: string | null;
+  customerSiteId?: string | null; basePricelistId?: string | null; validFrom?: string | null; validTo?: string | null;
+}
 export interface CustomerCredit {
   id: string; pricelistId?: string | null; paymentTermId?: string | null; salespersonId?: string | null;
   creditHold?: boolean; limit?: number; exposure?: number | null; headroom?: number | null; overdue?: number; asOf?: string;
@@ -35,37 +38,64 @@ const current = (i: { validFrom?: string | null; validTo?: string | null }, toda
   (!day(i.validFrom) || day(i.validFrom)! <= today) && (!day(i.validTo) || day(i.validTo)! >= today);
 const scopeRank = (s: string) => (s === 'product' ? 3 : s === 'category' ? 2 : 1);
 
+export interface EstimateInput {
+  product: Row; quantity: number; variantId?: string | null;
+  /** The price of the size (`productVariants`), which replaces the product's as the list price. */
+  variantPrice?: number | null;
+  customer?: CustomerCredit; priceLists: PriceList[]; branchId?: string | null; today: string;
+  /** Base units in one sales unit (`uomConversions`), for a product sold in another unit than its base unit. */
+  salesUnitFactor?: number;
+}
+
 /**
- * The device's best estimate of a line price: the customer's pricelist (else the default one), the best matching rule
- * as the server orders them (priority, variant, product > category > all, customer-specific, larger quantity break),
- * computed as fixed / discount / surcharge on the list price. Anything subtler (agreements, promotions, site lists) is
- * the server's: the price audit catches the difference.
+ * The device's best estimate of a line price, in the order of the server (`SalesPricingEngine`): rules bound to the
+ * customer in any list, the customer's pricelist, then the default one. Within a list the best matching rule wins
+ * (priority, size, product > category > all, customer, larger quantity break); it is computed as fixed / discount /
+ * surcharge on the list price or on the base list. A rule for another unit (a carton) never prices this one. Anything
+ * else (agreements, promotions, customer categories, cost-plus) is the server's: the price audit catches the difference.
+ * `contract-tests/sync-protocol/parity/till-prices.json` holds examples that the server and this function both pass.
  */
-export function estimatePrice(input: { product: Row; quantity: number; variantId?: string | null; customer?: CustomerCredit;
-    priceLists: PriceList[]; branchId?: string | null; today: string }): Estimate {
-  const list = num(input.product.salesPrice);
-  const pl = input.priceLists.find((p) => p.id === input.customer?.pricelistId)
-    ?? input.priceLists.find((p) => p.isDefault);
-  if (!pl) return { unitPrice: list, discountPercent: 0, source: 'list' };
+export function estimatePrice(input: EstimateInput): Estimate {
+  const { product, priceLists, today } = input;
+  const list = input.variantId && input.variantPrice != null ? num(input.variantPrice) : num(product.salesPrice);
+  const unit = String(product.salesUomId ?? product.uomId ?? '');
+  const factor = unit && unit !== String(product.uomId ?? '') ? input.salesUnitFactor ?? 1 : 1;
   const partner = input.customer?.id;
-  const candidates = pl.items.filter((i) => current(i, input.today)
-    && ((i.scope === 'product' && i.productId === input.product.id)
-      || (i.scope === 'category' && !!i.productCategoryId && i.productCategoryId === input.product.categoryId)
-      || i.scope === 'all')
-    && (!i.variantId || i.variantId === input.variantId)
-    && num(i.minQuantity) <= input.quantity
-    && (!i.branchId || !input.branchId || i.branchId === input.branchId)
-    && (!i.partnerId || i.partnerId === partner) && !i.partnerCategoryId);
-  candidates.sort((a, b) => num(b.priority) - num(a.priority) || Number(!!b.variantId) - Number(!!a.variantId)
-    || scopeRank(b.scope) - scopeRank(a.scope) || Number(!!b.partnerId) - Number(!!a.partnerId)
-    || num(b.minQuantity) - num(a.minQuantity));
-  const best = candidates[0];
-  if (!best) return { unitPrice: list, discountPercent: 0, source: 'list' };
-  const v = num(best.value);
-  if (best.compute === 'fixed') return { unitPrice: v, discountPercent: 0, source: 'price_list' };
-  if (best.compute === 'discount') return { unitPrice: list, discountPercent: v, source: 'price_list' };
-  if (best.compute === 'surcharge') return { unitPrice: list * (1 + v / 100), discountPercent: 0, source: 'price_list' };
-  return { unitPrice: list, discountPercent: 0, source: 'list' }; // cost-plus: the server knows the cost
+
+  type Hit = { rule: PriceItem; list: PriceList };
+  const best = (lists: PriceList[], customerOnly: boolean): Hit | undefined => {
+    const hits: Hit[] = lists.filter((l) => !l.customerSiteId && current(l, today)).flatMap((l) => l.items
+      .filter((i) => current(i, today)
+        && ((i.scope === 'product' && i.productId === product.id)
+          || (i.scope === 'category' && !!i.productCategoryId && i.productCategoryId === product.categoryId)
+          || i.scope === 'all')
+        && (!i.variantId || i.variantId === input.variantId)
+        && (i.uomId ? i.uomId === unit && num(i.minQuantity) <= input.quantity : num(i.minQuantity) <= input.quantity * factor)
+        && (!i.branchId || i.branchId === input.branchId)
+        && (customerOnly ? !!partner && i.partnerId === partner
+          : (!i.partnerId && !i.partnerCategoryId) || (!!partner && i.partnerId === partner)))
+      .map((rule) => ({ rule, list: l })));
+    return hits.sort(({ rule: a }, { rule: b }) => num(b.priority) - num(a.priority)
+      || Number(!!b.variantId) - Number(!!a.variantId) || scopeRank(b.scope) - scopeRank(a.scope)
+      || Number(!!b.partnerId) - Number(!!a.partnerId) || num(b.minQuantity) - num(a.minQuantity))[0];
+  };
+  const price = (h: Hit, depth: number): Estimate => {
+    const v = num(h.rule.value);
+    const under = h.list.basePricelistId && depth < 3 ? priceLists.find((l) => l.id === h.list.basePricelistId) : undefined;
+    const baseHit = under && best([under], false);
+    const b = baseHit && price(baseHit, depth + 1);
+    const base = b ? b.unitPrice * (1 - b.discountPercent / 100) : list;
+    if (h.rule.compute === 'fixed') return { unitPrice: v * (h.rule.uomId ? 1 : factor), discountPercent: 0, source: 'price_list' };
+    if (h.rule.compute === 'discount') return { unitPrice: base, discountPercent: v, source: 'price_list' };
+    if (h.rule.compute === 'surcharge') return { unitPrice: base * (1 + v / 100), discountPercent: 0, source: 'price_list' };
+    return { unitPrice: list, discountPercent: 0, source: 'list' }; // cost-plus: the server knows the cost
+  };
+  const only = (l?: PriceList) => (l ? best([l], false) : undefined);
+  const hit = best(priceLists, true)
+    ?? only(priceLists.find((l) => l.id === input.customer?.pricelistId))
+    ?? (input.branchId ? only(priceLists.find((l) => l.isDefault && l.branchId === input.branchId)) : undefined)
+    ?? only(priceLists.find((l) => l.isDefault && !l.branchId && !l.customerSiteId));
+  return hit ? price(hit, 0) : { unitPrice: list, discountPercent: 0, source: 'list' };
 }
 
 export interface OrderLine {

@@ -222,6 +222,11 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
   (HQ, branch devices only), `GET /sync/branch/status` and `GET /sync/branch/shift-report` (branch node only; 404 at
   HQ). Device platform `branch` (requires `branchId`; token not rotated). Failure codes `ORIGIN_NOT_ALLOWED` (HQ) and
   `SYNC_DEAD_LETTERS_OPEN` (branch close). Pull response member `relay` at a branch. V599. See ADR-S083 "O7 as built".
+- **Till sales on account (2026-12-24):** `sale.checkout` and `tab.settle` with `settleMode: credit` are applied when
+  the total differs from the server's or the customer is over the limit, on hold or without a limit. The result carries
+  `priceVariance` / `creditProblem {reason, limit, owed, amount}`, and `SyncReviewItem` gets a `price_variance` or
+  `offline_cap` item with `documentType` `pos_invoice` (for the second: `expectedAmount` = limit, `actualAmount` = owed with
+  this sale). Test `SyncOfflineTillIT`.
 - **Post-restore reconciliation (C2):** `POST /sync/reconciliation/run`, `GET /sync/reconciliation/runs`,
   `GET /sync/reconciliation/runs/{id}`; nightly and at start-up; V600. See ADR-S083 "C2 reconciliation".
 - **Sync status (S9):** `GET /sync/status`; web Settings → Sync Status. See ADR-S083 "S9 as built".

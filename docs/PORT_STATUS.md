@@ -2568,6 +2568,11 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Web till without a connection: an unknown debt is shown as unknown, not as "No limit, owing 0"
 - Tests: `PosCreditLimitIT` (7)
 
+### Wholesale and sales on account without a connection (2026-12-24, branch `fix/offline-wholesale-credit`; `docs/spec/pos-retail.md`; no migration)
+- [x] Web till: price lists, sizes and quantity prices, and the credit limit, from what the device has synced
+- [x] POST /api/v1/sync/push `sale.checkout`, `tab.settle` on account: booked at the server's price and beyond the limit, with a review item
+- Tests: `SyncOfflineTillIT` (6); web `offline-quote`, `offline-sales`
+
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
 No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.

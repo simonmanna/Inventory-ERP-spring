@@ -334,6 +334,12 @@ public class PosInvoiceService {
 
     // ─── preflight ───
 
+    /**
+     * Input key set when an offline replay booked a sale on account that the credit rules refuse online (value:
+     * {@code reason}, {@code limit}, {@code owed}, {@code amount}).
+     */
+    public static final String OFFLINE_CREDIT_FLAG = "_offlineCreditProblem";
+
     /** Reject known tender / configuration problems before creating financial work. */
     public void preflightPayment(double total, Map<String, Object> input, String partnerId) {
         preflightPayment(total, input, partnerId, (String) input.get("branchId"), null);
@@ -343,7 +349,16 @@ public class PosInvoiceService {
     private void preflightPayment(double total, Map<String, Object> input, String partnerId, String branchId,
             String saleOrderId) {
         if ("credit".equals(input.get("settleMode"))) {
-            tx.executeWithoutResult(st -> assertCreditAllowed(partnerId, PosSql.decOf(total), branchId, saleOrderId));
+            BigDecimal amount = PosSql.decOf(total);
+            if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+                // ADR-S083: the goods left the shop while the till had no connection; booked, and shown for review.
+                Map<String, Object> problem = tx.execute(st -> offlineCreditProblem(partnerId, amount, branchId, saleOrderId));
+                if (problem != null) {
+                    input.put(OFFLINE_CREDIT_FLAG, problem);
+                }
+                return;
+            }
+            tx.executeWithoutResult(st -> assertCreditAllowed(partnerId, amount, branchId, saleOrderId));
             return;
         }
         // Phase I6 (owner decision 1): only an offline replay whose device collected less than the catalog total pays
@@ -1527,8 +1542,10 @@ public class PosInvoiceService {
                 throw ApiException.badRequest(
                         "A credit sale needs a named customer — walk-in invoices cannot be settled on account");
             }
-            assertCreditAllowed((String) invoice.get("partnerId"), SqlRows.dec(invoice, "amountResidual"),
-                    (String) invoice.get("branchId"), (String) invoice.get("orderId"));
+            if (!com.inventoryerp.kernel.common.OfflineReplay.active()) { // offline: flagged by preflightPayment
+                assertCreditAllowed((String) invoice.get("partnerId"), SqlRows.dec(invoice, "amountResidual"),
+                        (String) invoice.get("branchId"), (String) invoice.get("orderId"));
+            }
             Map<String, Object> onAccount = Obj.of("paymentMode", "credit", "settlementStatus", "unsettled", "settledBy",
                     user(), "version", PosDb.raw("version + 1"));
             // Without a due date every statement and ageing counts the days from the sale: overdue the day after.
@@ -2463,22 +2480,34 @@ public class PosInvoiceService {
      * @param saleOrderId the order this sale comes from; its amount is {@code amount}, so it is not counted twice
      */
     private void assertCreditAllowed(String partnerId, BigDecimal amount, String branchId, String saleOrderId) {
-        String orgId = org();
-        CreditStatus status = CreditStatus.resolve(jdbc, credit, orgId, partnerId, branchId, saleOrderId, true);
+        String problem = creditProblem(CreditStatus.resolve(jdbc, credit, org(), partnerId, branchId, saleOrderId, true),
+                amount);
+        if (problem != null) {
+            throw ApiException.badRequest(problem);
+        }
+    }
+
+    /** What {@link #assertCreditAllowed} would refuse, for the review of a sale an offline till already made; or null. */
+    private Map<String, Object> offlineCreditProblem(String partnerId, BigDecimal amount, String branchId,
+            String saleOrderId) {
+        CreditStatus status = CreditStatus.resolve(jdbc, credit, org(), partnerId, branchId, saleOrderId, true);
+        String problem = creditProblem(status, amount);
+        return problem == null ? null : Obj.of("reason", problem, "limit", PosSql.js(status.creditLimit()), "owed",
+                PosSql.js(status.outstanding()), "amount", PosSql.js(amount));
+    }
+
+    /** Why {@code amount} more cannot go on the customer's account, or null when it can. */
+    private String creditProblem(CreditStatus status, BigDecimal amount) {
         if (status.creditHold()) {
-            throw ApiException.badRequest("This customer is on credit hold — new credit sales are blocked");
+            return "This customer is on credit hold — new credit sales are blocked";
         }
         if (!status.limited()) {
-            if (CreditStatus.unlimitedAllowed(jdbc, orgId)) {
-                return;
-            }
-            throw ApiException.badRequest(
-                    "This customer has no credit limit set, so they cannot buy on account. Set a credit limit on the customer first.");
+            return CreditStatus.unlimitedAllowed(jdbc, org()) ? null
+                    : "This customer has no credit limit set, so they cannot buy on account. Set a credit limit on the"
+                            + " customer first.";
         }
-        if (status.exceededBy(amount)) {
-            throw ApiException.badRequest("Credit limit exceeded: outstanding " + PosSql.jsString(status.outstanding())
-                    + " + " + PosSql.jsString(amount) + " > limit " + PosSql.jsString(status.creditLimit()));
-        }
+        return status.exceededBy(amount) ? "Credit limit exceeded: outstanding " + PosSql.jsString(status.outstanding())
+                + " + " + PosSql.jsString(amount) + " > limit " + PosSql.jsString(status.creditLimit()) : null;
     }
 
     // ─── reservations / fiscal ───

@@ -668,6 +668,12 @@ logic: `web/src/features/sales-field/offline-sales.ts`.
    permitted change — `recordedOffline` false → true with `occurredAt` / `offlineActorId` set from nothing. The
    stamp is immutable afterwards (tested).
 
+**Amendment 2026-12-24 — till sales on account (awaiting owner approval).** The review queue also takes till sales
+(`documentType` `pos_invoice`): `price_variance` for a sale on account the till priced differently, and `offline_cap`
+for one beyond the customer's credit (limit, hold, no limit). Both are booked, because a physical fact is never dropped.
+They were dead letters before, which kept the shift from closing. The till prices from the `priceLists` and
+`customerCredit` scopes, and refuses on its own what it knows to be over the limit. Details: `docs/spec/pos-retail.md`.
+
 **Tests:** `SyncSalesIT` (10: order confirmed; price variance → draft + review, queue listing and resolve; credit
 hold; offline cap → hold + review + policy on pull; quotes submitted / price review; payment with an invoice settled
 meanwhile → partly on account + review + reconciliation report; payment in full + the stamp immutable; scopes only
