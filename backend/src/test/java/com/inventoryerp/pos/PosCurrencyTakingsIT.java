@@ -88,16 +88,6 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
         assertThat(got).as(row.toString()).isEqualTo(want);
     }
 
-    String manager(Books b, String pin) {
-        String role = inTenant(b.org(), b.ownerId(), () -> jdbc.sql("SELECT r.id FROM \"Role\" r JOIN \"_UserRoles\" ur"
-                + " ON ur.\"A\" = r.id WHERE ur.\"B\" = ? LIMIT 1").param(b.ownerId()).query(String.class).single());
-        String email = "mgr-" + sfx() + "@" + b.code() + ".test";
-        String id = createUser(b.org(), email, "Mgr@12345", role);
-        assertThat(call("POST", "/pos/override/pin", Map.of("pin", pin), login(b.code(), email, "Mgr@12345")).status())
-                .isEqualTo(201);
-        return id;
-    }
-
     void move(Till t, String type, int amount, String counterpart, String managerId) {
         Map<String, Object> body = new LinkedHashMap<>(Map.of("sessionId", t.sessionId(), "movementType", type,
                 "currency", t.usd(), "amount", amount, "reason", "Shift cash " + type, "counterpartAccountId",
@@ -143,7 +133,7 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
         Till t = till();
         allowAllRefundPolicies(t);
         String org = t.b().org();
-        String manager = manager(t.b(), "5678");
+        String manager = manager(t.b(), "5678").id();
         assertThat(takings(t).get("rows")).as("nothing moved yet").isEmpty();
         // 10 USD + 20,000 UGX + 40,000 for 100,000; then 100 USD for 100,000 with 76 USD + 400 back, returned in USD
         checkout(t, List.of(tender(t, t.usd(), 45000, 10), tender(t, t.ugx(), 24000, 20000),

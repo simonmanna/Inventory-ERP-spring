@@ -53,6 +53,19 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
         return r.body().get("id").asString();
     }
 
+    record Manager(String id, String pin) {}
+
+    /** A second person of the company who may approve (the cashier of a shift cannot approve its own cash-outs). */
+    Manager manager(Books b, String pin) {
+        String role = inTenant(b.org(), b.ownerId(), () -> jdbc.sql("SELECT r.id FROM \"Role\" r JOIN \"_UserRoles\" ur"
+                + " ON ur.\"A\" = r.id WHERE ur.\"B\" = ? LIMIT 1").param(b.ownerId()).query(String.class).single());
+        String email = "mgr-" + sfx() + "@" + b.code() + ".test";
+        String id = createUser(b.org(), email, "Mgr@12345", role);
+        assertThat(call("POST", "/pos/override/pin", Map.of("pin", pin), login(b.code(), email, "Mgr@12345")).status())
+                .isEqualTo(201);
+        return new Manager(id, pin);
+    }
+
     /** Enters a rate, confirmed: the tests move rates further than a day does (TillRateIT has the warning). */
     void tillRate(Books b, String ccy, String buy, String sell) {
         okAs(b, 201, "POST", "/pos/till-rates", Map.of("currencyCode", ccy, "buyRate", new BigDecimal(buy), "sellRate",
