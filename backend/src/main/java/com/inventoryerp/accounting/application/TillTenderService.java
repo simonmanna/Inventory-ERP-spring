@@ -356,8 +356,12 @@ public class TillTenderService {
         TillRateService.InForce buy = rate(org, base, ccy, t.rateId(), true, when, offline);
         // not the rate in force when the money was taken, nor now: the till's clock may be behind a new rate
         boolean review = offline && !inForce(ccy, buy.rateId(), when) && !inForce(ccy, buy.rateId(), Instant.now());
-        return new Tender(code, amount, buy.rate(), buy.rateId(),
-                amount.multiply(buy.rate()).setScale(baseScale, RoundingMode.HALF_UP), review);
+        return new Tender(code, amount, buy.rate(), buy.rateId(), valueAt(amount, buy.rate(), baseScale), review);
+    }
+
+    /** What {@code amount} of another currency is worth at {@code rate}, at the functional currency's decimals. */
+    public static BigDecimal valueAt(BigDecimal amount, BigDecimal rate, int baseScale) {
+        return amount.multiply(rate).setScale(baseScale, RoundingMode.HALF_UP);
     }
 
     /** Whether {@code rateId} is the rate {@code ccy} is taken at, at {@code at}. */
@@ -445,7 +449,7 @@ public class TillTenderService {
                         : "The " + code + " drawer holds only " + plain(held.max(BigDecimal.ZERO))
                                 + "; give the rest of the change in " + base);
             }
-            BigDecimal value = l.amount().multiply(sell.rate()).setScale(baseScale, RoundingMode.HALF_UP);
+            BigDecimal value = valueAt(l.amount(), sell.rate(), baseScale);
             legs.add(new Leg("change", code, true, l.amount(), sell.rate(), sell.rateId(), TillRateService.SELL, value,
                     account, null));
             sum = sum.add(value);
