@@ -60,7 +60,7 @@ public class DcAnalysisService {
     public record AllocationOption(String key, String label, List<double[]> curve, Double min, Double max,
             Double downside) {}
 
-    public record Allocation(AllocationEngine.Result result, double capital, double available, Map<String, String> labels,
+    public record Allocation(CapitalSplitEngine.Result result, double capital, double available, Map<String, String> labels,
             String engineVersion) {}
 
     private final DcDb db;
@@ -436,23 +436,23 @@ public class DcAnalysisService {
         }
         double st = step == null ? Math.max(1, Math.ceil(available / 100)) : step.doubleValue();
         Map<String, String> labels = new LinkedHashMap<>();
-        List<AllocationEngine.Option> opts = new ArrayList<>();
+        List<CapitalSplitEngine.Option> opts = new ArrayList<>();
         for (AllocationOption o : options) {
             if (o.key() == null || o.key().isBlank() || labels.containsKey(o.key())) {
                 throw ApiException.badRequest("Each option needs its own key");
             }
             labels.put(o.key(), o.label() == null ? o.key() : o.label());
-            opts.add(new AllocationEngine.Option(o.key(), o.curve(), o.min() == null ? 0 : o.min(), o.max() == null
+            opts.add(new CapitalSplitEngine.Option(o.key(), o.curve(), o.min() == null ? 0 : o.min(), o.max() == null
                     ? available : o.max(), o.downside() == null ? 0 : o.downside()));
         }
-        AllocationEngine.Result r;
+        CapitalSplitEngine.Result r;
         try {
-            r = AllocationEngine.allocate(opts, available, st, p10Floor == null ? null : p10Floor.doubleValue());
+            r = CapitalSplitEngine.allocate(opts, available, st, p10Floor == null ? null : p10Floor.doubleValue());
         } catch (IllegalArgumentException e) {
             throw ApiException.badRequest(e.getMessage());
         }
         audit.record("DcAnalysis", "allocation", "allocate", Map.of("options", options.size(), "capital", capital));
-        return new Allocation(r, capital.doubleValue(), available, labels, AllocationEngine.VERSION);
+        return new Allocation(r, capital.doubleValue(), available, labels, CapitalSplitEngine.VERSION);
     }
 
     static double round(double v, int digits) {

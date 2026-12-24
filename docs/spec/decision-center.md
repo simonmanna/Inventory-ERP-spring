@@ -590,9 +590,9 @@ reload it` (409).
 
 | Rule | Text | Test |
 |---|---|---|
-| DC-OPT-1 | Each option has a return curve (amount → return over the horizon, straight lines through (0, 0) and the points, flat after the last), a minimum, a maximum and a downside share (P10 return = return × (1 − downside)); up to 12 options, 400 steps. | `AllocationEngineTest` |
-| DC-OPT-2 | Dynamic programming over equal steps finds the best split exactly on the step grid whether or not the curves have diminishing returns; money no option pays for stays as cash (`curves`). | `AllocationEngineTest.concave`, `.nonConcave`, `.leftover` |
-| DC-OPT-3 | With a P10 floor the objective is (1 − λ) × expected + λ × P10 for the smallest λ in 0, 0.05 … 1 that meets it; none → `infeasible` with the most cautious split. | `AllocationEngineTest.riskAndMinimums` |
+| DC-OPT-1 | Each option has a return curve (amount → return over the horizon, straight lines through (0, 0) and the points, flat after the last), a minimum, a maximum and a downside share (P10 return = return × (1 − downside)); up to 12 options, 400 steps. | `CapitalSplitEngineTest` |
+| DC-OPT-2 | Dynamic programming over equal steps finds the best split exactly on the step grid whether or not the curves have diminishing returns; money no option pays for stays as cash (`curves`). | `CapitalSplitEngineTest.concave`, `.nonConcave`, `.leftover` |
+| DC-OPT-3 | With a P10 floor the objective is (1 − λ) × expected + λ × P10 for the smallest λ in 0, 0.05 … 1 that meets it; none → `infeasible` with the most cautious split. | `CapitalSplitEngineTest.riskAndMinimums` |
 | DC-OPT-4 | "Keep the minimum cash" caps the capital at cash and bank less the minimum cash. | `DecisionRegisterIT.allocation` |
 
 ### Action Board (DC-ACT)

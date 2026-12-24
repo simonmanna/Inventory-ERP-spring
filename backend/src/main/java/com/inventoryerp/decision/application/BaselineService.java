@@ -71,7 +71,7 @@ public class BaselineService {
 
     /** Today in the company's zone. */
     LocalDate today() {
-        return facts.context(LocalDate.now(), LocalDate.now(), List.of()).today();
+        return facts.context(BusinessZone.today(), BusinessZone.today(), List.of()).today();
     }
 
     /** The business state now (asOf null = today in the company's zone), scoped to the caller's branches. */
