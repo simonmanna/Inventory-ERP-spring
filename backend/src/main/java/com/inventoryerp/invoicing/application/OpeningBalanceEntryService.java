@@ -16,6 +16,7 @@ import com.inventoryerp.core.application.BranchScopeService.DataScope;
 import com.inventoryerp.invoicing.application.CustomerDepositService.OldAdvance;
 import com.inventoryerp.invoicing.application.OpeningBalanceChecks.Checked;
 import com.inventoryerp.invoicing.application.OpeningBalanceChecks.Finding;
+import com.inventoryerp.invoicing.application.OpeningBalanceChecks.NewPartner;
 import com.inventoryerp.invoicing.application.OpeningBalanceChecks.Result;
 import com.inventoryerp.invoicing.application.OpeningInvoiceService.OldBalance;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
@@ -103,6 +104,13 @@ public class OpeningBalanceEntryService {
     /** What is entered. */
     public record EntryInput(String reference, String notes, List<LineInput> lines) {}
 
+    /**
+     * The customer on the form, before it is saved.
+     *
+     * @param receivableAccountId the receivable account chosen for them, or null
+     */
+    public record NewPartnerInput(String name, String receivableAccountId) {}
+
     private final JdbcClient jdbc;
     private final OpeningEntries openings;
     private final OpeningMigrationSwitches switches;
@@ -156,37 +164,40 @@ public class OpeningBalanceEntryService {
      * What these lines would post, with everything that is wrong or worth a second look. Writes nothing.
      *
      * @param entryId the entry that is being corrected, or null: its own lines are no duplicates
+     * @param customer the customer on the form who is not saved yet, or null: lines without a customer are theirs
      */
     @Transactional(readOnly = true)
-    public Map<String, Object> preview(EntryInput in, String entryId) {
+    public Map<String, Object> preview(EntryInput in, String entryId, NewPartnerInput customer) {
         switches.requireMigration();
         OpeningMigration m = openMigration();
+        NewPartner fresh = customer == null ? null : new NewPartner(customer.name(), customer.receivableAccountId());
         Result[] r = new Result[1];
         // An override of the rate rule is recorded when it is used, not when it is only looked at.
-        FxRateOverride.with(null, () -> r[0] = checks.check(in.lines(), m, entryId, false));
+        FxRateOverride.with(null, () -> r[0] = checks.check(in.lines(), m, entryId, false, fresh));
         ZoneId zone = AccountingDay.zone(jdbc);
         Instant balanceDate = m.balanceDate(zone);
         boolean reached = !balanceDate.isAfter(Instant.now());
         Instant at = reached ? posting.openDateOrToday(balanceDate) : balanceDate;
         List<Map<String, Object>> lines = r[0].lines().stream().map(l -> Obj.of("line", l.number(), "area", l.area(),
-                "partnerId", l.partnerId(), "partnerName", l.partnerName(), "reference", l.reference(), "amount",
-                l.amount(), "currencyCode", l.currency() == null ? posting.baseCurrency() : l.currency(),
+                "partnerId", NewPartner.ID.equals(l.partnerId()) ? null : l.partnerId(), "partnerName",
+                l.partnerName(), "reference", l.reference(), "amount", l.amount(), "currencyCode",
+                l.currency() == null ? posting.baseCurrency() : l.currency(),
                 "exchangeRate", l.rate(), "baseAmount", l.base())).toList();
         return Obj.of("valid", r[0].problems().isEmpty(), "problems", findings(r[0].problems()), "warnings",
                 findings(r[0].warnings()), "cutOffDate", m.cutOffDate().toString(), "balanceDate", balanceDate,
                 "canPostNow", reached && periods.isOpen(at), "postingDate", AccountingDay.of(at, zone).toString(),
                 "currencyCode", posting.baseCurrency(), "totals", totals(r[0].lines()), "lines", lines, "journal",
-                r[0].problems().isEmpty() ? journal(r[0].lines(), m) : List.of());
+                r[0].problems().isEmpty() ? journal(r[0].lines(), m, fresh) : List.of());
     }
 
     /** The journal of the entry in the company's currency, one row per account and side. */
-    private List<Map<String, Object>> journal(List<Checked> lines, OpeningMigration m) {
+    private List<Map<String, Object>> journal(List<Checked> lines, OpeningMigration m, NewPartner fresh) {
         Map<String, BigDecimal> receivables = new LinkedHashMap<>();
         BigDecimal debts = BigDecimal.ZERO;
         BigDecimal advances = BigDecimal.ZERO;
         for (Checked l : lines) {
             if (l.debt()) {
-                receivables.merge(receivable(l.partnerId()), l.base(), BigDecimal::add);
+                receivables.merge(receivable(l.partnerId(), fresh), l.base(), BigDecimal::add);
                 debts = debts.add(l.base());
             } else {
                 advances = advances.add(l.base());
@@ -208,7 +219,10 @@ public class OpeningBalanceEntryService {
         return out;
     }
 
-    private String receivable(String partnerId) {
+    private String receivable(String partnerId, NewPartner fresh) {
+        if (NewPartner.ID.equals(partnerId)) {
+            return determination.receivableAccount(fresh.receivableAccountId());
+        }
         return determination.receivableAccount(jdbc.sql("SELECT \"receivableAccountId\" FROM \"Partner\" WHERE id = ?"
                         + " AND \"organizationId\" = ?").params(partnerId, org())
                 .query((rs, n) -> java.util.Optional.ofNullable(rs.getString(1))).single().orElse(null));
@@ -785,14 +799,42 @@ public class OpeningBalanceEntryService {
         return PageResult.of(rows, page, pageSize, total);
     }
 
-    /** One entry with its lines and what each of them posted. */
+    /** One entry with its lines, what each of them posted, and who did what with it. */
     @Transactional(readOnly = true)
     public Map<String, Object> get(String id) {
         find(id);
-        return detail(id);
+        Map<String, Object> out = detail(id);
+        out.put("history", history(id));
+        return out;
     }
 
-    private static String person(String column) {
+    /**
+     * Who did what with an entry, oldest first, from the audit trail. That also knows what the entry itself no longer
+     * shows: a correction replaces its lines, and one line can be reversed without the others.
+     */
+    private List<Map<String, Object>> history(String id) {
+        List<Map<String, Object>> steps = SqlRows.list(jdbc.sql("SELECT b.action::text AS action, b.\"createdAt\" AS"
+                + " at, " + person("actorId") + " AS \"byName\", b.\"newValues\" ->> 'reason' AS reason,"
+                + " b.\"newValues\" ->> 'vatStatus' AS \"vatStatus\", b.\"newValues\" ->> 'status' AS status,"
+                + " ARRAY(SELECT l.\"lineNumber\" FROM \"OpeningBalanceLine\" l WHERE l.\"batchId\" = b.\"entityId\""
+                + " AND (l.id = b.\"newValues\" ->> 'lineId' OR jsonb_exists(b.\"newValues\" -> 'reversedLines',"
+                + " l.id)) ORDER BY 1) AS lines FROM \"AuditLog\" b WHERE b.\"organizationId\" = ? AND b.entity = ?"
+                + " AND b.\"entityId\" = ? ORDER BY b.\"createdAt\", b.id").params(org(), AUDIT, id));
+        return steps.stream().map(s -> Obj.of("what", what(s), "at", s.get("at"), "byName", s.get("byName"), "reason",
+                s.get("reason"), "vatStatus", s.get("vatStatus"), "lines", s.get("lines"))).toList();
+    }
+
+    private static String what(Map<String, Object> step) {
+        return switch ((String) step.get("action")) {
+            case "create" -> "entered";
+            case "update" -> step.get("vatStatus") == null ? "corrected" : "vat_decided";
+            case "reject" -> "returned";
+            case "approve" -> "approved";
+            default -> "cancelled".equals(step.get("status")) ? "cancelled" : "reversed";
+        };
+    }
+
+    static String person(String column) {
         return "(SELECT trim(u.\"firstName\" || ' ' || coalesce(u.\"lastName\", '')) FROM \"User\" u WHERE u.id = b.\""
                 + column + "\" AND u.\"organizationId\" = b.\"organizationId\")";
     }

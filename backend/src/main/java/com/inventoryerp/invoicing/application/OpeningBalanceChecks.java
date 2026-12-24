@@ -9,11 +9,14 @@ import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.LineInput;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.VatInput;
 import com.inventoryerp.kernel.common.JsNumbers;
+import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
@@ -83,6 +86,24 @@ class OpeningBalanceChecks {
         }
     }
 
+    /**
+     * A customer who is being entered together with the balance and is not saved yet. The lines without a customer are
+     * theirs. Only a preview knows this: a balance is saved for a customer who exists.
+     *
+     * @param receivableAccountId the customer's own receivable account, or null
+     */
+    record NewPartner(String name, String receivableAccountId) {
+
+        /** Stands for the id they do not have yet. */
+        static final String ID = "new";
+
+        private Map<String, Object> row() {
+            return Obj.of("id", ID, "code", null, "name", name == null || name.isBlank() ? "The new customer"
+                    : name.trim(), "isCustomer", true, "mergedIntoPartnerId", null, "receivableAccountId",
+                    receivableAccountId);
+        }
+    }
+
     /** The checked lines, or what keeps them from being saved. */
     record Result(List<Checked> lines, List<Finding> problems, List<Finding> warnings) {}
 
@@ -121,14 +142,25 @@ class OpeningBalanceChecks {
      * Check lines that are entered for migration {@code m}.
      *
      * @param ownBatchId the entry they belong to when it is corrected or approved: its own lines are no duplicates
-     * @param settledRates true when the rates were settled before (approval); they are not judged again
+     * @param settledRates true when the rates were settled before (approval); they are not judged again. Neither is the
+     *     rate an entry holds already when it is corrected, unless the cut-off date changed in between
      */
     Result check(List<LineInput> lines, OpeningMigration m, String ownBatchId, boolean settledRates) {
+        return check(lines, m, ownBatchId, settledRates, null);
+    }
+
+    /** {@link #check(List, OpeningMigration, String, boolean)} for a preview; {@code fresh} may be null. */
+    Result check(List<LineInput> lines, OpeningMigration m, String ownBatchId, boolean settledRates,
+            NewPartner fresh) {
         List<Finding> problems = new ArrayList<>();
         List<Finding> warnings = new ArrayList<>();
         List<String> partnerIds = lines.stream().map(LineInput::partnerId).filter(Objects::nonNull).distinct().toList();
         Map<String, Map<String, Object>> partners = partners(partnerIds);
+        if (fresh != null) {
+            partners.put(NewPartner.ID, fresh.row());
+        }
         List<Standing> standing = standing(partnerIds, ownBatchId);
+        List<Map<String, Object>> held = settledRates || ownBatchId == null ? List.of() : heldRates(ownBatchId, m);
         Map<String, Optional<String>> refusals = new HashMap<>();
         String base = posting.baseCurrency();
         List<Checked> out = new ArrayList<>();
@@ -136,8 +168,9 @@ class OpeningBalanceChecks {
         for (LineInput l : lines) {
             number++;
             One one = new One(number, problems);
-            Map<String, Object> partner = l.partnerId() == null ? null : partners.get(l.partnerId());
-            partner(one, l.partnerId(), partner);
+            String partnerId = l.partnerId() == null && fresh != null ? NewPartner.ID : l.partnerId();
+            Map<String, Object> partner = partnerId == null ? null : partners.get(partnerId);
+            partner(one, partnerId, partner);
             if (partner != null) {
                 boolean debt = CUSTOMER_DEBT.equals(l.area());
                 String own = (String) partner.get("receivableAccountId");
@@ -150,7 +183,7 @@ class OpeningBalanceChecks {
             dates(one, l, oldDate, dueDate, m);
             String cur = currencyOf(one, l, base);
             amount(one, l.amount(), cur == null ? base : cur, cur == null);
-            BigDecimal rate = rate(one, l, cur, base, m, settledRates);
+            BigDecimal rate = rate(one, l, cur, base, m, settledRates || holds(held, cur, l.exchangeRate()));
             VatInput vat = vat(one, l, cur, m);
             // Only what passed so far is calculated with: a mistyped number may have a million digits.
             BigDecimal posts = !one.clean() ? BigDecimal.ZERO : vat == null || vat.amount() == null ? l.amount()
@@ -161,11 +194,11 @@ class OpeningBalanceChecks {
             } else if (value.compareTo(TOO_LARGE) >= 0) {
                 one.problem("amount", "The amount is too large to be right");
             }
-            String key = reference != null ? key(l.area(), l.partnerId(), "INV:" + same(reference))
-                    : l.addToExisting() ? null : key(l.area(), l.partnerId(), "LUMP");
-            Checked c = new Checked(number, l.area(), l.partnerId(), partner == null ? null : (String) partner.get(
-                    "name"), l.amount(), cur, rate == null ? BigDecimal.ONE : rate, posts, value, reference, oldDate,
-                    dueDate, blankToNull(l.description()), l.addToExisting(), vat, key);
+            String key = reference != null ? key(l.area(), partnerId, "INV:" + same(reference))
+                    : l.addToExisting() ? null : key(l.area(), partnerId, "LUMP");
+            Checked c = new Checked(number, l.area(), partnerId, partner == null ? null : (String) partner.get("name"),
+                    l.amount(), cur, rate == null ? BigDecimal.ONE : rate, posts, value, reference, oldDate, dueDate,
+                    blankToNull(l.description()), l.addToExisting(), vat, key);
             if (partner != null) {
                 duplicates(one, c, out, standing);
                 existing(c, standing, warnings, base);
@@ -308,6 +341,19 @@ class OpeningBalanceChecks {
         return code;
     }
 
+    /** The rates in an entry that were judged for this cut-off date when it was saved. */
+    private List<Map<String, Object>> heldRates(String batchId, OpeningMigration m) {
+        return SqlRows.list(jdbc.sql("SELECT DISTINCT l.\"currencyCode\", l.\"exchangeRate\" FROM"
+                + " \"OpeningBalanceLine\" l JOIN \"OpeningBalanceBatch\" b ON b.id = l.\"batchId\" WHERE b.id = ?"
+                + " AND b.\"organizationId\" = ? AND b.\"cutOffDate\" = ? AND b.round = ?")
+                .params(batchId, org(), m.cutOffDate(), m.round()));
+    }
+
+    private static boolean holds(List<Map<String, Object>> held, String cur, BigDecimal rate) {
+        return cur != null && rate != null && held.stream().anyMatch(h -> cur.equals(h.get("currencyCode"))
+                && SqlRows.dec(h, "exchangeRate").compareTo(rate) == 0);
+    }
+
     /**
      * What one unit is worth at the cut-off date: the stated rate if the company's rule for opening balances allows it,
      * else the rate table's. Kept to 8 decimals, as on every document.
@@ -388,8 +434,8 @@ class OpeningBalanceChecks {
             BigDecimal rate = SqlRows.dec(tax, "rate");
             BigDecimal expected = l.amount().multiply(rate).divide(HUNDRED.add(rate), 2, RoundingMode.HALF_UP);
             if (expected.subtract(v.amount()).abs().compareTo(BigDecimal.ONE) > 0) {
-                one.problem("vat.amount", "At " + plain(rate) + "% the VAT in " + plain(l.amount()) + " is "
-                        + plain(expected) + ", not " + plain(v.amount()));
+                one.problem("vat.amount", "At " + plain(rate) + "% the VAT in " + readable(l.amount()) + " is "
+                        + readable(expected) + ", not " + readable(v.amount()));
             }
         } else if (one.clean()) {
             one.problem("vat.amount", "The VAT cannot be right: check it");
@@ -421,7 +467,7 @@ class OpeningBalanceChecks {
      * The customers asked for ({@code id}) and every record that was merged into one of them ({@code record}): a merge
      * leaves old balances with the record they were entered for.
      */
-    private static final String RECORDS = "WITH RECURSIVE records (id, record) AS (SELECT p.id, p.id FROM \"Partner\" p"
+    static final String RECORDS = "WITH RECURSIVE records (id, record) AS (SELECT p.id, p.id FROM \"Partner\" p"
             + " WHERE p.\"organizationId\" = :org AND p.id = ANY(:ids::text[]) UNION SELECT r.id, p.id FROM \"Partner\""
             + " p JOIN records r ON p.\"mergedIntoPartnerId\" = r.record WHERE p.\"organizationId\" = :org) ";
 
@@ -487,7 +533,7 @@ class OpeningBalanceChecks {
         standing.stream().filter(s -> s.area().equals(c.area()) && s.partnerId().equals(c.partnerId())
                 && (c.reference() == null || s.total()) && !c.addToExisting() && !s.onTop()).findFirst()
                 .ifPresent(s -> one.problem("addToExisting", c.partnerName() + " has an old " + (c.debt() ? "debt"
-                        : "advance") + " already: " + plain(s.amount()) + " " + s.currency() + " in " + s.source()
+                        : "advance") + " already: " + readable(s.amount()) + " " + s.currency() + " in " + s.source()
                         + ". Tick \"add to the existing balance\" if this one comes on top."));
     }
 
@@ -500,7 +546,8 @@ class OpeningBalanceChecks {
         }
         Map<String, BigDecimal> totals = new LinkedHashMap<>();
         own.forEach(s -> totals.merge(s.currency() == null ? base : s.currency(), s.amount(), BigDecimal::add));
-        List<String> parts = totals.entrySet().stream().map(t -> plain(t.getValue()) + " " + t.getKey()).toList();
+        List<String> parts = totals.entrySet().stream().map(t -> readable(t.getValue()) + " " + t.getKey())
+                .toList();
         warnings.add(new Finding(c.number(), "partnerId", c.partnerName() + " has old " + (c.debt() ? "debts"
                 : "advances") + " of " + String.join(" and ", parts) + " already (" + String.join(", ", own.stream()
                         .map(Standing::source).distinct().limit(5).toList()) + ")"));
@@ -530,5 +577,10 @@ class OpeningBalanceChecks {
 
     private static String plain(BigDecimal v) {
         return JsNumbers.dec(v);
+    }
+
+    /** An amount somebody has to read and compare: 1,750,000. */
+    private static String readable(BigDecimal v) {
+        return new DecimalFormat("#,##0.######", DecimalFormatSymbols.getInstance(Locale.ENGLISH)).format(v);
     }
 }
