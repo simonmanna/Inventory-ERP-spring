@@ -101,6 +101,17 @@ describe('the receipt a till prints without the server', () => {
     expect(billPaid({ tenders: [{ method: 'cash', amount: 5000 }], amountTendered: 10000 }, 5000).change).toBe(5000);
   });
 
+  it('names a tip: with it the rows add up to what was handed over', () => {
+    const cash = [{ method: 'cash' as const, amount: 5000 }];
+    const tipped = billPaid({ tenders: cash, amountTendered: 10000, changeValue: 4000, changeGiven: 4000, tip: { amount: 1000 } }, 5000);
+    expect(flat(bill({ paid: tipped, total: 5000 }))).toContain('Paid: cash UGX 5,000 Cash tendered UGX 10,000 Tip UGX 1,000 Change UGX 4,000');
+    // nothing to give back: the tip was exactly what was handed over too much
+    const even = billPaid({ tenders: cash, amountTendered: 6000, changeValue: 0, changeGiven: 0, tip: { amount: 1000 } }, 5000);
+    const text = flat(bill({ paid: even, total: 5000 }));
+    expect(text).toContain('Cash tendered UGX 6,000 Tip UGX 1,000');
+    expect(text).not.toContain('Change');
+  });
+
   it('prints no prices on a kitchen ticket', () => {
     const text = bill({ type: 'kot' });
     expect(text).toContain('KITCHEN ORDER TICKET');

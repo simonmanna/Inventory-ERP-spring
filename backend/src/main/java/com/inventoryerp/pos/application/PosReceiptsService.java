@@ -227,17 +227,36 @@ public class PosReceiptsService {
                         + " a.\"invoiceId\" = ?)")
                 .params(orgId, com.inventoryerp.accounting.application.TillTenderService.ROUNDING_LINE, invoiceId)
                 .query(BigDecimal.class).single();
-        if (!tenders.isEmpty() || !change.isEmpty()) {
+        if (!change.isEmpty()) {
             inv.put("changeGiven", PosSql.js(given[0]));
-        } else if (rounded.signum() != 0) {
-            // a bill sold on credit and closed with the company's own cash in whole steps
+        } else if (!tenders.isEmpty() || rounded.signum() != 0) {
+            // a bill sold on credit and closed with the company's own cash has no line of its change
             inv.put("changeGiven", inv.get("amountTendered") == null ? 0
                     : PosSql.js(PosSql.dec(inv.get("amountTendered")).subtract(PosSql.dec(inv.get("amountPaid")))
-                            .add(rounded).max(BigDecimal.ZERO)));
+                            .add(rounded).subtract(cashTip(inv)).max(BigDecimal.ZERO)));
         }
         if (rounded.signum() != 0) {
             inv.put("changeRounding", PosSql.js(rounded));
         }
+    }
+
+    /**
+     * The tip that came with the payment ({@code tip}: amount and method, ADR-S100). It is no part of the bill, and a
+     * cash tip without a row of its own reads as change the customer never got. Absent on a bill without one.
+     */
+    private void attachTip(Map<String, Object> inv, String invoiceId, String orgId) {
+        jdbc.sql("SELECT amount, \"paymentMethod\"::text AS method FROM \"PosTip\" WHERE \"organizationId\" = ? AND"
+                        + " \"invoiceId\" = ? AND kind = 'tip' ORDER BY \"createdAt\", id LIMIT 1")
+                .params(orgId, invoiceId)
+                .query((rs, n) -> Obj.of("amount", PosSql.js(rs.getBigDecimal("amount")), "method",
+                        rs.getString("method")))
+                .optional().ifPresent(tip -> inv.put("tip", tip));
+    }
+
+    /** The tip that came out of the cash that was handed over. */
+    static BigDecimal cashTip(Map<String, Object> inv) {
+        Map<String, Object> tip = PosSql.map(inv.get("tip"));
+        return tip != null && "cash".equals(tip.get("method")) ? PosSql.dec(tip.get("amount")) : BigDecimal.ZERO;
     }
 
     /**
@@ -334,6 +353,7 @@ public class PosReceiptsService {
             inv.put("lines", lines);
             inv.put("orderType", orderType);
             inv.put("tableName", table == null ? null : table.get("name"));
+            attachTip(inv, invoiceId, orgId);
             attachCurrencyLines(inv, invoiceId, orgId);
             attachPayments(inv, invoiceId, orgId);
             return inv;
@@ -688,7 +708,7 @@ public class PosReceiptsService {
         }
         double tendered = num(inv.get("amountTendered") != null ? inv.get("amountTendered") : inv.get("amountPaid"));
         double change = inv.get("changeGiven") != null ? num(inv.get("changeGiven"))
-                : Math.max(0, tendered - num(inv.get("totalAmount")));
+                : Math.max(0, tendered - num(inv.get("totalAmount")) - cashTip(inv).doubleValue());
         BigDecimal rounded = PosSql.dec(inv.get("changeRounding"));
         double paid = num(inv.get("amountPaid"));
         // also when less was handed over and the rest rounded off; not for the last part of a bill paid in several
@@ -697,6 +717,11 @@ public class PosReceiptsService {
         }
         if (rounded.signum() != 0) {
             out.add(two("Rounding:", signed(rounded), w));
+        }
+        Map<String, Object> tip = PosSql.map(inv.get("tip"));
+        if (tip != null) {
+            String by = String.valueOf(tip.get("method")).replace('_', ' ');
+            out.add(two("cash".equals(by) ? "Tip:" : "Tip (" + by + "):", ugx(tip.get("amount")), w));
         }
         if (change > 0 || rounded.signum() != 0) {
             out.add(two("Change:", ugx(change), w));

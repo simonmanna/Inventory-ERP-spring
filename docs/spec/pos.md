@@ -1758,14 +1758,19 @@ Answer (amounts are text, in the row's currency; keys that end in `Value` are in
   difference on "Rounding Differences" in the entry of the payment (`PosRounding.settling`, `Side.roundedBy`). The exact
   amount closes the bill as before; any other amount above it is refused as before.
 - The receipt of such a bill has "Cash tendered", "Rounding" and "Change"; `GET /pos/receipts/{invoiceId}` has
-  `changeRounding` and `changeGiven`. The receipt of a bill paid in several parts shows the rounding, not the last part's
-  change.
+  `changeRounding` and `changeGiven`. For a bill paid in several parts "Cash tendered" is what was handed over in all of
+  them, when any of it was rounded or in another currency.
 - A refund of such a bill hands out its cash in whole steps, also when everything comes back (39,300, not 39,285), and
   answers `payoutLines[]`; nothing stays on "Rounding Differences".
 - Payments the server makes itself through `receivePayment` (tab, split bill, repair) run the code they ran before.
 
+**A tip on a receipt.** The receipt counted a cash tip as change: 26,000 paid out of 40,000 with a tip of 5,000 printed
+"Change 14,000", and 9,000 were given. It has a row "Tip" now and the change that was given; `GET /pos/receipts/{invoiceId}`
+has `tip {amount, method}` (absent without one). The receipt a café till prints without the server has the row too.
+
 Screens: POS Reports → "Other Currencies" (`ReportsPage.tsx`): what the drawers hold now, whether everything matches the
-books and what does not, the rows, and the sales made at an old rate; CSV and PDF like the other tabs. The window for an
+books and what does not, the rows (a kind of movement that never happened in these days has no column), and the sales
+made at an old rate; CSV and PDF like the other tabs. The window for an
 old credit bill (receivables, customer, partner) offers the currencies of the open shift's till, fills in what closes the
 bill (rounded in the company's cash), says what stays open, and gives change as the payment window does.
 
