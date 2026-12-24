@@ -1013,8 +1013,9 @@ public class PaymentService {
                     .orElseThrow(() -> ApiException.badRequest("The payment's receivable / payable line was not found"));
             String amount = JsNumbers.dec(fxTotal.abs());
             String label = "Realised FX · advance " + p.get("paymentNumber") + " allocated";
-            // inbound gain: the advance (credit) exceeded the invoices' carrying value → Dr AR; payable mirror-image
-            boolean debitCounter = "inbound".equals(direction) == (fxTotal.signum() > 0);
+            // A gain is what stays on the receivable or payable as a credit: the advance exceeded the invoices' carrying
+            // value, or fell short of the bills'. So a gain always debits that account, and a loss credits it.
+            boolean debitCounter = fxTotal.signum() > 0;
             Line counterLine = new Line(counter, debitCounter ? amount : null, debitCounter ? null : amount, partnerId,
                     label, null, null, null).inCurrency(payCurrency, "0");
             Line fxLine = fxTotal.signum() > 0 ? Line.credit(determination.mapped("fx_gain"), amount, label)
