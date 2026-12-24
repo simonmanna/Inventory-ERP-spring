@@ -79,6 +79,8 @@ public class TillCurrencyTakings {
         private BigDecimal difference = BigDecimal.ZERO;
         private BigDecimal other = BigDecimal.ZERO;
         private BigDecimal otherValue = BigDecimal.ZERO;
+        /** Money of the old books that was entered for this day (ADR-S108): there when the day began, no movement. */
+        private BigDecimal broughtOver = BigDecimal.ZERO;
         private BigDecimal otherwise = BigDecimal.ZERO;
         private BigDecimal otherwiseValue = BigDecimal.ZERO;
         /** What the till wrote down and what the ledger has for it. */
@@ -130,7 +132,7 @@ public class TillCurrencyTakings {
             BigDecimal closing = drawer.before;
             BigDecimal closingValue = drawer.beforeValue;
             for (Map.Entry<LocalDate, Day> e : drawer.days.entrySet()) {
-                BigDecimal opening = closing;
+                BigDecimal opening = closing.add(e.getValue().broughtOver);
                 closing = closing.add(e.getValue().ledger);
                 closingValue = closingValue.add(e.getValue().ledgerValue);
                 Map<String, Object> row = row(key, e.getKey(), e.getValue(), opening, closing, closingValue);
@@ -207,7 +209,7 @@ public class TillCurrencyTakings {
         List<String> ids = accounts.keySet().stream().map(k -> k.substring(0, k.indexOf('|'))).distinct().toList();
         jdbc.sql("SELECT l.\"accountId\", upper(l.\"currencyId\"), CASE WHEN e.day < :from THEN '" + BEFORE
                         + "' WHEN e.day > :to THEN '" + AFTER + "' ELSE e.day::text END AS day, CASE WHEN"
-                        + " e.recorded THEN 'movements' WHEN e.\"sourceType\" ="
+                        + " e.recorded THEN 'movements' WHEN e.brought THEN 'broughtOver' WHEN e.\"sourceType\" ="
                         // A float brought from a safe is put in: its entry has a second line in the currency. A drawer
                         // that opens with more or less than the ledger has is a difference found by a count.
                         + " 'cash_session_opening' AND EXISTS (SELECT 1 FROM \"JournalLine\" o WHERE"
@@ -216,7 +218,10 @@ public class TillCurrencyTakings {
                         + " 'cash_session_variance') THEN 'difference' WHEN e.\"sourceType\" ="
                         + " 'cash_session_banking' THEN 'banked' ELSE 'other' END AS source, sum(l.debit - l.credit),"
                         + " sum(l.\"baseDebit\" - l.\"baseCredit\") FROM \"JournalLine\" l JOIN (SELECT j.id,"
-                        + " j.\"sourceType\", m.shift IS NOT NULL AS recorded, " + day("s", "j.\"postingDate\"")
+                        + " j.\"sourceType\", m.shift IS NOT NULL AS recorded, j.\"balanceDate\" IS NOT NULL AS"
+                        // the old books end at 00:00, not at the hour the day of a till starts
+                        + " brought, CASE WHEN j.\"balanceDate\" IS NOT NULL THEN company_day(j.\"postingDate\")"
+                        + " ELSE " + day("s", "j.\"postingDate\"") + " END"
                         + " AS day FROM \"JournalEntry\" j LEFT JOIN (SELECT \"journalEntryId\","
                         + " min(\"cashSessionId\") AS shift FROM \"CashCurrencyMovement\" WHERE \"organizationId\" ="
                         + " :org AND \"journalEntryId\" IS NOT NULL GROUP BY 1) m ON m.\"journalEntryId\" = j.id LEFT"
@@ -256,6 +261,7 @@ public class TillCurrencyTakings {
                         case "float" -> d.cashIn = d.cashIn.add(amount);
                         case "difference" -> d.difference = d.difference.add(amount);
                         case "banked" -> d.banked = d.banked.subtract(amount);
+                        case "broughtOver" -> d.broughtOver = d.broughtOver.add(amount);
                         default -> {
                             d.other = d.other.add(amount);
                             d.otherValue = d.otherValue.add(value);

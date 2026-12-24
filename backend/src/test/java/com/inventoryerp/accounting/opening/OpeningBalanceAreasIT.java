@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -630,6 +631,11 @@ class OpeningBalanceAreasIT extends OpeningMigrationFixtures {
         assertThat(refused(409, tryApprove(b, waiting))).contains("A shift is open on till T2");
         closeShift(b, shift, 0);
         approve(b, waiting);
+        JsonNode row = okAs(b, 200, "GET", "/pos/reports/currency-takings?fromDate=" + cutOffDay().minusDays(1)
+                + "&toDate=" + today(b), null).get("rows").get(0);
+        assertThat(Stream.of("date", "opening", "taken", "other", "closing", "matches").map(k -> row.get(k).asString()))
+                .as("there when the day began, not booked past the till").containsExactly(cutOffDay().toString(), "120",
+                        "0", "0", "120", "true");
 
         shift = openShift(b, till, 0);
         assertThat(jdbc.sql("SELECT \"openingFloat\" FROM \"CashSessionCurrency\" WHERE \"cashSessionId\" = ?")
