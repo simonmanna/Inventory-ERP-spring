@@ -2397,6 +2397,9 @@ the one before it has been reviewed.
   confirmed first, approvers are told (notice and header button), an old rate is marked (no migration, no new route; ADR
   sections 15 and 16).
   `PosTillCurrencyRoundingIT`, `PosTillCurrencySyncIT`, `RefundPayoutTest`; the owner's approval is open
+- [x] The report of the money in other currencies (`GET /pos/reports/currency-takings`, tab "Other Currencies"); a bill sold
+  on credit paid in another currency and closed in whole steps (no migration; ADR sections 17 and 18).
+  `PosCurrencyTakingsIT`, `PosCreditBillCurrencyIT`; the owner's approval is open
 - [ ] Android till (planned separately)
 
 ## Company time zone (ADR-S105, V864; deviation from Nest)

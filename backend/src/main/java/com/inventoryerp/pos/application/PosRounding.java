@@ -109,6 +109,26 @@ public class PosRounding implements TillTenderService.CashSteps {
         return round(rest).signum() == 0 ? paid.other() : t;
     }
 
+    /**
+     * What closes a posted bill of which {@code open} is left when it is paid like this. Its total cannot change any
+     * more, so the difference to {@code open} goes to the rounding account with the payment: 39,285 in cash is closed
+     * with 39,300 where cash is rounded to 100, and 120,040 with 32 USD at 3,750. Without cash nothing is rounded, and
+     * {@code open} itself always closes a bill.
+     */
+    public BigDecimal settling(BigDecimal open, Paid paid) {
+        if (!active() || !(paid.cash() || paid.foreign())) {
+            return open;
+        }
+        BigDecimal rest = open.subtract(paid.other());
+        if (rest.signum() <= 0) {
+            return open;
+        }
+        if (paid.cash()) {
+            return paid.other().add(cash(rest));
+        }
+        return round(rest).signum() == 0 ? paid.other() : open;
+    }
+
     /** An amount paid in cash, in or out, rounded to the increment; as it is without one, and never down to nothing. */
     public BigDecimal cash(BigDecimal amount) {
         BigDecimal rounded = round(amount);

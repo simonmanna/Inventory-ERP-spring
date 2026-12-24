@@ -244,6 +244,44 @@ ran before.
 - **The payment window says since when the rate holds**, in amber once it is older than 24 hours (a setting; 0 = never).
   It does not stop the sale: a shop must be able to sell while its manager is away.
 
+### 17. The report of the money in other currencies (2026-12-24)
+
+A shift says what one drawer holds and the ledger what an account holds. Nobody could see, day by day, what the tills take
+in dollars. POS Reports has a tab for it, "Other Currencies", with one row per day, till and currency: at the start, taken,
+given as change, refunded, cash in and out, banked, found by a count, at the end.
+
+- **A row ends with what the books hold.** Its last figure is the ledger balance of the drawer's account when that day of
+  the company was over, in the currency and in value, and each row starts where the one before it ended.
+- **A row says whether it matches the books:** the drawer movements the tills wrote are what their entries put on the
+  account. A difference, an entry no till made and a balance below zero are named on the row. The page also shows the
+  result of the reconciliation (every drawer, shift, payment and refund).
+- **Money that never was in the drawer** (a mobile-money or bank account held in the currency) has a column of its own.
+- **Sales made without a connection at a rate that had changed** (section 12) are listed below with both rates and the
+  difference. They were marked before and shown nowhere.
+- **A blind count stays blind.** To a caller who closes blind, a till with an open shift shows neither its takings since
+  the shift was opened nor what it holds. The same now goes for the reconciliation route.
+
+### 18. An old credit bill: paid in another currency, closed in whole steps (2026-12-24)
+
+- **A bill sold on credit can be paid in every currency the till takes.** The money pays what it is worth at the buy rate:
+  a part of the bill, all of it, or more, with change as at a sale. What the request says of currencies is checked before
+  anything is written, so a refused rate can be sent again.
+- **The cash that closes the bill is given in whole steps.** Its total was posted when it was sold and cannot change any
+  more, so the difference goes to "Rounding Differences" with the payment, as the line `Cash rounding · till`. Before, a
+  bill of 39,285 could not be closed in cash where cash is rounded to 100.
+- Only the payment that closes the bill is rounded, and only its cash; the exact amount is taken as before.
+- Goods of such a bill that come back give back what was handed over for it, 39,300, in the same steps.
+- A payment on a customer tab (a balance of its own) and of a repair stays exact and in the functional currency.
+
+| Old bill, steps of 100 | Paid | Open after | To the rounding account |
+|---|---|---|---|
+| 39,285 | 39,300 in cash | 0 | 15 more than the bill |
+| 39,235 | 39,200 in cash | 0 | 35 less |
+| 120,875 | 20 USD at 3,750 | 45,875 | nothing |
+| 120,875 | 5 USD at 3,750 and 102,100 in cash | 0 | 25 less |
+| 120,875 | 35 USD at 3,750, change 10,400 | 0 | 25 less |
+| 120,040 | 32 USD at 3,750 | 0 | 40 less, no coin can pay it |
+
 ## Numeric proofs
 
 Functional currency SSP. One note of 1 USD is the smallest USD denomination.
@@ -441,13 +479,16 @@ All are additions. A client that sends none of the new fields is served as befor
 | 16 | Cash rounding, for a sale with money in another currency | Only the functional cash is rounded, in, out and in refunds; the rest too small for any coin is dropped; payments carry a `Cash rounding · till` line. Split bills are rounded too (section 15) |
 | 17 | A rate is stored as entered | A till rate more than 10 % (a setting) from the one in force is refused until it is confirmed; approvers get a notice and a button in the header; the till marks a rate older than 24 hours (a setting) (section 16) |
 | 18 | What a device sends through the sync is checked like a request | Work a device already did is booked as it happened: a shift close without the counts of other currencies, a refund without a pay-out rule (then in the functional currency) and a no-sale opening without approval are accepted |
+| 19 | No report of money in other currencies | `GET /pos/reports/currency-takings` and the tab "Other Currencies"; it and the reconciliation keep a blind count blind (section 17) |
+| 20 | A bill sold on credit is paid to its last unit, in the company's currency | At a till also in every currency it takes, with change; the cash that closes the bill is given in whole steps, and the difference is posted with the payment (section 18) |
 
 ## Points still open for the owner
 
 1. Two rates are the default for a new till currency; one rate is a switch.
 2. A till rate needs a second person by default; a shop with one manager switches that off.
 3. The default refund policy is `base_original`; the other two are opt-in.
-4. Card, gift card, store credit, tips and customer-tab payments stay functional in this release.
+4. Card, gift card, store credit, tips and customer-tab payments stay functional in this release. (A bill sold on credit
+   can be paid in another currency since section 18.)
 5. A sale made offline keeps the rate the till had and is listed for review when the rate had changed.
 6. The starter denomination lists need a check by someone who handles the notes daily, before MC-1 seeds them.
 7. A cash tip cannot be taken out of over-paid cash in another currency (MC-2); the cashier takes it from functional

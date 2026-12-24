@@ -101,9 +101,19 @@ public class TillTenderService {
      * currency only; {@code legs} are posted on this payment's journal entry.
      *
      * @param rounding what the customer got more than was due ({@code > 0}) or less, because the functional leg was
-     *        given in the steps of {@link CashSteps}; it goes to {@code roundingAccountId}
+     *        given, or a posted bill was closed, in the steps of {@link CashSteps}; it goes to
+     *        {@code roundingAccountId}
      */
     public record Side(Tender tender, List<Leg> legs, BigDecimal rounding, String roundingAccountId) {
+
+        /**
+         * {@code side} ({@code null}: an ordinary payment in the company's own cash) with {@code more} given to the
+         * customer, or taken from them when negative: a posted bill closed in the steps of {@link CashSteps}.
+         */
+        public static Side roundedBy(Side side, BigDecimal more, String accountId) {
+            return side == null ? new Side(null, List.of(), more, accountId)
+                    : new Side(side.tender(), side.legs(), side.rounding().add(more), accountId);
+        }
 
         /**
          * What the functional drawer took in for a tender in the functional currency that pays {@code amount}: that
@@ -481,10 +491,13 @@ public class TillTenderService {
                         + " \"tenderAmount\", \"tenderRate\", \"tenderRateId\", coalesce(\"tenderRefundedAmount\", 0) AS"
                         + " refunded FROM \"Payment\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(originalPaymentId, org).query().listOfRows().stream().findFirst().orElse(null);
-        if (p == null || p.get("tenderCurrencyId") == null) {
-            return null;
-        }
         String base = ForeignCash.functional(jdbc, org).toUpperCase();
+        if (p == null || p.get("tenderCurrencyId") == null) {
+            // Cash of a sale is a round amount already. That of a credit bill closed in whole steps is not: 39,300 were
+            // handed over for 39,285, and 39,300 go back.
+            return p != null && "cash".equals(p.get("paymentMethod")) && roundedWhenTaken(org, originalPaymentId)
+                    ? ownRefund(org, base, share, cashSessionId, steps, before, lock) : null;
+        }
         int baseScale = scale(base);
         String code = ((String) p.get("tenderCurrencyId")).toUpperCase();
         String method = (String) p.get("paymentMethod");
@@ -555,6 +568,13 @@ public class TillTenderService {
         BigDecimal rounding = given.subtract(rest);
         return new Side(new Tender(code, amount, rate, rateId, value, false), legs, rounding,
                 lock && rounding.signum() != 0 ? steps.account() : null);
+    }
+
+    /** Whether the cash of this payment was not what it paid of its bill ({@link Side#roundedBy}). */
+    private boolean roundedWhenTaken(String org, String paymentId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"Payment\" p JOIN \"JournalLine\" l ON l.\"journalEntryId\" ="
+                        + " p.\"journalEntryId\" WHERE p.id = ? AND p.\"organizationId\" = ? AND l.description = ?)")
+                .params(paymentId, org, ROUNDING_LINE).query(Boolean.class).single();
     }
 
     /** A share that goes back in the functional currency; {@code null} when it is given as it is. */

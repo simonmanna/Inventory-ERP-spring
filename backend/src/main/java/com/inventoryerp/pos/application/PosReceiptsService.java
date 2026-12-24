@@ -179,8 +179,9 @@ public class PosReceiptsService {
      * ADR-S106: what a receipt adds for a sale with money in another currency. {@code tenderLines}: one line per tender
      * taken in a till currency (currency, amount, rate, value); {@code changeLines}: the change per currency, when any
      * of it was given in another currency; {@code changeGiven}: what the change was worth, with {@code changeRounding}
-     * when its part in the company's currency was rounded (more than was due, or less). All absent for every other
-     * sale, whose receipt is unchanged.
+     * when its part in the company's currency was rounded (more than was due, or less). The last two also for a bill
+     * sold on credit that was closed with cash in whole steps. All absent for every other sale, whose receipt is
+     * unchanged.
      */
     private void attachCurrencyLines(Map<String, Object> inv, String invoiceId, String orgId) {
         List<Map<String, Object>> tenders = new ArrayList<>();
@@ -219,18 +220,23 @@ public class PosReceiptsService {
         if (foreign[0]) {
             inv.put("changeLines", change);
         }
+        BigDecimal rounded = jdbc.sql("SELECT coalesce(sum(l.debit - l.credit), 0) FROM \"Payment\" p JOIN"
+                        + " \"JournalLine\" l ON l.\"journalEntryId\" = p.\"journalEntryId\" WHERE p.\"organizationId\""
+                        + " = ? AND p.direction = 'inbound' AND p.status <> 'cancelled' AND l.description = ? AND"
+                        + " EXISTS (SELECT 1 FROM \"PaymentAllocation\" a WHERE a.\"paymentId\" = p.id AND"
+                        + " a.\"invoiceId\" = ?)")
+                .params(orgId, com.inventoryerp.accounting.application.TillTenderService.ROUNDING_LINE, invoiceId)
+                .query(BigDecimal.class).single();
         if (!tenders.isEmpty() || !change.isEmpty()) {
             inv.put("changeGiven", PosSql.js(given[0]));
-            BigDecimal rounded = jdbc.sql("SELECT coalesce(sum(l.debit - l.credit), 0) FROM \"Payment\" p JOIN"
-                            + " \"JournalLine\" l ON l.\"journalEntryId\" = p.\"journalEntryId\" WHERE p.\"organizationId\""
-                            + " = ? AND p.direction = 'inbound' AND p.status <> 'cancelled' AND l.description = ? AND"
-                            + " EXISTS (SELECT 1 FROM \"PaymentAllocation\" a WHERE a.\"paymentId\" = p.id AND"
-                            + " a.\"invoiceId\" = ?)")
-                    .params(orgId, com.inventoryerp.accounting.application.TillTenderService.ROUNDING_LINE, invoiceId)
-                    .query(BigDecimal.class).single();
-            if (rounded.signum() != 0) {
-                inv.put("changeRounding", PosSql.js(rounded));
-            }
+        } else if (rounded.signum() != 0) {
+            // a bill sold on credit and closed with the company's own cash in whole steps
+            inv.put("changeGiven", inv.get("amountTendered") == null ? 0
+                    : PosSql.js(PosSql.dec(inv.get("amountTendered")).subtract(PosSql.dec(inv.get("amountPaid")))
+                            .add(rounded).max(BigDecimal.ZERO)));
+        }
+        if (rounded.signum() != 0) {
+            inv.put("changeRounding", PosSql.js(rounded));
         }
     }
 
@@ -684,7 +690,9 @@ public class PosReceiptsService {
         double change = inv.get("changeGiven") != null ? num(inv.get("changeGiven"))
                 : Math.max(0, tendered - num(inv.get("totalAmount")));
         BigDecimal rounded = PosSql.dec(inv.get("changeRounding"));
-        if (tendered > num(inv.get("amountPaid")) + 0.001) {
+        double paid = num(inv.get("amountPaid"));
+        // also when less was handed over and the rest rounded off; not for the last part of a bill paid in several
+        if (tendered > paid + 0.001 || (rounded.signum() != 0 && tendered + rounded.doubleValue() > paid - 0.001)) {
             out.add(two("Cash tendered:", ugx(tendered), w));
         }
         if (rounded.signum() != 0) {

@@ -60,6 +60,12 @@ export function ReceiptDetailPage() {
     ...(Number(rounding ?? 0) !== 0 ? [{ label: tx('Rounding'), amount: rounding! }] : []),
   ];
 
+  const handed = Number(amountTendered ?? 0);
+  const rounded = Number(changeRounding ?? 0);
+  /* What was handed over for the whole bill: more than was paid, or less with the rest rounded off. Not the last part of
+     an old credit bill that was paid in several. */
+  const showHanded = handed > Number(receipt.amountPaid) || (rounded !== 0 && handed + rounded > Number(receipt.amountPaid) - 0.001);
+
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <div className="flex items-center justify-between print:hidden">
@@ -113,16 +119,18 @@ export function ReceiptDetailPage() {
             </div>
           ) : null}
 
-          {/* Cash change: shown only when the customer overpaid in cash. */}
-          {Number(amountTendered ?? 0) > Number(receipt.amountPaid) && (
+          {/* Cash change: shown only when the customer overpaid in cash, or the cash was rounded. */}
+          {(showHanded || rounded !== 0) && (
             <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
               <Field label={tx('Bill total')} value={money(totalAmount, currency)} />
-              <Field label={tx('Cash tendered')} value={money(amountTendered, currency)} />
-              {Number(changeRounding ?? 0) !== 0 ? <Field label={tx('Rounding')} value={money(changeRounding, currency)} /> : null}
-              <Field
-                label={tx('Change given')}
-                value={money(changeGiven ?? Math.max(0, Number(amountTendered) - Number(totalAmount)), currency)}
-              />
+              {showHanded ? <Field label={tx('Cash tendered')} value={money(amountTendered, currency)} /> : null}
+              {rounded !== 0 ? <Field label={tx('Rounding')} value={money(changeRounding, currency)} /> : null}
+              {showHanded ? (
+                <Field
+                  label={tx('Change given')}
+                  value={money(changeGiven ?? Math.max(0, handed - Number(totalAmount)), currency)}
+                />
+              ) : null}
               {(changeLines ?? []).length > 0 ? <Field label={tx('Given as')} value={changeLines!.map(atRate).join(' + ')} /> : null}
             </div>
           )}

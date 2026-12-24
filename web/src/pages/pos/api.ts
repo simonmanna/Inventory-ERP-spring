@@ -44,7 +44,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
-  BelowCostRow, ShiftHandoverRow,
+  BelowCostRow, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -1168,6 +1168,28 @@ export function useShiftHandovers(fromDate: string, toDate: string, filters: Rep
   });
 }
 
+/** ADR-S106: the money the tills took in other currencies on these days, and what their drawers hold now. */
+export function useCurrencyTakings(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { registerId } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'currency-takings', fromDate, toDate, filterKey({ registerId })],
+    queryFn: async () => (await api.get<CurrencyTakingsReport>('/pos/reports/currency-takings', {
+      params: { fromDate, toDate, ...clean({ registerId }) },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** Whether that money agrees with the ledger: every drawer, shift, payment and refund, with a sentence per difference. */
+export function useCurrencyCheck(registerId?: string) {
+  return useQuery({
+    queryKey: ['pos-reports', 'currency-reconciliation', registerId ?? 'all'],
+    queryFn: async () => (await api.get<{ ok: boolean; issues: string[] }>('/pos/reports/currency-reconciliation', {
+      params: { cashRegisterId: registerId || undefined },
+    })).data,
+  });
+}
+
 export function useCashierShiftSummary(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
   const { waiterId, registerId, status } = filters;
   return useQuery({
@@ -1463,6 +1485,8 @@ export function useReceivePayment() {
       tenders?: PaymentTender[];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number; cashSessionId?: string;
+      /** ADR-S106: how the change of a payment in another currency is given. */
+      change?: ChangeLegInput[];
       // When true, tenders summing to LESS than the balance leave the invoice
       // partially settled (table stays held). Default false = settle in full.
       allowPartial?: boolean;

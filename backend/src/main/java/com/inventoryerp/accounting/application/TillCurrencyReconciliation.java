@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
  * </ol>
  *
  * The same checks as plain SQL are in {@code docs/audits/2026-12-22-pos-multi-currency-checks.sql}.
+ *
+ * <p>A caller who closes blind ({@link CashSessionService#blindRegisters}) is told whether an open shift's drawer
+ * agrees, not what it holds: the amounts are {@code null}, with {@code blind: true}, and an issue says what differs
+ * without them.
  */
 @Service
 public class TillCurrencyReconciliation {
@@ -72,10 +77,12 @@ public class TillCurrencyReconciliation {
 
     private final JdbcClient jdbc;
     private final PostingService posting;
+    private final CashSessionService sessions;
 
-    public TillCurrencyReconciliation(JdbcClient jdbc, PostingService posting) {
+    public TillCurrencyReconciliation(JdbcClient jdbc, PostingService posting, CashSessionService sessions) {
         this.jdbc = jdbc;
         this.posting = posting;
+        this.sessions = sessions;
     }
 
     /**
@@ -88,13 +95,14 @@ public class TillCurrencyReconciliation {
         String base = posting.baseCurrency();
         String register = cashRegisterId == null || cashRegisterId.isBlank() ? null : cashRegisterId;
         int back = days == null || days < 1 ? DEFAULT_DAYS : Math.min(days, 400);
+        Set<String> blind = sessions.blindRegisters().keySet();
         List<String> issues = new ArrayList<>();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("asOf", Instant.now());
         out.put("baseCurrency", base);
         out.put("days", back);
-        out.put("drawers", drawers(org, register, issues));
-        out.put("shifts", shifts(org, register, back, issues));
+        out.put("drawers", drawers(org, register, blind, issues));
+        out.put("shifts", shifts(org, register, back, blind, issues));
         out.put("payments", payments(org, base, issues));
         out.put("refunds", refunds(org, issues));
         out.put("exchangeDifferences", exchangeDifferences(org, issues));
@@ -105,7 +113,7 @@ public class TillCurrencyReconciliation {
 
     // ------------------------------------------------------------------ 1. drawers
 
-    private List<Map<String, Object>> drawers(String org, String register, List<String> issues) {
+    private List<Map<String, Object>> drawers(String org, String register, Set<String> blind, List<String> issues) {
         record Drawer(String registerId, String registerCode, String currency, String accountId, String accountCode,
                 String accountName) {}
         List<Drawer> drawers = jdbc.sql("SELECT d.\"cashRegisterId\", r.code, d.\"currencyCode\", d.\"accountId\","
@@ -160,15 +168,24 @@ public class TillCurrencyReconciliation {
             m.put("movementsTie", tied);
             m.put("negative", negative);
             m.put("ok", tied && !negative);
+            boolean hidden = blind.contains(d.registerId());
+            if (hidden) {
+                m.put("blind", true);
+                for (String k : List.of("ledger", "ledgerBySource", "movementsRecorded")) {
+                    m.put(k, null);
+                }
+            }
             if (!tied) {
-                issues.add("Drawer " + d.accountCode() + " (" + d.currency() + "): its shift movements add up to "
-                        + plain(recorded.amount()) + " (value " + plain(recorded.value()) + "), their journal entries"
-                        + " to " + plain(bySource.get("movements").amount()) + " (value "
-                        + plain(bySource.get("movements").value()) + ")");
+                issues.add("Drawer " + d.accountCode() + " (" + d.currency() + "): " + (hidden
+                        ? "its shift movements are not what their journal entries say"
+                        : "its shift movements add up to " + plain(recorded.amount()) + " (value "
+                        + plain(recorded.value()) + "), their journal entries to "
+                        + plain(bySource.get("movements").amount()) + " (value "
+                        + plain(bySource.get("movements").value()) + ")"));
             }
             if (negative) {
-                issues.add("Drawer " + d.accountCode() + " holds less than nothing: " + d.currency() + " "
-                        + plain(ledger.amount()));
+                issues.add("Drawer " + d.accountCode() + " holds less than nothing: " + d.currency()
+                        + (hidden ? "" : " " + plain(ledger.amount())));
             }
             out.add(m);
         }
@@ -177,10 +194,12 @@ public class TillCurrencyReconciliation {
 
     // ------------------------------------------------------------------ 2. shifts
 
-    private Map<String, Object> shifts(String org, String register, int days, List<String> issues) {
+    private Map<String, Object> shifts(String org, String register, int days, Set<String> blind,
+            List<String> issues) {
         List<Map<String, Object>> rows = new ArrayList<>();
         int[] failed = {0};
         jdbc.sql("SELECT c.\"cashSessionId\", s.status::text AS status, s.\"openedAt\", s.\"closedAt\", r.code AS register,"
+                        + " s.\"cashRegisterId\","
                         + " c.\"currencyCode\", c.\"accountId\", a.code AS account, c.\"openingFloat\","
                         + " c.\"closingExpected\", c.\"closingCounted\", c.\"closingDifference\","
                         + " c.\"closingDifferenceBase\", coalesce(mv.amount, 0) AS moved, coalesce(gl.amount, 0) AS ledger,"
@@ -225,10 +244,18 @@ public class TillCurrencyReconciliation {
                     if (open) {
                         BigDecimal ledger = rs.getBigDecimal("ledger");
                         m.put("ledger", plain(ledger));
+                        boolean hidden = blind.contains(rs.getString("cashRegisterId"));
                         // two open shifts on one account cannot each be compared with the account
                         if (rs.getInt("open_on_account") == 1 && !same(ledger, expected)) {
                             ok = false;
-                            problem = "should hold " + plain(expected) + ", the ledger holds " + plain(ledger);
+                            problem = hidden ? "should hold another amount than the ledger holds"
+                                    : "should hold " + plain(expected) + ", the ledger holds " + plain(ledger);
+                        }
+                        if (hidden) {
+                            m.put("blind", true);
+                            for (String k : List.of("movements", "expected", "ledger")) {
+                                m.put(k, null);
+                            }
                         }
                     } else if (counted == null) {
                         m.put("counted", null);

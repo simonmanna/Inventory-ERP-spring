@@ -1308,6 +1308,51 @@ public class PosInvoiceService {
 
     /** Receive one or more payments against an invoice and settle it (one tx, invoice row locked). */
     public Map<String, Object> receivePayment(String invoiceId, Map<String, Object> dto, boolean external) {
+        return receive(invoiceId, dto, external, false);
+    }
+
+    /**
+     * ADR-S106 section 18: a payment a till takes on a bill that was sold on credit. What it says of other currencies
+     * is checked before anything is written, as at a sale ({@link #preflightTill}), so that a refusal may be sent
+     * again. Cash closes the bill in the steps the company's cash changes hands in ({@link PosRounding#settling}); the
+     * exact amount is taken as before.
+     */
+    public Map<String, Object> collect(String invoiceId, Map<String, Object> dto) {
+        preflightTill(dto);
+        return receive(invoiceId, dto, false, true);
+    }
+
+    /**
+     * What {@code dto} pays more ({@code > 0}) or less than {@code open} and still closes the bill, because cash
+     * changes hands in steps; nothing when it pays exactly what is open, a part of it or too much.
+     */
+    private BigDecimal offBySteps(Map<String, Object> dto, BigDecimal open) {
+        if (rounding == null || PosSql.list(dto.get("tenders")).isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        PosRounding.Paid paid = rounding.paid(dto);
+        BigDecimal closing = rounding.settling(open, paid);
+        return paid.sum() != null && paid.sum().compareTo(closing) == 0 ? closing.subtract(open) : BigDecimal.ZERO;
+    }
+
+    /** The tender that carries what the cash was rounded by: the last in own cash, else in another currency. */
+    private int roundedTender(List<Map<String, Object>> tenders) {
+        int other = -1;
+        for (int i = tenders.size() - 1; i >= 0; i--) {
+            boolean foreign = com.inventoryerp.accounting.application.TillTenderService.isForeign(
+                    (String) tenders.get(i).get("tenderCurrency"), posting.baseCurrency());
+            if ("cash".equals(tenders.get(i).get("method")) && !foreign) {
+                return i;
+            }
+            if (foreign && other < 0) {
+                other = i;
+            }
+        }
+        return other;
+    }
+
+    private Map<String, Object> receive(String invoiceId, Map<String, Object> dto, boolean external,
+            boolean cashInSteps) {
         String orgId = org();
         Map<String, Object> result = tx.execute(st -> {
             Object cashSessionId = dto.get("cashSessionId");
@@ -1334,7 +1379,10 @@ public class PosInvoiceService {
                 throw ApiException.badRequest(
                         "Legacy invoice uses a cash/bank posting. Reconcile its original journal before collecting payment.");
             }
-            List<Map<String, Object>> tenders = normalizeTenders(dto, residual, Boolean.TRUE.equals(dto.get("allowPartial")));
+            BigDecimal rounded = cashInSteps ? offBySteps(dto, dec(invoice.get("amountResidual"))) : BigDecimal.ZERO;
+            List<Map<String, Object>> tenders = normalizeTenders(dto, rounded.signum() == 0 ? residual
+                    : PosSql.decOf(residual).add(rounded).doubleValue(), Boolean.TRUE.equals(dto.get("allowPartial")));
+            int roundedIndex = rounded.signum() == 0 ? -1 : roundedTender(tenders);
             BigDecimal tendersSum = tenderSum(tenders);
             // ADR-S100: a tip rides on the payment (never on the invoice); a cash tip comes out of the cash handed over.
             PosTipsService.Tip tip = PosTipsService.parse(dto.get("tip"));
@@ -1353,6 +1401,10 @@ public class PosInvoiceService {
                     : till.plan(tenderInputs(tenders), changeInputs(dto.get("change")), (String) cashSessionId, cashTip,
                             cashSteps(), occurredAt != null ? occurredAt : Instant.now(), true);
             Object amountTendered = plan != null ? PosSql.js(plan.handed()) : dto.get("amountTendered");
+            if (amountTendered == null && rounded.signum() != 0) {
+                // the payment is booked for what was open; the receipt says what was handed over for it
+                amountTendered = PosSql.js(tendersSum.add(cashTip));
+            }
             if (amountTendered != null) {
                 double h = num(amountTendered);
                 if (!Double.isFinite(h) || PosSql.dec(amountTendered).compareTo(tendersSum.add(cashTip)) < 0
@@ -1382,6 +1434,12 @@ public class PosInvoiceService {
                 BigDecimal amount = dec(t.get("amount"));
                 com.inventoryerp.accounting.application.TillTenderService.Side side = tillSides
                         ? plan.sides().get(index) : null;
+                if (index == roundedIndex) {
+                    // the payment pays what is open on the bill; the drawer has what was handed over
+                    amount = amount.subtract(rounded);
+                    side = com.inventoryerp.accounting.application.TillTenderService.Side.roundedBy(side,
+                            rounded.negate(), rounding.account());
+                }
                 boolean foreignCash = side != null && side.tender() != null && "cash".equals(t.get("method"));
                 PaymentService.PaymentInput receipt = new PaymentService.PaymentInput(
                         (String) invoice.get("partnerId"), paymentDate, amount, (String) t.get("method"),

@@ -112,7 +112,11 @@ With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:
 - **Money in another currency** counts at its value, like mobile money; the cash next to it, the change and a refund in the
   company's currency are rounded, and so are the shares of a split bill
   ([pos.md](pos.md), "Cash rounding next to another currency").
-- Not rounded: a later payment of a sale on account.
+- **A later payment of a sale on account.** The bill was posted to the shilling. The cash that closes it is a round amount
+  (39,285 is closed with 39,300), and the difference goes to "Rounding Differences" with the payment. The exact amount is
+  still taken, and a part of the bill is any amount ([pos.md](pos.md), "The report of other currencies, and old credit
+  bills").
+- Not rounded: payments on a customer tab and of a repair.
 
 ## Selling below cost (owner decision 2026-12-23; needs `retail.belowCostRequiresApproval`)
 A line that brings in less than its goods cost is sold only with a manager's approval **and** a reason, and the sale
