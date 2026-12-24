@@ -182,8 +182,8 @@ public class ReportSnapshotService {
                 + " b.base AS \"amountResidual\", b.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b"
                 + " UNION ALL SELECT v.\"partnerId\", v.\"dueDate\", round(v.\"amountResidual\" * v.rate, 2),"
                 + " v.\"partnerName\" AS pname FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT"
-                + " x.\"partnerId\", coalesce(x.\"dueDate\", x.\"issueDate\"), x.base, x.\"partnerName\" AS pname FROM ("
-                + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x").params(org, org, org, org));
+                + " x.\"partnerId\", coalesce(x.\"dueDate\", x.\"issueDate\"), x.base, x.\"partnerName\" AS pname FROM"
+                + " (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x").params(org, org, org, org));
         Map<Object, Map<String, Object>> buckets = new LinkedHashMap<>();
         for (Map<String, Object> bill : bills) {
             Instant due = (Instant) bill.get("due"); // none: an old balance without a due date, never overdue

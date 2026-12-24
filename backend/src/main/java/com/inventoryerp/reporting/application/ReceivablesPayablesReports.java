@@ -209,10 +209,11 @@ public class ReceivablesPayablesReports implements ReportProvider {
     }
 
     /**
-     * Age of an item on the day; an item without a date to count from (an old balance without a due date) has none: 0.
+     * Age of an item on the day. An old balance has none (0) when the date to count from is not known: its due date, or
+     * by document date the date of the old invoice.
      */
     static long days(Item i, LocalDate asOf, String basis) {
-        LocalDate ref = "DOCUMENT_DATE".equals(basis) ? i.issueDate() : i.dueDate();
+        LocalDate ref = "DOCUMENT_DATE".equals(basis) ? i.billedOn() : i.dueDate();
         return ref == null ? 0 : ChronoUnit.DAYS.between(ref, asOf);
     }
 
@@ -762,12 +763,13 @@ public class ReceivablesPayablesReports implements ReportProvider {
             Map<String, Object> s = sched.get(i.id());
             LocalDate when = s != null && s.get("plannedDate") != null ? LocalDate.parse(Tables.day(s.get(
                     "plannedDate"), ctx.zone())) : i.dueDate();
-            if (when != null && when.isAfter(until)) {
+            if (when == null || when.isAfter(until)) {
+                // an old bill without a due date is due on no day; the payment schedule lists it as payable later
                 continue;
             }
             t.line(Obj.of("_id", i.id(), "partner", i.partnerName(), "number", i.number(), "dueDate", i.dueDate(),
                     "plannedDate", s == null ? null : s.get("plannedDate"), "residual", i.residual(), "plannedAmount",
-                    s == null ? null : s.get("plannedAmount"), "status", when != null && when.isBefore(ctx.asOf())
+                    s == null ? null : s.get("plannedAmount"), "status", when.isBefore(ctx.asOf())
                             ? "overdue" : "due", "hold", s != null && Boolean.TRUE.equals(s.get("onHold")) ? "yes"
                             : "no"), i.route() == null ? Map.of() : Map.of("_row", Drill.route(i.route())));
         }
@@ -777,8 +779,9 @@ public class ReceivablesPayablesReports implements ReportProvider {
     ReportBody forecast(ReportContext ctx, boolean withCash) {
         int weeks = Math.max(1, Math.min(26, ctx.request().intOption("weeks")));
         LocalDate start = ctx.asOf();
-        BigDecimal[] in = new BigDecimal[weeks + 1];
-        BigDecimal[] out = new BigDecimal[weeks + 1];
+        // the last place is for old balances without a due date: they are expected in no week
+        BigDecimal[] in = new BigDecimal[weeks + 2];
+        BigDecimal[] out = new BigDecimal[weeks + 2];
         Arrays.fill(in, BigDecimal.ZERO);
         Arrays.fill(out, BigDecimal.ZERO);
         if (withCash) {
@@ -819,13 +822,22 @@ public class ReceivablesPayablesReports implements ReportProvider {
                     withCash ? in[w] : null, "payments", out[w], "net", net, "closing", withCash ? running : null),
                     Map.of(), false);
         }
+        boolean undated = in[weeks + 1].signum() != 0 || out[weeks + 1].signum() != 0;
+        if (undated) {
+            t.add("line", 0, false, Obj.of("_id", "UNDATED", "week", "No due date", "receipts", withCash
+                    ? in[weeks + 1] : null, "payments", out[weeks + 1]), Map.of(), false);
+        }
         t.meta("note", "Receipts and payments are open items placed in the week they fall due; overdue items in the"
-                + " first week.");
+                + " first week." + (undated ? " Old balances without a due date are in no week." : ""));
         return t.build(false);
     }
 
+    /** The place of an item due on {@code due}: 0 is this week, -1 is after the last one, weeks + 1 is due on no day. */
     private static int week(LocalDate due, LocalDate start, int weeks) {
-        if (due == null || !due.isAfter(start.plusDays(6))) {
+        if (due == null) {
+            return weeks + 1;
+        }
+        if (!due.isAfter(start.plusDays(6))) {
             return 0;
         }
         long w = ChronoUnit.WEEKS.between(start, due);

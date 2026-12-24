@@ -347,8 +347,9 @@ public class StatementService {
         if (ar) {
             open.addAll(SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", d.\"issueDate\", d.\"dueDate\","
                     + " d.\"totalAmount\", d.\"amountResidual\"" + OLD_COLUMNS + " FROM \"Document\" d WHERE"
-                    + " d.\"organizationId\" = ? AND d.\"partnerId\" = ? AND d.\"documentType\"::text = 'sales_invoice' AND"
-                    + " d.status::text IN ('posted', 'paid') AND d.\"amountResidual\" > 0 ORDER BY d.\"dueDate\" NULLS LAST")
+                    + " d.\"organizationId\" = ? AND d.\"partnerId\" = ? AND d.\"documentType\"::text ="
+                    + " 'sales_invoice' AND d.status::text IN ('posted', 'paid') AND d.\"amountResidual\" > 0"
+                    + " ORDER BY d.\"dueDate\" NULLS LAST")
                     .params(org(), partnerId)));
         } else {
             open.addAll(SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", b.\"issueDate\", b.\"dueDate\","

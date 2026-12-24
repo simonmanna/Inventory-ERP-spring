@@ -39,11 +39,13 @@ public class OpenItems {
      * One open item; {@code residual} is positive for amounts owed (a credit note is negative), in the document's
      * currency; {@code baseResidual} is the same at the document's rate, in base currency (what the control account
      * carries), so totals across currencies add up (review 2026-11-15, R-9). {@code oldNumber} is the number of the old
-     * invoice behind a balance from other books, else null.
+     * invoice behind a balance from other books, else null. {@code billedOn} is the day the document was written, from
+     * which its age counts; {@code issueDate} is shown. They differ for a balance from other books whose invoice date
+     * is not known: it shows the day it was entered here and has no age.
      */
     public record Item(String id, String kind, String number, String partnerId, String partnerName,
             LocalDate issueDate, LocalDate dueDate, BigDecimal total, BigDecimal residual, String currency,
-            String branchId, String route, BigDecimal baseResidual, String oldNumber) {}
+            String branchId, String route, BigDecimal baseResidual, String oldNumber, LocalDate billedOn) {}
 
     private final JdbcClient jdbc;
 
@@ -179,7 +181,8 @@ public class OpenItems {
                 + filters).params(p))) {
             Item i = item(ctx, r, "expense", SqlRows.dec(r, "residual"), "/expenses");
             out.add(new Item(i.id(), i.kind(), i.number(), i.partnerId(), i.partnerName(), i.issueDate(), i.dueDate(),
-                    i.total(), i.residual(), i.currency(), i.branchId(), i.route(), SqlRows.dec(r, "base"), null));
+                    i.total(), i.residual(), i.currency(), i.branchId(), i.route(), SqlRows.dec(r, "base"), null,
+                    i.billedOn()));
         }
         return out;
     }
@@ -208,8 +211,10 @@ public class OpenItems {
             String route) {
         String issue = Tables.day(r.get("issueDate"), ctx.zone());
         String due = Tables.day(r.get("dueDate"), ctx.zone());
+        String billed = issue;
         if (Boolean.TRUE.equals(r.get("old"))) {
-            issue = r.get("oldDate") == null ? issue : Tables.day(r.get("oldDate"), ctx.zone());
+            billed = Tables.day(r.get("oldDate"), ctx.zone());
+            issue = billed == null ? issue : billed;
         } else if (due == null) {
             due = issue;
         }
@@ -219,7 +224,7 @@ public class OpenItems {
                 residual, (String) r.get("currency"), (String) r.get("branchId"), route, r.get("rate") == null
                 ? residual
                         : residual.multiply(SqlRows.dec(r, "rate")).setScale(2, java.math.RoundingMode.HALF_UP),
-                (String) r.get("oldNumber"));
+                (String) r.get("oldNumber"), billed == null ? null : LocalDate.parse(billed));
     }
 
     static String route(String kind, String id) {

@@ -59,9 +59,9 @@ class OldBalancesAreOpeningIT extends SameBusinessFixtures {
                 .toString()));
         oldBank(s, start(lastMonth(), KAMPALA), 10_000_000);
         old(s, start(lastMonth(), KAMPALA), vatAccount(), -540_000); // VAT still owed for the months before the cut-off
-        pay(s, "/payments", "Buyer A", sale(s, "/invoices", "Buyer A", lastMonth().plusDays(4), lastMonth()
-        .plusDays(18),
-                s.service, 1, 2_000_000, "invoice 1"), lastMonth().plusDays(9), 2_000_000);
+        String first = sale(s, "/invoices", "Buyer A", lastMonth().plusDays(4), lastMonth().plusDays(18), s.service, 1,
+                2_000_000, "invoice 1");
+        pay(s, "/payments", "Buyer A", first, lastMonth().plusDays(9), 2_000_000);
         closePeriod(s.books, lastMonth().plusDays(3).toString());
         oldBank(s, Instant.now(), 3_000_000);
         postOld(s.books, debt(s.partner("Buyer A"), 333_000, "OLD-009"));
@@ -125,7 +125,7 @@ class OldBalancesAreOpeningIT extends SameBusinessFixtures {
         });
         JsonNode paged = get("/reports/accounting/account-ledger/" + account + "?page=1&pageSize=1");
         assertThat(paged.get("openingBalance").asString()).as("without a first day old balances are opening too")
-                .isEqualTo( "13000000");
+                .isEqualTo("13000000");
         assertThat(paged.get("total").asInt()).isEqualTo(2);
         assertThat(paged.get("closingBalance").asString()).isEqualTo("16000000");
     }
@@ -199,7 +199,7 @@ class OldBalancesAreOpeningIT extends SameBusinessFixtures {
                 JsonNode closing = by(rows, "id", "C:" + buyer).get("values");
                 return Figures.of(by(rows, "id", "P:" + buyer).get("values").get("balance"),
                         by(rows, "id", "OLD:" + buyer).get("values").get("balance"), new BigDecimal(closing.get("debit")
-                        .asString()).subtract(new BigDecimal( closing.get("credit").asString())),
+                        .asString()).subtract(new BigDecimal(closing.get("credit").asString())),
                         closing.get("balance"));
             });
         }
@@ -273,7 +273,7 @@ class OldBalancesAreOpeningIT extends SameBusinessFixtures {
         assertThat(List.of(a, b)).as(report).isEqualTo(List.of(lastMonth, thisMonth));
         for (Figures f : List.of(a, b)) {
             assertThat(f.opening().add(f.movement())).as(report + ": opening + movement = closing")
-                    .isEqualByComparingTo( f.closing());
+                    .isEqualByComparingTo(f.closing());
         }
         assertThat(b.closing()).as(report + ": closing = ledger").isEqualByComparingTo(ledger);
         assertThat(b.opening().subtract(a.closing())).as(report + ": what was entered late")

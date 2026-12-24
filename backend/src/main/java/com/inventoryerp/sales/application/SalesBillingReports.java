@@ -42,6 +42,7 @@ import com.inventoryerp.sales.application.SalesReportKit.Listing;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
 import com.inventoryerp.sales.application.SalesReportKit.Scope;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -846,34 +847,56 @@ class SalesBillingReports implements SalesReportSet {
         return rep.note("Balances as of now from the posted documents; Accounting → Receivables is the ledger authority.");
     }
 
+    /** How much of receipt {@code y} paid off balances taken over from other books. */
+    private static final String FOR_OLD_BALANCES = "COALESCE((SELECT sum(round(oa.amount * op.\"exchangeRate\", 6)) FROM"
+            + " \"PaymentAllocation\" oa JOIN \"Payment\" op ON op.id = oa.\"paymentId\" JOIN \"Document\" od ON od.id ="
+            + " oa.\"documentId\" WHERE oa.\"paymentId\" = y.id AND " + OpeningDocument.is("od") + "), 0)";
+
+    /**
+     * What was invoiced and collected in the period and is open now. The rate leaves out what paid off old balances, as
+     * they are not among the invoices either; there is a column for it when there is any.
+     */
     private Report receivables(Filter f) {
         Filter docs = f.withoutSearch();
         Sql parts = new Sql("SELECT \"partnerId\", 1 AS invoices, \"totalAmount\" AS invoiced, 0 AS collected, 0 AS"
-                + " outstanding, 0 AS overdue, NULL::date AS due FROM (").add(SalesBills.of(docs, INVOICE, LIVE + OWN))
-                .add(") i UNION ALL SELECT \"partnerId\", 0, 0, 0, \"amountResidual\", CASE WHEN \"dueDate\" < company_today()"
-                        + " THEN \"amountResidual\" ELSE 0 END, \"dueDate\" FROM (")
+                + " \"collectedOld\", 0 AS outstanding, 0 AS overdue, NULL::date AS due FROM (")
+                .add(SalesBills.of(docs, INVOICE, LIVE + OWN))
+                .add(") i UNION ALL SELECT \"partnerId\", 0, 0, 0, 0, \"amountResidual\", CASE WHEN \"dueDate\" <"
+                        + " company_today() THEN \"amountResidual\" ELSE 0 END, \"dueDate\" FROM (")
                 .add(SalesBills.open(docs, INVOICE, null, ""))
-                .add(") o UNION ALL SELECT \"partnerId\", 0, 0, amount, 0, 0, NULL FROM (")
+                .add(") o UNION ALL SELECT \"partnerId\", 0, 0, amount, " + FOR_OLD_BALANCES + ", 0, 0, NULL FROM (")
                 .add(paymentQuery(docs, true, " AND y.received")).add(") y");
         // the documents are filtered already; a customer is only searched for by name
         Filter found = new Filter(f.from(), f.to(), null, Map.of(), f.search(), null, null, null, null, null, null, null,
                 f.asOf(), f.cap());
         Listing all = perCustomer(found, parts, "sum(invoices) AS invoices, sum(invoiced) AS invoiced, sum(collected) AS"
-                + " collected, sum(outstanding) AS outstanding, sum(overdue) AS overdue, min(due) AS \"oldestDue\"",
-                "1 = 1");
-        Map<String, Object> t = all.totals("invoices", "invoiced", "collected", "outstanding", "overdue");
+                + " collected, sum(\"collectedOld\") AS \"collectedOld\", sum(outstanding) AS outstanding, sum(overdue) AS"
+                + " overdue, min(due) AS \"oldestDue\"", "1 = 1");
+        Map<String, Object> t = all.totals("invoices", "invoiced", "collected", "collectedOld", "outstanding", "overdue");
+        boolean old = dec(t.get("collectedOld")).signum() != 0;
         long count = dec(t.get("count")).longValue();
         List<Map<String, Object>> rows = all.rows("x.outstanding DESC, x.invoiced DESC, x.customer, x.\"partnerId\"",
                 f.cap());
         rows.forEach(r -> {
-            r.put("collectionRate", pct(dec(r.get("collected")), dec(r.get("invoiced"))));
+            r.put("collectionRate", pct(dec(r.get("collected")).subtract(dec(r.get("collectedOld"))),
+                    dec(r.get("invoiced"))));
+            if (!old) {
+                r.remove("collectedOld");
+            }
             SalesReportKit.drill(r, "customer-history", "partnerId", r.get("partnerId"));
         });
-        Report rep = table(rows, "customer|Customer|text", "invoices|Invoices|count", "invoiced|Invoiced in period|money",
-                "collected|Collected in period|money", "collectionRate|Collected %|percent",
-                "outstanding|Outstanding now|money", "overdue|Overdue now|money", "oldestDue|Oldest due date|date")
-                .total("customer", "Total").totals(t, "invoices", "invoiced", "collected", "outstanding", "overdue")
-                .total("collectionRate", pct(dec(t.get("collected")), dec(t.get("invoiced")))).top(rows.size(), count);
+        List<String> spec = new ArrayList<>(List.of("customer|Customer|text", "invoices|Invoices|count",
+                "invoiced|Invoiced in period|money", "collected|Collected in period|money", "collectionRate|Collected %|percent",
+                "outstanding|Outstanding now|money", "overdue|Overdue now|money", "oldestDue|Oldest due date|date"));
+        if (old) {
+            spec.add(4, "collectedOld|of which for old balances|money");
+        }
+        Report rep = table(rows, spec.toArray(String[]::new)).total("customer", "Total").totals(t, "invoices", "invoiced",
+                "collected", "outstanding", "overdue").total("collectionRate", pct(dec(t.get("collected"))
+                .subtract(dec(t.get("collectedOld"))), dec(t.get("invoiced")))).top(rows.size(), count);
+        if (old) {
+            rep.totals(t, "collectedOld");
+        }
         rep.kpi("invoiced", "Invoiced", t.get("invoiced"), "money").kpi("collected", "Collected", t.get("collected"),
                 "money").kpi("outstanding", "Outstanding now", t.get("outstanding"), "money")
                 .kpi("overdue", "Overdue now", t.get("overdue"), "money");

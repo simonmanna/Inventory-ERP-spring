@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +47,7 @@ class OldBalancesElsewhereIT extends SameBusinessFixtures {
         cutOff(moved.books, lastMonth());
         postOld(moved.books, with(with(debt(moved.partner("Buyer A"), 2_500_000, "OLD-001"), "dueDate",
                 lastMonth().minusDays(20).toString()), "oldDate", lastMonth().minusDays(50).toString()),
-                debt(moved.partner( "Old debtor"), 750_000, "OLD-002"), advance(moved.partner("Old debtor"), 300_000,
+                debt(moved.partner("Old debtor"), 750_000, "OLD-002"), advance(moved.partner("Old debtor"), 300_000,
                 "not_declared"));
         oldBank(moved, start(lastMonth(), KAMPALA), 10_000_000);
         lastMonthsBusiness(moved);
@@ -175,12 +176,88 @@ class OldBalancesElsewhereIT extends SameBusinessFixtures {
         assertThat(undated.get("paymentDate").isNull()).isTrue();
         assertThat(undated.get("bucket").asString()).isEqualTo("later");
         assertThat(rows.get(rows.size() - 1).get("documentNumber")).isEqualTo(undated.get("documentNumber"));
+
+        // the same in the report center: due on no day, so in no list of payments due and in no week of a forecast
+        JsonNode upcoming = run(older, "ap.upcoming-payments", "days", "60");
+        assertThat(upcoming.toString()).contains(number(older, "BILL-7")).doesNotContain(number(older, "BILL-8"));
+        for (String forecast : List.of("ap.payment-forecast", "cash.forecast")) {
+            JsonNode weeks = run(older, forecast, "weeks", "4");
+            assertThat(weeks).as("this week, four more and what is due on no day").hasSize(6);
+            JsonNode apart = weeks.get(5);
+            assertThat(apart.get("id").asString()).isEqualTo("UNDATED");
+            assertThat(figure(apart, "payments")).isEqualByComparingTo("640000");
+            assertThat(apart.get("values").path("closing").isNumber()).as("it moves no cash balance").isFalse();
+            // the old bill of 900,000 and 390,000 of the ordinary one, both overdue
+            assertThat(figure(weeks.get(0), "payments")).isEqualByComparingTo("1290000");
+        }
+        JsonNode noDay = run(older, "cash.forecast", "weeks", "4").get(5);
+        assertThat(figure(noDay, "receipts")).as("the old debt without a due date").isEqualByComparingTo("750000");
+        Shop none = shop();
+        assertThat(run(none, "cash.forecast", "weeks", "4")).as("without old balances only the weeks").hasSize(5);
+    }
+
+    /** An amount in a row of a report; the forecasts send theirs as text. */
+    private static BigDecimal figure(JsonNode row, String column) {
+        return new BigDecimal(row.get("values").get(column).asString());
+    }
+
+    @Test
+    @DisplayName("aged by document date, an old debt counts from the old invoice, or not at all without that date")
+    void agedByDocumentDate() {
+        LocalDate today = LocalDate.parse(today(moved.books));
+        JsonNode dated = aged(moved, "OLD-001");
+        assertThat(dated.get("days").asLong()).isEqualTo(ChronoUnit.DAYS.between(lastMonth().minusDays(50), today));
+        for (JsonNode unknown : List.of(aged(moved, "OLD-002"), aged(older, "OLD-001"), aged(older, "OLD-002"))) {
+            assertThat(unknown.get("days").asLong()).as(unknown.toString()).isZero();
+            assertThat(unknown.get("status").asString()).isEqualTo("not due");
+        }
+        assertThat(aged(older, "OLD-001").get("issueDate").asString()).as("the day it was entered for is still shown")
+                .isEqualTo(lastMonth().plusDays(2).toString());
+    }
+
+    private JsonNode aged(Shop s, String oldNumber) {
+        for (JsonNode r : run(s, "ar.aging-detail", "basis", "DOCUMENT_DATE")) {
+            if (oldNumber.equals(r.get("values").path("oldNumber").asString(""))) {
+                return r.get("values");
+            }
+        }
+        throw new AssertionError("no " + oldNumber);
+    }
+
+    /** The rows of a report as of today with one option. */
+    private JsonNode run(Shop s, String report, String option, String value) {
+        return okAs(s.books, 200, "POST", "/reports/run/" + report, Map.of("asOf", today(s.books), "options",
+                Map.of(option, value))).get("rows");
+    }
+
+    @Test
+    @DisplayName("customer receivables: money for old balances is collected, but is no part of the collection rate")
+    void collectionRate() {
+        Shop s = shop();
+        cutOff(s.books, lastMonth());
+        postOld(s.books, debt(s.partner("Buyer A"), 2_500_000, "OLD-001"));
+        LocalDate day = LocalDate.parse(today(s.books));
+        String bought = sale(s, "/invoices", "Buyer A", day, day.plusDays(30), s.service, 1, 1_000_000, "invoice 1");
+        pay(s, "/payments", "Buyer A", bought, day, 590_000);
+        String route = "/sales/report-center/run/customer-receivables?from=" + day + "&to=" + day;
+        assertThat(columns(get(s, route))).as("no old balance was paid yet").doesNotContain("collectedOld");
+        assertThat(get(s, route).get("rows").get(0).has("collectedOld")).isFalse();
+
+        pay(s, "/payments", "Buyer A", oldInvoice(s, "OLD-001"), day, 2_000_000);
+        JsonNode r = get(s, route);
+        assertThat(columns(r)).containsSubsequence("collected", "collectedOld", "collectionRate");
+        for (JsonNode figures : List.of(row(r.get("rows"), "partnerId", s.partner("Buyer A")), r.get("totals"))) {
+            assertThat(figures.get("invoiced").decimalValue()).isEqualByComparingTo("1180000");
+            assertThat(figures.get("collected").decimalValue()).isEqualByComparingTo("2590000");
+            assertThat(figures.get("collectedOld").decimalValue()).isEqualByComparingTo("2000000");
+            assertThat(figures.get("collectionRate").decimalValue()).isEqualByComparingTo("50");
+        }
     }
 
     // ------------------------------------------------------------------ views for BI tools and dashboards
 
     @Test
-    @DisplayName("the reporting views leave old invoices out of sales, mark them where money is owed, and date the ledger")
+    @DisplayName("the reporting views leave old invoices out of sales and mark them where money is owed")
     void views() throws Exception {
         for (Shop s : List.of(moved, older)) {
             String org = s.books.org();
@@ -200,12 +277,12 @@ class OldBalancesElsewhereIT extends SameBusinessFixtures {
                         + "' UNION ALL SELECT \"documentNumber\" FROM bi.vendor_bills WHERE"
                         + " \"isOpeningBalance\" AND \"organizationId\" = '" + org + "' ORDER BY 1")).isEqualTo(old);
                 assertThat(column(st, "SELECT count(*) FROM bi.sales_invoices WHERE \"isOpeningBalance\" IS NULL"))
-                        .isEqualTo( List.of("0"));
+                        .isEqualTo(List.of("0"));
                 assertThat(column(st,
                         "SELECT DISTINCT \"agingBucket\" FROM bi.sales_invoices WHERE \"isOpeningBalance\" AND"
                         + " \"dueDate\" IS NULL AND \"organizationId\" = '" + org + "'")).isEqualTo(List.of("current"));
-                String dated = "SELECT DISTINCT \"entryNumber\", \"balanceDate\" FROM %s WHERE \"balanceDate\" IS NOT NULL AND"
-                        + " \"organizationId\" = '" + org + "' ORDER BY 1";
+                String dated = "SELECT DISTINCT \"entryNumber\", \"balanceDate\" FROM %s WHERE \"balanceDate\" IS NOT"
+                        + " NULL AND \"organizationId\" = '" + org + "' ORDER BY 1";
                 List<String> entries = column(st, dated.formatted("\"JournalEntry\""));
                 assertThat(entries).hasSizeGreaterThanOrEqualTo(s == moved ? 4 : 0);
                 for (String view : List.of("reporting.journal_lines", "bi.journal_lines")) {
@@ -328,7 +405,7 @@ class OldBalancesElsewhereIT extends SameBusinessFixtures {
         oldBank(s, start(lastMonth(), KAMPALA), 10_000_000);
         JsonNode after = suspicious(s);
         assertThat(after.get("meta").get("largeThreshold")).as("the usual size of an entry")
-                .isEqualTo(before.get("meta").get( "largeThreshold"));
+                .isEqualTo(before.get("meta").get("largeThreshold"));
         assertThat(large(after)).as("still found, and the old balance is listed too").containsExactlyInAnyOrder("90000",
                 "10000000");
     }
@@ -359,8 +436,8 @@ class OldBalancesElsewhereIT extends SameBusinessFixtures {
     }
 
     private String oldInvoice(Shop s, String reference) {
-        return jdbc.sql("SELECT id FROM \"Document\" WHERE \"organizationId\" = ? AND reference = ? AND \"sourceType\" ="
-                + " 'opening_balance'").params(s.books.org(), reference).query(String.class).single();
+        return jdbc.sql("SELECT id FROM \"Document\" WHERE \"organizationId\" = ? AND reference = ? AND"
+                + " \"sourceType\" = 'opening_balance'").params(s.books.org(), reference).query(String.class).single();
     }
 
     private String number(Shop s, String reference) {

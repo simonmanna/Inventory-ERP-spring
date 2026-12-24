@@ -109,8 +109,8 @@ public class LedgerAggregator {
             Where w = where(ctx.organizationId(), ctx.request(), ctx.zone(), period.from(), period.to(),
                     Entries.OLD_BALANCES);
             for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", sum(l.\"baseDebit\") AS d,"
-                    + " sum(l.\"baseCredit\") AS c, array_agg(DISTINCT e.\"journalId\") AS journals FROM \"JournalLine\" l"
-                    + " JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\"" + w.sql() + " GROUP BY l.\"accountId\""
+                    + " sum(l.\"baseCredit\") AS c, array_agg(DISTINCT e.\"journalId\") AS journals FROM"
+                    + " \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\"" + w.sql() + " GROUP BY l.\"accountId\""
                     + " HAVING sum(l.\"baseDebit\") <> sum(l.\"baseCredit\")").params(w.params()))) {
                 amounts.put((String) r.get("accountId"), new BigDecimal[] {SqlRows.dec(r, "d"), SqlRows.dec(r, "c")});
                 ((List<?>) r.get("journals")).forEach(j -> journals.add((String) j));

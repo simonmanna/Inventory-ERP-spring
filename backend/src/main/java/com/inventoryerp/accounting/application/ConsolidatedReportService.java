@@ -124,8 +124,8 @@ public class ConsolidatedReportService {
             String entries) {
         StringBuilder sql = new StringBuilder("SELECT l.\"accountId\", COALESCE(l.\"branchId\", '" + UNASSIGNED
                 + "') AS branch, sum(l.\"baseDebit\") AS d, sum(l.\"baseCredit\") AS c FROM \"JournalLine\" l JOIN"
-                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND e.status::text IN"
-                + " ('posted', 'reversed')" + entries);
+                + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND"
+                + " e.status::text IN ('posted', 'reversed')" + entries);
         if ("pl".equals(kind)) {
             // period / year closing entries carry no branch: they would net every branch's P&L to zero (R-2)
             sql.append(LedgerQueries.CLOSING_FILTER);

@@ -103,7 +103,7 @@ class StatementPdfTest {
         st.put("side", "ap");
         st.remove("deposits");
         assertThat(text(StatementPdf.render(st, "Abiliz Cafe", List.of(), null, ZoneId.of("Africa/Kampala")), 1))
-                .contains( "of which old bill OLD-001 of 12 Sep 2026");
+                .contains("of which old bill OLD-001 of 12 Sep 2026");
     }
 
     @Test

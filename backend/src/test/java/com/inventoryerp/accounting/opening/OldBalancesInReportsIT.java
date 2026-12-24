@@ -111,8 +111,8 @@ class OldBalancesInReportsIT extends SameBusinessFixtures {
         besides("openReceivables", "", "/reports/branches/comparison", "/analytics/branches");
         besides("billsToPay|invoicesToCollect", "", "/reports/flow-summary");
         besides("customerDebt|overdueDebt|customerDebtAging|customerDebtByCustomer", "", "/analytics/sales");
-        besides("receivables|payables|receivablesAging|payablesAging|receivablesByCustomer|payablesBySupplier|closingCash",
-                "", "/analytics/finance");
+        besides("receivables|payables|receivablesAging|payablesAging|receivablesByCustomer|payablesBySupplier"
+                + "|closingCash", "", "/analytics/finance");
         besides("overdueReceivables", "", "/sales/analytics/dashboard");
         besides("newCustomers", "", "/sales/analytics/kpis");
         besides("newCustomers|receivables", "", "/sales/analytics/presentation");
@@ -194,7 +194,7 @@ class OldBalancesInReportsIT extends SameBusinessFixtures {
     }
 
     @Test
-    @DisplayName("every report says the same with old balances as without, except where it shows open amounts or balances")
+    @DisplayName("every report says the same with old balances as without, except where it shows open amounts")
     void sameFigures() {
         Shop plain = shops.get("without old balances");
         Map<String, Request> requests = requests(plain);

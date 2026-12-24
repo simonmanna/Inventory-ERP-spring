@@ -224,6 +224,8 @@ Two questions decide every figure. Each has one answer in the code, which all re
    `POST /opening-balances`. A credit note on an old invoice stays: it is an event of its own day. An old customer is not a
    new customer.
 2. **Figures about open amounts keep them:** ageing, overdue, credit limit, statements, payment schedule, cash forecast.
+   A rate takes them out of both sides: money that pays off an old balance is collected, but no part of "Collected %",
+   because the old balance is not among the invoices either.
 3. **Ledger reports over a period** put old balances posted in it into the opening figure and say how much that is ("of
    which old balances entered in this period"). They are never lines of the period. Without a first day they are opening
    as well. A report without a column for the opening figure (analytic, branch and group trial balance) lists them apart in
@@ -234,8 +236,9 @@ Two questions decide every figure. Each has one answer in the code, which all re
    there at the cut-off date: the bank shows it as its own opening balance, and tax owed for earlier months belongs to the
    return of those months.
 6. **The number and date of the old invoice** are shown wherever the document is: statement, ageing, invoice list, invoice
-   PDF ("Opening balance"), customer portal. An old debt without a due date is not overdue. Days count from the due date
-   given, never from the day it was posted.
+   PDF ("Opening balance"), customer portal. Days count from the due date given, or by document date from the old invoice,
+   never from the day it was posted. Without a due date an old balance is not overdue and due on no day: no list of
+   payments due has it, and a forecast shows it apart from its weeks.
 7. **Answers grow only where there is something to say.** New fields (`oldBalances`, `oldNumber`, `oldDate`), columns and
    rows appear only when the company has old balances there. Every other answer is what it was.
 8. **Views** (V879_1): `reporting.sales_lines`, `reporting.sales_register` and `bi.sales_lines` leave old invoices out;

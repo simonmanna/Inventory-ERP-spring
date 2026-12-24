@@ -197,7 +197,7 @@ abstract class SameBusinessFixtures extends OpeningMigrationFixtures {
     void nameAccounts(Shop s) {
         inTenant(s.books.org(), s.books.ownerId(), () -> jdbc.sql("SELECT id, code FROM \"Account\" WHERE"
                 + " \"organizationId\" = ?").param(s.books.org()).query().listOfRows().forEach(a ->
-                s.named((String) a.get( "id"), "account " + a.get("code"))));
+                s.named((String) a.get("id"), "account " + a.get("code"))));
     }
 
     /** The answer with names instead of ids, numbers and moments, and every list in one order. */

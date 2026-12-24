@@ -171,8 +171,8 @@ public class CashMovementReportService {
         }
         // ADR-S108: money that was there already at the cut-off date did not come in: it is part of the opening balance
         Map<String, Object> oldParams = new LinkedHashMap<>(scopeParams);
-        Map<String, Object> old = SqlRows.one(spec("SELECT COALESCE(SUM(jl.\"baseDebit\" - jl.\"baseCredit\"), 0) AS net" + FROM
-                + " WHERE" + scope + " AND je.\"organizationId\" = :org AND je.\"balanceDate\" IS NOT NULL"
+        Map<String, Object> old = SqlRows.one(spec("SELECT COALESCE(SUM(jl.\"baseDebit\" - jl.\"baseCredit\"), 0) AS net"
+                + FROM + " WHERE" + scope + " AND je.\"organizationId\" = :org AND je.\"balanceDate\" IS NOT NULL"
                 + between(from, to, oldParams), oldParams));
         double oldBalances = num(old, "net");
         Map<Object, List<Map<String, Object>>> counterparties = counterparties(orgId, rows);
