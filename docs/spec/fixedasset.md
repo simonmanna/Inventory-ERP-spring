@@ -12,6 +12,9 @@
 
 Asset register with categories, acquisition, assignment, check-in/out, depreciation runs and posting, disposal, inspections, insurance, maintenance, repairs, revaluations, transfers, warranties, dashboard.
 
+Side menu: section **Assets & Maintenance**, next to Repair & Maintenance (2026-12-24; before, under Finance and
+Accounting).
+
 ## Functional areas
 
 | Area | Endpoints / scope |

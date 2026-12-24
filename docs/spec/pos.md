@@ -357,7 +357,7 @@ Post-parity additions (no Nest counterpart, explicitly labelled):
   `GET /returns/registers` (open cash sessions for a cash payout). Reads need `pos:read`; preparation routes need
   `pos:refund`. Creating a return still goes through `POST /pos/invoices/:id/refund` — no new write path, no schema
   change. Channel is derived: a sale with any menu-item line is `restaurant`, otherwise `retail`. `returnNumber` is
-  `<invoiceNumber>-R<n>` (n = order of the refund on that invoice). Web: "Returns" sidebar group.
+  `<invoiceNumber>-R<n>` (n = order of the refund on that invoice). Web: POS Returns in the Point of Sale menu.
   The 5 routes live in the `pos` package, so the `PosSaleIT` authorization matrix covers 224 routes
   (219 ported + 5 returns).
 
@@ -1843,6 +1843,13 @@ Not asked at the till, as before: the limit of a customer group, the overdue rul
 of the central policy. The central overdue figure does not include till invoices.
 
 Tests: `PosCreditLimitIT` (7), `CentralCreditIT`, `CreditControlIT`, `PosMoneyIT`, `PosTabPaymentIT`.
+
+### Side menu: one Reporting block (2026-12-24, web only)
+
+Point of Sale showed the sub-heading Reporting twice, because Fiscal queue stood apart from the other reports. It now
+shows one block in the owner's order: POS Reports, Kitchen Reports (food service only), Posting monitor, Fiscal queue,
+POS Returns, Receivables, Kitchen Display. Addresses and permissions are unchanged. `menu-guard.test.ts` checks that no
+parent repeats a sub-heading; Expenses, which still does, is listed there as open.
 
 ## Status
 
