@@ -456,9 +456,11 @@ checked against the ledger. The points below came out of it. No migration, no ne
     at the till, so its money is in the drawer. Before, only a refusal without `safeToRetry` was named there.
 31. **The next payment on a credit bill is a payment of its own** (2026-12-24). When the first part got no answer and was
     sent in the background, the till still held its key, and the next part was answered with the result of the first:
-    "received", and never booked. The window forgets a payment that is over when it opens. In a window that stayed open
-    the same amounts still are the same payment; other amounts are refused with "The payment before this one has been
-    saved in the meantime. Look at what is still owed, then take the next one."
+    "received", and never booked. In a window that stayed open the same amounts still are the same payment; other amounts
+    are refused with "The payment before this one has been saved in the meantime. Look at what is still owed, then take the
+    next one." A window opened later asks first: a payment that is over is forgotten; one still without an answer is shown
+    with its amount and time, and only *Recover original collection* is offered until it has one. No page sends such a
+    payment in the background outside the till, so the next part of the same amount would have gone out under its key.
 
 The café till shares the payment window, the printed bill, the pictures, the approval and the offline sending; its order
 flow is unchanged. *Print Bill* there no longer reports "Bill already printed" for the bill it has just registered, and

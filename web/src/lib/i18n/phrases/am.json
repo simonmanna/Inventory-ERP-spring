@@ -55,6 +55,7 @@
   "-report data.": "-ሪፖርት መረጃ።",
   "-report…": "-ሪፖርት…",
   "Also hide the sales totals of the open shift": "የተከፈተውን ፈረቃ ጠቅላላ ሽያጭም ደብቅ",
+  "An earlier payment on this bill has no answer yet, so it may already be saved. Ask for it first, then take the next one.": "በዚህ ሂሳብ ላይ ቀደም ሲል የተደረገ ክፍያ ገና መልስ አላገኘም፤ ስለዚህ ተመዝግቦ ሊሆን ይችላል። መጀመሪያ እሱን ይጠይቁ፣ ከዚያ ቀጣዩን ክፍያ ይቀበሉ።",
   "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "ጥሬ ገንዘብ ብቻ በሚቀበል ፈረቃ፣ የመክፈቻው ገንዘብና ሽያጩ አንድ ላይ በመሳቢያው ውስጥ ምን ያህል ሊኖር እንደሚገባ ያሳያሉ።",
   "—": "",
   "— a locked period cannot be unlocked.": "",

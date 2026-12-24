@@ -55,6 +55,7 @@
   "-report data.": " من التقرير.",
   "-report…": " تقرير…",
   "Also hide the sales totals of the open shift": "إخفاء إجمالي مبيعات الوردية المفتوحة أيضًا",
+  "An earlier payment on this bill has no answer yet, so it may already be saved. Ask for it first, then take the next one.": "توجد دفعة سابقة على هذه الفاتورة لم يصل الرد عليها بعد، فقد تكون محفوظة بالفعل. اطلبها أولاً، ثم استلم الدفعة التالية.",
   "On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.": "في الوردية التي تستلم نقدًا فقط، يكشف الرصيد الافتتاحي مع المبيعات المبلغَ الذي يجب أن يكون في الدرج.",
   "—": "",
   "— a locked period cannot be unlocked.": "",

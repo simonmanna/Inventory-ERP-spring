@@ -1480,8 +1480,10 @@ export function useGenerateInvoice() {
 export function useReceivePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ invoiceId, ...body }: {
+    mutationFn: async ({ invoiceId, own, ...body }: {
       invoiceId: string;
+      /** The key of this very payment when it is tried again; null for a new one (`submitEntitySaleOperation`). */
+      own: string | null;
       tenders?: PaymentTender[];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number; cashSessionId?: string;
@@ -1490,7 +1492,7 @@ export function useReceivePayment() {
       // When true, tenders summing to LESS than the balance leave the invoice
       // partially settled (table stays held). Default false = settle in full.
       allowPartial?: boolean;
-    }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body),
+    }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body, own),
     onSuccess: () => refreshAfterPayment(qc),
   });
 }

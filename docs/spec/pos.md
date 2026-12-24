@@ -1777,9 +1777,12 @@ has `tip {amount, method}` (absent without one). The receipt a café till prints
 
 Screens: POS Reports → "Other Currencies" (`ReportsPage.tsx`): what the drawers hold now, whether everything matches the
 books and what does not, the rows (a kind of movement that never happened in these days has no column), and the sales
-made at an old rate; CSV and PDF like the other tabs. The window for an
-old credit bill (receivables, customer, partner) offers the currencies of the open shift's till, fills in what closes the
-bill (rounded in the company's cash), says what stays open, and gives change as the payment window does.
+made at an old rate; CSV and PDF like the other tabs. The window for an old credit bill (receivables, customer, partner,
+and *Register Payment* on the invoice page of a sale from a till) offers the currencies of the open shift's till, fills in
+what closes the bill (rounded in the company's cash), says what stays open, and gives change as the payment window does.
+The invoice page had a second window for such a bill: the exact amount in cash only, no account to choose, and the next
+part answered with the result of the one before. It opens the same window now; there, what reached a bank or mobile-money
+account is recorded without an open shift too, as before.
 
 Tests: `PosCurrencyTakingsIT` (every kind of movement, day after day, a shift past midnight, money that is not in the drawer,
 what does not match, a blind cashier, 401 and 403), `PosCreditBillCurrencyIT` (odd bills in cash, in parts, dollars in part, next to

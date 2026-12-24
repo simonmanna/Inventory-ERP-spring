@@ -1,5 +1,7 @@
 import { usePaymentAccounts, accountsForMethod } from '@/features/pos/payment-accounts';
-import { forgetFinishedOperation, pendingEntityOperationKey, recoverEntitySaleOperation } from '@/features/pos/offline-queue';
+import {
+  earlierPaymentWaits, pendingEntityOperationKey, recoverEntitySaleOperation, unansweredEntityOperation,
+} from '@/features/pos/offline-queue';
 /**
  * Collect against an open credit (house-account) invoice.
  *
@@ -13,14 +15,14 @@ import { forgetFinishedOperation, pendingEntityOperationKey, recoverEntitySaleOp
  * pays what it is worth, and what it is worth more than the bill is given back
  * as the cashier picks. Cash closes the bill in the company's rounding steps.
  */
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { currencyDecimals, useOrgCurrency } from '@/lib/format';
+import { currencyDecimals, dateTime, useOrgCurrency } from '@/lib/format';
 import { refreshAfterPayment, useOpenSession, useReceivePayment } from '@/pages/pos/api';
 import { usePosSettings } from '@/features/pos/api';
 import { closingAmount, creditCashRule, creditPayment } from '@/features/pos/credit-payment';
@@ -50,14 +52,21 @@ interface Props {
   target: CreditPaymentTarget | null;
   onClose: () => void;
   onPaid?: (settled: boolean) => void;
+  /** Opened in the back office: what reached a bank or mobile-money account is recorded without an open shift too. */
+  backOffice?: boolean;
 }
+
+/** What was handed over in a payment that is on its way: "USD 5". */
+const handedOver = (payload: { tenders?: Array<{ amount: number; tenderCurrency?: string; tenderAmount?: number }> } | undefined) =>
+  (payload?.tenders ?? []).map((t) => (t.tenderCurrency
+    ? ccyAmount(Number(t.tenderAmount), t.tenderCurrency, currencyDecimals(t.tenderCurrency)) : fmt(Number(t.amount)))).join(' + ');
 
 /** Every invoice opens a new window: "pay it all, in cash". */
 export function RecordCreditPaymentDialog({ target, ...rest }: Props) {
   return target ? <CreditPaymentWindow key={target.invoiceId} target={target} {...rest} /> : null;
 }
 
-function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: CreditPaymentTarget }) {
+function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { target: CreditPaymentTarget }) {
   const currency = useOrgCurrency();
   const qc = useQueryClient();
   const receivePayment = useReceivePayment();
@@ -68,9 +77,12 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
   const [accountId, setAccountId] = useState('');
   const [recovering, setRecovering] = useState(false);
   const route = `/pos/invoices/${target.invoiceId}/payments`;
-  /** An earlier payment on this bill may still wait for its answer; one that was sent meanwhile does not. */
-  const [checked, setChecked] = useState(false);
-  useEffect(() => { void forgetFinishedOperation(route).catch(() => undefined).then(() => setChecked(true)); }, [route]);
+  /** The payment of this window that has no answer yet: tried again with the same amounts it is the same payment. */
+  const own = useRef<string | null>(null);
+  /** A payment made before this window opened that has no answer yet; undefined until that is known. It comes first. */
+  const [earlier, setEarlier] = useState<Awaited<ReturnType<typeof unansweredEntityOperation>>>();
+  const lookForEarlier = useCallback(() => unansweredEntityOperation(route).catch(() => null).then((found) => { setEarlier(found); return found; }), [route]);
+  useEffect(() => { void lookForEarlier(); }, [lookForEarlier]);
   /** The amount as the cashier typed it; null: the box shows what closes the bill. */
   const [typed, setTyped] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>('cash');
@@ -93,6 +105,7 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
   const ccy = method === 'cash' ? cashCurrencies.find((c) => c.currencyCode === cashCcy)
     : accountCcy ? till?.currencies.find((c) => c.currencyCode === accountCcy && !!c.buy?.rateId) : undefined;
   const accountRefused = !!accountCcy && accountCcy !== baseCode && !ccy;
+  const shiftMissing = !openSession?.id && (method === 'cash' || !backOffice);
   const rule = useMemo(() => creditCashRule(posSettings?.retail?.cashRounding), [posSettings]);
 
   const residual = target.amountResidual;
@@ -127,7 +140,7 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!openSession?.id) { setError(tx('Select an open register before recording payment.')); return; }
+    if (shiftMissing) { setError(tx('Select an open register before recording payment.')); return; }
     if (method !== 'cash' && !accountId) { setError(tx('Select the account that received the payment.')); return; }
     if (accountRefused) { setError(tx('This account is held in {{ccy}}, which this till does not take.', { ccy: accountCcy })); return; }
     if (!valid || !(pay.pays > 0)) { setError(tx('Enter an amount greater than zero.')); return; }
@@ -146,6 +159,7 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
     try {
       const result = await receivePayment.mutateAsync({
         invoiceId: target.invoiceId,
+        own: own.current,
         tenders: [{
           method, amount: pay.pays, accountId: method === 'cash' ? undefined : accountId, reference: reference.trim() || undefined,
           ...(ccy ? { tenderCurrency: ccy.currencyCode, tenderAmount: amt, rateId: ccy.buy!.rateId } : {}),
@@ -153,7 +167,7 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
         change: change.out,
         allowPartial: isPartial,
         // Cash goes into whichever drawer is open so the shift reconciles.
-        cashSessionId: openSession.id,
+        cashSessionId: openSession?.id,
       });
       const settled = result?.settlementStatus ? result.settlementStatus === 'settled' : !isPartial;
       toast.success(
@@ -165,11 +179,28 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
       onPaid?.(settled);
       onClose();
     } catch (err: any) {
+      own.current = err?.operationKey ?? null;
+      if (!own.current && await lookForEarlier()) return; // made in another window meanwhile
       // The rate moved while the window was open: the amount stays, and counts at the rate that holds now.
       if (err?.response?.data?.code === 'TILL_RATE_CHANGED') { change.reset(); void refetchTill(); }
       setError(paymentErrorMessage(err, tx('Payment failed')));
     }
   };
+
+  /** Asks for the payment that got no answer. */
+  const recover = async () => {
+    setRecovering(true); setError(null);
+    try {
+      const result = await recoverEntitySaleOperation(route);
+      refreshAfterPayment(qc);
+      toast.success(tx('Original collection confirmed'), changeToast(result));
+      onPaid?.(result.settlementStatus === 'settled'); onClose();
+    } catch (e: any) {
+      if (!pendingEntityOperationKey(route)) { own.current = null; setEarlier(null); } // refused for good: the next one can be taken
+      setError(paymentErrorMessage(e, tx('Payment failed')));
+    } finally { setRecovering(false); }
+  };
+  const recoverButton = <Button type="button" disabled={recovering} onClick={recover}>{tx('Recover original collection')}</Button>;
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -181,18 +212,21 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
           </DialogDescription>
         </DialogHeader>
 
+        {earlier ? (
+          <div className="space-y-4">
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="credit-earlier">
+              <p>{earlierPaymentWaits()}</p>
+              <p className="mt-1 font-semibold">{handedOver(earlier.payload)} · {dateTime(earlier.createdAt)}</p>
+            </div>
+            {error ? <p className="text-sm font-medium text-rose-600">{error}</p> : null}
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
+              {recoverButton}
+            </DialogFooter>
+          </div>
+        ) : (
         <form onSubmit={submit} className="space-y-4">
-          {checked && pendingEntityOperationKey(route) && <Button type="button" disabled={recovering} onClick={async () => {
-            setRecovering(true);
-            try {
-              const result = await recoverEntitySaleOperation(route);
-              refreshAfterPayment(qc);
-              toast.success(tx('Original collection confirmed'), changeToast(result));
-              onPaid?.(result.settlementStatus === 'settled'); onClose();
-            }
-            catch (e: any) { setError(e?.response?.data?.message || e.message); }
-            finally { setRecovering(false); }
-          }}>{tx('Recover original collection')}</Button>}
+          {earlier === null && pendingEntityOperationKey(route) ? recoverButton : null}
           {method !== 'cash' && <label className="block text-sm">{tx('Receiving account')}<select aria-label={tx('Receiving account')} className="mt-1 block w-full rounded border p-2" value={accountId} onChange={(e) => pickAccount(e.target.value)}><option value="">{tx('Choose account')}</option>{offered.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.code}</option>)}</select></label>}
           {method === 'cash' && cashCurrencies.length > 0 ? (
             <CashCurrencyButtons baseCode={baseCode} currencies={cashCurrencies} picked={cashCcy}
@@ -294,7 +328,7 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
             </div>
           ) : null}
 
-          {!openSession?.id ? (
+          {shiftMissing ? (
             <p className="text-xs text-amber-600">{tx('Select an open register before recording payment.')}</p>
           ) : null}
 
@@ -302,11 +336,12 @@ function CreditPaymentWindow({ target, onClose, onPaid }: Props & { target: Cred
 
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
-            <Button type="submit" disabled={receivePayment.isPending || !!change.error} className="bg-emerald-600 hover:bg-emerald-700">
+            <Button type="submit" disabled={receivePayment.isPending || recovering || earlier === undefined || !!change.error} className="bg-emerald-600 hover:bg-emerald-700">
               {receivePayment.isPending ? tx('Saving…') : tx('Receive {{v1}}', { v1: handed })}
             </Button>
           </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

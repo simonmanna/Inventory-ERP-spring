@@ -348,19 +348,27 @@ function entityOperationSlot(endpoint: string, { organizationId, operatorId } = 
 }
 export function pendingEntityOperationKey(endpoint: string) { return localStorage.getItem(entityOperationSlot(endpoint)); }
 
-/**
- * Before a new payment on a document: an earlier one that was sent in the background, or discarded, is over. Sent under
- * its key the new payment would get the answer to the old one: "received", and never booked.
- */
-export async function forgetFinishedOperation(endpoint: string): Promise<void> {
+/** The payment on a document that has no answer yet. One that was sent in the background, or discarded, is over: forgotten here. */
+export async function unansweredEntityOperation(endpoint: string): Promise<{ payload: any; createdAt: number } | null> {
   const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
-  if (!key) return;
+  if (!key) return null;
   const recorded = await offlineOp(key);
-  if (recorded ? recorded.status === 'applied' : !(await idbGet(key) ?? await idbGet(key, FAILED_STORE))) localStorage.removeItem(slot);
+  const waits = recorded ? (recorded.status === 'applied' ? undefined : recorded)
+    : await idbGet<QueuedSale>(key) ?? await idbGet<FailedSale>(key, FAILED_STORE);
+  if (!waits) localStorage.removeItem(slot);
+  return waits ? { payload: waits.payload, createdAt: waits.createdAt } : null;
 }
 
-export async function submitEntitySaleOperation(endpoint: string, body: any) {
-  const slot = entityOperationSlot(endpoint), earlier = localStorage.getItem(slot), key = earlier ?? newKey();
+/**
+ * A payment on a document. Tried again after a lost answer it goes out under its first key, so it is booked once. A
+ * document that takes several payments says which one it sends: `own` is the key of the one its window has tried before
+ * (`operationKey` of the error), null for a new one. A new payment sent under the key of an earlier one would get the
+ * answer to that: "received", and never booked.
+ */
+export async function submitEntitySaleOperation(endpoint: string, body: any, own?: string | null) {
+  const slot = entityOperationSlot(endpoint);
+  if (own !== undefined && own !== localStorage.getItem(slot) && await unansweredEntityOperation(endpoint)) throw refusedHere(earlierPaymentWaits());
+  const earlier = own ?? localStorage.getItem(slot), key = earlier ?? newKey();
   const sent = earlier ? await idbGet<QueuedSale>(earlier, COMPLETED_STORE) : undefined;
   if (sent && Object.keys(body).some((k) => JSON.stringify(sent.payload[k]) !== JSON.stringify(body[k]))) {
     localStorage.removeItem(slot);
@@ -368,8 +376,10 @@ export async function submitEntitySaleOperation(endpoint: string, body: any) {
   }
   localStorage.setItem(slot, key);
   try { const result = await submitSaleOperation(endpoint, body, key); localStorage.removeItem(slot); return result; }
-  catch (e: any) { if (nothingBooked(e, !earlier)) localStorage.removeItem(slot); throw e; }
+  catch (e: any) { if (nothingBooked(e, !earlier)) localStorage.removeItem(slot); else e.operationKey = key; throw e; }
 }
+export const earlierPaymentWaits = () =>
+  tx('An earlier payment on this bill has no answer yet, so it may already be saved. Ask for it first, then take the next one.');
 export async function recoverEntitySaleOperation(endpoint: string) {
   const slot = entityOperationSlot(endpoint), key = localStorage.getItem(slot);
   if (!key) throw new Error(tx('No pending operation for this invoice'));

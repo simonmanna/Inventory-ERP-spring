@@ -10,8 +10,8 @@ vi.mock('../pos-sync', () => ({ offlineOp: async () => undefined, routePosWrite:
 
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  blockingOperationsForSession, discardFailed, forgetFinishedOperation, listFailed, listPending, pendingEntityOperationKey,
-  recoverEntitySaleOperation, recoverSaleOperation, replayAll, retryAndSyncFailed, submitEntitySaleOperation, submitSaleOperation,
+  blockingOperationsForSession, discardFailed, listFailed, listPending, pendingEntityOperationKey, recoverEntitySaleOperation,
+  recoverSaleOperation, replayAll, retryAndSyncFailed, submitEntitySaleOperation, submitSaleOperation, unansweredEntityOperation,
 } from '../offline-queue';
 
 const answered = (...paymentIds: string[]) => ({ data: { paymentIds } });
@@ -89,43 +89,62 @@ describe('payments the till had no answer to', () => {
   describe('on a credit bill', () => {
     const part = (amount: number) => ({ cashSessionId: 's1', allowPartial: true, change: undefined, tenders: [{ method: 'cash', amount }] });
     const bill = (id: string) => `/pos/invoices/${id}/payments`;
-    /** The first part got no answer. */
-    const firstPart = async (route: string) => {
+    /** The first part got no answer; its key, which its window keeps. */
+    const firstPart = async (route: string): Promise<string> => {
       post.mockRejectedValueOnce(new Error('Network Error'));
-      await submitEntitySaleOperation(route, part(20_000)).catch(() => undefined);
-      expect(pendingEntityOperationKey(route)).toBe(headers()['Idempotency-Key']);
+      const error = await submitEntitySaleOperation(route, part(20_000), null).catch((e) => e);
+      expect(error.operationKey).toBe(headers()['Idempotency-Key']);
+      expect(pendingEntityOperationKey(route)).toBe(error.operationKey);
+      return error.operationKey;
     };
 
     it('the next part is a payment of its own once the first one was sent in the background', async () => {
-      await firstPart(bill('b1'));
-      const first = headers()['Idempotency-Key'];
-      await forgetFinishedOperation(bill('b1'));
-      expect(pendingEntityOperationKey(bill('b1'))).toBe(first); // it still waits: the window offers to ask for it
+      const first = await firstPart(bill('b1'));
       post.mockResolvedValueOnce(answered('part-1'));
       await replayAll();
       post.mockClear();
-      await forgetFinishedOperation(bill('b1')); // the window opens for the next part, of the same amount
+      expect(await unansweredEntityOperation(bill('b1'))).toBeNull(); // the window opens for the next part, of the same amount
       expect(pendingEntityOperationKey(bill('b1'))).toBeNull();
       post.mockResolvedValueOnce(answered('part-2'));
-      expect(await submitEntitySaleOperation(bill('b1'), part(20_000))).toEqual({ paymentIds: ['part-2'] });
+      expect(await submitEntitySaleOperation(bill('b1'), part(20_000), null)).toEqual({ paymentIds: ['part-2'] });
       expect(post).toHaveBeenCalledTimes(1);
       expect(headers()['Idempotency-Key']).not.toBe(first);
     });
 
+    it('the next part is not taken while the first one has no answer, however alike they are', async () => {
+      const first = await firstPart(bill('b0'));
+      post.mockClear();
+      expect(await unansweredEntityOperation(bill('b0'))).toMatchObject({ payload: { tenders: part(20_000).tenders }, createdAt: expect.any(Number) });
+      for (const amount of [20_000, 30_000]) { // it was opened before, so it does not know: "received", and never booked
+        await expect(submitEntitySaleOperation(bill('b0'), part(amount), null)).rejects.toThrow(/has no answer yet/);
+      }
+      expect(post).not.toHaveBeenCalled();
+      expect(pendingEntityOperationKey(bill('b0'))).toBe(first);
+      post.mockResolvedValueOnce(answered('part-1'));
+      expect(await recoverEntitySaleOperation(bill('b0'))).toEqual({ paymentIds: ['part-1'] }); // asked for first
+      expect(headers()['Idempotency-Key']).toBe(first);
+      post.mockResolvedValueOnce(answered('part-2'));
+      expect(await submitEntitySaleOperation(bill('b0'), part(20_000), null)).toEqual({ paymentIds: ['part-2'] });
+      expect(headers()['Idempotency-Key']).not.toBe(first);
+    });
+
     it('in a window that stayed open, the same amounts are the same payment, and others are not taken for it', async () => {
-      await firstPart(bill('b2'));
+      const tried = await firstPart(bill('b2'));
       post.mockResolvedValueOnce(answered('part-1'));
       await replayAll();
       post.mockClear();
-      expect(await submitEntitySaleOperation(bill('b2'), part(20_000))).toEqual({ paymentIds: ['part-1'] }); // tried again
-      await firstPart(bill('b3'));
+      expect(await submitEntitySaleOperation(bill('b2'), part(20_000), tried)).toEqual({ paymentIds: ['part-1'] }); // tried again
+      await unansweredEntityOperation(bill('b2')); // another window on the bill opened meanwhile
+      expect(await submitEntitySaleOperation(bill('b2'), part(20_000), tried)).toEqual({ paymentIds: ['part-1'] }); // never twice
+      const other = await firstPart(bill('b3'));
       post.mockResolvedValueOnce(answered('part-1'));
       await replayAll();
       post.mockClear();
-      await expect(submitEntitySaleOperation(bill('b3'), part(30_000))).rejects.toThrow(/has been saved in the meantime/);
+      const error = await submitEntitySaleOperation(bill('b3'), part(30_000), other).catch((e) => e);
+      expect(error.message).toMatch(/has been saved in the meantime/);
       expect(post).not.toHaveBeenCalled(); // the 30,000 were not said to be received either
       post.mockResolvedValueOnce(answered('part-2'));
-      expect(await submitEntitySaleOperation(bill('b3'), part(30_000))).toEqual({ paymentIds: ['part-2'] });
+      expect(await submitEntitySaleOperation(bill('b3'), part(30_000), error.operationKey ?? null)).toEqual({ paymentIds: ['part-2'] });
     });
 
     it('a refused one that is sent again from the review is still the payment its window asks for', async () => {
@@ -147,10 +166,9 @@ describe('payments the till had no answer to', () => {
       await firstPart(bill('b5'));
       post.mockRejectedValueOnce(rateChanged());
       await replayAll();
-      await forgetFinishedOperation(bill('b5'));
-      expect(pendingEntityOperationKey(bill('b5'))).not.toBeNull();
+      expect(await unansweredEntityOperation(bill('b5'))).not.toBeNull();
       await discardFailed((await listFailed())[0]!.idempotencyKey);
-      await forgetFinishedOperation(bill('b5'));
+      expect(await unansweredEntityOperation(bill('b5'))).toBeNull();
       expect(pendingEntityOperationKey(bill('b5'))).toBeNull();
     });
   });
