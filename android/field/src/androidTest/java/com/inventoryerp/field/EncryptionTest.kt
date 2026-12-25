@@ -26,32 +26,33 @@ class EncryptionTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val wrap = KeystoreWrap("test-key")
     private val vault = Vault(File(context.filesDir, "test-key"), File(context.filesDir, "test-photos"), wrap)
-    private val file get() = context.getDatabasePath(FieldDatabase.FILE)
+    private val file get() = context.getDatabasePath(FILE)
 
     @Before
     @After
     fun clean() {
-        context.deleteDatabase(FieldDatabase.FILE)
+        context.deleteDatabase(FILE)
         vault.wipe()
     }
 
     @Test
     fun nothingOpensWithoutTheKey(): Unit = runBlocking {
         val key = vault.open(saved = false)
-        val db = FieldDatabase.open(context, key)
+        val db = FieldDatabase.open(context, key, FILE)
         db.dao().insert(JobRow(id = "1", content = "{}", createdAt = 1, updatedAt = 1).with(Job(customer = "SECRET-CUSTOMER")))
         db.close()
-        val written = file.parentFile!!.listFiles()!!.filter { it.name.startsWith(FieldDatabase.FILE) }.flatMap { it.readBytes().toList() }.toByteArray()
+        val written = file.parentFile!!.listFiles()!!.filter { it.name.startsWith(FILE) }.flatMap { it.readBytes().toList() }.toByteArray()
         assertFalse(String(written, Charsets.ISO_8859_1).contains("SECRET-CUSTOMER"))
         assertFalse(String(written, Charsets.ISO_8859_1).startsWith("SQLite format 3"))
         assertThrows(Exception::class.java) {
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) { }.use { it.rawQuery("SELECT count(*) FROM job", null).use { c -> c.moveToFirst() } }
         }
-        val wrong = FieldDatabase.open(context, ByteArray(32))
+        val wrong = FieldDatabase.open(context, ByteArray(32), FILE)
         assertThrows(Exception::class.java) { runBlocking { wrong.dao().allJobs() } }
         runCatching { wrong.close() }
 
-        val again = FieldDatabase.open(context, vault.open(saved = true))
+        // The wrong key deleted nothing
+        val again = FieldDatabase.open(context, vault.open(saved = true), FILE)
         assertEquals("SECRET-CUSTOMER", again.dao().job("1")!!.job.customer)
         again.close()
 
@@ -61,5 +62,10 @@ class EncryptionTest {
 
         wrap.destroy()
         assertThrows(KeyLostException::class.java) { vault.open(saved = true) }
+    }
+
+    private companion object {
+        // The app itself runs beside this test and has its own file open
+        const val FILE = "encryption-test.db"
     }
 }

@@ -12,7 +12,6 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
-import androidx.sqlite.db.SupportSQLiteOpenHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -99,12 +98,9 @@ abstract class FieldDatabase : RoomDatabase() {
         const val FILE = "field.db"
 
         /** Always encrypted: there is no way to open it without a key. */
-        fun open(context: Context, key: ByteArray): FieldDatabase {
+        fun open(context: Context, key: ByteArray, file: String = FILE): FieldDatabase {
             System.loadLibrary("sqlcipher")
-            return build(context, SupportOpenHelperFactory(key))
+            return Room.databaseBuilder(context, FieldDatabase::class.java, file).openHelperFactory(SupportOpenHelperFactory(key)).build()
         }
-
-        fun build(context: Context, factory: SupportSQLiteOpenHelper.Factory): FieldDatabase =
-            Room.databaseBuilder(context, FieldDatabase::class.java, FILE).openHelperFactory(factory).build()
     }
 }

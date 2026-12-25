@@ -64,7 +64,7 @@ jobs:
           api-level: 34
           arch: x86_64
           working-directory: android
-          script: ./gradlew :field:connectedDebugAndroidTest --no-daemon
+          script: ./gradlew :field:connectedDebugAndroidTest --no-daemon || { grep -rh -A15 "<failure" field/build/outputs/androidTest-results; exit 1; }
 
   release:
     name: Signed release APK

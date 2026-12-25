@@ -2,10 +2,10 @@ package com.inventoryerp.field
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -120,11 +120,13 @@ class ScreensTest {
         wait("The width is unlike the others.")
         compose.onNodeWithText("It is right").performScrollTo().performClick()
         compose.waitUntil(10_000) { jobs()[0].job.missing().isEmpty() }
-        compose.waitForIdle()
-        compose.onNodeWithText("Send to the office").assertIsEnabled().performClick()
+        // The list reaches the screen a moment after it is saved
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Send to the office") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Send to the office").performClick()
         wait("Sent")
         assertEquals("submitted", erp.sheets.values.single().status)
         assertNull(jobs().single().problem)
+        wait("Mrs Example")
         compose.onNodeWithText("Mrs Example").assertIsDisplayed()
         assertTrue(runBlocking { shop.dao.unsent() }.isEmpty())
     }
