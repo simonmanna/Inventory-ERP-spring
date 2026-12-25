@@ -43,7 +43,7 @@ public final class SalesQuotationPdf {
             String currency, List<SalesDocumentPdf.Total> totals, String notes, String terms, boolean images) {}
 
     private static final float THUMB = 48;
-    private static final Color MUTED = new Color(100, 108, 120);
+    static final Color MUTED = new Color(100, 108, 120);
     private static final Color BAND = new Color(243, 244, 246);
     private static final Color RULE = new Color(209, 213, 219);
 
@@ -242,21 +242,7 @@ public final class SalesQuotationPdf {
             block(pdf, "Terms and conditions", layout.showTerms() ? q.terms() : null, bold, body, accent);
 
             if (layout.showSignature()) {
-                PdfPTable s = new PdfPTable(new float[] {1, 0.2f, 1});
-                s.setWidthPercentage(100);
-                s.setSpacingBefore(36);
-                s.setKeepTogether(true);
-                for (String label : new String[] {"Prepared by", null, "Accepted by (customer)"}) {
-                    PdfPCell c = plain();
-                    if (label != null) {
-                        c.setBorder(Rectangle.TOP);
-                        c.setBorderColor(MUTED);
-                        c.addElement(new Paragraph(label, bold));
-                        c.addElement(new Paragraph("Name, signature and date", muted));
-                    }
-                    s.addCell(c);
-                }
-                pdf.add(s);
+                signature(pdf, bold, muted);
             }
             pdf.close();
         } catch (DocumentException e) {
@@ -266,7 +252,7 @@ public final class SalesQuotationPdf {
     }
 
     /** Footer text and page number on every page. */
-    private static final class Footer extends PdfPageEventHelper {
+    static final class Footer extends PdfPageEventHelper {
         private final String text;
         private final Font font;
 
@@ -287,6 +273,25 @@ public final class SalesQuotationPdf {
             ColumnText.showTextAligned(writer.getDirectContent(), Element.ALIGN_RIGHT,
                     new Phrase("Page " + writer.getPageNumber(), font), document.right(), y, 0);
         }
+    }
+
+    /** The "prepared by" / "accepted by" lines. */
+    static void signature(Document pdf, Font bold, Font muted) throws DocumentException {
+        PdfPTable s = new PdfPTable(new float[] {1, 0.2f, 1});
+        s.setWidthPercentage(100);
+        s.setSpacingBefore(36);
+        s.setKeepTogether(true);
+        for (String label : new String[] {"Prepared by", null, "Accepted by (customer)"}) {
+            PdfPCell c = plain();
+            if (label != null) {
+                c.setBorder(Rectangle.TOP);
+                c.setBorderColor(MUTED);
+                c.addElement(new Paragraph(label, bold));
+                c.addElement(new Paragraph("Name, signature and date", muted));
+            }
+            s.addCell(c);
+        }
+        pdf.add(s);
     }
 
     private static void block(Document pdf, String title, String text, Font bold, Font body, Color accent)
@@ -315,7 +320,7 @@ public final class SalesQuotationPdf {
         return p;
     }
 
-    private static PdfPCell plain() {
+    static PdfPCell plain() {
         PdfPCell c = new PdfPCell();
         c.setBorder(Rectangle.NO_BORDER);
         c.setPadding(0);
@@ -331,7 +336,7 @@ public final class SalesQuotationPdf {
         return c;
     }
 
-    private static PdfPCell imageCell(byte[] bytes) {
+    static PdfPCell imageCell(byte[] bytes) {
         if (bytes != null && bytes.length > 0) {
             try {
                 Image img = Image.getInstance(bytes);
@@ -363,7 +368,7 @@ public final class SalesQuotationPdf {
         }
     }
 
-    private static String text(Object v) {
+    static String text(Object v) {
         return v == null ? "" : v.toString();
     }
 
@@ -371,12 +376,12 @@ public final class SalesQuotationPdf {
         return v == null ? "" : String.format(Locale.ROOT, "%,.2f", new BigDecimal(v.toString()).setScale(2, RoundingMode.HALF_UP));
     }
 
-    private static String qty(Object v) {
+    static String qty(Object v) {
         return v == null ? "" : new BigDecimal(v.toString()).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros()
                 .toPlainString();
     }
 
-    private static String disc(Object v) {
+    static String disc(Object v) {
         if (v == null || new BigDecimal(v.toString()).signum() == 0) {
             return "";
         }
