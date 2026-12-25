@@ -530,10 +530,14 @@ P2-1 / P2-2 / P2-3 / P2-7 / P2-11, no migration). Spring-only; Nest has the same
 58. **Count guards (IPR 1b T12).** S4: one draft count per location, any type (V701 unique index); starting another
     type answers 409 "Location `<name>` already has an open `<type>` count `<code>`; submit or cancel it before
     starting another count there", and `POST /inventory/adjustments/:id/approve` answers 409 while a count is open at
-    the location. S1: the default count type is `cycle` (was `opening`; a start without type and scope now answers 400
-    "A cycle count needs a scope: pick categories or products."); an `opening` count needs
+    the location. S1: the default count type is `cycle` (was `opening`). Since 2026-12-25 a cycle
+    count without categories or products counts every countable product (Nest answers 400 "A cycle count needs a scope:
+    pick categories or products."), and the preview shows that list; a spot check still needs products. The sheet follows the products'
+    view order, then the name, variants of a product together. An `opening` count needs
     `inventory_valuation:manage`, a location with no ledger rows, and no earlier submitted opening count (400
     otherwise). S7: `saveDraft` and `submit` lock the session row.
+    Stock health (2026-12-25): stock that only ever came in by an adjustment or a count is aged from the first of them;
+    it used to be `dead` from its first day.
 59. **Goods receipt backdating limit (ADR-S088 limit 2, P15-6).** A goods receipt dated more than
     `inventory.maxBackdateDays` (default 7, 0 = off) before today answers 400 "Goods receipt date is more than N days in
     the past". Offline receipts are exempt (flagged `lateSync` instead).
@@ -763,13 +767,18 @@ of them changes a path, verb, permission string or response shape. Refusals are 
   "Name the approver (approvedById) to post a direct stock movement". In Nest, a null approver plus a PIN matched any
   active user holding that PIN.
   - When the SoD pair is on (stock adjustment for in, stock write-off for out), self-approval is 403 "Separation of
-    duties: you cannot approve your own direct stock movement; name another approver and enter their PIN".
+    duties: you cannot approve your own direct stock movement; name another approver".
+  - **No approver PIN on the office screens** (owner decision 2026-12-25). The two routes and the transit loss below only
+    check that the named approver is an active user who holds `inventory_doc:approve`; `approverPin` is accepted and
+    ignored. "Approved by" is therefore what the person posting states, not a proof; the poster stays on the movement.
+    A movement a till device sends through `/sync/push` still proves another approver with their PIN: a cashier may hold
+    no stock permission.
 - **S3: transit loss approval.** `POST /inventory/transfers/{id}/receive` takes the optional fields `lossReason`,
   `approvedById` and `approverPin`. A damaged plus short value above the setting
   `inventory.transitLossApprovalThreshold` (default 0, base currency, value at the transit location's cost) needs:
   - a reason;
   - an approval: either the engine workflow `stock_transfer_loss` (single-use, consumed with the receipt code), or a
-    named approver (self with `inventory_doc:approve`, otherwise PIN).
+    named approver (who holds `inventory_doc:approve`; no PIN).
 
   Under the stock write-off pair the receiver cannot approve their own loss. The receipt notes carry "Transit loss X:
   reason". The audit row carries the loss value, reason, approver and request.

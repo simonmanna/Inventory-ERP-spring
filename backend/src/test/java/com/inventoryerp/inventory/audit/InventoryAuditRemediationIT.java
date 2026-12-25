@@ -207,9 +207,10 @@ class InventoryAuditRemediationIT extends InventoryAuditSupport {
         String cat = insert("ProductCategory", Map.of("organizationId", org, "name", "A3 Dairy " + uid(),
                 "updatedAt", now()));
         String inCat = product("CYC-IN", Map.of("categoryId", cat));
-        product("CYC-OUT");
+        String outside = product("CYC-OUT");
         Res noScope = api("POST", "/inventory/counts/start", Map.of("locationId", loc, "countType", "cycle"));
-        assertThat(noScope.body().get("message").asString()).contains("needs a scope");
+        assertThat(noScope.body().get("lines").findValuesAsString("productId")).contains(inCat, outside);
+        okA(201, "POST", "/inventory/counts/" + noScope.body().get("id").asString() + "/cancel", null);
         JsonNode s = okA(201, "POST", "/inventory/counts/start", Map.of("locationId", loc, "countType", "cycle",
                 "scopeCategoryIds", List.of(cat)));
         List<String> productIds = new ArrayList<>();

@@ -310,6 +310,7 @@ const ReportCenterPage = lazy(() => import('@/pages/reports/ReportCenterPage'));
 const BiExportsPage = lazy(() => import('@/pages/reports/BiExportsPage').then((m) => ({ default: m.BiExportsPage })));
 const AiOperationsPage = lazy(() => import('@/pages/ai-operations/AiOperationsPage').then((m) => ({ default: m.AiOperationsPage })));
 const BranchPerformancePage = lazy(() => import('@/pages/reports/BranchPerformancePage').then((m) => ({ default: m.BranchPerformancePage })));
+const AllReportsPage = lazy(() => import('@/pages/reports/AllReportsPage').then((m) => ({ default: m.AllReportsPage })));
 const ReportLibraryPage = lazy(() => import('@/pages/reports/ReportLibraryPage').then((m) => ({ default: m.ReportLibraryPage })));
 const ReportCategoryPage = lazy(() => import('@/pages/reports/ReportCategoryPage').then((m) => ({ default: m.ReportCategoryPage })));
 const ReportViewerPage = lazy(() => import('@/pages/reports/ReportViewerPage').then((m) => ({ default: m.ReportViewerPage })));
@@ -485,6 +486,7 @@ const appRoutes = (
             <Route path="/tax-report" element={<RequirePermission permission={PERMISSIONS.report.accounting}><TaxReportPage /></RequirePermission>} />
             <Route path="/reports/sales-analysis" element={<RequirePermission permission={PERMISSIONS.report.ar}><SalesAnalysisPage /></RequirePermission>} />
             <Route path="/reports/branches" element={<RequirePermission permission={PERMISSIONS.report.accounting}><BranchPerformancePage /></RequirePermission>} />
+            <Route path="/reports/all" element={<AllReportsPage />} />
             <Route path="/reports/library" element={<RequirePermission permission={PERMISSIONS.reportLibrary.read}><ReportLibraryPage /></RequirePermission>} />
             <Route path="/reports/library/category/:slug" element={<RequirePermission permission={PERMISSIONS.reportLibrary.read}><ReportCategoryPage /></RequirePermission>} />
             <Route path="/reports/library/:id" element={<RequirePermission permission={PERMISSIONS.reportLibrary.read}><ReportViewerPage /></RequirePermission>} />

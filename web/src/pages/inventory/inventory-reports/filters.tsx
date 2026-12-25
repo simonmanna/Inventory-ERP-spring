@@ -85,7 +85,7 @@ export interface ReportFilters {
   direction: string;
 }
 
-const DEFAULTS: Record<string, string> = { tab: 'movements', preset: 'this_month', status: 'all', days: '30' };
+const DEFAULTS: Record<string, string> = { preset: 'this_month', status: 'all', days: '30' };
 
 export function useReportFilters() {
   const [params, setParams] = useSearchParams();
@@ -94,7 +94,8 @@ export function useReportFilters() {
   const range = preset === 'custom' ? { start: get('start'), end: get('end') } : presetRange(preset);
 
   const filters: ReportFilters = {
-    tab: get('tab'),
+    // a link with filters but no report means the movements, as it did when that was the first tab
+    tab: get('tab') || (params.size > 0 ? 'movements' : ''),
     preset,
     start: range.start,
     end: range.end,
@@ -127,7 +128,7 @@ export function useReportFilters() {
     }, { replace: true });
   };
 
-  const reset = () => setParams(filters.tab !== DEFAULTS.tab ? { tab: filters.tab } : {}, { replace: true });
+  const reset = () => setParams(filters.tab ? { tab: filters.tab } : {}, { replace: true });
 
   /** Query string for the API with the given keys. */
   const toQuery = (keys: (keyof ReportFilters)[]) => {

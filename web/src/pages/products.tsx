@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Edit, Eye, Package, Plus, Trash2, Loader2, Upload } from 'lucide-react';
 import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
@@ -26,9 +26,10 @@ import { api, resolveAssetUrl } from '@/lib/api';
 import { fetchAllPages, type ExportColumn } from '@/lib/export-list';
 import { money, statusLabel, useOrgCurrency } from '@/lib/format';
 import { notify } from '@/lib/notify';
+import { notifyApiError } from '@/lib/api-error';
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  useProducts, useDeleteProduct, useProductCategories,
+  BY_VIEW_ORDER, useProducts, useDeleteProduct, useUpdateProduct, useProductCategories,
   useCreateProductCategory, useUpdateProductCategory, useDeleteProductCategory,
   type Product, type ProductCategory,
 } from '@/features/products/api';
@@ -62,6 +63,42 @@ function ProductThumb({ p }: { p: Product }) {
   return (
     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-semibold uppercase text-primary">
       {p.name.slice(0, 1)}
+    </div>
+  );
+}
+
+/** The product's place in lists and pickers, changed right in the list: Enter or leaving the field saves it. */
+function ViewOrderCell({ p, canEdit }: { p: Product; canEdit: boolean }) {
+  const update = useUpdateProduct();
+  const saved = p.viewOrder == null ? '' : String(p.viewOrder);
+  const [value, setValue] = useState(saved);
+  useEffect(() => { setValue(saved); }, [saved]);
+  if (!canEdit) return <span className="tabular-nums text-muted-foreground">{saved || '—'}</span>;
+  const save = async () => {
+    const next = value.trim();
+    if (next === saved || update.isPending) return;
+    if (!/^\d{0,6}$/.test(next)) {
+      setValue(saved);
+      notify.error(tx('Use a whole number from 0 to 999999'));
+      return;
+    }
+    try {
+      await update.mutateAsync({ id: p.id, data: { viewOrder: next === '' ? null : Number(next) } });
+      notify.success(tx('View order saved'));
+    } catch (e) {
+      setValue(saved);
+      notifyApiError(e, tx('Save failed'));
+    }
+  };
+  return (
+    <div onClick={(e) => e.stopPropagation()}>
+      <Input inputMode="numeric" className="h-8 w-16 text-center tabular-nums" placeholder="—" value={value}
+        aria-label={tx('View order of {{name}}', { name: p.name })}
+        onChange={(e) => setValue(e.target.value)} onBlur={() => void save()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') setValue(saved);
+        }} />
     </div>
   );
 }
@@ -100,8 +137,8 @@ export function ProductsPage() {
     search: list.search || undefined,
     categoryId: categoryFilter || undefined,
     productType: typeFilter || undefined,
-    sortBy: list.sort?.by,
-    sortOrder: list.sort?.order,
+    sortBy: list.sort?.by ?? BY_VIEW_ORDER.sortBy,
+    sortOrder: list.sort?.order ?? BY_VIEW_ORDER.sortOrder,
   };
   const { data, isLoading, isFetching } = useProducts({ page: list.page, pageSize: list.pageSize, ...query });
   const deleteProduct = useDeleteProduct();
@@ -127,6 +164,13 @@ export function ProductsPage() {
   ];
 
   const columns: Column<Product>[] = [
+    {
+      key: 'viewOrder',
+      header: tx('Order'),
+      className: 'w-20',
+      sortKey: 'viewOrder',
+      render: (p) => <ViewOrderCell p={p} canEdit={canEditProduct} />,
+    },
     {
       key: 'name',
       header: tx('Product'),
@@ -205,6 +249,7 @@ export function ProductsPage() {
   ];
 
   const exportColumns: ExportColumn<Product>[] = [
+    { header: tx('Order'), value: (p) => (p.viewOrder == null ? '' : String(p.viewOrder)), align: 'right' },
     { header: tx('Name'), value: (p) => p.name },
     { header: tx('Code'), value: (p) => p.code },
     { header: 'SKU', value: (p) => p.sku ?? '' },

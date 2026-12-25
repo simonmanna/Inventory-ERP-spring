@@ -148,7 +148,7 @@ class InventoryIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("direct stock: strict mode refuses shortfall; named approver needs PIN; inactive staff rejected")
+    @DisplayName("direct stock: strict mode refuses shortfall; an approver is named without a PIN but must hold the permission; inactive staff rejected")
     void directStockGuards() {
         String loc = location("store");
         String p = product("AVCO", false, false);
@@ -170,17 +170,24 @@ class InventoryIT extends ApiTestSupport {
         String other = createUser(demoOrg, "approver-" + suffix() + "@demo.test", "Approver@123",
                 jdbc.sql("SELECT id FROM \"Role\" WHERE \"organizationId\" = ? AND name = 'Administrator'")
                         .param(demoOrg).query(String.class).single());
+        // Owner decision 2026-12-25: the office screens name the approver, no PIN is asked and an old client's is ignored.
         Res noPin = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", adminId,
                 "approvedById", other, "items", List.of(line(p, 1, 1))));
-        assertThat(noPin.body().get("message").asString())
-                .isEqualTo("The approver's PIN is required to post a direct stock movement");
-        Res withPassword = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById",
-                adminId, "approvedById", other, "approverPin", "password:Approver@123", "items", List.of(line(p, 1, 1))));
-        assertThat(withPassword.status()).as(withPassword.raw().body()).isEqualTo(200);
-        Res wrong = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", adminId,
-                "approvedById", other, "approverPin", "password:nope", "items", List.of(line(p, 1, 1))));
-        assertThat(wrong.status()).isEqualTo(401);
-        assertThat(wrong.body().get("message").asString()).isEqualTo("Invalid approver credentials");
+        assertThat(noPin.status()).as(noPin.raw().body()).isEqualTo(200);
+        Res oldClient = as("POST", "/inventory/direct-stock/out", Map.of("locationId", loc, "responsibleById", adminId,
+                "approvedById", other, "approverPin", "password:nope", "items", List.of(line(p, 1, null))));
+        assertThat(oldClient.status()).as(oldClient.raw().body()).isEqualTo(200);
+        String noRights = createUser(demoOrg, "no-rights-" + suffix() + "@demo.test", "Approver@123",
+                jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"updatedAt\") VALUES (?, ?, ?, now())"
+                        + " RETURNING id").params(UUID.randomUUID().toString(), demoOrg, "No rights " + suffix())
+                        .query(String.class).single());
+        for (String direction : List.of("in", "out")) {
+            Res refused = as("POST", "/inventory/direct-stock/" + direction, Map.of("locationId", loc,
+                    "responsibleById", adminId, "approvedById", noRights, "items", List.of(line(p, 1, null))));
+            assertThat(refused.status()).as(refused.raw().body()).isEqualTo(403);
+            assertThat(refused.body().get("message").asString())
+                    .isEqualTo("Approver does not hold inventory_doc:approve");
+        }
         Res foreign = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById",
                 UUID.randomUUID().toString(), "approvedById", adminId, "items", List.of(line(p, 1, 1))));
         assertThat(foreign.body().get("message").asString())
@@ -387,8 +394,20 @@ class InventoryIT extends ApiTestSupport {
         assertThat(preview.get("status").asString()).isEqualTo("preview");
         assertThat(preview.get("lines").get(0).get("systemQty").asString()).isEqualTo("5");
         Res cycle = as("POST", "/inventory/counts/start", Map.of("locationId", loc, "countType", "cycle"));
-        assertThat(cycle.body().get("message").asString())
-                .isEqualTo("A cycle count needs a scope: pick categories or products.");
+        // Without a scope a cycle count is every countable product, and the page shows them before the start.
+        assertThat(cycle.status()).as(cycle.raw().body()).isEqualTo(201);
+        assertThat(cycle.body().get("lines").findValuesAsString("productId")).contains(p).hasSizeGreaterThan(1);
+        ok(201, "POST", "/inventory/counts/" + cycle.body().get("id").asString() + "/cancel", Map.of());
+        JsonNode all = ok(200, "GET", "/inventory/counts/preview?locationId=" + loc + "&countType=cycle", null);
+        assertThat(all.get("lines").findValuesAsString("productId")).contains(p).hasSizeGreaterThan(1);
+        // the open sheet follows the view order of the products, whatever their names
+        String second = product("AVCO", false, false);
+        jdbc.sql("UPDATE \"Product\" SET name = 'A ' || name, \"viewOrder\" = 2 WHERE id = ?").param(second).update();
+        jdbc.sql("UPDATE \"Product\" SET name = 'Z ' || name, \"viewOrder\" = 1 WHERE id = ?").param(p).update();
+        JsonNode sheet = ok(201, "POST", "/inventory/counts/start", Map.of("locationId", loc, "countType", "spot",
+                "scopeProductIds", List.of(second, p)));
+        assertThat(sheet.get("lines").findValuesAsString("productId")).containsExactly(p, second);
+        ok(201, "POST", "/inventory/counts/" + sheet.get("id").asString() + "/cancel", Map.of());
         JsonNode session = ok(201, "POST", "/inventory/counts/start", Map.of("locationId", loc, "countType", "spot",
                 "blind", true, "scopeProductIds", List.of(p)));
         assertThat(session.get("systemHidden").asBoolean()).isTrue();

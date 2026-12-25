@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Search, FileText, User, Package, Receipt, HandCoins, BookOpen, ScrollText } from 'lucide-react';
+import { BarChart3, Search, FileText, User, Package, Receipt, HandCoins, BookOpen, ScrollText } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { searchReports, useReportDirectory } from '@/features/reports/report-directory';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
@@ -26,6 +27,7 @@ const ICONS: Record<string, typeof Search> = {
   expense: FileText,
   account: BookOpen,
   journal_entry: ScrollText,
+  report: BarChart3,
 };
 
 interface Props {
@@ -35,10 +37,16 @@ interface Props {
 
 export function GlobalSearch({ open, onOpenChange }: Props) {
   const [q, setQ] = useState('');
-  const [hits, setHits] = useState<Hit[]>([]);
+  const [records, setHits] = useState<Hit[]>([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState(0);
   const navigate = useNavigate();
+  const { areas } = useReportDirectory(open);
+  const hits = useMemo(() => {
+    const reports = q.length < 2 ? [] : searchReports(areas.flatMap((a) => a.reports), q).slice(0, 6)
+      .map((r): Hit => ({ type: 'report', id: r.id, title: r.title, subtitle: r.description, href: r.href }));
+    return [...reports, ...records];
+  }, [areas, q, records]);
 
   useEffect(() => {
     if (!open) {
@@ -100,7 +108,7 @@ export function GlobalSearch({ open, onOpenChange }: Props) {
                 onOpenChange(false);
               }
             }}
-            placeholder={tx('Search partners, products, invoices…')}
+            placeholder={tx('Search partners, products, invoices, reports…')}
             className="border-0 focus-visible:ring-0"
           />
         </div>

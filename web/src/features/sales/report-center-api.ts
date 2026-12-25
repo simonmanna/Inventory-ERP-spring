@@ -79,8 +79,8 @@ export function unlessRefused(failures: number, error: Error): boolean {
   return failures < 1 && !(status && status >= 400 && status < 500);
 }
 
-export function useReportCatalog() {
-  return useQuery({ queryKey: [...KEY, 'catalog'], staleTime: FIVE_MINUTES, queryFn: async () => (await api.get<ReportCatalog>(`${BASE}/catalog`)).data });
+export function useReportCatalog(enabled = true) {
+  return useQuery({ queryKey: [...KEY, 'catalog'], enabled, staleTime: FIVE_MINUTES, queryFn: async () => (await api.get<ReportCatalog>(`${BASE}/catalog`)).data });
 }
 
 export function useReportLookups() {

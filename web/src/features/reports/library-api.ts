@@ -130,9 +130,10 @@ export function cleanRequest(r: ReportRequest): ReportRequest {
   return out as ReportRequest;
 }
 
-export function useReportLibrary() {
+export function useReportLibrary(enabled = true) {
   return useQuery({
     queryKey: [...KEY, 'library'],
+    enabled,
     queryFn: async () => (await api.get<LibraryCategory[]>('/reports/library')).data,
   });
 }

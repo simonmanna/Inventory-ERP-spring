@@ -175,12 +175,14 @@ public class InventoryQueryService {
             String cond = out ? " WHERE stock_qty <= 0"
                     : " WHERE (stock_qty <= 0 OR (COALESCE(\"minQuantity\", 0) > 0 AND stock_qty <= \"minQuantity\"))";
             List<Map<String, Object>> rows = SqlRows.list(jdbc.sql(stocked + "SELECT * FROM p" + cond
-                    + " ORDER BY name ASC LIMIT " + size + " OFFSET " + (page - 1) * size).params(all));
+                    + " ORDER BY \"viewOrder\" ASC NULLS LAST, name ASC, id LIMIT " + size + " OFFSET "
+                    + (page - 1) * size).params(all));
             long total = jdbc.sql(stocked + "SELECT count(*) FROM p" + cond).params(all).query(Long.class).single();
             return PageResult.of(mapProducts(rows, locs), page, size, total);
         }
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT * FROM \"Product\" WHERE" + where
-                + " ORDER BY name ASC LIMIT " + size + " OFFSET " + (page - 1) * size).params(params));
+                + " ORDER BY \"viewOrder\" ASC NULLS LAST, name ASC, id LIMIT " + size + " OFFSET "
+                + (page - 1) * size).params(params));
         long total = jdbc.sql("SELECT count(*) FROM \"Product\" WHERE" + where).params(params).query(Long.class).single();
         return PageResult.of(mapProducts(rows, locs), page, size, total);
     }

@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { money } from '@/lib/format';
 import { usePartners } from '@/features/partners/api';
-import { useProducts } from '@/features/products/api';
+import { BY_VIEW_ORDER, useProducts } from '@/features/products/api';
 import {
   useCreateCreditNote,
   useInvoices,
@@ -49,7 +49,7 @@ interface FormValues {
 export function CreditNoteCreatePage() {
   const navigate = useNavigate();
   const partners = usePartners({ page: 1, pageSize: 200 });
-  const products = useProducts({ page: 1, pageSize: 200 });
+  const products = useProducts({ page: 1, pageSize: 200, ...BY_VIEW_ORDER });
   const invoices = useInvoices({ page: 1, pageSize: 200 });
   const createCreditNote = useCreateCreditNote();
   const postCreditNote = usePostCreditNote();

@@ -33,6 +33,8 @@ export interface Product {
   packagings?: { id: string; name: string; quantity: string; barcode: string | null; isActive: boolean }[];
   salesPrice: string | null;
   costPrice: string | null;
+  /** Place in product lists and pickers, lowest first; null comes after the numbered products, by name. */
+  viewOrder?: number | null;
   image?: string | null;
   isActive: boolean;
   trackInventory: boolean;
@@ -120,6 +122,8 @@ export interface CreateProductInput {
   }[];
   salesPrice?: number;
   costPrice?: number;
+  /** null clears the place. */
+  viewOrder?: number | null;
   image?: string;
   trackInventory?: boolean;
   // Inventory tracking configuration.
@@ -141,6 +145,9 @@ export interface CreateProductInput {
   allowPartialBottle?: boolean;
   varianceToleranceG?: number;
 }
+
+/** Sort for lists and pickers: the company's own order, then by name. */
+export const BY_VIEW_ORDER = { sortBy: 'viewOrder', sortOrder: 'asc' } as const;
 
 export function useProducts(params: ListParams, enabled = true) {
   return useQuery({
@@ -164,7 +171,12 @@ export function useUpdateProduct() {
   return useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<CreateProductInput> }) =>
       (await api.patch<Product>(`/products/${id}`, data)).data,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['products'] }),
+    // The pickers of quotations, orders and stock screens show the product's name, price and place too.
+    onSuccess: () => {
+      for (const key of ['products', 'crm-products', 'search-picker', 'inventory-product-stock-levels']) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 }
 

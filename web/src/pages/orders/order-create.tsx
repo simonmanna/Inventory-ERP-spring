@@ -13,7 +13,7 @@ import { usePartners, type Partner } from '@/features/partners/api';
 import { useCreateOrder, useOrderSettings } from '@/features/orders/api';
 import { usePaymentTerms } from '@/features/accounting/api';
 import { resolveListPrice } from '@/features/invoicing/price-list-api';
-import { useProducts } from '@/features/products/api';
+import { BY_VIEW_ORDER, useProducts } from '@/features/products/api';
 import { unitPrice as suggestedUnitPrice } from '@/features/products/units';
 import { UnitSelect } from '@/components/unit-select';
 import { ORDER_TYPE_LABELS, sourceDef } from './line-source';
@@ -72,7 +72,7 @@ export function OrderCreatePage() {
   const resolved = settings?.resolved ?? 'menu';
   const def = sourceDef(resolved);
 
-  const productsQ = useProducts({ page: 1, pageSize: 200 });
+  const productsQ = useProducts({ page: 1, pageSize: 200, ...BY_VIEW_ORDER });
   const productsById = useMemo(
     () => new Map((productsQ.data?.data ?? []).map((p) => [p.id, p])),
     [productsQ.data],

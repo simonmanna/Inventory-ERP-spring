@@ -185,7 +185,7 @@ class InventoryAuditConcurrencyIT extends InventoryAuditSupport {
         String p = product("RDY-CNT", Map.of("costPrice", 10));
         receive(p, loc, 10, 10, null);
         JsonNode session = okA(201, "POST", "/inventory/counts/start", Map.of("locationId", loc, "countType", "closing", "restart",
-                true)); // IPR S1: the default type is now cycle (needs a scope)
+                true)); // IPR S1: the default type is now cycle
         String lineId = null;
         for (JsonNode l : session.get("lines")) {
             if (p.equals(l.get("productId").asString())) {

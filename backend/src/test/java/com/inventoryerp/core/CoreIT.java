@@ -123,6 +123,41 @@ class CoreIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("products: viewOrder sorts lists and pickers, empty comes last by name, null clears it")
+    void productViewOrder() {
+        String tag = "VO" + Long.toString(System.nanoTime(), 36);
+        String zebra = viewOrdered(tag, "Zebra", 1);
+        String apple = viewOrdered(tag, "Apple", null);
+        String mango = viewOrdered(tag, "Mango", 2);
+        assertThat(order("/products?sortBy=viewOrder&sortOrder=asc&search=" + tag)).containsExactly(zebra, mango, apple);
+        assertThat(order("/products?sortBy=viewOrder&sortOrder=desc&search=" + tag)).containsExactly(mango, zebra, apple);
+        assertThat(order("/products/search?q=" + tag)).containsExactly(zebra, mango, apple);
+        ok(200, "PATCH", "/products/" + mango, Map.of("name", "Mango " + tag + " new")); // an absent key keeps the number
+        assertThat(ok(200, "GET", "/products/" + mango, null).get("viewOrder").asInt()).isEqualTo(2);
+        Map<String, Object> clear = new java.util.HashMap<>();
+        clear.put("viewOrder", null);
+        assertThat(ok(200, "PATCH", "/products/" + zebra, clear).get("viewOrder").isNull()).isTrue();
+        assertThat(order("/products/search?q=" + tag)).containsExactly(mango, apple, zebra);
+        assertThat(as("PATCH", "/products/" + apple, Map.of("viewOrder", -1)).status()).isEqualTo(400);
+        assertThat(as("PATCH", "/products/" + apple, Map.of("viewOrder", 1_000_000)).status()).isEqualTo(400);
+    }
+
+    private String viewOrdered(String tag, String name, Integer viewOrder) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("code", tag + "-" + name, "name", name + " " + tag));
+        if (viewOrder != null) {
+            body.put("viewOrder", viewOrder);
+        }
+        return ok(201, "POST", "/products", body).get("id").asString();
+    }
+
+    private List<String> order(String path) {
+        JsonNode body = ok(200, "GET", path, null);
+        List<String> ids = new java.util.ArrayList<>();
+        (body.has("data") ? body.get("data") : body).forEach(p -> ids.add(p.get("id").asString()));
+        return ids;
+    }
+
+    @Test
     @DisplayName("products: inventory/beverage rules, packagings, includes, barcode, search, delete + restore")
     void products() {
         String code = uniq("P");

@@ -5,19 +5,21 @@ import {
   Plus, Trash2, Save, CheckCircle2, XCircle, Eye, AlertTriangle, PackageX, Clock, CalendarX, BookOpen, Undo2,
 } from 'lucide-react';
 import { ReasonDialog } from '@/features/inventory/reason-dialog';
-import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useStaffOptions } from '@/features/inventory/staff-options';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog';
+  DateRangeFilter, FilterSelect, ListCard, ListPageHeader, ListToolbar,
+} from '@/components/list';
+import {
+  EmptyState, Fact, Facts, FormField, LineTable, ListSkeleton, LoadProblem, StatTile, StatTiles, StockDialog, StockStatus, stockStatusLabel,
+  useStockDefaults,
+} from '@/features/inventory/stock-ui';
 import { api } from '@/lib/api';
 import { describeApiError, notifyApiError } from '@/lib/api-error';
 import { idempotentPost } from '@/lib/idempotent-request';
@@ -34,7 +36,7 @@ import {
 import { tx } from '@/lib/i18n/tx';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { VariantSelect } from '@/features/products/variant-select';
-import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { locationOption, rememberLocation, useStockLocations } from '@/features/inventory/locations';
 import { firstOfMonth, localDay } from '@/lib/dates';
 
 /** The most records `GET /inventory/waste` returns (newest first). */
@@ -96,16 +98,7 @@ const CATEGORIES = [
 ];
 const CATEGORY_LABELS = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.label]));
 
-const STATUS_COLORS: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-700',
-  pending: 'bg-amber-100 text-amber-700',
-  approved: 'bg-sky-100 text-sky-700',
-  completed: 'bg-emerald-100 text-emerald-700',
-  rejected: 'bg-red-100 text-red-700',
-  cancelled: 'bg-red-100 text-red-700',
-  reversed: 'bg-slate-200 text-slate-700',
-};
-const STATUS_LABELS: Record<string, string> = { completed: 'posted' };
+const STATUSES = ['pending', 'completed', 'cancelled', 'reversed'];
 const isPending = (s: string) => s === 'pending' || s === 'draft';
 
 let lineSeq = 0;
@@ -119,9 +112,9 @@ export function WastePage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [tab, setTab] = useState<'records' | 'summary'>('records');
-  const [status, setStatus] = useState('all');
-  const [category, setCategory] = useState('all');
-  const [filterLoc, setFilterLoc] = useState('all');
+  const [status, setStatus] = useState('');
+  const [category, setCategory] = useState('');
+  const [filterLoc, setFilterLoc] = useState('');
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(localDay());
 
@@ -139,8 +132,8 @@ export function WastePage() {
 
   const filterParams = useMemo(() => {
     const p = new URLSearchParams();
-    if (category !== 'all') p.set('category', category);
-    if (filterLoc !== 'all') p.set('locationId', filterLoc);
+    if (category) p.set('category', category);
+    if (filterLoc) p.set('locationId', filterLoc);
     if (from) p.set('from', from);
     if (to) p.set('to', to);
     return p;
@@ -150,7 +143,7 @@ export function WastePage() {
     queryKey: ['inventory-waste', status, filterParams.toString()],
     queryFn: async () => {
       const p = new URLSearchParams(filterParams);
-      if (status !== 'all') p.set('status', status);
+      if (status) p.set('status', status);
       return (await api.get<WasteRow[]>(`/inventory/waste?${p.toString()}`)).data;
     },
   });
@@ -212,7 +205,16 @@ export function WastePage() {
     else setLines((p) => [...p, { ...blankLine(), productId: hit.productId, variantId: hit.variantId ?? null,
       isExpiry: formCategory === 'expired' }]);
   };
-  const resetForm = () => { setLines([blankLine()]); setNotes(''); setFormCategory('breakage'); setResponsibleId(''); setApprovedId(''); };
+  const startValues = useStockDefaults();
+  const resetForm = () => {
+    const start = startValues();
+    setLines([blankLine()]);
+    setNotes('');
+    setFormCategory('breakage');
+    setLocationId((cur) => cur || start.locationId);
+    setResponsibleId(start.responsibleId);
+    setApprovedId(start.approverId);
+  };
 
   const filled = lines.filter((l) => l.productId);
   const badQty = filled.some((l) => !(Number(l.qty) > 0));
@@ -291,93 +293,55 @@ export function WastePage() {
 
   const maxCategoryValue = Math.max(1, ...(summary.data?.byCategory.map((c) => c.value) ?? [1]));
 
+  const s = summary.data;
+  const figure = (v: string | undefined) => (summary.isError ? '—' : v ?? '—');
+  const newButton = canCreate && (
+    <Button onClick={() => { resetForm(); setShowForm(true); }}>
+      <Plus className="me-2 h-4 w-4" />{tx('Register Damage / Waste')}
+    </Button>
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{tx('Damages & Waste')}</h1>
-          <p className="text-sm text-muted-foreground">
-            {tx('Register damaged, spoiled and expired stock. Posting removes it from inventory and books the loss to the ledger.')}
-          </p>
-        </div>
-        {canCreate && (
-          <Button onClick={() => { resetForm(); setShowForm(true); }}>
-            <Plus className="mr-2 h-4 w-4" />{tx('Register Damage / Waste')}
-          </Button>
-        )}
-      </div>
+      <ListPageHeader icon={PackageX} title={tx('Damages & Waste')} actions={newButton}
+        description={tx('Register damaged, spoiled and expired stock. Posting removes it from inventory and books the loss to the ledger.')} />
 
-      {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[
-          { icon: PackageX, label: tx('Posted loss'), value: summary.data ? formatMoney(summary.data.totalValue) : null, tone: 'text-destructive' },
-          { icon: CheckCircle2, label: tx('Posted records'), value: summary.data ? String(summary.data.postedRecords) : null, tone: '' },
-          { icon: Clock, label: tx('Pending approval'), value: summary.data ? `${summary.data.pendingRecords} · ${formatMoney(summary.data.pendingValue)}` : null, tone: 'text-amber-600' },
-          { icon: CalendarX, label: tx('Expiry write-offs'), value: summary.data ? formatMoney(summary.data.expiryValue) : null, tone: '' },
-        ].map((k) => (
-          <Card key={k.label}>
-            <CardContent className="flex items-center gap-3 p-4">
-              <k.icon className="h-8 w-8 shrink-0 text-muted-foreground" />
-              <div className="min-w-0">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">{k.label}</p>
-                {k.value === null && summary.isError ? <p className="text-lg">—</p> : k.value === null ? <Skeleton className="mt-1 h-6 w-20" /> : <p className={`truncate text-lg font-semibold tabular-nums ${k.tone}`}>{k.value}</p>}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      <StatTiles>
+        <StatTile icon={PackageX} tone="danger" label={tx('Posted loss')} loading={summary.isLoading} value={figure(s && formatMoney(s.totalValue))} />
+        <StatTile icon={CheckCircle2} tone="success" label={tx('Posted records')} loading={summary.isLoading} value={figure(s && String(s.postedRecords))}
+          active={tab === 'records' && status === 'completed'} onClick={() => { setTab('records'); setStatus(status === 'completed' ? '' : 'completed'); }} />
+        <StatTile icon={Clock} tone="warning" label={tx('Pending approval')} loading={summary.isLoading} value={figure(s && String(s.pendingRecords))}
+          hint={s && formatMoney(s.pendingValue)}
+          active={tab === 'records' && status === 'pending'} onClick={() => { setTab('records'); setStatus(status === 'pending' ? '' : 'pending'); }} />
+        <StatTile icon={CalendarX} tone="accent" label={tx('Expiry write-offs')} loading={summary.isLoading} value={figure(s && formatMoney(s.expiryValue))} />
+      </StatTiles>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="flex rounded-md border p-0.5">
-          {(['records', 'summary'] as const).map((t) => (
-            <button key={t} type="button" onClick={() => setTab(t)}
-              className={`rounded px-3 py-1.5 text-sm capitalize ${tab === t ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
-              {t}
+      <ListToolbar>
+        <div className="flex rounded-lg border bg-muted/40 p-0.5" role="group" aria-label={tx('View')}>
+          {([['records', tx('Records')], ['summary', tx('Summary')]] as const).map(([t, label]) => (
+            <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}
+              className={`rounded-md px-3 py-1 text-sm font-medium ${tab === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+              {label}
             </button>
           ))}
         </div>
         {tab === 'records' && (
-          <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{tx('All statuses')}</SelectItem>
-              <SelectItem value="pending">{tx('Pending')}</SelectItem>
-              <SelectItem value="completed">{tx('Posted')}</SelectItem>
-              <SelectItem value="cancelled">{tx('Cancelled')}</SelectItem>
-              <SelectItem value="reversed">{tx('Reversed')}</SelectItem>
-            </SelectContent>
-          </Select>
+          <FilterSelect value={status} onChange={setStatus} allLabel={tx('All statuses')}
+            options={STATUSES.map((v) => ({ value: v, label: stockStatusLabel(v) }))} />
         )}
-        <Select value={category} onValueChange={setCategory}>
-          <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{tx('All categories')}</SelectItem>
-            {CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <SearchableSelect
-          className="w-44"
-          value={filterLoc === 'all' ? '' : filterLoc}
-          onValueChange={(v) => setFilterLoc(v || 'all')}
-          options={locationOptions}
-          footer={locations.footer}
-          placeholder={tx('All locations')}
-          clearLabel={tx('All locations')}
-          searchPlaceholder={tx('Search locations…')}
-        />
-        <Input type="date" className="w-40" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label={tx('From')} />
-        <Input type="date" className="w-40" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label={tx('To')} />
-      </div>
+        <FilterSelect value={category} onChange={setCategory} allLabel={tx('All categories')} options={CATEGORIES} className="w-[190px]" />
+        <FilterSelect value={filterLoc} onChange={setFilterLoc} allLabel={tx('All locations')} className="w-[180px]"
+          options={(locations.locations ?? []).map((l) => ({ value: l.id, label: `${l.code} — ${l.name}` }))} />
+        <DateRangeFilter from={from} to={to} onChange={(a, b) => { setFrom(a); setTo(b); }} />
+      </ListToolbar>
 
       {tab === 'records' && (
         <>
-          {records.isLoading && <Skeleton className="h-48 w-full" />}
-          {records.isError && (
-            <Card><CardContent className="p-8 text-center text-destructive">{errMsg(records.error, tx('Failed to load records'))}</CardContent></Card>
-          )}
+          {records.isLoading && <ListSkeleton />}
+          {records.isError && <LoadProblem>{errMsg(records.error, tx('Failed to load records'))}</LoadProblem>}
           {records.data && records.data.length === 0 && (
-            <Card><CardContent className="p-8 text-center text-muted-foreground">{tx('No damages or waste recorded for these filters.')}</CardContent></Card>
+            <EmptyState icon={PackageX} title={tx('No damages or waste recorded for these filters.')}
+              hint={tx('Change the dates, or register what was broken, spoiled or expired.')} action={newButton} />
           )}
           {records.data && records.data.length >= WASTE_LIST_LIMIT && (
             <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -385,41 +349,38 @@ export function WastePage() {
             </p>
           )}
           {records.data && records.data.length > 0 && (
-            <div className="overflow-x-auto rounded-md border">
-              <table className="w-full text-sm">
+            <ListCard>
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-sm">
                 <thead>
                   <tr className="border-b bg-muted/50">
-                    <th className="px-3 py-2 text-left">{tx('Ref #')}</th>
-                    <th className="px-3 py-2 text-left">{tx('Date')}</th>
-                    <th className="px-3 py-2 text-left">{tx('Location')}</th>
-                    <th className="px-3 py-2 text-left">{tx('Category')}</th>
-                    <th className="px-3 py-2 text-left">{tx('Items')}</th>
-                    <th className="px-3 py-2 text-right">{tx('Value')}</th>
-                    <th className="px-3 py-2 text-left">{tx('Status')}</th>
-                    <th className="px-3 py-2 text-right">{tx('Actions')}</th>
+                    <th className="px-3 py-2 text-start">{tx('Ref #')}</th>
+                    <th className="px-3 py-2 text-start">{tx('Date')}</th>
+                    <th className="px-3 py-2 text-start">{tx('Location')}</th>
+                    <th className="px-3 py-2 text-start">{tx('Category')}</th>
+                    <th className="px-3 py-2 text-start">{tx('Items')}</th>
+                    <th className="px-3 py-2 text-end">{tx('Value')}</th>
+                    <th className="px-3 py-2 text-start">{tx('Status')}</th>
+                    <th className="px-3 py-2 text-end">{tx('Actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {records.data.map((r) => (
-                    <tr key={r.id} className="border-b hover:bg-muted/30">
+                    <tr key={r.id} className="cursor-pointer border-b hover:bg-muted/30" onClick={() => setViewingId(r.id)}>
                       <td className="px-3 py-2 font-mono text-xs font-medium">{r.wasteCode}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{dateTime(r.createdAt)}</td>
                       <td className="px-3 py-2">{r.location ? `${r.location.code} — ${r.location.name}` : '—'}</td>
                       <td className="px-3 py-2"><Badge variant="outline" className="text-xs">{CATEGORY_LABELS[r.category] ?? r.category}</Badge></td>
                       <td className="px-3 py-2 max-w-64 truncate text-muted-foreground" title={r.items.map(lineName).join(', ')}>
-                        {r.items.length === 1 ? `${lineName(r.items[0])} × ${fmtQty(Number(r.items[0].qty))}` : `${r.items.length} items`}
+                        {r.items.length === 1 ? `${lineName(r.items[0])} × ${fmtQty(Number(r.items[0].qty))}` : tx('{{n}} item(s)', { n: r.items.length })}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums">
+                      <td className="px-3 py-2 text-end tabular-nums">
                         {costMoney((r.totalValue))}
-                        {isPending(r.status) && <span className="ml-1 text-[10px] text-muted-foreground">{tx('est.')}</span>}
+                        {isPending(r.status) && <span className="ms-1 text-[10px] text-muted-foreground">{tx('est.')}</span>}
                       </td>
+                      <td className="px-3 py-2"><StockStatus status={r.status} /></td>
                       <td className="px-3 py-2">
-                        <span className={`inline-flex rounded px-2.5 py-0.5 text-xs font-semibold ${STATUS_COLORS[r.status] ?? 'bg-gray-100 text-gray-700'}`}>
-                          {STATUS_LABELS[r.status] ?? r.status}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                           <Button size="icon" variant="ghost" className="h-7 w-7" title={tx('View')} onClick={() => setViewingId(r.id)}>
                             <Eye className="h-4 w-4" />
                           </Button>
@@ -447,35 +408,33 @@ export function WastePage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </ListCard>
           )}
         </>
       )}
 
       {tab === 'summary' && (
-        summary.isLoading ? <Skeleton className="h-64 w-full" /> : summary.isError ? (
-          <Card><CardContent className="p-8 text-center text-destructive">{errMsg(summary.error, tx('Failed to load the summary'))}</CardContent></Card>
+        summary.isLoading ? <ListSkeleton /> : summary.isError ? (
+          <LoadProblem>{errMsg(summary.error, tx('Failed to load the summary'))}</LoadProblem>
         ) : summary.data && (
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <CardContent className="space-y-3 p-4">
+            <section className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
                 <h2 className="font-semibold">{tx('Loss by category')}</h2>
                 {summary.data.byCategory.length === 0 && <p className="text-sm text-muted-foreground">{tx('No posted records in this period.')}</p>}
                 {summary.data.byCategory.map((c) => (
                   <div key={c.category} className="space-y-1">
                     <div className="flex justify-between text-sm">
                       <span>{CATEGORY_LABELS[c.category] ?? c.category} <span className="text-muted-foreground">({c.records})</span></span>
-                      <span className="font-mono tabular-nums">{formatMoney(c.value)}</span>
+                      <span className="tabular-nums">{formatMoney(c.value)}</span>
                     </div>
                     <div className="h-2 rounded bg-muted">
                       <div className="h-2 rounded bg-destructive/70" style={{ width: `${(c.value / maxCategoryValue) * 100}%` }} />
                     </div>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="space-y-3 p-4">
+            </section>
+            <section className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
                 <h2 className="font-semibold">{tx('Loss by location')}</h2>
                 {summary.data.byLocation.length === 0 && <p className="text-sm text-muted-foreground">{tx('No posted records in this period.')}</p>}
                 <table className="w-full text-sm">
@@ -483,16 +442,14 @@ export function WastePage() {
                     {summary.data.byLocation.map((l) => (
                       <tr key={l.locationId} className="border-b last:border-0">
                         <td className="py-1.5">{l.code} — {l.name}</td>
-                        <td className="py-1.5 text-right text-muted-foreground">{l.records}</td>
-                        <td className="py-1.5 text-right font-mono tabular-nums">{formatMoney(l.value)}</td>
+                        <td className="py-1.5 text-end text-muted-foreground">{l.records}</td>
+                        <td className="py-1.5 text-end tabular-nums">{formatMoney(l.value)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </CardContent>
-            </Card>
-            <Card className="lg:col-span-2">
-              <CardContent className="space-y-3 p-4">
+            </section>
+            <section className="space-y-3 rounded-xl border bg-card p-4 shadow-sm lg:col-span-2">
                 <h2 className="font-semibold">{tx('Top wasted products')}</h2>
                 {summary.data.topProducts.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{tx('No posted records in this period.')}</p>
@@ -500,89 +457,76 @@ export function WastePage() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead>
-                        <tr className="border-b text-left text-muted-foreground">
+                        <tr className="border-b text-start text-muted-foreground">
                           <th className="py-1.5">{tx('Product')}</th>
-                          <th className="py-1.5 text-right">{tx('Times')}</th>
-                          <th className="py-1.5 text-right">{tx('Qty')}</th>
-                          <th className="py-1.5 text-right">{tx('Value')}</th>
+                          <th className="py-1.5 text-end">{tx('Times')}</th>
+                          <th className="py-1.5 text-end">{tx('Qty')}</th>
+                          <th className="py-1.5 text-end">{tx('Value')}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {summary.data.topProducts.map((p) => (
                           <tr key={p.productId} className="border-b last:border-0">
                             <td className="py-1.5">{p.productName}</td>
-                            <td className="py-1.5 text-right tabular-nums">{p.lines}</td>
-                            <td className="py-1.5 text-right font-mono tabular-nums">{fmtQty(p.qty)}{p.unit ? ` ${p.unit}` : ''}</td>
-                            <td className="py-1.5 text-right font-mono tabular-nums">{formatMoney(p.value)}</td>
+                            <td className="py-1.5 text-end tabular-nums">{p.lines}</td>
+                            <td className="py-1.5 text-end tabular-nums">{fmtQty(p.qty)}{p.unit ? ` ${p.unit}` : ''}</td>
+                            <td className="py-1.5 text-end tabular-nums">{formatMoney(p.value)}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 )}
-              </CardContent>
-            </Card>
+            </section>
           </div>
         )
       )}
 
       {/* Register dialog */}
-      <Dialog open={showForm} onOpenChange={(o) => { if (!create.isPending) setShowForm(o); }}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>{tx('Register Damage / Waste')}</DialogTitle></DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="text-sm font-medium">{tx('Location')} <span className="text-destructive">*</span></label>
-                <SearchableSelect
-                  value={locationId}
-                  onValueChange={setLocationId}
-                  options={locationOptions}
-                  footer={locations.footer}
-                  placeholder={tx('Select location')}
-                  searchPlaceholder={tx('Search locations…')}
-                />
-              </div>
-              <div>
-                <label className="text-sm font-medium">{tx('Category')}</label>
+      <StockDialog open={showForm} onOpenChange={(o) => { if (!create.isPending) setShowForm(o); }} icon={PackageX} tone="danger"
+        title={tx('Register Damage / Waste')} description={tx('Say what was lost and how much. Posting takes it out of stock at its current cost and books the loss.')}
+        footer={(
+          <>
+            {estTotal > 0 && <span className="me-auto text-sm text-muted-foreground">{tx('Estimated loss')} <span className="font-semibold text-destructive">{formatMoney(estTotal)}</span></span>}
+            <Button variant="outline" disabled={create.isPending} onClick={() => setShowForm(false)}>{tx('Cancel')}</Button>
+            <Button variant="secondary" disabled={!canSubmit || create.isPending} onClick={() => create.mutate(false)}>
+              <Save className="me-2 h-4 w-4" />{tx('Save as Pending')}
+            </Button>
+            {canApprove && (
+              <Button disabled={!canSubmit || create.isPending} onClick={() => create.mutate(true)}>
+                <CheckCircle2 className="me-2 h-4 w-4" />{create.isPending ? tx('Saving…') : tx('Post Write-off')}
+              </Button>
+            )}
+          </>
+        )}>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormField label={tx('Location')} required>
+                <SearchableSelect value={locationId} onValueChange={(v) => { setLocationId(v); rememberLocation(v); }} options={locationOptions} footer={locations.footer}
+                  placeholder={tx('Select location')} searchPlaceholder={tx('Search locations…')} />
+              </FormField>
+              <FormField label={tx('What happened')}>
                 <Select value={formCategory} onValueChange={changeFormCategory}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={tx('What happened')}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="text-sm font-medium">{tx('Responsible Person')} <span className="text-destructive">*</span></label>
-                <SearchableSelect
-                  value={responsibleId}
-                  onValueChange={setResponsibleId}
-                  options={staffOptions}
-                  placeholder={tx('Select staff…')}
-                  searchPlaceholder={tx('Search staff…')}
-                  emptyText={tx('No staff match')}
-                />
-              </div>
-              <div>
-                <label className="text-sm font-medium">{tx('Approved By')} <span className="text-destructive">*</span></label>
-                <SearchableSelect
-                  value={approvedId}
-                  onValueChange={setApprovedId}
-                  options={staffOptions}
-                  placeholder={tx('Select staff…')}
-                  searchPlaceholder={tx('Search staff…')}
-                  emptyText={tx('No staff match')}
-                />
-              </div>
+              </FormField>
+              <FormField label={tx('Responsible Person')} required>
+                <SearchableSelect value={responsibleId} onValueChange={setResponsibleId} options={staffOptions}
+                  placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+              </FormField>
+              <FormField label={tx('Approved By')} required>
+                <SearchableSelect value={approvedId} onValueChange={setApprovedId} options={staffOptions}
+                  placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+              </FormField>
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-sm font-medium">{tx('Items')}</label>
                 <Button size="sm" variant="outline" disabled={!locationId} onClick={() => setLines((p) => [...p, { ...blankLine(), isExpiry: formCategory === 'expired' }])}>
-                  <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
+                  <Plus className="me-1 h-3 w-3" />{tx('Add Item')}
                 </Button>
               </div>
               {locationId && <ScanToAdd onProduct={addScanned} />}
@@ -593,16 +537,16 @@ export function WastePage() {
               ) : stockLevels.isError ? (
                 <div className="rounded-md border p-6 text-center text-sm text-destructive">{errMsg(stockLevels.error, tx('Failed to load stock levels'))}</div>
               ) : (
-                <div className="overflow-x-auto rounded-md border">
+                <LineTable>
                   <table className="w-full min-w-[720px] text-sm">
                     <thead>
                       <tr className="border-b bg-muted/50">
-                        <th className="px-2 py-1.5 text-left">{tx('Product')}</th>
-                        <th className="w-24 px-2 py-1.5 text-right">{tx('On hand')}</th>
-                        <th className="w-28 px-2 py-1.5 text-right">{tx('Qty lost')}</th>
-                        <th className="w-32 px-2 py-1.5 text-left">{tx('Batch #')}</th>
+                        <th className="px-2 py-1.5 text-start">{tx('Product')}</th>
+                        <th className="w-24 px-2 py-1.5 text-end">{tx('On hand')}</th>
+                        <th className="w-28 px-2 py-1.5 text-end">{tx('Qty lost')}</th>
+                        <th className="w-32 px-2 py-1.5 text-start">{tx('Batch #')}</th>
                         <th className="w-20 px-2 py-1.5 text-center" title={tx('Post as expiry write-off')}>{tx('Expiry')}</th>
-                        <th className="w-28 px-2 py-1.5 text-right">{tx('Est. value')}</th>
+                        <th className="w-28 px-2 py-1.5 text-end">{tx('Est. value')}</th>
                         <th className="w-8"></th>
                       </tr>
                     </thead>
@@ -625,11 +569,11 @@ export function WastePage() {
                               />
                               <VariantSelect productId={ln.productId || null} value={ln.variantId} onChange={(v) => updateLine(ln.key, { variantId: v })} />
                             </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums text-muted-foreground">
-                              {level ? <>{fmtQty(level.totalQuantity)}{level.uom ? <span className="ml-1 text-xs">{level.uom}</span> : null}</> : '—'}
+                            <td className="px-2 py-2.5 text-end tabular-nums text-muted-foreground">
+                              {level ? <>{fmtQty(level.totalQuantity)}{level.uom ? <span className="ms-1 text-xs">{level.uom}</span> : null}</> : '—'}
                             </td>
                             <td className="px-2 py-1.5">
-                              <Input type="number" min="0" step="any" inputMode="decimal" className="h-8 text-right tabular-nums"
+                              <Input type="number" min="0" step="any" inputMode="decimal" className="h-8 text-end tabular-nums"
                                 disabled={!ln.productId} value={ln.qty} onChange={(e) => updateLine(ln.key, { qty: e.target.value })} />
                               {over && (
                                 <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-600">
@@ -645,7 +589,7 @@ export function WastePage() {
                               <input type="checkbox" className="h-4 w-4" disabled={!ln.productId}
                                 checked={ln.isExpiry} onChange={(e) => updateLine(ln.key, { isExpiry: e.target.checked })} />
                             </td>
-                            <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                            <td className="px-2 py-2.5 text-end tabular-nums">
                               {level && qty > 0 && level.averageCost != null ? formatMoney(qty * level.averageCost) : '—'}
                             </td>
                             <td className="px-2 py-1.5">
@@ -661,73 +605,68 @@ export function WastePage() {
                     {filled.length > 0 && (
                       <tfoot>
                         <tr className="bg-muted/30">
-                          <td colSpan={5} className="px-2 py-2 text-right text-sm font-medium">{tx('Estimated loss')}</td>
-                          <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums text-destructive">{formatMoney(estTotal)}</td>
+                          <td colSpan={5} className="px-2 py-2 text-end text-sm font-medium">{tx('Estimated loss')}</td>
+                          <td className="px-2 py-2 text-end font-mono font-semibold tabular-nums text-destructive">{formatMoney(estTotal)}</td>
                           <td />
                         </tr>
                       </tfoot>
                     )}
                   </table>
-                </div>
+                </LineTable>
               )}
               {badQty && <p className="text-xs text-destructive">{tx('Every selected product needs a quantity greater than 0.')}</p>}
               {missingBatch && <p className="text-xs text-amber-600">{tx('Batch-tracked products without a batch # are taken earliest-expiry first (FEFO).')}</p>}
             </div>
 
-            <div>
-              <label className="text-sm font-medium">{tx('Notes')}</label>
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tx('What happened? e.g. dropped crate, fridge failure')} />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {tx('Posting removes the stock at its current cost and books Dr Waste/Expiry expense · Cr Stock Valuation (accounts configurable under Posting Rules).')}
-            </p>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" disabled={create.isPending} onClick={() => setShowForm(false)}>{tx('Cancel')}</Button>
-            <Button variant="secondary" disabled={!canSubmit || create.isPending} onClick={() => create.mutate(false)}>
-              <Save className="mr-2 h-4 w-4" />{tx('Save as Pending')}
-            </Button>
-            {canApprove && (
-              <Button disabled={!canSubmit || create.isPending} onClick={() => create.mutate(true)}>
-                <CheckCircle2 className="mr-2 h-4 w-4" />{create.isPending ? tx('Saving…') : tx('Post Write-off')}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <FormField label={tx('Notes')} htmlFor="waste-notes">
+              <Input id="waste-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tx('What happened? e.g. dropped crate, fridge failure')} />
+            </FormField>
+      </StockDialog>
 
       {/* Detail dialog */}
-      <Dialog open={!!viewingId} onOpenChange={(o) => { if (!o) setViewingId(null); }}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-3xl max-h-[90vh] overflow-y-auto">
-          {detail.isLoading && <Skeleton className="h-64 w-full" />}
-          {detail.isError && <p className="text-destructive">{errMsg(detail.error, tx('Failed to load record'))}</p>}
+      <StockDialog open={!!viewingId} onOpenChange={(o) => { if (!o) setViewingId(null); }} icon={PackageX} tone="danger"
+        title={detail.data?.wasteCode ?? tx('Damages & Waste')} badge={detail.data && <StockStatus status={detail.data.status} />}
+        footer={detail.data && canApprove && (isPending(detail.data.status) ? (
+          <>
+            <Button variant="outline" disabled={cancel.isPending} onClick={() => detail.data && confirmCancel(detail.data.id, detail.data.wasteCode)}>
+              <XCircle className="me-2 h-4 w-4" />{tx('Cancel Record')}
+            </Button>
+            <Button disabled={approve.isPending} onClick={() => detail.data && approve.mutate(detail.data.id)}>
+              <CheckCircle2 className="me-2 h-4 w-4" />{approve.isPending ? tx('Posting…') : tx('Approve & Post')}
+            </Button>
+          </>
+        ) : detail.data.status === 'completed' ? (
+          <Button variant="outline" onClick={() => detail.data && setReversing({ id: detail.data.id, code: detail.data.wasteCode })}>
+            <Undo2 className="me-2 h-4 w-4" />{tx('Reverse')}
+          </Button>
+        ) : null)}>
+          {detail.isLoading && <ListSkeleton />}
+          {detail.isError && <LoadProblem>{errMsg(detail.error, tx('Failed to load record'))}</LoadProblem>}
           {detail.data && (() => {
             const d = detail.data;
             return (
               <>
-                <DialogHeader><DialogTitle>{d.wasteCode}</DialogTitle></DialogHeader>
-                <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-                  <div><span className="text-muted-foreground">{tx('Location:')} </span>{d.location ? `${d.location.code} — ${d.location.name}` : '—'}</div>
-                  <div><span className="text-muted-foreground">{tx('Category:')} </span>{CATEGORY_LABELS[d.category] ?? d.category}</div>
-                  <div><span className="text-muted-foreground">{tx('Registered:')} </span>{dateTime(d.createdAt)}</div>
-                  <div><span className="text-muted-foreground">{tx('Status:')} </span>{STATUS_LABELS[d.status] ?? d.status}</div>
-                  {d.postedAt && <div><span className="text-muted-foreground">{tx('Posted:')} </span>{dateTime(d.postedAt)}</div>}
-                  <div><span className="text-muted-foreground">{isPending(d.status) ? tx('Estimated value: ') : tx('Value: ')}</span><span className="font-semibold">{costMoney((d.totalValue))}</span></div>
-                  {d.notes && <div className="sm:col-span-2"><span className="text-muted-foreground">{tx('Notes:')} </span>{d.notes}</div>}
+                <Facts>
+                  <Fact label={tx('Location')}>{d.location ? `${d.location.code} — ${d.location.name}` : '—'}</Fact>
+                  <Fact label={tx('What happened')}>{CATEGORY_LABELS[d.category] ?? d.category}</Fact>
+                  <Fact label={isPending(d.status) ? tx('Estimated value') : tx('Value')}>{costMoney(d.totalValue)}</Fact>
+                  <Fact label={tx('Registered')}>{dateTime(d.createdAt)}</Fact>
+                  {d.postedAt && <Fact label={tx('Posted')}>{dateTime(d.postedAt)}</Fact>}
+                  {d.notes && <Fact wide label={tx('Notes')}>{d.notes}</Fact>}
                   {d.reversedAt && (
-                    <div className="sm:col-span-2"><span className="text-muted-foreground">{tx('Reversed:')} </span>{dateTime(d.reversedAt)}{d.reversalReason ? ` — ${d.reversalReason}` : ''}</div>
+                    <Fact wide label={tx('Reversed')}>{dateTime(d.reversedAt)}{d.reversalReason ? ` — ${d.reversalReason}` : ''}</Fact>
                   )}
-                </div>
+                </Facts>
 
-                <div className="overflow-x-auto rounded-md border">
+                <LineTable>
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b bg-muted/50">
-                        <th className="px-2 py-1.5 text-left">{tx('Product')}</th>
-                        <th className="px-2 py-1.5 text-right">{tx('Qty')}</th>
-                        <th className="px-2 py-1.5 text-left">{tx('Batch')}</th>
-                        <th className="px-2 py-1.5 text-right">{tx('Unit cost')}</th>
-                        <th className="px-2 py-1.5 text-right">{tx('Total')}</th>
+                        <th className="px-2 py-1.5 text-start">{tx('Product')}</th>
+                        <th className="px-2 py-1.5 text-end">{tx('Qty')}</th>
+                        <th className="px-2 py-1.5 text-start">{tx('Batch')}</th>
+                        <th className="px-2 py-1.5 text-end">{tx('Unit cost')}</th>
+                        <th className="px-2 py-1.5 text-end">{tx('Total')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -735,18 +674,18 @@ export function WastePage() {
                         <tr key={i.id} className="border-b last:border-0">
                           <td className="px-2 py-1.5">
                             {i.productName}
-                            {i.variantName ? <span className="ml-1 text-muted-foreground">· {i.variantName}</span> : null}
-                            {i.isExpiry && <Badge variant="outline" className="ml-2 text-[10px]">{tx('expiry')}</Badge>}
+                            {i.variantName ? <span className="ms-1 text-muted-foreground">· {i.variantName}</span> : null}
+                            {i.isExpiry && <Badge variant="outline" className="ms-2 text-[10px]">{tx('expiry')}</Badge>}
                           </td>
-                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qty))}{i.unit ? ` ${i.unit}` : ''}</td>
+                          <td className="px-2 py-1.5 text-end tabular-nums">{fmtQty(Number(i.qty))}{i.unit ? ` ${i.unit}` : ''}</td>
                           <td className="px-2 py-1.5 text-muted-foreground">{i.batchNumber ?? '—'}</td>
-                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">{costMoney((i.unitCost))}</td>
-                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">{costMoney((i.totalCost))}</td>
+                          <td className="px-2 py-1.5 text-end tabular-nums">{costMoney((i.unitCost))}</td>
+                          <td className="px-2 py-1.5 text-end tabular-nums">{costMoney((i.totalCost))}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </LineTable>
 
                 {d.postedAt && (
                   <div className="space-y-2">
@@ -764,8 +703,8 @@ export function WastePage() {
                             {je.lines.map((l, idx) => (
                               <tr key={idx} className="border-b last:border-0">
                                 <td className="px-3 py-1">{l.account.code} — {l.account.name}</td>
-                                <td className="w-28 px-3 py-1 text-right font-mono tabular-nums">{Number(l.debit) ? costMoney((l.debit)) : ''}</td>
-                                <td className="w-28 px-3 py-1 text-right font-mono tabular-nums">{Number(l.credit) ? costMoney((l.credit)) : ''}</td>
+                                <td className="w-28 px-3 py-1 text-end tabular-nums">{Number(l.debit) ? costMoney((l.debit)) : ''}</td>
+                                <td className="w-28 px-3 py-1 text-end tabular-nums">{Number(l.credit) ? costMoney((l.credit)) : ''}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -779,28 +718,10 @@ export function WastePage() {
                   </div>
                 )}
 
-                <DialogFooter className="gap-2">
-                  {canApprove && isPending(d.status) && (
-                    <>
-                      <Button variant="outline" disabled={cancel.isPending} onClick={() => confirmCancel(d.id, d.wasteCode)}>
-                        <XCircle className="mr-2 h-4 w-4" />{tx('Cancel Record')}
-                      </Button>
-                      <Button disabled={approve.isPending} onClick={() => approve.mutate(d.id)}>
-                        <CheckCircle2 className="mr-2 h-4 w-4" />{approve.isPending ? tx('Posting…') : tx('Approve & Post')}
-                      </Button>
-                    </>
-                  )}
-                  {canApprove && d.status === 'completed' && (
-                    <Button variant="outline" onClick={() => setReversing({ id: d.id, code: d.wasteCode })}>
-                      <Undo2 className="mr-2 h-4 w-4" />{tx('Reverse')}
-                    </Button>
-                  )}
-                </DialogFooter>
               </>
             );
           })()}
-        </DialogContent>
-      </Dialog>
+      </StockDialog>
 
       <ReasonDialog
         open={!!reversing}

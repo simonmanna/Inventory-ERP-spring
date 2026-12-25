@@ -363,9 +363,9 @@ class CountCutoffIT extends InventoryAuditSupport {
         String used = location("S1U-" + UUID.randomUUID().toString().substring(0, 4), "Used store", "warehouse");
         receive(p, used, 5, 5, null);
         Res noType = api("POST", "/inventory/counts/start", Map.of("locationId", used));
-        assertThat(noType.status()).isEqualTo(400);
-        assertThat(noType.body().get("message").asString()).isEqualTo("A cycle count needs a scope: pick categories or"
-                + " products.");
+        assertThat(noType.status()).as(noType.raw().body()).isEqualTo(201);
+        assertThat(noType.body().get("countType").asString()).isEqualTo("cycle");
+        okA(201, "POST", "/inventory/counts/" + noType.body().get("id").asString() + "/cancel", Map.of());
         JsonNode cycle = okA(201, "POST", "/inventory/counts/start", Map.of("locationId", used, "scopeProductIds",
                 List.of(p)));
         assertThat(cycle.get("countType").asString()).isEqualTo("cycle");

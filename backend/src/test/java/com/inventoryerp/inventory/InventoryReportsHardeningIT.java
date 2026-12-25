@@ -146,13 +146,22 @@ class InventoryReportsHardeningIT extends InventoryAuditSupport {
         history(moved, main, new Object[] {"receipt", 5, 25, 200}, new Object[] {"transfer_in", 2, 10, 1});
         String transferred = product("TRANSFERRED");
         history(transferred, alt, new Object[] {"transfer_in", 3, 15, 10});
+        // a first stock entered by an adjustment or a count ages from the first of them
+        String counted = product("COUNTED");
+        history(counted, main, new Object[] {"adjustment_in", 5, 25, 10});
+        String countedOld = product("COUNTEDOLD");
+        history(countedOld, main, new Object[] {"adjustment_in", 5, 25, 200}, new Object[] {"adjustment_in", 1, 5, 1});
+        String countedSlow = product("COUNTEDSLOW");
+        history(countedSlow, main, new Object[] {"adjustment_in", 5, 25, 100}, new Object[] {"adjustment_in", 1, 5, 1});
 
         Map<String, String> status = new LinkedHashMap<>();
         for (JsonNode r : okA(200, "GET", "/inventory/reports/stock-health", null).get("rows")) {
             status.put(r.get("productId").asString() + "@" + r.get("locationId").asString(), r.get("status").asString());
         }
         assertThat(status).containsEntry(fresh + "@" + main, "active").containsEntry(old + "@" + main, "dead")
-                .containsEntry(moved + "@" + main, "dead").containsEntry(transferred + "@" + alt, "active");
+                .containsEntry(moved + "@" + main, "dead").containsEntry(transferred + "@" + alt, "active")
+                .containsEntry(counted + "@" + main, "active").containsEntry(countedOld + "@" + main, "dead")
+                .containsEntry(countedSlow + "@" + main, "slow");
     }
 
     @Test

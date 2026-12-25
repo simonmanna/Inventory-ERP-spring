@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { usePartners } from '@/features/partners/api';
-import { useProducts } from '@/features/products/api';
+import { BY_VIEW_ORDER, useProducts } from '@/features/products/api';
 import {
   useCreateInvoice,
   usePostInvoice,
@@ -203,7 +203,7 @@ interface FormValues {
 export function InvoiceCreatePage() {
   const navigate = useNavigate();
   const partners = usePartners({ page: 1, pageSize: 200 });
-  const products = useProducts({ page: 1, pageSize: 200 });
+  const products = useProducts({ page: 1, pageSize: 200, ...BY_VIEW_ORDER });
   const taxQuery = useTaxes({ page: 1, pageSize: 200 });
   const taxList = taxQuery.data?.data ?? [];
   const { data: paymentTerms } = usePaymentTerms();

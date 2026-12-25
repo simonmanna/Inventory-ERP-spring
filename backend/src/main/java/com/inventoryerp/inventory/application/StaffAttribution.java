@@ -20,8 +20,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Responsible-person / approved-by proofs (port of {@code staff-attribution.ts}): attribution ids must be
- * active users of the caller's organization, and an immediately-posting direct stock movement needs a
- * provable approver (self-approval with the permission, or a named approver's override PIN / password).
+ * active users of the caller's organization, and an immediately-posting direct stock movement needs an approver who
+ * holds the approver permission. On the office screens the approver is named without a PIN (owner decision
+ * 2026-12-25); a movement a till device sends in still proves the approver with their override PIN / password.
  */
 @Component
 public class StaffAttribution {
@@ -76,15 +77,25 @@ public class StaffAttribution {
         return m;
     }
 
-    /** Prove that {@code approvedById} approved an immediately-posting direct stock movement. */
-    public void assertDirectStockApproval(String organizationId, String actorUserId, List<String> actorPermissions,
-            String approvedById, String approverPin) {
+    /**
+     * An immediately-posting stock movement from an office screen: {@code approvedById} must be an active user who
+     * holds {@link #DIRECT_STOCK_APPROVER_PERMISSION}. No PIN is asked (owner decision 2026-12-25): the person posting
+     * already needs the permission to move stock, and both names stay on the movement.
+     */
+    public void assertNamedApprover(String organizationId, String actorUserId, List<String> actorPermissions,
+            String approvedById) {
+        approver(organizationId, actorUserId, actorPermissions, approvedById, "; name an approver who holds it");
+    }
+
+    /** The approver's row, or null when the caller approves their own movement with the permission. */
+    private Map<String, Object> approver(String organizationId, String actorUserId, List<String> actorPermissions,
+            String approvedById, String advice) {
         if (actorUserId != null && actorUserId.equals(approvedById)) {
             if (!actorPermissions.contains(DIRECT_STOCK_APPROVER_PERMISSION)) {
                 throw ApiException.forbidden("Self-approval of a direct stock movement requires "
-                        + DIRECT_STOCK_APPROVER_PERMISSION + "; name an approver and enter their PIN");
+                        + DIRECT_STOCK_APPROVER_PERMISSION + advice);
             }
-            return;
+            return null;
         }
         // IPR S-4 (deviation from Nest): Prisma dropped an undefined id from the where clause, so a missing
         // approvedById matched any active user. The approver is now required.
@@ -105,6 +116,20 @@ public class StaffAttribution {
                 .param(approver.get("id")).query(String.class).list();
         if (!perms.contains(DIRECT_STOCK_APPROVER_PERMISSION)) {
             throw ApiException.forbidden("Approver does not hold " + DIRECT_STOCK_APPROVER_PERMISSION);
+        }
+        return approver;
+    }
+
+    /**
+     * Prove that {@code approvedById} approved a direct stock movement a till device sends in: the person at the till
+     * may hold no stock permission at all, so somebody else's approval needs that person's PIN.
+     */
+    public void assertDirectStockApproval(String organizationId, String actorUserId, List<String> actorPermissions,
+            String approvedById, String approverPin) {
+        Map<String, Object> approver = approver(organizationId, actorUserId, actorPermissions, approvedById,
+                "; name an approver and enter their PIN");
+        if (approver == null) {
+            return;
         }
         String pin = approverPin == null ? "" : approverPin;
         if (pin.isEmpty()) {

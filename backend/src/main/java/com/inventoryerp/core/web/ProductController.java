@@ -9,6 +9,8 @@ import com.inventoryerp.shared.validation.OneOf;
 import com.inventoryerp.shared.web.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
@@ -78,6 +80,8 @@ public class ProductController {
             Boolean trackInventory,
             Boolean isActive,
             Boolean canBeSold,
+            @Min(value = 0, message = "must not be less than 0")
+            @Max(value = 999999, message = "must not be greater than 999999") Integer viewOrder,
             @OneOf({"block", "warn", "silent"}) String stockPolicy,
             @OneOf({"raw", "semi_finished", "finished"}) String manufacturingRole,
             @OneOf({"AVCO", "FIFO", "STANDARD", "SPECIFIC"}) String costingMethod,
@@ -126,6 +130,8 @@ public class ProductController {
             Boolean trackInventory,
             Boolean isActive,
             Boolean canBeSold,
+            @Min(value = 0, message = "must not be less than 0")
+            @Max(value = 999999, message = "must not be greater than 999999") Integer viewOrder,
             @OneOf({"block", "warn", "silent"}) String stockPolicy,
             @OneOf({"raw", "semi_finished", "finished"}) String manufacturingRole,
             @OneOf({"AVCO", "FIFO", "STANDARD", "SPECIFIC"}) String costingMethod,

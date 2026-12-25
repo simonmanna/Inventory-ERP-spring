@@ -1,68 +1,90 @@
+import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { ArrowLeft, BarChart3, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router';
+import { FilterSelect, ListPageHeader, SearchInput } from '@/components/list';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { EmptyState } from '@/features/inventory/stock-ui';
+import { matchesReport } from '@/features/reports/report-directory';
+import { tx } from '@/lib/i18n/tx';
+import { AnalysisReport } from './inventory-reports/AnalysisReport';
+import { INVENTORY_REPORTS, INVENTORY_REPORT_GROUPS, inventoryReportHref } from './inventory-reports/catalog';
+import { ExpiringReport, NegativeStockReport, ReorderReport } from './inventory-reports/ExceptionReports';
 import { useReportFilters } from './inventory-reports/filters';
 import { MovementReport } from './inventory-reports/MovementReport';
-import { ValuationReport } from './inventory-reports/ValuationReport';
-import { AnalysisReport } from './inventory-reports/AnalysisReport';
-import { ExpiringReport, NegativeStockReport, ReorderReport } from './inventory-reports/ExceptionReports';
-import { StockHealthReport } from './inventory-reports/StockHealthReport';
 import { RegisterReport, type RegisterKind } from './inventory-reports/RegisterReport';
-import { tx } from '@/lib/i18n/tx';
+import { StockHealthReport } from './inventory-reports/StockHealthReport';
+import { ValuationReport } from './inventory-reports/ValuationReport';
 
-const REGISTER_TABS: RegisterKind[] = ['stock_in', 'stock_out', 'damages', 'adjustments', 'transfers'];
+/** The list of inventory reports, grouped by the question they answer. */
+function Catalogue() {
+  const [q, setQ] = useState('');
+  const shown = INVENTORY_REPORTS.filter((r) => matchesReport({ title: r.label, description: r.description }, q));
+  return (
+    <div className="space-y-6">
+      <ListPageHeader icon={BarChart3} title={tx('Inventory Reports')} description={tx('Choose a report. You can filter by date, location, category and product inside it.')}
+        actions={<SearchInput value={q} onChange={setQ} placeholder={tx('Search reports…')} className="w-64" />} />
+      {shown.length === 0 && <EmptyState icon={BarChart3} title={tx('No report found')} />}
+      {INVENTORY_REPORT_GROUPS.map((g) => {
+        const reports = shown.filter((r) => r.group === g.key);
+        if (reports.length === 0) return null;
+        return (
+          <section key={g.key} className="space-y-3">
+            <div>
+              <h2 className="text-lg font-semibold">{g.title}</h2>
+              <p className="text-sm text-muted-foreground">{g.description}</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {reports.map(({ value, icon: Icon, label, description }) => (
+                <Link key={value} to={inventoryReportHref(value)}
+                  className="group flex items-start gap-3 rounded-xl border bg-card p-4 shadow-sm transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-5 w-5" /></span>
+                  <span className="min-w-0">
+                    <span className="block font-medium group-hover:text-primary">{label}</span>
+                    <span className="block text-sm text-muted-foreground">{description}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
 
-const TABS = [
-  { value: 'movements', label: tx('Stock Movement'), description: tx('Opening, in, out and closing per item — quantity and value.') },
-  { value: 'stock_in', label: tx('Stock In'), description: tx('Everything received — purchases, direct stock-in, returns, production — with trends and sources.') },
-  { value: 'stock_out', label: tx('Stock Out'), description: tx('Everything issued — POS sales, recipe consumption, internal use, supplier returns.') },
-  { value: 'damages', label: tx('Damages'), description: tx('Waste, breakage, expiry write-offs and damage/theft adjustments — cost of loss and root causes.') },
-  { value: 'adjustments', label: tx('Adjustments'), description: tx('Count corrections: gains vs losses, reasons, and who adjusted what.') },
-  { value: 'transfers', label: tx('Stock Transfers'), description: tx('Stock moved between locations — routes, items and value in transit.') },
-  { value: 'valuation', label: tx('Stock Valuation'), description: tx('Current on-hand at running average cost, by status and category.') },
-  { value: 'health', label: tx('Stock Health'), description: tx('Aging, turnover, days of cover and slow-moving / dead stock per item and location.') },
-  { value: 'analysis', label: tx('Movement Analysis'), description: tx('Flow by movement type, daily trend, top consumed / wasted / received.') },
-  { value: 'reorder', label: tx('Reorder'), description: tx('Items at or below par with suggested purchase quantities.') },
-  { value: 'expiring', label: tx('Expiring Batches'), description: tx('Batch-tracked stock nearing or past expiry.') },
-  { value: 'negative', label: tx('Negative Stock'), description: tx('Items sold before being received, and the valuation exposure.') },
-];
+const REGISTERS = new Set<string>(['stock_in', 'stock_out', 'damages', 'adjustments', 'transfers'] satisfies RegisterKind[]);
 
 export function InventoryReportsPage() {
   const ctl = useReportFilters();
   const qc = useQueryClient();
-  const tab = TABS.some((t) => t.value === ctl.filters.tab) ? ctl.filters.tab : 'movements';
-  const current = TABS.find((t) => t.value === tab)!;
+  const current = INVENTORY_REPORTS.find((r) => r.value === ctl.filters.tab);
+  if (!current) return <Catalogue />;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold">{tx('Inventory Reports')}</h1>
-          <p className="text-sm text-muted-foreground">{current.description}</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => qc.invalidateQueries({ queryKey: ['inventory-report'] })}>
-          <RefreshCw className="mr-2 h-3 w-3" />{tx('Refresh')}
-        </Button>
-      </div>
-
-      <Tabs value={tab} onValueChange={(v) => ctl.set({ tab: v, source: '', reason: '', staffId: '', direction: '' })}>
-        <div className="overflow-x-auto">
-          <TabsList className="h-auto flex-wrap justify-start">
-            {TABS.map((t) => <TabsTrigger key={t.value} value={t.value}>{t.label}</TabsTrigger>)}
-          </TabsList>
-        </div>
-        <TabsContent value="movements"><MovementReport ctl={ctl} /></TabsContent>
-        {REGISTER_TABS.map((k) => (
-          <TabsContent key={k} value={k}>{tab === k && <RegisterReport kind={k} ctl={ctl} />}</TabsContent>
-        ))}
-        <TabsContent value="valuation"><ValuationReport ctl={ctl} /></TabsContent>
-        <TabsContent value="health">{tab === 'health' && <StockHealthReport ctl={ctl} />}</TabsContent>
-        <TabsContent value="analysis"><AnalysisReport ctl={ctl} /></TabsContent>
-        <TabsContent value="reorder"><ReorderReport ctl={ctl} /></TabsContent>
-        <TabsContent value="expiring"><ExpiringReport ctl={ctl} /></TabsContent>
-        <TabsContent value="negative"><NegativeStockReport ctl={ctl} /></TabsContent>
-      </Tabs>
+      <Link to="/inventory/reports" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-primary">
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" />{tx('All inventory reports')}
+      </Link>
+      <ListPageHeader icon={current.icon} title={current.label} description={current.description}
+        actions={(
+          <>
+            <FilterSelect value={current.value} allLabel={tx('All inventory reports')} className="w-[210px]"
+              options={INVENTORY_REPORTS.map((r) => ({ value: r.value, label: r.label }))}
+              onChange={(v) => ctl.set({ tab: v, source: '', reason: '', staffId: '', direction: '' })} />
+            <Button variant="outline" size="sm" onClick={() => qc.invalidateQueries({ queryKey: ['inventory-report'] })}>
+              <RefreshCw className="me-2 h-3.5 w-3.5" />{tx('Refresh')}
+            </Button>
+          </>
+        )} />
+      {current.value === 'movements' && <MovementReport ctl={ctl} />}
+      {REGISTERS.has(current.value) && <RegisterReport key={current.value} kind={current.value as RegisterKind} ctl={ctl} />}
+      {current.value === 'valuation' && <ValuationReport ctl={ctl} />}
+      {current.value === 'health' && <StockHealthReport ctl={ctl} />}
+      {current.value === 'analysis' && <AnalysisReport ctl={ctl} />}
+      {current.value === 'reorder' && <ReorderReport ctl={ctl} />}
+      {current.value === 'expiring' && <ExpiringReport ctl={ctl} />}
+      {current.value === 'negative' && <NegativeStockReport ctl={ctl} />}
     </div>
   );
 }

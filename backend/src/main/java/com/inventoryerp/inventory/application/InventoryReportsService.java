@@ -969,6 +969,7 @@ public class InventoryReportsService {
                          MAX(l."createdAt") FILTER (WHERE l."quantityChange" < 0 AND l.type IN ('issue', 'production_consume')) AS last_consumed_at,
                          MAX(l."createdAt") FILTER (WHERE l."quantityChange" > 0 AND l.type IN ('receipt', 'return_in', 'production_output', 'transfer_in', 'opening_balance')) AS last_inbound_at,
                          MAX(l."createdAt") FILTER (WHERE l."quantityChange" > 0 AND l.type IN ('receipt', 'return_in', 'production_output', 'opening_balance')) AS last_receipt_at,
+                         MIN(l."createdAt") FILTER (WHERE l."quantityChange" > 0 AND l.type = 'adjustment_in') AS first_adjusted_at,
                          COALESCE(SUM(-l."quantityChange") FILTER (WHERE l."quantityChange" < 0 AND l.type IN ('issue', 'production_consume') AND l."createdAt" BETWEEN :start AND :end), 0) AS consumed_qty,
                          COALESCE(SUM(l."totalValue") FILTER (WHERE l."quantityChange" < 0 AND l.type IN ('issue', 'production_consume') AND l."createdAt" BETWEEN :start AND :end), 0) AS consumed_value,
                          COALESCE(SUM(l."quantityChange") FILTER (WHERE l."createdAt" > :start), 0) AS net_since_start,
@@ -981,11 +982,15 @@ public class InventoryReportsService {
                 SELECT qt."productId", qt."variantId", qt."variantKey", pv.name AS variant_name, qt."locationId", loc.name AS location_name,
                        p.code, p.name, u.code AS uom, c.name AS category, qt.on_hand,
                        a.b0_30, a.b31_60, a.b61_90, a.b91_180, a.b180_plus, a.weighted_age,
-                       m.last_consumed_at, m.last_inbound_at, m.last_receipt_at, m.consumed_qty, m.consumed_value, m.net_since_start, m.net_since_end,
+                       m.last_consumed_at, m.last_inbound_at, m.last_receipt_at, m.first_adjusted_at, m.consumed_qty, m.consumed_value, m.net_since_start, m.net_since_end,
                        EXISTS (SELECT 1 FROM "InventoryLedger" ol WHERE ol."organizationId" = :org AND ol."productId" = qt."productId"
                                   AND COALESCE(ol."variantId", '') = qt."variantKey" AND ol."locationId" = qt."locationId"
                                   AND ol."quantityChange" > 0 AND ol."createdAt" < :horizon
-                                  AND ol.type IN ('receipt', 'return_in', 'production_output', 'opening_balance')) AS old_receipt
+                                  AND ol.type IN ('receipt', 'return_in', 'production_output', 'opening_balance')) AS old_receipt,
+                       EXISTS (SELECT 1 FROM "InventoryLedger" oa WHERE oa."organizationId" = :org AND oa."productId" = qt."productId"
+                                  AND COALESCE(oa."variantId", '') = qt."variantKey" AND oa."locationId" = qt."locationId"
+                                  AND oa."quantityChange" > 0 AND oa."createdAt" < :horizon
+                                  AND oa.type = 'adjustment_in') AS old_adjustment
                   FROM quant qt
                   JOIN "Product" p ON p.id = qt."productId"
                   JOIN "InventoryLocation" loc ON loc.id = qt."locationId"
@@ -1031,6 +1036,12 @@ public class InventoryReportsService {
             // receipt older than the horizon makes the quant dead).
             Instant received = r.get("last_receipt_at") != null ? (Instant) r.get("last_receipt_at")
                     : Boolean.TRUE.equals(r.get("old_receipt")) ? null : (Instant) r.get("last_inbound_at");
+            // Stock that only ever came in by an adjustment or a count (a shop's first stock entered that way) is as
+            // old as the first of them, not dead from the first day.
+            if (received == null && !Boolean.TRUE.equals(r.get("old_receipt"))
+                    && !Boolean.TRUE.equals(r.get("old_adjustment"))) {
+                received = (Instant) r.get("first_adjusted_at");
+            }
             Instant reference = lastConsumed != null ? lastConsumed : received;
             Long idleDays = reference == null ? null
                     : (long) Math.floor((now.toEpochMilli() - reference.toEpochMilli()) / (double) dayMs);

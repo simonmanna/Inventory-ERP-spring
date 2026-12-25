@@ -45,6 +45,7 @@ import {
   Coffee,
   Tag,
   BarChart3,
+  FileSearch,
   UserCog,
   Shield,
   ShieldCheck,
@@ -153,6 +154,7 @@ import {
 } from 'lucide-react';
 import { PERMISSIONS, REPORT_CATALOG } from '@erp/shared';
 import { useCanViewReport } from '@/features/reports/access-api';
+import { REPORT_DIRECTORY_PERMISSIONS } from '@/features/reports/report-directory';
 import { REPORT_CATEGORIES, reportCategoryPath } from '@/features/reports/report-categories';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -1098,6 +1100,7 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'Reporting & Analytics',
     icon: BarChart3,
     items: [
+      { to: '/reports/all', label: tx('All Reports'), icon: FileSearch, permission: REPORT_DIRECTORY_PERMISSIONS },
       { to: '/reports', label: tx('Report Center'), icon: BarChart3, permission: PERMISSIONS.report.accounting, reportId: 'accounting.report-center' },
       { to: '/analytics', label: tx('Dashboards Overview'), icon: LayoutDashboard, permission: PERMISSIONS.analytics.view },
       { to: '/analytics/sales', label: tx('Sales KPIs'), icon: ReceiptText, permission: PERMISSIONS.analytics.sales, group: 'KPIs' },
