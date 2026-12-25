@@ -249,6 +249,16 @@ class SalesMeasurementIT extends ApiTestSupport {
         assertThat(list.lines().filter(x -> x.matches(".*\\d\\.\\d+ × \\d.*")).count()).as("every row prints").isEqualTo(49);
         assertThat(list).contains("0.15 × 1.93", "landing", "riser");
 
+        // The letterhead style carries the list as well.
+        ok(200, "PUT", "/sales/settings", map("quoteLayout", map("template", "letterhead")));
+        try {
+            String form = text(downloadBytes("/sales/quotations/" + id(q) + "/pdf").body());
+            assertThat(form).contains("BILL TO:");
+            assertThat(form.substring(form.indexOf("Size list"))).contains("34.778", "65.98");
+        } finally {
+            ok(200, "PUT", "/sales/settings", map("quoteLayout", map("template", "classic")));
+        }
+
         ok(200, "PUT", "/sales/quotations/" + id(q), map("measurementPrintSizes", false));
         assertThat(text(downloadBytes("/sales/quotations/" + id(q) + "/pdf").body())).doesNotContain("Size list");
     }

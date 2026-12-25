@@ -1319,7 +1319,8 @@ public class SalesQuotationService {
         }
         SalesLetterhead.Head head = letterhead.company(layout.companyName());
         if (layout.letterhead()) {
-            return renderForm(q, layout, head, lines, showImages);
+            return SalesMeasurementPdf.append(renderForm(q, layout, head, lines, showImages), measurements.sizeList(q),
+                    layout);
         }
         List<SalesQuotationPdf.Fact> facts = new ArrayList<>();
         facts.add(new SalesQuotationPdf.Fact("Customer", str(q.get("partnerName"))));

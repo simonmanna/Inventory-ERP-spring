@@ -2728,3 +2728,12 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
 - [x] The list of orders follows the supplier bill (2026-12-25): additive `paymentState` and `toPay` on its rows and the
   filter `paymentState`; "On the supplier bill" without a Pay button instead of "Unpaid"
 - Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
+
+## Site measurements (ADR-S111, V887_2; no Nest counterpart)
+
+[ADR](adr/ADR-S111-field-measurements.md), contract in `docs/spec/sales.md`, "Site measurements".
+
+- [x] Step 1: 18 routes under `/api/v1/sales/measurements` (SalesMeasurementController), size list behind the quotation PDF,
+  web pages `/sales/measurements`. Tests `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`
+- [ ] Step 2: Android app for field operators
+- [ ] Step 3: notifications, questions back to the operator, time from measured to quoted
