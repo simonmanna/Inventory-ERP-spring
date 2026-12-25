@@ -12,11 +12,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.BeforeAll;
@@ -237,9 +239,12 @@ class SalesReportFilterIT extends SaleTestBase {
         }
     }
 
-    static BigDecimal total(JsonNode report, String key) {
-        JsonNode v = report.get("totals").get(key);
+    static BigDecimal number(JsonNode v) {
         return v == null || !v.isNumber() ? BigDecimal.ZERO : v.decimalValue();
+    }
+
+    static BigDecimal total(JsonNode report, String key) {
+        return number(report.get("totals").get(key));
     }
 
     // ------------------------------------------------------------------ tests
@@ -333,6 +338,97 @@ class SalesReportFilterIT extends SaleTestBase {
         // 900 + 180 − 90 + 400 of the known customer (its goods return is not credited yet), 450 of the other
         assertThat(total(run("customer-summary", period() + "&partnerId=" + known), "revenue")).isEqualByComparingTo("1390");
         assertThat(total(run("customer-summary", period() + "&partnerId=" + plain), "revenue")).isEqualByComparingTo("450");
+    }
+
+    /** Totals that are no sums, as their columns say: averages, per trip, per tonne, and points of a margin. */
+    static final Set<String> AVERAGES = Set.of("avg", "perTrip", "freightPerTonne", "points");
+
+    /** The lines with which a report of targets says why its rows are more than its total. */
+    static final List<String> TARGETS = List.of("Targets about the same sales are not added together",
+            "Totals and chart cover the revenue targets only", "sales above one target make up for what is missing");
+
+    @Test
+    @DisplayName("the rows of every report add up to the total under them, or the report says why they do not")
+    void rowsAddUp() {
+        Queue<String> wrong = new ConcurrentLinkedQueue<>();
+        AtomicInteger checked = new AtomicInteger();
+        each(reports, r -> {
+            String key = r.get("key").asString();
+            for (String more : offers(r, "customer") ? List.of("", "partnerId=" + both()) : List.of("")) {
+                JsonNode a = run(key, query(r, more));
+                // "Top 10 of 35. Totals and shares cover all 35.", and a last line that is an average says so
+                if (!a.get("cut").isNull() || a.get("totals").propertyStream().anyMatch(t -> "Average".equals(
+                        t.getValue().asString()))) {
+                    continue;
+                }
+                String notes = a.get("notes").toString();
+                boolean once = notes.contains("counts once in the total");
+                // a target that is not in the total says so in its row
+                List<JsonNode> added = a.get("rows").valueStream().filter(x -> !"No".equals(x.path("inTotal")
+                        .asString())).toList();
+                boolean targets = key.startsWith("target-") && TARGETS.stream().anyMatch(notes::contains);
+                a.get("columns").forEach(c -> {
+                    String column = c.get("key").asString();
+                    String type = c.get("type").asString();
+                    JsonNode total = a.get("totals").get(column);
+                    if (added.isEmpty() || total == null || !total.isNumber() || AVERAGES.contains(column)
+                            || List.of("percent", "days").contains(type)) {
+                        return;
+                    }
+                    checked.incrementAndGet();
+                    BigDecimal sum = added.stream().map(x -> number(x.get(column))).reduce(BigDecimal.ZERO,
+                            BigDecimal::add);
+                    BigDecimal off = sum.subtract(total.decimalValue());
+                    boolean explained = "count".equals(type) ? once : targets && (key.equals("target-planning")
+                            || column.equals("remaining"));
+                    boolean fine = off.abs().compareTo("count".equals(type) ? BigDecimal.ZERO : new BigDecimal("0.01")
+                            .multiply(BigDecimal.valueOf(added.size()))) <= 0 || explained && off.signum() > 0;
+                    if (!fine) {
+                        wrong.add(key + "." + column + " " + more + ": the rows are " + sum + ", the total "
+                                + total.asString());
+                    }
+                });
+            }
+        });
+        assertThat(wrong).isEmpty();
+        assertThat(checked.get()).isGreaterThan(300);
+    }
+
+    @Test
+    @DisplayName("a figure of the summary, a day, a week or a month opens a list with the same total, under any filter")
+    void opensWhatItIsMadeOf() {
+        record Opened(String what, JsonNode drill, String filters, String column, BigDecimal figure) {}
+        List<Opened> all = new ArrayList<>();
+        for (String more : List.of("", "&partnerId=" + both(), "&productId=" + goods, "&branchId=none",
+                "&itemType=product")) {
+            run("sales-summary", period() + more).get("rows").forEach(r -> {
+                String figure = r.get("key").asString();
+                assertThat(r.has("_drill")).as(figure).isEqualTo(!"aov".equals(figure));
+                if (r.has("_drill")) {
+                    all.add(new Opened(figure + more, r.get("_drill"), period() + more,
+                            "baseQty".equals(figure) ? "quantity" : figure, number(r.get("current"))));
+                }
+            });
+        }
+        String mine = "&partnerId=" + both();
+        Map.of("daily-sales", "revenue", "weekly-sales", "revenue", "monthly-sales", "revenue", "quarterly-sales",
+                "revenue", "annual-sales", "revenue", "net-sales", "revenue", "daily-collections", "total",
+                "collection-summary", "total").forEach((list, column) -> {
+                    JsonNode rows = run(list, period() + mine).get("rows");
+                    assertThat(rows.size()).as(list).isPositive();
+                    rows.forEach(r -> all.add(new Opened(list + " " + r.get("label").asString(), r.get("_drill"),
+                            "from=" + r.at("/_drill/params/from").asString() + "&to=" + r.at("/_drill/params/to")
+                                    .asString() + mine, "total".equals(column) ? "amount" : column,
+                            number(r.get(column)))));
+                });
+        Queue<String> wrong = new ConcurrentLinkedQueue<>();
+        each(all, o -> {
+            BigDecimal total = total(run(o.drill().get("report").asString(), o.filters()), o.column());
+            if (total.compareTo(o.figure()) != 0) {
+                wrong.add(o.what() + ": " + o.figure() + " opens " + o.drill() + " with " + total);
+            }
+        });
+        assertThat(wrong).isEmpty();
     }
 
     @Test

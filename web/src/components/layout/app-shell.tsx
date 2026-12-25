@@ -405,6 +405,8 @@ const NAV_SECTIONS: NavSection[] = [
     icon: ShoppingCart,
     items: [
       { to: '/sales', label: tx('Sales Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.sales.reportRead },
+      // ADR-S111: sizes measured on site, turned into quotations
+      { to: '/sales/measurements', label: tx('Site Measurements'), icon: Ruler, permission: PERMISSIONS.sales.measurementRead, group: SALES_GROUPS.selling },
       { to: '/sales/quotations', label: tx('Quotations'), icon: FileText, permission: PERMISSIONS.sales.quotationRead, group: SALES_GROUPS.selling },
       { to: '/sales/proformas', label: tx('Proforma Invoices'), icon: Receipt, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
       { to: '/sales/orders', label: tx('Sales Orders'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },

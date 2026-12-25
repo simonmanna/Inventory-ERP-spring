@@ -35,6 +35,8 @@ import { InlineField, SmartButton, StatusRibbon } from '@/pages/sales/sales-ui';
 import { QuoteLinesTable, type QuoteLine } from './QuoteLinesTable';
 import { EMPTY_SIZE, sizeOf, sizePayload } from '@/features/products/sizing';
 import { counts, isLayout, lineAmounts, useQuoteImageColumn } from './quote-lines';
+import { QuoteMeasurementPanel } from './quote-measurement';
+import { useAsk } from '@/components/ask-dialog';
 import { QuoteAcceptDialog, QuoteEmailDialog, QuoteRevisionsDialog, SaveTemplateDialog } from './quote-dialogs';
 
 const blankLine = (taxInclusive?: boolean): QuoteLine => ({ productId: null, description: '', quantity: 1, unitPrice: 0, discountPercent: 0, taxId: null, size: EMPTY_SIZE, ...(taxInclusive !== undefined ? { taxInclusive } : {}) });
@@ -72,6 +74,8 @@ export function QuotationEditorPage() {
   const [orderDisc, setOrderDisc] = useState<{ kind: 'percent' | 'amount'; value: number }>({ kind: 'percent', value: 0 });
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [measure, setMeasure] = useState({ name: '', printSizes: true });
+  const { ask, dialog: askDialog } = useAsk();
   const orgCurrency = useAuthStore((s) => s.organization?.currencyCode ?? 'IDR');
   const base = useLocation().pathname.startsWith('/sales') ? '/sales/quotations' : '/crm/quotations';
   const [internalNotes, setInternalNotes] = useState('');
@@ -127,6 +131,7 @@ export function QuotationEditorPage() {
     if (q) {
       setPartnerId(q.partnerId); setPartnerName(q.partnerName); setIssueDate(q.issueDate?.slice(0, 10) ?? '');
       setValidUntil(q.validUntil?.slice(0, 10) ?? ''); setOwnerId(q.ownerId ?? ''); setNotes(q.notes ?? ''); setTerms(q.terms ?? '');
+      setMeasure({ name: q.measurement?.alternativeName ?? '', printSizes: q.measurement?.printSizes ?? true });
       setInternalNotes(q.internalNotes ?? ''); setHeader({ branchId: q.branchId ?? '', paymentTermId: q.paymentTermId ?? '', deliveryAddress: q.deliveryAddress ?? '', commitmentDate: q.commitmentDate?.slice(0, 10) ?? '' });
       setLines(q.lines?.length ? q.lines.map((l) => ({ ...l, displayType: l.displayType ?? null, size: sizeOf(l as Parameters<typeof sizeOf>[0]) })) : []); setDirty(false); setTaxMode(null);
       setContactId(q.contactId ?? ''); setSiteId(q.siteId ?? ''); setAgreementId(q.agreementId ?? ''); setCurrencyCode(q.currencyCode ?? '');
@@ -161,7 +166,7 @@ export function QuotationEditorPage() {
       return { ...blankLine(typeof l.taxInclusive === 'boolean' ? l.taxInclusive : undefined), productId: l.productId ?? null, variantId: l.variantId ?? null, uomId: l.uomId ?? null,
         description: l.description ?? '', quantity: Number(l.quantity ?? 1), unitPrice: Number(l.unitPrice ?? 0), discountPercent: Number(l.discountPercent ?? 0),
         taxId: l.taxId ?? null, isOptional: !!l.isOptional, leadTimeDays: l.leadTimeDays ?? null, priceSource: l.unitPrice != null ? 'manual' as const : undefined,
-        size: sizeOf(l as Parameters<typeof sizeOf>[0]) };
+        size: { ...sizeOf(l as Parameters<typeof sizeOf>[0]), plain: false } };
     }).map((l, i) => (isLayout(l) ? { ...l, description: String(((template.data!.lines ?? [])[i] as { description?: string }).description ?? '') } : l)));
     if (t.notes) setNotes(t.notes);
     if (t.terms) setTerms(t.terms);
@@ -289,8 +294,9 @@ export function QuotationEditorPage() {
     } catch (e) { toast.error(apiErrorMessage(e, tx('Could not price the lines'))); }
   };
 
-  const save = useCrmMutation(async () => {
+  const save = useCrmMutation(async (removeMeasurements: boolean | undefined) => {
     const body = {
+      ...(q?.measurement ? { measurementName: measure.name.trim() || null, measurementPrintSizes: measure.printSizes, ...(removeMeasurements ? { removeMeasurements } : {}) } : {}),
       partnerId, issueDate, validUntil: validUntil || undefined, ownerId: ownerId || undefined, notes, terms, internalNotes,
       branchId: header.branchId || null, paymentTermId: header.paymentTermId || null, deliveryAddress: header.deliveryAddress || null,
       commitmentDate: header.commitmentDate || null,
@@ -328,11 +334,34 @@ export function QuotationEditorPage() {
   const del = useCrmMutation(crmApi.deleteQuote);
   const duplicate = useCrmMutation(crmApi.duplicateQuote);
 
-  const doSave = (then?: (saved: Quotation) => void) => {
+  /** A copy of an offer made from site measurements keeps them only under a name of its own (ADR-S111). */
+  const copy = async () => {
+    let measurementName: string | undefined;
+    if (q!.measurement) {
+      const name = await ask({ title: tx('Copy as another alternative?'), description: tx('Name this alternative, for example the stone. Without a name the copy has the lines but not the measurements.'), input: 'text', label: tx('Name of this alternative'), required: false, confirmLabel: tx('Duplicate') });
+      if (name === null) return;
+      measurementName = name || undefined;
+    }
+    duplicate.mutate({ id: q!.id, measurementName }, {
+      onSuccess: (c) => {
+        toast.success(tx('Copied to') + ' ' + c.number);
+        if (c.measurementLink && c.measurementLink !== 'kept') toast.info(tx('The copy does not carry the site measurements.'));
+        navigate(`${base}/${c.id}`);
+      },
+      onError: (e) => toast.error(apiErrorMessage(e, tx('Could not duplicate'))),
+    });
+  };
+
+  const doSave = (then?: (saved: Quotation) => void, removeMeasurements?: boolean) => {
     if (!partnerId) return toast.error(tx('Choose a customer'));
-    save.mutate(undefined, {
+    save.mutate(removeMeasurements, {
       onSuccess: (saved) => { setDirty(false); if (isNew) navigate(`${base}/${saved.id}`, { replace: true }); else toast.success(tx('Saved')); then?.(saved); },
-      onError: (e) => toast.error(apiErrorMessage(e, tx('Could not save'))),
+      onError: async (e) => {
+        // ADR-S111: another customer or site takes the site measurements off the quotation, after a confirmation.
+        const code = (e as { response?: { data?: { code?: string } } }).response?.data?.code;
+        if (code !== 'MEASUREMENTS_REMOVED' || removeMeasurements) return toast.error(apiErrorMessage(e, tx('Could not save')));
+        if ((await ask({ title: tx('Take the measurements off this quotation?'), description: tx('They belong to another customer or site. The lines stay; the size list no longer prints.'), confirmLabel: tx('Save without measurements') })) !== null) doSave(then, true);
+      },
     });
   };
   const run = (a: Parameters<typeof crmApi.quoteAction>[0]['action'], body?: Record<string, unknown>, msg?: string) =>
@@ -363,7 +392,7 @@ export function QuotationEditorPage() {
     menu.push({ key: 'print', label: tx('Print'), icon: <Printer className={ico} />, onSelect: () => printPdf(`${docBase}/${q.id}/pdf?images=${printImages}`) });
     if (['approved', 'sent'].includes(status) && !overdue && canWrite) menu.push({ key: 'decline', label: tx('Customer declined'), icon: <ThumbsDown className={ico} />, onSelect: () => { setReason(''); setLostReasonId(''); setDialog('decline'); } });
     menu.push({ key: 'revisions', label: tx('Revision history'), icon: <History className={ico} />, onSelect: () => setRevisionsOpen(true) });
-    if (canWrite) menu.push({ key: 'duplicate', label: tx('Duplicate'), icon: <Copy className={ico} />, onSelect: () => duplicate.mutate(q.id, { onSuccess: (c) => { toast.success(tx('Copied to') + ' ' + c.number); navigate(`${base}/${c.id}`); }, onError: (e) => toast.error(apiErrorMessage(e, tx('Could not duplicate'))) }) });
+    if (canWrite) menu.push({ key: 'duplicate', label: tx('Duplicate'), icon: <Copy className={ico} />, onSelect: () => void copy() });
     if (canWrite) menu.push({ key: 'template', label: tx('Save as template'), icon: <FileStack className={ico} />, onSelect: () => setTemplateOpen(true) });
     if (!['converted', 'draft'].includes(status) && canWrite) menu.push({ key: 'revise', label: tx('Revise'), icon: <History className={ico} />, onSelect: () => run('revise', undefined, tx('New revision in draft')) });
     if (!['converted', 'cancelled'].includes(status) && canWrite) menu.push({ key: 'cancel', label: tx('Cancel quotation'), icon: <XCircle className={ico} />, danger: true, onSelect: () => run('cancel', undefined, tx('Cancelled')) });
@@ -438,6 +467,9 @@ export function QuotationEditorPage() {
         <Banner tone="success" title={q.convertedType === 'proforma' ? tx('Converted to proforma invoice') : tx('Converted to order')}
           items={[q.convertedNumber ?? '']} link={convertedLink ?? undefined} />
       )}
+
+      {q?.measurement && <QuoteMeasurementPanel m={q.measurement} editable={editable} value={measure} onChange={(v) => { setMeasure(v); setDirty(true); }} />}
+      {askDialog}
 
       <section className="rounded-xl border bg-card shadow-sm">
         <div className="px-5 pt-5">

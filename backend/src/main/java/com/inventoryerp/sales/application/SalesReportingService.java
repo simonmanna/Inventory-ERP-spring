@@ -19,9 +19,11 @@ import com.inventoryerp.sales.application.SalesReportKit.Report;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
 import com.inventoryerp.shared.web.ApiException;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,6 +38,8 @@ import org.apache.poi.ss.usermodel.HorizontalAlignment;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.util.WorkbookUtil;
+import org.apache.poi.util.TempFile;
+import org.apache.poi.util.TempFileCreationStrategy;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -164,7 +168,7 @@ public class SalesReportingService {
     }
 
     private Report guarded(Report r) {
-        return access.canSeeCost() ? r : r.stripCost();
+        return (access.canSeeCost() ? r : r.stripCost()).finish();
     }
 
     Def def(String key) {
@@ -264,6 +268,22 @@ public class SalesReportingService {
             v = "'" + v;
         }
         return v.contains(",") || v.contains("\"") || v.contains("\n") ? "\"" + v.replace("\"", "\"\"") + "\"" : v;
+    }
+
+    static {
+        // The library keeps its temporary files in one folder for the whole machine, /tmp/poifiles. If another user of
+        // the machine made it, this program cannot write there and no export works: each file gets a place of its own.
+        TempFile.setTempFileCreationStrategy(new TempFileCreationStrategy() {
+            @Override
+            public File createTempFile(String prefix, String suffix) throws IOException {
+                return Files.createTempFile(prefix, suffix).toFile();
+            }
+
+            @Override
+            public File createTempDirectory(String prefix) throws IOException {
+                return Files.createTempDirectory(prefix).toFile();
+            }
+        });
     }
 
     static byte[] xlsx(Def d, List<String> head, Report r) {

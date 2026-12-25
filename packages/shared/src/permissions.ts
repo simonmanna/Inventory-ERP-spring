@@ -827,6 +827,15 @@ export const PERMISSIONS = {
     orderApprove: 'sales:order:approve',
     quotationSend: 'sales:quotation:send',
     quotationConvert: 'sales:quotation:convert',
+    /// Site measurements (ADR-S111). Read and write: the jobs assigned to the user, or created by them and still unassigned.
+    measurementRead: 'sales:measurement:read',
+    measurementWrite: 'sales:measurement:write',
+    /// Create jobs for technicians and choose who measures and who quotes; sees every job of the user's branches.
+    measurementAssign: 'sales:measurement:assign',
+    /// Link the customer and make quotations from submitted measurements.
+    measurementQuote: 'sales:measurement:quote',
+    /// The phones of field operators: block one, and recover or wipe what it still holds.
+    fieldDeviceManage: 'sales:field_device:manage',
     orderRead: 'sales:order:read',
     /// See every salesperson's quotations / orders (without it: own, unassigned and led team).
     orderReadAll: 'sales:order:read_all',

@@ -23,6 +23,7 @@ import {
 } from '@/features/products/units';
 import { VariantSelect } from '@/features/products/variant-select';
 import { cachedVariantOption, type VariantOption } from '@/features/products/variants-api';
+import { PO_PAYMENT_TYPE_LABELS } from './po-ui';
 
 interface Product extends UnitAwareProduct { id: string; name: string; code: string; taxId?: string }
 
@@ -222,10 +223,15 @@ export function PurchaseOrderCreatePage() {
                 value={paymentType}
                 onChange={(e) => setPaymentType(e.target.value as 'cash' | 'credit')}
                 className={selectCls}
+                aria-label={tx('Payment type')}
               >
-                <option value="cash">{tx('Cash — auto-pay on receive')}</option>
-                <option value="credit">{tx('Credit — pay later')}</option>
+                {Object.entries(PO_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {paymentType === 'cash'
+                  ? tx('Pay upon receipt. The payment is recorded when it is made, not when the goods arrive.')
+                  : tx('Creates a supplier payable on receipt, to pay later in full or in parts.')}
+              </p>
             </InlineField>
             <InlineField label={tx('Description')}>
               <Input

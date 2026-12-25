@@ -335,8 +335,16 @@ export interface CreditInfo {
   oldDebts?: number;
 }
 
+/** The site measurements a quotation was made from (ADR-S111). */
+export interface QuoteMeasurement {
+  sheetId: string; sheetNumber: string; versionNo: number; newerVersionNo: number | null; alternativeName: string | null; printSizes: boolean;
+  differences: Array<{ group: string; measured: number; billBy: 'area' | 'length'; quoted: number | null }>;
+  others: Array<{ id: string; number: string; status: QuoteStatus; alternativeName: string | null }>;
+}
+
 export interface Quotation {
   id: string;
+  measurement?: QuoteMeasurement;
   /** The organization shows product images on quotations (sales setting). */
   lineImages?: boolean;
   internalNotes?: string | null;
@@ -618,7 +626,9 @@ export const crmApi = {
     (await api.post<{ lines: ResolvedPrice[] }>(`${quoteBase()}/resolve-prices`, body)).data,
   acceptQuote: async ({ id, optionalLineIds }: { id: string; optionalLineIds?: string[] }) =>
     (await api.post<Quotation>(`${quoteBase()}/${id}/accept`, { optionalLineIds: optionalLineIds ?? [] })).data,
-  duplicateQuote: async (id: string) => (await api.post<Quotation>(`${quoteBase()}/${id}/duplicate`, {})).data,
+  /** `measurementName`: keep the site measurements on the copy, as an alternative of this name (ADR-S111). */
+  duplicateQuote: async ({ id, measurementName }: { id: string; measurementName?: string }) =>
+    (await api.post<Quotation & { measurementLink?: 'kept' | 'no_name' | 'other_project' | 'cancelled' }>(`${quoteBase()}/${id}/duplicate`, measurementName ? { measurementName } : {})).data,
   emailQuote: async ({ id, ...body }: { id: string; to?: string; cc?: string[]; subject?: string; body?: string }) =>
     (await api.post<{ ok: boolean; sentTo: string; cc: string[]; delivered: boolean }>(`${quoteBase()}/${id}/email`, body)).data,
   saveQuoteTemplate: async (body: { name: string; quotationId: string; description?: string }) => (await api.post<QuoteTemplate>('/sales/quotation-templates', body)).data,

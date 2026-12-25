@@ -1020,7 +1020,7 @@ public class SalesReportFacts {
 
     /**
      * Revenue by one dimension: label, invoices, quantity, gross, discount, net revenue, share and (with
-     * {@code profit}) cost and margin. Time dimensions are filled bucket by bucket and keep date order; others are
+     * {@code profit}) cost and margin. Time dimensions keep date order, and each period opens its sales; others are
      * ranked by revenue, the top {@code limit} of the filter when the report has one. Totals and shares cover every row.
      */
     Report breakdown(Filter f, Dim dim, boolean profit) {
@@ -1034,7 +1034,7 @@ public class SalesReportFacts {
         Bucket b = dim.bucket();
         int all = rows.size();
         if (b != null) {
-            rows = fill(rows, b, f.from(), f.to());
+            rows = periods(rows, b, f);
         } else {
             rows.sort(SalesReportKit.byDesc("revenue"));
             rows = SalesReportKit.top(rows, f.rows());
@@ -1058,7 +1058,7 @@ public class SalesReportFacts {
             rep.top(rows.size(), all);
         }
         if (b != null) {
-            rep.chart("combo", "label", bar("revenue", "Net sales"), profit ? line("margin", "Gross profit")
+            rep.per(b).chart("combo", "label", bar("revenue", "Net sales"), profit ? line("margin", "Gross profit")
                     : line("discount", "Discounts"));
         } else if (rows.size() <= 8 && (dim == Dim.CHANNEL || dim == Dim.BRANCH || dim == Dim.CUSTOMER_CATEGORY)) {
             rep.chart("pie", "label", bar("revenue", "Net sales"));
@@ -1072,7 +1072,7 @@ public class SalesReportFacts {
     /**
      * Pivot of {@code measure} with {@code rowDim} down and {@code colDim} across (time buckets in order, other
      * dimensions top {@code maxCols} by the measure plus "Other"); rows ranked by their total, top {@code limit}. The
-     * totals cover every row, shown or not.
+     * totals cover every row, shown or not. A period in which nothing was sold gets no column; the chart has them all.
      */
     Report matrix(Filter f, Dim rowDim, Dim colDim, String measure, int maxCols, Integer limit) {
         // an invoice with several products counts once in a total, so the totals are read as well
@@ -1136,8 +1136,12 @@ public class SalesReportFacts {
                 : "documents".equals(measure) ? "count" : "qty";
         Report rep = new Report().col("label", rowDim.title(), "text");
         List<SalesReportKit.Series> series = new ArrayList<>();
-        for (String c : cols) {
+        List<String> listed = colDim.bucket() == null ? cols : cols.stream().filter(colTotals::containsKey).toList();
+        for (String c : listed) {
             rep.col("c_" + c, colLabels.get(c), type).total("c_" + c, num(totals.getOrDefault("c_" + c, BigDecimal.ZERO)));
+        }
+        if (listed.size() < cols.size()) {
+            rep.note(SalesReportKit.unlisted(colDim.bucket()));
         }
         rep.col("total", "Total", type).rows(out).total("total", num(totals.getOrDefault("total", BigDecimal.ZERO)))
                 .total("label", "Total").top(out.size(), all);
@@ -1188,6 +1192,13 @@ public class SalesReportFacts {
     /** The line under a tile with a percentage in it; none when there is nothing to take a percentage of. */
     static String hint(String before, Object percent, String after) {
         return percent == null ? null : before + percent + "%" + after;
+    }
+
+    /** The rows of a list by period: every bucket of the filter in date order, each opening the sales in it. */
+    static List<Map<String, Object>> periods(List<Map<String, Object>> rows, Bucket b, Filter f) {
+        List<Map<String, Object>> out = fill(rows, b, f.from(), f.to());
+        out.forEach(r -> SalesReportKit.drill(r, "invoice-lines", b, str(r.get("k0")), f));
+        return out;
     }
 
     /** Zero rows for missing time buckets, in date order. */

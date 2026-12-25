@@ -93,6 +93,14 @@ public class SalesQuotationService {
         this.sizing = sizing;
     }
     private SalesAccess access;
+    private SalesQuotationMeasurements measurements;
+
+    /** Quotations made from site measurements (ADR-S111). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setMeasurements(SalesQuotationMeasurements measurements) {
+        this.measurements = measurements;
+    }
+
     private SalesAlerts alerts;
     private com.inventoryerp.kernel.notifications.NotificationsService mail;
     private SalesLostReasonService lostReasons;
@@ -268,6 +276,11 @@ public class SalesQuotationService {
         q.put("canApprove", canApprove());
         // Audit fix 9 / expiry follow-up: days of validity left on the business calendar (negative = past its date).
         q.put("validityDaysLeft", daysLeft(q.get("validUntil")));
+        // ADR-S111: only on a quotation made from site measurements
+        Map<String, Object> measured = measurements.describe(id, lines);
+        if (measured != null) {
+            q.put("measurement", measured);
+        }
         return q;
     }
 
@@ -421,6 +434,7 @@ public class SalesQuotationService {
         if (d.containsKey("branchId")) {
             d.put("branchId", access.documentBranch(str(d.get("branchId"))));
         }
+        measurements.onUpdate(q, d, in);
         d.put("status", "draft");
         d.put("approvalReasons", List.of());
         d.put("rejectionReason", null);
@@ -1259,6 +1273,15 @@ public class SalesQuotationService {
                 "discountPercent", 0, "total", 100000)));
         lines.add(new HashMap<>(Map.of("description", "Sample service", "quantity", 1, "unit", "h", "unitPrice", 25000,
                 "discountPercent", 10, "total", 22500)));
+        if (l.letterhead()) {
+            return SalesQuotationFormPdf.render(new SalesQuotationFormPdf.Form(new SalesQuotationPdf.Company(
+                    head.name(), head.lines(), head.logo()), images.bytes(l.bannerFileId()), List.of(
+                            new SalesQuotationPdf.Fact("Customer Name", "Sample Customer Ltd")), List.of(), List.of(
+                                    new SalesQuotationPdf.Fact("Quotation #", "QT-SAMPLE"), new SalesQuotationPdf.Fact(
+                                            "Date", formDate(BusinessZone.today().toString()))),
+                    lines, orgCurrency(), new BigDecimal("122500"), "VAT", BigDecimal.ZERO, new BigDecimal("122500"),
+                    "Sample notes.", "Sample terms.", false), l);
+        }
         return SalesQuotationPdf.render(new SalesQuotationPdf.Quote(new SalesQuotationPdf.Company(head.name(),
                 head.lines(), head.logo()), "QT-SAMPLE", List.of(new SalesQuotationPdf.Fact("Customer",
                         "Sample Customer Ltd"), new SalesQuotationPdf.Fact("Date", BusinessZone.today().toString())),
@@ -1272,7 +1295,9 @@ public class SalesQuotationService {
         boolean showImages = config.quoteLineImages() && !Boolean.FALSE.equals(withImages);
         List<Map<String, Object>> lines = db.rows("SELECT l.\"displayType\", l.\"isOptional\" AS optional, l.description,"
                 + " l.quantity, l.\"unitPrice\","
-                + " l.\"discountPercent\", l.\"lineTotal\" AS total, l.pieces, l.length, l.width, l.height,"
+                + " l.\"discountPercent\", l.\"lineTotal\" AS total, l.\"lineSubtotal\", l.\"taxInclusive\","
+                + " t.rate AS \"taxRate\", t.type::text AS \"taxType\", (SELECT v.name FROM \"ProductVariant\" v WHERE v.id = l.\"variantId\") AS type,"
+                + " l.pieces, l.length, l.width, l.height,"
                 + " p.\"sizingUnit\", p.image, COALESCE(NULLIF(u.symbol, ''), u.code) AS unit, t.name AS tax FROM"
                 + " \"SalesQuotationLine\" l LEFT JOIN \"Product\" p ON p.id = l.\"productId\" LEFT JOIN \"UnitOfMeasure\" u"
                 + " ON u.id = l.\"uomId\" LEFT JOIN \"Tax\" t ON t.id = l.\"taxId\" WHERE l.\"quotationId\" = ? AND"
@@ -1293,6 +1318,10 @@ public class SalesQuotationService {
             }
         }
         SalesLetterhead.Head head = letterhead.company(layout.companyName());
+        if (layout.letterhead()) {
+            return SalesMeasurementPdf.append(renderForm(q, layout, head, lines, showImages), measurements.sizeList(q),
+                    layout);
+        }
         List<SalesQuotationPdf.Fact> facts = new ArrayList<>();
         facts.add(new SalesQuotationPdf.Fact("Customer", str(q.get("partnerName"))));
         facts.add(new SalesQuotationPdf.Fact("Date", str(q.get("issueDate"))));
@@ -1300,11 +1329,80 @@ public class SalesQuotationService {
         if (layout.showSalesperson()) {
             facts.add(new SalesQuotationPdf.Fact("Salesperson", str(q.get("ownerName"))));
         }
-        return SalesQuotationPdf.render(new SalesQuotationPdf.Quote(new SalesQuotationPdf.Company(head.name(),
+        return SalesMeasurementPdf.append(SalesQuotationPdf.render(new SalesQuotationPdf.Quote(new SalesQuotationPdf.Company(head.name(),
                 head.lines(), head.logo()), str(q.get("number")), facts, lines, str(q.get("currencyCode")), List.of(
                         new SalesDocumentPdf.Total("Untaxed", dec(q.get("subtotal"))), new SalesDocumentPdf.Total("Tax",
                                 dec(q.get("taxAmount"))), new SalesDocumentPdf.Total("Total", dec(q.get("total")))),
-                str(q.get("notes")), str(q.get("terms")), showImages), layout);
+                str(q.get("notes")), str(q.get("terms")), showImages), layout), measurements.sizeList(q), layout);
+    }
+
+    /** The letterhead style: customer details, project and delivery place, and prices before tax. */
+    private byte[] renderForm(Map<String, Object> q, QuoteLayout layout, SalesLetterhead.Head head,
+            List<Map<String, Object>> lines, boolean showImages) {
+        Map<String, Object> c = db.row("""
+                SELECT p."isCompany", p."taxNumber", COALESCE(NULLIF(c.phone, ''), p.phone) AS phone,
+                       COALESCE(NULLIF(c.email, ''), p.email) AS email,
+                       NULLIF(trim(concat_ws(' ', c."firstName", c."lastName")), '') AS "contactName",
+                       (SELECT concat_ws(', ', NULLIF(a.line1, ''), NULLIF(a.line2, ''), NULLIF(a.city, ''))
+                          FROM "Address" a WHERE a."partnerId" = p.id AND a."organizationId" = p."organizationId"
+                           AND a."deletedAt" IS NULL
+                         ORDER BY (a.type::text = 'billing') DESC, a."isPrimary" DESC, a."createdAt", a.id LIMIT 1) AS address,
+                       (SELECT concat_ws(', ', NULLIF(s.name, ''), NULLIF(s.address, ''), NULLIF(s.city, ''))
+                          FROM "FleetCustomerSite" s WHERE s.id = ? AND s."organizationId" = p."organizationId") AS site,
+                       (SELECT g."projectName" FROM "SalesAgreement" g WHERE g.id = ?
+                           AND g."organizationId" = p."organizationId") AS project
+                  FROM "Partner" p
+                  LEFT JOIN "Contact" c ON c.id = ? AND c."organizationId" = p."organizationId"
+                 WHERE p.id = ? AND p."organizationId" = ?""", q.get("siteId"), q.get("agreementId"), q.get("contactId"),
+                q.get("partnerId"), org());
+        Map<String, Object> customer = c == null ? Map.of() : c;
+        String partner = str(q.get("partnerName"));
+        String contact = str(customer.get("contactName"));
+        // A company with a named contact fills both rows; otherwise the customer's own name is enough.
+        boolean both = Boolean.TRUE.equals(customer.get("isCompany")) && !blank(contact);
+        List<SalesQuotationPdf.Fact> billTo = new ArrayList<>(List.of(
+                new SalesQuotationPdf.Fact("Customer Name", both ? contact : partner),
+                new SalesQuotationPdf.Fact("Company", both ? partner : null),
+                new SalesQuotationPdf.Fact("TIN", str(customer.get("taxNumber"))),
+                new SalesQuotationPdf.Fact("Address", str(customer.get("address"))),
+                new SalesQuotationPdf.Fact("Phone", str(customer.get("phone"))),
+                new SalesQuotationPdf.Fact("Email", str(customer.get("email")))));
+        if (layout.showSalesperson()) {
+            billTo.add(new SalesQuotationPdf.Fact("Agent", str(q.get("ownerName"))));
+        }
+        String place = blank(str(q.get("deliveryAddress"))) ? str(customer.get("site")) : str(q.get("deliveryAddress"));
+        Set<String> taxes = new java.util.HashSet<>();
+        for (Map<String, Object> l : lines) {
+            if (l.get("displayType") != null) {
+                continue;
+            }
+            BigDecimal net = dec(l.get("lineSubtotal"));
+            BigDecimal gross = dec(l.get("total"));
+            if (Boolean.TRUE.equals(l.get("taxInclusive")) && gross.signum() != 0) {
+                l.put("unitPrice", dec(l.get("unitPrice")).multiply(net).divide(gross, 6, RoundingMode.HALF_UP));
+            }
+            l.put("total", net);
+            if (l.get("taxRate") != null && dec(l.get("taxRate")).signum() != 0) {
+                taxes.add("vat".equals(l.get("taxType")) ? "VAT " + dec(l.get("taxRate")).stripTrailingZeros()
+                        .toPlainString() + "%" : str(l.get("tax")));
+            }
+        }
+        return SalesQuotationFormPdf.render(new SalesQuotationFormPdf.Form(new SalesQuotationPdf.Company(head.name(),
+                head.lines(), head.logo()), images.bytes(layout.bannerFileId()), billTo, List.of(
+                        new SalesQuotationPdf.Fact("Project", str(customer.get("project"))),
+                        new SalesQuotationPdf.Fact("Delivery Location", place)), List.of(
+                                new SalesQuotationPdf.Fact("Quotation #", str(q.get("number"))),
+                                new SalesQuotationPdf.Fact("Date", formDate(str(q.get("issueDate")))),
+                                new SalesQuotationPdf.Fact("Valid Until", formDate(str(q.get("validUntil"))))),
+                lines, str(q.get("currencyCode")), dec(q.get("subtotal")), taxes.size() == 1 ? taxes.iterator().next()
+                        : taxes.isEmpty() ? "VAT" : "TAX", dec(q.get("taxAmount")), dec(q.get("total")), str(q.get("notes")), str(q.get("terms")),
+                showImages), layout);
+    }
+
+    /** {@code 2026-12-16} as {@code Dec-16-26}. */
+    private static String formDate(String day) {
+        return blank(day) ? null : LocalDate.parse(day.substring(0, 10)).format(
+                java.time.format.DateTimeFormatter.ofPattern("MMM-dd-yy", java.util.Locale.ENGLISH));
     }
 
     /** Email the PDF to the customer; an approved quotation becomes sent. */
@@ -1423,7 +1521,18 @@ public class SalesQuotationService {
      */
     @Transactional
     public Map<String, Object> duplicate(String id) {
+        return duplicate(id, null);
+    }
+
+    /**
+     * {@link #duplicate(String)} of a quotation made from site measurements (ADR-S111): the copy keeps them for the same
+     * customer, site and opportunity under {@code measurementName}. {@code measurementLink} in the answer says
+     * {@code kept}, or why not; the lines are copied either way.
+     */
+    @Transactional
+    public Map<String, Object> duplicate(String id, String measurementName) {
         Map<String, Object> q = require(id);
+        String copyName = measurements.nameOfCopy(q, measurementName);
         Map<String, Object> in = new LinkedHashMap<>();
         for (String k : List.of("partnerId", "contactId", "notes", "terms", "internalNotes", "branchId", "paymentTermId",
                 "siteId", "deliveryAddress", "agreementId", "currencyCode", "exchangeRate", "orderDiscountPercent",
@@ -1444,6 +1553,11 @@ public class SalesQuotationService {
         Map<String, Object> copy = create(in);
         audit.recordWithCommand(AuditInput.of("SalesQuotation", str(copy.get("id")), "update", null, Obj.of("duplicateOf",
                 q.get("number"))));
+        String link = measurements.onCopy(q, copy, copyName);
+        if (link != null) {
+            copy = get(str(copy.get("id")));
+            copy.put("measurementLink", link);
+        }
         return copy;
     }
 

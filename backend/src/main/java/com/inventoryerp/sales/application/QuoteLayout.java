@@ -13,22 +13,30 @@ import tools.jackson.databind.json.JsonMapper;
  * How a quotation prints (Sales settings → Quotation layout, {@code SalesSettings.quoteLayout}). Stored as JSON; a
  * missing key takes its default, so every organization starts with the classic layout.
  *
+ * @param template    {@code classic}, or {@code letterhead} (banner, centred title, bill-to block, ruled table)
+ * @param bannerFileId uploaded banner image (a file id of this organization) of the letterhead style; blank = logo and
+ *                    company details
+ * @param titleColor  title colour of the letterhead style
  * @param companyName printed company name; blank = the company settings name ({@code Organization.name})
  */
 public record QuoteLayout(String title, String companyName, boolean showLogo, boolean showCompanyDetails,
         String accentColor, String paperSize, String orientation, boolean showUnit, boolean showDiscount, boolean showTax,
         boolean showSize, boolean showSections, boolean showSalesperson, boolean showNotes, boolean showTerms,
-        boolean showSignature, String headerText, String footerText) {
+        boolean showSignature, String headerText, String footerText,
+        String template, String bannerFileId, String titleColor) {
 
     public static final QuoteLayout DEFAULT = new QuoteLayout("QUOTATION", "", true, true, "#1F2937", "A4", "portrait",
-            true, true, false, true, true, true, true, true, false, "", "");
+            true, true, false, true, true, true, true, true, false, "", "", "classic", "", "#632423");
 
     static final Set<String> PAPER = Set.of("A4", "A5", "Letter");
     static final Set<String> ORIENTATION = Set.of("portrait", "landscape");
+    static final Set<String> TEMPLATE = Set.of("classic", "letterhead");
     static final List<String> FLAGS = List.of("showLogo", "showCompanyDetails", "showUnit", "showDiscount", "showTax",
             "showSize", "showSections", "showSalesperson", "showNotes", "showTerms", "showSignature");
     static final Map<String, Integer> TEXTS = Map.of("title", 60, "companyName", 120, "headerText", 2000, "footerText",
             500);
+    private static final Pattern FILE_ID = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final Pattern HEX = Pattern.compile("#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})");
 
     /** The stored value (a JSON map, possibly empty or partial) with defaults filled in; never fails. */
@@ -57,6 +65,15 @@ public record QuoteLayout(String title, String companyName, boolean showLogo, bo
         }
         if (!HEX.matcher(v.get("accentColor").toString()).matches()) {
             v.put("accentColor", DEFAULT.accentColor());
+        }
+        if (!HEX.matcher(v.get("titleColor").toString()).matches()) {
+            v.put("titleColor", DEFAULT.titleColor());
+        }
+        if (!TEMPLATE.contains(v.get("template"))) {
+            v.put("template", DEFAULT.template());
+        }
+        if (!FILE_ID.matcher(v.get("bannerFileId").toString()).matches()) {
+            v.put("bannerFileId", "");
         }
         if (v.get("title").toString().isBlank()) {
             v.put("title", DEFAULT.title());
@@ -92,9 +109,19 @@ public record QuoteLayout(String title, String companyName, boolean showLogo, bo
             }
             switch (k) {
                 case "title" -> s = s.isEmpty() ? DEFAULT.title() : s;
-                case "accentColor" -> {
+                case "accentColor", "titleColor" -> {
                     if (!HEX.matcher(s).matches()) {
-                        throw ApiException.badRequest("quoteLayout.accentColor must be a hex colour like #1F2937");
+                        throw ApiException.badRequest("quoteLayout." + k + " must be a hex colour like #1F2937");
+                    }
+                }
+                case "template" -> {
+                    if (!TEMPLATE.contains(s)) {
+                        throw ApiException.badRequest("quoteLayout.template must be one of: classic, letterhead");
+                    }
+                }
+                case "bannerFileId" -> {
+                    if (!s.isEmpty() && !FILE_ID.matcher(s).matches()) {
+                        throw ApiException.badRequest("quoteLayout.bannerFileId must be the id of an uploaded file");
                     }
                 }
                 case "paperSize" -> {
@@ -112,6 +139,11 @@ public record QuoteLayout(String title, String companyName, boolean showLogo, bo
             v.put(k, s);
         }
         return fromMap(v);
+    }
+
+    /** Whether quotations print in the letterhead style ({@link SalesQuotationFormPdf}). */
+    public boolean letterhead() {
+        return "letterhead".equals(template);
     }
 
     /** JSON shape (every key present). */
@@ -135,6 +167,9 @@ public record QuoteLayout(String title, String companyName, boolean showLogo, bo
         m.put("showSignature", showSignature);
         m.put("headerText", headerText);
         m.put("footerText", footerText);
+        m.put("template", template);
+        m.put("bannerFileId", bannerFileId);
+        m.put("titleColor", titleColor);
         return m;
     }
 
@@ -142,7 +177,8 @@ public record QuoteLayout(String title, String companyName, boolean showLogo, bo
         return new QuoteLayout(s(v, "title"), s(v, "companyName"), b(v, "showLogo"), b(v, "showCompanyDetails"),
                 s(v, "accentColor"), s(v, "paperSize"), s(v, "orientation"), b(v, "showUnit"), b(v, "showDiscount"),
                 b(v, "showTax"), b(v, "showSize"), b(v, "showSections"), b(v, "showSalesperson"), b(v, "showNotes"),
-                b(v, "showTerms"), b(v, "showSignature"), s(v, "headerText"), s(v, "footerText"));
+                b(v, "showTerms"), b(v, "showSignature"), s(v, "headerText"), s(v, "footerText"),
+                s(v, "template"), s(v, "bannerFileId"), s(v, "titleColor"));
     }
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();

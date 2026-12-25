@@ -24,6 +24,17 @@ final class ProcurementSql {
         return TenantContext.userId();
     }
 
+    /**
+     * The supplier bills of the orders: those that name an order, and those matched to its receipts at posting without
+     * naming it. Columns: org, po, bill; a bill can appear more than once.
+     */
+    static final String ORDER_BILLS = "SELECT l.\"organizationId\" AS org, l.\"purchaseOrderId\" AS po,"
+            + " l.\"vendorBillId\" AS bill FROM \"VendorBillLink\" l UNION ALL SELECT n.\"organizationId\","
+            + " n.\"purchaseOrderId\", m.\"vendorBillId\" FROM \"GoodsReceiptNote\" n JOIN \"GoodsReceiptLine\" g ON"
+            + " g.\"goodsReceiptId\" = n.id AND g.\"organizationId\" = n.\"organizationId\" JOIN"
+            + " \"VendorBillReceiptMatch\" m ON m.\"goodsReceiptLineId\" = g.id AND m.\"organizationId\" ="
+            + " g.\"organizationId\"";
+
     /** JS {@code new Date(iso)} for a validated ISO string; {@code null} stays {@code null}. */
     static Instant date(String iso) {
         return iso == null || iso.isEmpty() ? null : EntityPatch.toInstant(iso);
