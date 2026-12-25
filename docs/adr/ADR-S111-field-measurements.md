@@ -1,10 +1,11 @@
 # ADR-S111 — Site measurements that become quotations
 
-- Status: **accepted** (owner, 2026-12-25, with ten refinements and four clarifications). Step 1 of 3 is built: sheets,
-  the paste box and the quotation. Step 2 is a separate Android app for field operators, step 3 notifications and reports
+- Status: **accepted** (owner, 2026-12-25, with ten refinements and four clarifications). Steps 1 and 2 of 3 are built:
+  sheets, the paste box and the quotation; then a separate Android app for field operators. Step 3 is notifications and
+  reports
 - Extension: no NestJS counterpart. New routes, new tables and additive fields only
 - Builds on: [ADR-S066](ADR-S066-sell-by-size.md) (selling by size)
-- Migration: **V887_2** ([registry](migration-registry.md))
+- Migrations: **V887_2**, **V887_3** ([registry](migration-registry.md))
 - Contract: [`docs/spec/sales.md`](../spec/sales.md), section "Site measurements"
 
 ## Context
@@ -40,9 +41,32 @@ worked out square metres and built the quotation. A real message had 49 rows in 
 
 A sheet and a quotation make no stock movement and no ledger entry.
 
+### Step 2: the field app (`android/field`)
+
+12. **An app of its own.** `com.inventoryerp.field` installs beside the POS app and holds no till code, prices or stock.
+13. **The phone first.** Every row is saved on the phone when it is complete. A job goes to the server only when the
+    operator sends it: the sheet, then the photos, then submit. A request is written down before it goes out; after a lost
+    answer the app asks the server what became of it. A difference with the office stops the job: the operator takes the
+    office's version or sends their own as a new job. Nothing is overwritten and nothing unsent is dropped.
+14. **A phone is registered to one person.** The app makes an id and a secret; signing in with them creates `FieldDevice` and
+    ties the session to it (`fieldDevice` in the access token). Such a session opens `/sales/measurements/**` and `/auth/me`
+    only, whatever the person's role allows.
+15. **Blocking works at the next call**, also at a token refresh, and only for that phone. The blocked phone locks itself. If
+    it holds unsent jobs the office decides: *recover* (handed in once, looked through, made into new sheets) or *empty*. With
+    nothing unsent it is emptied without asking.
+16. **Offline for `measurementOfflineDays` at most**, counted in the server's time from the last answer to a signed-in call.
+    The app warns three days before. Then it locks and deletes nothing; a connection opens it. Time is counted by the
+    phone's running clock; after a restart its clock may not lie before a time already reached.
+17. **Encrypted at rest.** One SQLCipher database holds jobs and session; photos are AES-GCM files, deleted once the server has
+    them. Both keys come from a random secret wrapped by the Android Keystore. If that key is lost the app says so and
+    offers to start again; it never opens an unencrypted store. HTTPS only, no backup, no photo in the gallery, no location.
+
 ## Consequences
+
+- A phone that never connects again cannot be emptied from the office; the offline limit locks it.
+- A session lasts seven days without a connection. After that the operator signs in again to send; measuring goes on.
 
 - Reviving a cancelled or rejected quotation with "Revise" can give a sheet two live quotations without a new name. The
   quotation shows the others; it is not refused.
 - An answer about the running side given while quoting is stored with the quotation, not in the frozen version.
-- `measurementOfflineDays` (14, 1–60) is stored now and used by the app of step 2.
+- `measurementOfflineDays` (14, 1–60) is enforced by the app, not by the server.

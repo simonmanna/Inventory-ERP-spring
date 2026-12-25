@@ -10,6 +10,7 @@ const QuotationsPage = lazy(() => import('@/pages/crm/QuotationsPage').then((m) 
 const QuotationEditorPage = lazy(() => import('@/pages/crm/QuotationEditorPage').then((m) => ({ default: m.QuotationEditorPage })));
 const ProformasPage = lazy(() => import('./ProformasPage').then((m) => ({ default: m.ProformasPage })));
 const ProformaPage = lazy(() => import('./ProformasPage').then((m) => ({ default: m.ProformaPage })));
+const FieldPhonesPage = lazy(() => import('./FieldPhonesPage').then((m) => ({ default: m.FieldPhonesPage })));
 const MeasurementsPage = lazy(() => import('./MeasurementsPage').then((m) => ({ default: m.MeasurementsPage })));
 const MeasurementSheetPage = lazy(() => import('./MeasurementSheetPage').then((m) => ({ default: m.MeasurementSheetPage })));
 const SalesSettingsPage = lazy(() => import('./SalesSettingsPage').then((m) => ({ default: m.SalesSettingsPage })));
@@ -56,6 +57,7 @@ export const salesRoutes = (
     <Route path="/sales/quotations/:id" element={<RequirePermission permission={P.quotationRead}><QuotationEditorPage /></RequirePermission>} />
     <Route path="/sales/measurements" element={<RequirePermission permission={P.measurementRead}><MeasurementsPage /></RequirePermission>} />
     <Route path="/sales/measurements/new" element={<RequirePermission permission={P.measurementWrite}><MeasurementSheetPage /></RequirePermission>} />
+    <Route path="/sales/measurements/phones" element={<RequirePermission permission={P.fieldDeviceManage}><FieldPhonesPage /></RequirePermission>} />
     <Route path="/sales/measurements/:id" element={<RequirePermission permission={P.measurementRead}><MeasurementSheetPage /></RequirePermission>} />
     <Route path="/sales/proformas" element={<RequirePermission permission={P.orderRead}><ProformasPage /></RequirePermission>} />
     <Route path="/sales/proformas/:id" element={<RequirePermission permission={P.orderRead}><ProformaPage /></RequirePermission>} />

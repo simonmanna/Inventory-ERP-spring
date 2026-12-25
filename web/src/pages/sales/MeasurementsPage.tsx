@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import { Ruler } from 'lucide-react';
+import { Ruler, Smartphone } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ export function MeasurementsPage() {
   const canWrite = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.measurementWrite));
   const sales = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.measurementAssign) || s.hasPermission(PERMISSIONS.sales.measurementQuote));
   const people = useMeasurementPeople(canWrite && sales).data;
+  const phones = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.fieldDeviceManage));
   const { data, isLoading, isError } = useMeasurements({ page: list.page, pageSize: list.pageSize, q: list.search, ...list.filters });
   const meta = data?.meta;
   const named = (rows?: Array<{ id: string; name: string }>) => (rows ?? []).map((p) => ({ value: p.id, label: p.name }));
@@ -37,7 +38,10 @@ export function MeasurementsPage() {
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Ruler} title={tx('Site Measurements')} description={tx('Sizes measured on site, checked here and turned into quotations.')}
-        actions={canWrite ? <Button onClick={() => navigate('/sales/measurements/new')}><AddIcon className="mr-1 h-4 w-4" />{tx('New measurement')}</Button> : undefined} />
+        actions={<>
+          {phones && <Button variant="outline" onClick={() => navigate('/sales/measurements/phones')}><Smartphone className="mr-1.5 h-4 w-4" />{tx('Phones')}</Button>}
+          {canWrite && <Button onClick={() => navigate('/sales/measurements/new')}><AddIcon className="mr-1 h-4 w-4" />{tx('New measurement')}</Button>}
+        </>} />
       <ListToolbar>
         <SearchInput value={list.searchInput} onChange={list.setSearchInput} placeholder={tx('Number, customer, phone, site…')} />
         <FilterSelect value={list.filters.status} onChange={(v) => list.setFilter('status', v)} allLabel={tx('All statuses')}

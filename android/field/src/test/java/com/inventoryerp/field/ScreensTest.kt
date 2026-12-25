@@ -1,0 +1,131 @@
+package com.inventoryerp.field
+
+import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.inventoryerp.field.data.Api
+import com.inventoryerp.field.data.FieldDatabase
+import com.inventoryerp.field.data.Row
+import com.inventoryerp.field.data.Vault
+import com.inventoryerp.field.ui.Actions
+import com.inventoryerp.field.ui.FieldTheme
+import com.inventoryerp.field.ui.Screens
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** An operator's day on the screens: sign in, measure a staircase, add skirting, answer the questions, send. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w411dp-h891dp")
+class ScreensTest {
+    @get:Rule val compose = createComposeRule()
+    @get:Rule val folder = TemporaryFolder()
+    private val erp = FakeErp()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var db: FieldDatabase
+    private lateinit var shop: Workshop
+
+    @Before
+    fun open() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FieldDatabase::class.java).build()
+        val vault = Vault(File(folder.root, "key"), File(folder.root, "photos"), TestWrap()).also { it.open(false) }
+        shop = Workshop(db, vault, Api(), TestClocks(), "Test")
+        shop.phone.load()
+    }
+
+    @After
+    fun close() {
+        runBlocking { shop.sync.close() }
+        db.close()
+        erp.web.shutdown()
+    }
+
+    private fun wait(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun tap(text: String) { wait(text); compose.onNodeWithText(text).performClick() }
+    private fun type(label: String, text: String) = compose.onNode(hasSetTextAction() and hasText(label)).performTextInput(text)
+    private fun keys(s: String) = s.forEach { compose.onNodeWithTag("key$it").performClick() }
+    private fun next() = compose.onNodeWithTag("next").performClick()
+    private fun jobs() = runBlocking { shop.dao.allJobs() }
+
+    @Test
+    fun day() {
+        compose.setContent {
+            FieldTheme { Screens(Actions(shop, scope, {}, {}, { scope.launch { shop.sync.run() } }, {}), false) {} }
+        }
+        type("Address of the ERP", erp.url)
+        type("Company code", "DEMO")
+        type("Email", "a@demo.test")
+        type("Password", "x")
+        tap("Sign in")
+        wait("Test Operator")
+        compose.waitUntil(10_000) { shop.phone.mayMeasure() }
+        tap("New job")
+        wait("Customer name")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        type("Customer name", "Mrs Example")
+        type("Stone wanted", "Royal Red")
+        tap("Save")
+        tap("Steps")
+        wait("Length (m)")
+        keys("1.87"); next(); keys("0.44"); next(); keys("5"); next()
+        wait("1.87 × 0.44 · 5")
+        // The width stays; a row without a count is marked, not taken as counted
+        keys("2.2"); next(); next(); next()
+        wait("2.2 × 0.44 · 1?")
+        // The longer side second: kept as measured, and asked about
+        keys("1"); next(); keys("1.93"); next(); keys("1"); next()
+        wait("Which side is the length?")
+        compose.onAllNodesWithText("1.93")[0].performClick() // [1] is the width carried over, below
+        compose.waitUntil(10_000) { jobs()[0].job.groups[0].rows.last().runSide == "b" }
+        assertEquals("1" to "1.93", jobs()[0].job.groups[0].rows.last().let { it.sideA to it.sideB })
+
+        tap("Skirting")
+        wait("Skirting: 3 sizes · 7 pcs")
+        tap("Add skirting")
+        compose.waitUntil(10_000) { jobs()[0].job.groups.size == 2 }
+        assertEquals(listOf("1.87", "2.2", "1.93"), jobs()[0].job.groups[1].rows.map { it.sideA })
+        tap("Back")
+        wait("Confirm the pieces nobody counted")
+        compose.onNodeWithText("Send to the office").assertIsNotEnabled()
+        compose.onNodeWithText("All counts are right").performScrollTo().performClick()
+        compose.waitUntil(10_000) { jobs()[0].job.groups.all { g -> g.rows.none { it.guessed } } }
+        assertEquals(Row.CONFIRMED, jobs()[0].job.groups[0].rows[1].source)
+        // The step 1 × 1.93 is far wider than the others
+        wait("The width is unlike the others.")
+        compose.onNodeWithText("It is right").performScrollTo().performClick()
+        compose.waitUntil(10_000) { jobs()[0].job.missing().isEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Send to the office").assertIsEnabled().performClick()
+        wait("Sent")
+        assertEquals("submitted", erp.sheets.values.single().status)
+        assertNull(jobs().single().problem)
+        compose.onNodeWithText("Mrs Example").assertIsDisplayed()
+        assertTrue(runBlocking { shop.dao.unsent() }.isEmpty())
+    }
+}

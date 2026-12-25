@@ -1518,3 +1518,21 @@ set the customer, site or opportunity (403).
   The editors used to fill in the product's default size on opening, which replaced the quantity.
 
 Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`.
+
+### Phones of field operators (V887_3)
+
+A phone sends `X-Field-Device` (a UUID it made) and `X-Field-Device-Secret` (32 characters or more), with `X-Device-Label` and
+`X-App-Version`, on `POST /auth/login` and `/auth/mfa-login`. The person needs `sales:measurement:write` (else 403). A phone of
+another person is a 409, a blocked one a 401 with `code: "FIELD_DEVICE_BLOCKED"`. The session only opens
+`/sales/measurements/**` and `/auth/me` (else 403).
+
+| Route under `/sales/field-devices` | Who | Notes |
+|---|---|---|
+| GET `` | `sales:field_device:manage` | Phones with person, last contact, unsent jobs, state |
+| POST `/{id}/revoke` | same | `reason`. Refused at the next call and refresh; final |
+| POST `/{id}/decide` | same | `decision` recover or wipe; wiping needs `confirm: true` |
+| GET `/recovered?all` | same | Jobs handed in by blocked phones, with photo links |
+| POST `/recovered/{id}/accept`, `/dismiss` | same | Accept makes a new draft sheet, never changes an old one |
+| POST `/self/check-in` | the phone (id and secret) | `unsentJobs` → `state`, `action` (recover, wipe or null), `offlineDays`, `serverTime` |
+| PUT `/self/recovery/{jobId}`, POST `/self/recovery/{jobId}/photos`, `/self/recovery-done` | the phone | Only after the office chose recover. Repeats are harmless; `recovery-done` names the number of jobs and is refused if some are missing |
+| POST `/self/wiped`, `/self/signed-out` | the phone | Last word after emptying; the number of lost jobs goes to the audit log |

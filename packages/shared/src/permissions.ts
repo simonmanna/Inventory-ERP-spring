@@ -834,6 +834,8 @@ export const PERMISSIONS = {
     measurementAssign: 'sales:measurement:assign',
     /// Link the customer and make quotations from submitted measurements.
     measurementQuote: 'sales:measurement:quote',
+    /// The phones of field operators: block one, and recover or wipe what it still holds.
+    fieldDeviceManage: 'sales:field_device:manage',
     orderRead: 'sales:order:read',
     /// See every salesperson's quotations / orders (without it: own, unassigned and led team).
     orderReadAll: 'sales:order:read_all',
