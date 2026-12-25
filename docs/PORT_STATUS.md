@@ -2624,3 +2624,26 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Hub, notifications and the rule Test dialog follow the engine; department heads are now notified
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
+
+## Decision Center (ADR-S107, extension: no Nest counterpart)
+
+[Spec](spec/decision-center.md). Eight phases, DC-0 to DC-7, each with a review gate; migrations V880–V889. Off unless
+`ENABLE_DECISION_CENTER=true`.
+- [x] Direction approved by the owner (2026-12-22); long-term roadmap LR-1–LR-3 recorded, not authorized
+- [x] DC-0 foundation (V880, V881): module `decision`, seven `decision:*` permissions, data quality grade A–D, frozen
+  baselines with SHA-256 and verify, cost classes, settings, overview; screens `/decision`, `/decision/setup`.
+  Tests: `DecisionCenterIT` (reconciliation to `fs.profit-and-loss` / `fs.cash-flow` over 3 months and 2 branches,
+  verify, security and settings, authorization matrix), `DecisionMathTest`, `OverviewMathTest`, `DecisionIsolationTest`.
+  Awaiting the owner's gate review
+- [x] GET /api/v1/decision/overview, GET /api/v1/decision/data-quality — DecisionController
+- [x] GET/PUT /api/v1/decision/settings, GET /api/v1/decision/cost-classes, PUT /api/v1/decision/cost-classes/:accountId —
+  DecisionController
+- [x] GET/POST /api/v1/decision/baselines, GET /api/v1/decision/baselines/:id, POST /api/v1/decision/baselines/:id/verify —
+  BaselineController
+- [ ] DC-1 scenario engine, pricing and profitability simulator
+- [ ] DC-2 cash flow, working capital, expansion
+- [ ] DC-3 forecast engine and monitoring (needs the owner's decision on demo history)
+- [ ] DC-4 demand and customer intelligence
+- [ ] DC-5 insights and Business Health Scorecard
+- [ ] DC-6 goal-seek, Monte Carlo, optimization, Decision Register, Action Board
+- [ ] DC-7 AI advisor (off by default), executive brief
