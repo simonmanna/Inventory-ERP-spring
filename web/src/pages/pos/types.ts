@@ -103,13 +103,30 @@ export interface CashRegister {
 export interface CashMovementItem {
   id: string;
   movementType: string;
-  amount: string;
+  amount: string | null;
   reason: string | null;
   paymentMethod: string | null;
   paymentReference: string | null;
   performedBy: string | null;
   createdAt: string;
-  runningTotal: string;
+  /** Null, as the amount of a sale, a refund or change, on an open shift the caller closes blind. */
+  runningTotal: string | null;
+}
+
+/** ADR-S106: a movement of a drawer of another currency. `amount` is in `currency`; an adjustment is signed. */
+export interface CurrencyMovementItem {
+  id: string;
+  currency: string;
+  movementType: string;
+  amount: string | null;
+  baseAmount: string;
+  reason: string | null;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  performedBy: string | null;
+  createdAt: string;
+  /** Null, as the amount of a sale, a refund or change, on an open shift the caller closes blind. */
+  runningTotal: string | null;
 }
 
 export interface SessionDetail {
@@ -127,11 +144,15 @@ export interface SessionDetail {
   bankName: string | null;
   varianceReason: string | null;
   varianceStatus: string | null;
+  /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: import('@/features/pos/session-reconciliation').ReconCurrency[];
 }
 
 export interface MovementsResponse {
   session: SessionDetail;
   movements: CashMovementItem[];
+  /** ADR-S106: the movements of the drawers of other currencies, with a running total per currency. */
+  currencyMovements?: CurrencyMovementItem[];
 }
 
 export interface SessionHistoryItem {
@@ -206,6 +227,9 @@ export interface XReport {
     /** Net revenue, ex-tax. */
     netRevenue: string;
     taxTotal: string;
+    /** Everything taken back in this shift, incl. tax; `noReceiptReturns` is the part without a receipt (absent when none). */
+    refundedTotal?: string;
+    noReceiptReturns?: string;
     /** Revenue and VAT reversed by refunds rung in this shift. */
     refundedRevenue?: string;
     refundedTax?: string;
@@ -217,6 +241,8 @@ export interface XReport {
     discountTotal: string;
     /** Cash actually collected into the drawer. */
     cashCollected: string;
+    /** ADR-S106: change given out of the drawer for payments in other currencies (absent without any, null in a blind close). */
+    changeForOtherCurrencies?: string | null;
     overridesTotal: string;
     payInsTotal: string;
     payOutsTotal: string;
@@ -375,6 +401,106 @@ export interface CashierShiftSummaryRow {
   difference: string | null;
 }
 
+/** A line sold below cost, with the reason and who approved it. */
+export interface BelowCostRow {
+  invoiceId: string;
+  invoiceNumber: string;
+  saleDate: string | null;
+  status: string;
+  registerName: string | null;
+  cashierName: string | null;
+  description: string | null;
+  quantity: number;
+  /** What the line brought in, without tax. */
+  net: string;
+  /** Null for who may not see what items cost. */
+  cost: string | null;
+  loss: string | null;
+  reason: string | null;
+  approved: boolean;
+  approvedByName: string | null;
+  /** What was missing on a sale a till had already made offline. */
+  problem?: string | null;
+}
+
+/** A shift handed over in the middle of the day. */
+export interface ShiftHandoverRow {
+  handedOverAt: string;
+  registerId: string;
+  registerName: string | null;
+  outgoingSessionId: string | null;
+  outgoingCashierName: string | null;
+  incomingSessionId: string;
+  incomingCashierName: string | null;
+  approvedByName: string | null;
+  recordedByName: string | null;
+  shiftOpenedAt: string | null;
+  openingFloat: string | null;
+  expected: string | null;
+  counted: string | null;
+  difference: string | null;
+  varianceReason: string | null;
+  carriedCash: string;
+  carriedOpenOrders: number | null;
+  currencies?: Array<{ currency: string; expected?: string | number | null; counted?: string | number | null; difference?: string | number | null }>;
+}
+
+/** ADR-S106: a day of a till in another currency. Amounts are text in `currency`; a `…Value` is in the company's. */
+export interface CurrencyTakingsRow {
+  date: string;
+  registerId: string | null;
+  registerName: string | null;
+  currency: string;
+  decimals: number;
+  /** An open shift the caller closes blind: what it took and what the drawer holds is null. */
+  blind?: boolean;
+  opening: string | null;
+  taken: string | null;
+  takenValue: string | null;
+  changeGiven: string | null;
+  refunded: string | null;
+  cashIn: string;
+  cashOut: string;
+  banked: string;
+  countDifference: string;
+  /** Booked on the drawer's account by no till. */
+  other: string;
+  closing: string | null;
+  closingValue: string | null;
+  /** By card, mobile money or into a bank account in the currency: never in the drawer. */
+  otherwise: string;
+  otherwiseValue: string;
+  matches: boolean;
+  problems: string[];
+}
+
+/** ADR-S106: a payment a till took without a connection at a rate that was no longer in force. */
+export interface OldRateSale {
+  paymentId: string;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  registerName: string | null;
+  paidAt: string;
+  currency: string;
+  decimals: number;
+  amount: string;
+  rate: string;
+  rateInForce: string | null;
+  difference: string | null;
+}
+
+/** `GET /pos/reports/currency-takings`: the money the tills took in other currencies. */
+export interface CurrencyTakingsReport {
+  baseCurrency: string;
+  rows: CurrencyTakingsRow[];
+  /** What each drawer holds now, whatever days were asked for. */
+  drawers: Array<{
+    registerId: string | null; registerName: string | null; currency: string; decimals: number;
+    holds: string | null; value: string | null; blind?: boolean;
+  }>;
+  oldRates: OldRateSale[];
+}
+
 export interface WaiterReportRow {
   waiterName: string | null;
   orderNumber: string;
@@ -434,8 +560,21 @@ export type PaymentMethod = 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_c
 export interface PaymentTender {
   accountId?: string;
   method: PaymentMethod;
+  /** What the tender pays of the bill, in the company's currency. */
   amount: number;
   reference?: string;
+  /** ADR-S106: a tender in a till currency: the currency, how much of it was handed over, the buy rate row shown. */
+  tenderCurrency?: string;
+  /** With `tenderCurrency`: the amount in it. Alone: cash in the company's currency that is more than `amount`. */
+  tenderAmount?: number;
+  rateId?: string;
+}
+
+/** ADR-S106: one part of the change, as the settle routes take it (`rateId`: the sell rate row of another currency). */
+export interface ChangeLegInput {
+  currency: string;
+  amount: number;
+  rateId?: string;
 }
 
 /**
@@ -458,6 +597,10 @@ export interface CreditStatus {
   /** Headroom left, or null when there is no limit. */
   available: number | null;
   creditHold: boolean;
+  /** Whether a customer without a limit may buy on account (absent on an older server). */
+  allowUnlimited?: boolean;
+  /** Owed from before the company moved to this ERP and not in `outstanding` until that move is finished; absent without any. */
+  oldDebts?: number;
 }
 
 /* ============== Order → Invoice → Receipt (DDD split) ============== */

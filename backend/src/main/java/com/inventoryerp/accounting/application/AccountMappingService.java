@@ -26,8 +26,11 @@ public class AccountMappingService {
     private final EntityManager em;
     private final AccountResolverService accounts;
     private final AuditService audit;
+    private final InventoryValuationService valuation;
 
-    public AccountMappingService(EntityManager em, AccountResolverService accounts, AuditService audit) {
+    public AccountMappingService(EntityManager em, AccountResolverService accounts, AuditService audit,
+            InventoryValuationService valuation) {
+        this.valuation = valuation;
         this.em = em;
         this.accounts = accounts;
         this.audit = audit;
@@ -62,6 +65,9 @@ public class AccountMappingService {
     @Transactional
     public Map<String, Object> set(String key, String accountId, boolean force) {
         accounts.assertValidForMapping(key, accountId, force);
+        if ("stock_in_transit".equals(key)) {
+            valuation.assertTransitAccountFree(accountId);
+        }
         String organizationId = TenantContext.organizationId();
         designateControlAccount(organizationId, key, accountId);
         em.createNativeQuery("INSERT INTO \"AccountMapping\" (id, \"organizationId\", key, \"accountId\", \"updatedAt\")"

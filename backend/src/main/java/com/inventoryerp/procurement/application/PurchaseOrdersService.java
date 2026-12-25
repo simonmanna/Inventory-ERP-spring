@@ -11,6 +11,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.defined;
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
+import com.inventoryerp.accounting.application.ApOpenItemsSql;
 import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.accounting.application.CurrencyService;
 import com.inventoryerp.core.domain.Partner;
@@ -60,8 +61,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Purchase orders (port of {@code purchase-orders.service.ts}): register (approval gate → draft or active), receive
- * against the order (GRN + stock + GRNI voucher + cash settlement in one transaction), pay credit orders, update,
- * cancel, delete and activate. {@link #applyReceiptToPO} is the single writer of PO receipt status.
+ * against the order (GRN + stock + GRNI voucher in one transaction), pay, update, cancel, delete and activate.
+ * {@link #applyReceiptToPO} is the single writer of PO receipt status and {@link #pay} of its payment status: receiving
+ * goods never pays the supplier. {@code paymentType} is when an order is paid ({@code cash} = immediate, on receipt;
+ * {@code credit} = later), the {@code method} of a payment is how.
  */
 @Service
 public class PurchaseOrdersService {
@@ -107,22 +110,9 @@ public class PurchaseOrdersService {
         }
     }
 
-    /** {@code PayPODto}. */
+    /** {@code PayPODto}; {@code accountId} is the bank account or mobile-money wallet the money leaves. */
     public record PayInput(BigDecimal amount, String paidAt, String reference, String notes, String method,
-            String cashRegisterId, BigDecimal exchangeRate, String supplierBankAccountId) {
-
-        /** A payment naming no supplier bank account. */
-        public PayInput(BigDecimal amount, String paidAt, String reference, String notes, String method,
-                String cashRegisterId, BigDecimal exchangeRate) {
-            this(amount, paidAt, reference, notes, method, cashRegisterId, exchangeRate, null);
-        }
-
-        /** A payment without a stated exchange rate. */
-        public PayInput(BigDecimal amount, String paidAt, String reference, String notes, String method,
-                String cashRegisterId) {
-            this(amount, paidAt, reference, notes, method, cashRegisterId, null);
-        }
-    }
+            String cashRegisterId, BigDecimal exchangeRate, String supplierBankAccountId, String accountId) {}
 
     /** {@code UpdatePODto}. */
     public record UpdateInput(String description, String expectedDeliveryDate, String notes, String terms) {}
@@ -326,8 +316,7 @@ public class PurchaseOrdersService {
                     .params(id, orgId, orderNumber, dto.partnerId(), dto.branchId(), dto.description(),
                             SqlRows.ts(ProcurementSql.date(dto.expectedDeliveryDate())),
                             currency, rate, sub, taxes, total, dto.paymentType() != null ? dto.paymentType() : "cash",
-                            "credit".equals(dto.paymentType()) ? "not_paid" : null, dto.notes(), dto.terms(),
-                            dto.requestId(), dto.departmentId(), user()));
+                            "not_paid", dto.notes(), dto.terms(), dto.requestId(), dto.departmentId(), user()));
             List<Map<String, Object>> lines = new ArrayList<>();
             int idx = 0;
             for (LineInput ln : dto.lines()) {
@@ -395,11 +384,62 @@ public class PurchaseOrdersService {
 
     // ── Listing & detail ───────────────────────────────────────────────────
 
-    /** {@code GET /procurement/purchase-orders} filters. */
+    /** {@code GET /procurement/purchase-orders} filters; the last two as in {@link #withPayment}. */
     public record ListQuery(String status, String paymentType, String paymentStatus, String partnerId, String search,
-            int page, int pageSize, String dateFrom, String dateTo) {}
+            int page, int pageSize, String dateFrom, String dateTo, boolean toPay, String paymentState) {}
 
-    /** Paged orders (latest order date first) with the supplier's id and name. */
+    /** {@link #stocked} in SQL over {@code Product p}: the receipt vouchers (and stocks) these lines only. */
+    private static final String STOCKED_SQL = "p.\"trackInventory\" AND COALESCE(p.\"productType\"::text, '') <> 'service'";
+
+    /**
+     * What was received of the orders. {@code service}: lines that raised no payable, which only a supplier bill
+     * settles; {@code billed}: goods a supplier bill took over.
+     */
+    private static final String RECEIVED = "SELECT g.\"organizationId\" AS org, g.\"purchaseOrderId\" AS po, bool_or(("
+            + STOCKED_SQL + ") IS NOT TRUE AND l.quantity * l.\"unitCost\" > 0) AS service, bool_or(" + STOCKED_SQL
+            + " AND l.\"billedQuantity\" * l.\"unitCost\" > 0) AS billed FROM \"GoodsReceiptNote\" g JOIN"
+            + " \"GoodsReceiptLine\" l ON l.\"organizationId\" = g.\"organizationId\" AND l.\"goodsReceiptId\" = g.id"
+            + " LEFT JOIN \"Product\" p ON p.id = l.\"productId\" AND p.\"organizationId\" = g.\"organizationId\""
+            + " WHERE g.status = 'posted' AND g.\"deletedAt\" IS NULL GROUP BY 1, 2";
+
+    /** Whether nothing is open any more on the supplier bills of the orders. */
+    private static final String BILLS_SETTLED = "SELECT b.org, b.po, bool_and(d.\"amountResidual\" < 0.005) AS settled"
+            + " FROM (" + ProcurementSql.ORDER_BILLS + ") b JOIN \"Document\" d ON d.id = b.bill AND"
+            + " d.\"organizationId\" = b.org WHERE d.status::text NOT IN ('draft', 'cancelled') GROUP BY 1, 2";
+
+    /**
+     * The orders with two more columns, after {@code orderPayment} in {@code web/src/features/procurement/api.ts}.
+     *
+     * <p>{@code toPay}: something can be paid on the order now, that is goods received, not billed and not fully paid:
+     * the open items AP ageing shows for orders. {@code paymentState}: the recorded {@code paymentStatus} until the
+     * order is complete and nothing is left to pay on it. Then {@code on_bill} when a supplier bill that is still open
+     * took the goods over or when services were received, and {@code paid} once the bills are settled.
+     *
+     * @param orders   a query of purchase orders; its parameters come first, two organisation parameters follow
+     * @param perOrder look the facts up for each order, for the few of a page; else once for all orders, for a filter
+     */
+    private static String withPayment(String orders, boolean perOrder) {
+        String own = "coalesce(\"PurchaseOrder\".\"paymentStatus\"::text, 'not_paid')";
+        return "SELECT \"PurchaseOrder\".*, v.po IS NOT NULL AS \"toPay\", CASE WHEN"
+                + " \"PurchaseOrder\".\"paymentStatus\" = 'paid' OR \"PurchaseOrder\".status NOT IN"
+                + " ('received', 'closed') OR v.po IS NOT NULL THEN " + own
+                + " WHEN r.service OR r.billed AND b.settled IS NOT TRUE THEN"
+                + " 'on_bill' WHEN r.billed OR \"PurchaseOrder\".\"totalPaid\" > 0 THEN 'paid' ELSE " + own + " END AS"
+                + " \"paymentState\" FROM (" + orders + ") \"PurchaseOrder\""
+                + joined(ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES, "v", "v.po = \"PurchaseOrder\".id", perOrder)
+                + joined(RECEIVED, "r", "r.org = \"PurchaseOrder\".\"organizationId\" AND r.po = \"PurchaseOrder\".id",
+                        perOrder)
+                + joined(BILLS_SETTLED, "b", "b.org = \"PurchaseOrder\".\"organizationId\" AND b.po ="
+                        + " \"PurchaseOrder\".id", perOrder);
+    }
+
+    /** OFFSET 0 keeps the planner from turning the lookups of one page into a computation over all orders. */
+    private static String joined(String facts, String name, String on, boolean perOrder) {
+        return perOrder ? " LEFT JOIN LATERAL (SELECT * FROM (" + facts + ") " + name + " WHERE " + on + " OFFSET 0) "
+                + name + " ON true" : " LEFT JOIN (" + facts + ") " + name + " ON " + on;
+    }
+
+    /** Paged orders (latest order date first) with the supplier's id and name and where the payment stands. */
     @Transactional(readOnly = true)
     public Map<String, Object> list(ListQuery q) {
         int page = Math.max(1, q.page() == 0 ? 1 : q.page());
@@ -417,6 +457,17 @@ public class PurchaseOrdersService {
         if (notBlank(q.paymentStatus())) {
             where.append(" AND \"paymentStatus\" = ?::\"PaymentStatus\"");
             params.add(q.paymentStatus());
+        }
+        if (q.toPay()) {
+            // The open items AP ageing shows for orders, so the list and the ledger agree; a billed order is paid on its
+            // bill.
+            where.append(" AND id IN (SELECT v.po FROM (").append(ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES).append(") v)");
+            params.addAll(List.of(org(), org()));
+        }
+        if (notBlank(q.paymentState())) {
+            where.append(" AND id IN (SELECT x.id FROM (").append(withPayment("SELECT * FROM \"PurchaseOrder\" WHERE"
+                    + " \"organizationId\" = ?", false)).append(") x WHERE x.\"paymentState\" = ?)");
+            params.addAll(List.of(org(), org(), org(), q.paymentState()));
         }
         if (notBlank(q.partnerId())) {
             where.append(" AND \"partnerId\" = ?");
@@ -438,9 +489,17 @@ public class PurchaseOrdersService {
             where.append(" AND company_day(\"orderDate\") <= ?");
             params.add(BusinessZone.date(q.dateTo()));
         }
-        List<Map<String, Object>> data = SqlRows.list(PurchaseOrder.class, jdbc.sql("SELECT * FROM \"PurchaseOrder\""
-                + " WHERE" + where + " ORDER BY \"orderDate\" DESC LIMIT " + pageSize + " OFFSET "
-                + (page - 1) * pageSize).params(params));
+        List<Object> rowParams = new ArrayList<>(params);
+        rowParams.addAll(List.of(org(), org()));
+        List<Map<String, Object>> data = new ArrayList<>();
+        for (Map<String, Object> row : jdbc.sql(withPayment("SELECT * FROM \"PurchaseOrder\" WHERE" + where
+                + " ORDER BY \"orderDate\" DESC LIMIT " + pageSize + " OFFSET " + (page - 1) * pageSize, true)
+                + " ORDER BY \"orderDate\" DESC").params(rowParams).query().listOfRows()) {
+            Map<String, Object> po = SqlRows.as(PurchaseOrder.class, row);
+            po.put("toPay", row.get("toPay"));
+            po.put("paymentState", row.get("paymentState"));
+            data.add(po);
+        }
         // Gap fix h03-F10: the suppliers load once for the page (one query per order before).
         Map<String, Map<String, Object>> partners = new HashMap<>();
         String[] partnerIds = data.stream().map(po -> (String) po.get("partnerId")).filter(p -> p != null).distinct()
@@ -490,8 +549,17 @@ public class PurchaseOrdersService {
             r.put("lines", withVariants(receiptLines.getOrDefault((String) r.get("id"), new ArrayList<>())));
         }
         po.put("receipts", receipts);
-        po.put("payments", SqlRows.list(PurchasePayment.class, jdbc.sql("SELECT * FROM \"PurchasePayment\" WHERE"
-                + " \"purchaseOrderId\" = ? AND \"organizationId\" = ?").params(id, org())));
+        List<Map<String, Object>> payments = SqlRows.list(PurchasePayment.class, jdbc.sql("SELECT * FROM"
+                + " \"PurchasePayment\" WHERE \"purchaseOrderId\" = ? AND \"organizationId\" = ? ORDER BY \"paidAt\","
+                + " \"createdAt\", id").params(id, org()));
+        Map<String, String> accounts = new HashMap<>();
+        jdbc.sql("SELECT id, name FROM \"Account\" WHERE \"organizationId\" = ? AND id IN (SELECT \"accountId\" FROM"
+                + " \"PurchasePayment\" WHERE \"purchaseOrderId\" = ?)").params(org(), id)
+                .query(rs -> {
+                    accounts.put(rs.getString("id"), rs.getString("name"));
+                });
+        payments.forEach(p -> p.put("accountName", accounts.get(p.get("accountId"))));
+        po.put("payments", payments);
         po.put("request", po.get("requestId") == null ? null : SqlRows.one(PurchaseRequest.class,
                 jdbc.sql("SELECT * FROM \"PurchaseRequest\" WHERE id = ? AND \"organizationId\" = ?")
                         .params(po.get("requestId"), org())));
@@ -766,56 +834,9 @@ public class PurchaseOrdersService {
     }
 
     /**
-     * Cash purchase: settle exactly what one receipt vouchered to AP (Dr AP / Cr Cash) and record the drawer
-     * pay-out. Shared by {@link #receive} and the goods-receipt post. Runs in the caller's transaction.
+     * Receive products against an active / partially received PO. The receipt raises the payable; it never pays it, also
+     * on an order that is paid on receipt: the payment is its own step ({@link #pay}), recorded when it is made.
      */
-    void settleCashReceipt(String purchaseOrderId, BigDecimal settleAmount, String grnId, String receiptNumber,
-            Instant date) {
-        String orgId = org();
-        if (!(settleAmount.signum() > 0)) {
-            return;
-        }
-        jdbc.sql("SELECT id FROM \"PurchaseOrder\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
-                .params(purchaseOrderId, orgId).query().listOfRows();
-        Map<String, Object> po = SqlRows.one(PurchaseOrder.class, jdbc.sql("SELECT * FROM \"PurchaseOrder\" WHERE id = ?"
-                + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(purchaseOrderId, orgId));
-        if (po == null || !"cash".equals(po.get("paymentType"))) {
-            return;
-        }
-        // FX-2 G: the settlement is in this receipt's functional value, at the rate the receipt was valued at
-        BigDecimal grnRate = jdbc.sql("SELECT \"exchangeRate\" FROM \"GoodsReceiptNote\" WHERE id = ?").param(grnId)
-                .query(BigDecimal.class).optional().orElse(null);
-        BigDecimal rate = grnRate != null && grnRate.signum() > 0 ? grnRate : functionalRate(po);
-        BigDecimal poAmount = rate.compareTo(BigDecimal.ONE) == 0 ? settleAmount : Money.div(settleAmount, rate);
-        BigDecimal newTotalPaid = Money.dec(po.get("totalPaid")).add(poAmount);
-        jdbc.sql("UPDATE \"PurchaseOrder\" SET \"totalPaid\" = ?, \"paymentStatus\" = ?::\"PaymentStatus\", \"updatedAt\" = "
-                        + NOW + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
-                .params(newTotalPaid, newTotalPaid.compareTo(Money.dec(po.get("totalAmount"))) >= 0 ? "paid" : "partial",
-                        purchaseOrderId, orgId)
-                .update();
-        jdbc.sql("INSERT INTO \"PurchasePayment\" (id, \"organizationId\", \"purchaseOrderId\", amount, \"paidAt\","
-                        + " \"paidById\", reference, \"createdAt\", \"updatedAt\") VALUES (?, ?, ?, ?, " + NOW + ", ?, ?, "
-                        + NOW + ", " + NOW + ")")
-                .params(UUID.randomUUID().toString(), orgId, purchaseOrderId, poAmount, user(),
-                        "auto:GRN " + receiptNumber)
-                .update();
-        // GL: Dr AP / Cr Cash — relieve the payable the voucher just raised.
-        Map<String, Object> session = cashSession.findOpen(null);
-        if (session == null) {
-            throw ApiException.badRequest("Select an open cashier register for this cash purchase");
-        }
-        // Gap fix h03-F3: a foreign PO's settlement carries the PO currency and amount, like the voucher's AP line, so
-        // the currency open item it relieves is closed (an untagged line left it to FX revaluation).
-        Map<String, Object> paymentJournal = stockPosting.postPurchasePayment((String) session.get("id"),
-                (String) po.get("partnerId"), settleAmount, "cash", date, "purchase_order", purchaseOrderId,
-                "Cash purchase " + po.get("orderNumber") + " · GRN " + receiptNumber,
-                "purchase_payment:goods_receipt:" + grnId, (String) po.get("currencyCode"), poAmount);
-        // Drawer artifact: the till's expected cash reflects the withdrawal. GL already done.
-        cashSession.recordExternalPayOut((String) session.get("id"), settleAmount,
-                "Cash purchase PO " + po.get("orderNumber"), (String) paymentJournal.get("id"));
-    }
-
-    /** Receive products against an active / partially received PO. */
     public Map<String, Object> receive(String id, ReceiveInput dto) {
         String orgId = org();
         if (dto.warehouseId() == null || dto.warehouseId().isEmpty()) {
@@ -993,10 +1014,6 @@ public class PurchaseOrdersService {
             stockPosting.postReceiptVoucher((String) po.get("partnerId"), receiptNet, receiptTax, date, "goods_receipt",
                     grnId, "Goods received " + receiptNumber + " · PO " + po.get("orderNumber"),
                     "receipt_voucher:goods_receipt:" + grnId, (String) po.get("currencyCode"), rate);
-            // 7. Cash purchase: settle only what this receipt vouchered.
-            if ("cash".equals(po.get("paymentType"))) {
-                settleCashReceipt(id, receiptNet.add(receiptTax), grnId, receiptNumber, date);
-            }
             audit.recordInTx(AuditInput.of("PurchaseOrder", id, "receive", null, Obj.of("receiptNumber", receiptNumber,
                     "status", newStatus, "linesReceived", dto.lines().size())));
             return Obj.of("grn", grn, "status", newStatus);
@@ -1111,9 +1128,12 @@ public class PurchaseOrdersService {
                 + " AND \"deletedAt\" IS NULL").params(productId, orgId));
     }
 
-    // ── Step 3: Register Payment (credit purchases only) ───────────────────
+    // ── Step 3: Register Payment ───────────────────────────────────────────
 
-    /** Manual payment on a credit PO: Dr AP / Cr Cash|Bank (+ drawer pay-out for cash). */
+    /**
+     * Record a payment made to the supplier for received goods, on an order of either payment type: Dr AP / Cr the
+     * account the money left (+ drawer pay-out for cash). The only writer of an order's payment status.
+     */
     public Map<String, Object> pay(String id, PayInput dto) {
         String orgId = org();
         requireOwned(id);
@@ -1140,7 +1160,7 @@ public class PurchaseOrdersService {
             BigDecimal owed = f.owed();
             BigDecimal rate = f.rate();
             if (f.received().signum() <= 0) {
-                throw ApiException.badRequest(NOTHING_RECEIVED);
+                throw ApiException.badRequest(billOnly(id, orgId).signum() > 0 ? BILL_ONLY : NOTHING_RECEIVED);
             }
             if (f.payable().compareTo(new BigDecimal("0.005")) < 0) {
                 throw ApiException.badRequest(ALL_BILLED);
@@ -1171,6 +1191,12 @@ public class PurchaseOrdersService {
             paymentControls.runGuards(partnerId, List.of());
             paymentControls.assertPayable(partnerId);
             String bankAccountId = paymentControls.bankAccount(partnerId, method, dto.supplierBankAccountId());
+            Map<String, Object> session = "cash".equals(method) ? cashSession.findOpen(dto.cashRegisterId()) : null;
+            if ("cash".equals(method) && session == null) {
+                throw ApiException.badRequest("Select an open register for this cash payment");
+            }
+            String funds = stockPosting.purchasePaymentAccount(method, dto.accountId(),
+                    session == null ? null : (String) session.get("id"));
             String approvalId = paymentControls.requireApproval(partnerId, functionalAmount, method);
             amount[0] = payAmount;
             BigDecimal amountDec = payAmount;
@@ -1180,9 +1206,9 @@ public class PurchaseOrdersService {
 
             Map<String, Object> payment = SqlRows.one(PurchasePayment.class, jdbc.sql("INSERT INTO \"PurchasePayment\""
                             + " (id, \"organizationId\", \"purchaseOrderId\", amount, \"paidAt\", \"paidById\", reference,"
-                            + " notes, \"createdAt\", \"updatedAt\") VALUES (?, ?, ?, ?, " + (paidAt != null ? "?" : NOW)
-                            + ", ?, ?, ?, " + NOW + ", " + NOW + ") RETURNING *")
-                    .params(paymentParams(orgId, id, amountDec, paidAt, dto)));
+                            + " notes, method, \"accountId\", \"createdAt\", \"updatedAt\") VALUES (?, ?, ?, ?, "
+                            + (paidAt != null ? "?" : NOW) + ", ?, ?, ?, ?, ?, " + NOW + ", " + NOW + ") RETURNING *")
+                    .params(paymentParams(orgId, id, amountDec, paidAt, dto, method, funds)));
             if (bankAccountId != null) {
                 jdbc.sql("UPDATE \"PurchasePayment\" SET \"supplierBankAccountId\" = ? WHERE id = ?")
                         .params(bankAccountId, payment.get("id")).update();
@@ -1194,10 +1220,6 @@ public class PurchaseOrdersService {
                             + " AND \"deletedAt\" IS NULL")
                     .params(newTotalPaid, newPaymentStatus, id, orgId).update();
 
-            Map<String, Object> session = "cash".equals(method) ? cashSession.findOpen(dto.cashRegisterId()) : null;
-            if ("cash".equals(method) && session == null) {
-                throw ApiException.badRequest("Select an open register for this cash payment");
-            }
             // FX-3: a foreign PO is settled at the payment-date rate (stated, else the table under the payment_out
             // policy). AP is relieved at the receipts' carrying rate; the functional cash paid differs by realised FX.
             Instant payDate = paidAt != null ? paidAt : nowMs();
@@ -1220,8 +1242,7 @@ public class PurchaseOrdersService {
                         + " \"fxAmount\" = ? WHERE id = ?").params(poCcy, payRate.rate(), rate, fx, payment.get("id"))
                         .update();
             }
-            Map<String, Object> paymentJournal = stockPosting.postPurchasePayment(
-                    session == null ? null : (String) session.get("id"), (String) po.get("partnerId"), functionalAmount,
+            Map<String, Object> paymentJournal = stockPosting.postPurchasePayment(funds, partnerId, functionalAmount,
                     method, payDate, "purchase_order", id,
                     "Payment PO " + po.get("orderNumber") + (dto.reference() != null && !dto.reference().isEmpty()
                             ? " · " + dto.reference() : ""),
@@ -1232,7 +1253,7 @@ public class PurchaseOrdersService {
                         "Payment PO " + po.get("orderNumber"), (String) paymentJournal.get("id"));
             }
             audit.recordInTx(AuditInput.of("PurchaseOrder", id, "update", null, Obj.of("paymentStatus",
-                    newPaymentStatus, "amountPaid", JsNumbers.js(amount[0]), "method", method)));
+                    newPaymentStatus, "amountPaid", JsNumbers.js(amount[0]), "method", method, "accountId", funds)));
             return payment;
         });
         events.publish("purchase_order.paid", Obj.of("organizationId", orgId, "orderId", id, "amount",
@@ -1242,6 +1263,8 @@ public class PurchaseOrdersService {
 
     private static final String NOTHING_RECEIVED = "Nothing has been received on this purchase order yet — receive the"
             + " goods (or post the supplier bill) before paying";
+    private static final String BILL_ONLY = "Services and items not kept in stock are paid on the supplier bill — enter"
+            + " the bill and pay it there";
     private static final String ALL_BILLED = "The goods received on this purchase order have been billed — pay the"
             + " supplier bill instead";
     private static final String NOTHING_OWED = "Nothing is owed to this supplier in the ledger — returns, credits or"
@@ -1286,11 +1309,14 @@ public class PurchaseOrdersService {
         return new PayFigures(received, billed, claimed, paidToDate, applied, payable, remaining, owed, rate);
     }
 
-    /** Why the order takes no manual payment at all, or {@code null}. */
+    /** The bank accounts and mobile-money wallets a payment can name ({@link #pay}), for the Pay screen. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> paymentAccounts() {
+        return stockPosting.purchasePaymentAccounts();
+    }
+
+    /** Why the order takes no payment at all, or {@code null}. */
     private static String payStatusRefusal(Map<String, Object> po) {
-        if (!"credit".equals(po.get("paymentType"))) {
-            return "Only credit purchases can accept manual payments";
-        }
         if ("cancelled".equals(po.get("status"))) {
             return "Cannot pay a cancelled PO";
         }
@@ -1311,11 +1337,12 @@ public class PurchaseOrdersService {
         String orgId = org();
         Map<String, Object> po = requireOwned(id);
         PayFigures f = payFigures(po, orgId);
+        BigDecimal billOnly = billOnly(id, orgId);
         String message = payStatusRefusal(po);
         BigDecimal now = f.payableNow();
         if (message == null) {
             if (f.received().signum() <= 0) {
-                message = NOTHING_RECEIVED;
+                message = billOnly.signum() > 0 ? BILL_ONLY : NOTHING_RECEIVED;
             } else if (f.payable().compareTo(new BigDecimal("0.005")) < 0) {
                 message = ALL_BILLED;
             } else if (now.signum() <= 0) {
@@ -1331,6 +1358,7 @@ public class PurchaseOrdersService {
         out.put("totalAmount", JsNumbers.dec(Money.dec(po.get("totalAmount"))));
         out.put("received", JsNumbers.dec(f.received()));
         out.put("billed", JsNumbers.dec(f.billed()));
+        out.put("billOnly", JsNumbers.dec(billOnly));
         out.put("claimed", JsNumbers.dec(f.claimed()));
         out.put("paid", JsNumbers.dec(f.paidToDate()));
         out.put("appliedToBills", JsNumbers.dec(f.appliedToBills()));
@@ -1351,12 +1379,24 @@ public class PurchaseOrdersService {
         // Blocker fix 2026-11-17 (B2): only lines the receipt actually vouchered — stocked products, the predicate of
         // stocked() in GoodsReceiptsService.post. A service line raises no AP at receipt; its bill is the payable, so
         // counting it here let the PO route pay it a second time.
+        return receivedValue(poId, orgId, STOCKED_SQL);
+    }
+
+    /**
+     * Value of the received lines that raise no payable at receipt (services, items not kept in stock, lines without a
+     * product), in the PO currency: they are paid on a supplier bill only.
+     */
+    private BigDecimal billOnly(String poId, String orgId) {
+        return receivedValue(poId, orgId, "(" + STOCKED_SQL + ") IS NOT TRUE");
+    }
+
+    private BigDecimal receivedValue(String poId, String orgId, String lines) {
         return Money.dec(jdbc.sql("SELECT COALESCE(SUM(l.quantity * l.\"unitCost\" * (1 + COALESCE(pl.\"taxRate\", 0) / 100)),"
                 + " 0) FROM \"GoodsReceiptLine\" l JOIN \"GoodsReceiptNote\" g ON g.id = l.\"goodsReceiptId\""
-                + " JOIN \"Product\" p ON p.id = l.\"productId\" AND p.\"organizationId\" = g.\"organizationId\""
+                + " LEFT JOIN \"Product\" p ON p.id = l.\"productId\" AND p.\"organizationId\" = g.\"organizationId\""
                 + " LEFT JOIN \"PurchaseOrderLine\" pl ON pl.id = l.\"purchaseOrderLineId\" WHERE g.\"organizationId\" = ?"
                 + " AND g.\"purchaseOrderId\" = ? AND g.status = 'posted' AND g.\"deletedAt\" IS NULL"
-                + " AND " + STOCKED_SQL).params(orgId, poId).query(BigDecimal.class).single());
+                + " AND " + lines).params(orgId, poId).query(BigDecimal.class).single());
     }
 
     /**
@@ -1379,9 +1419,6 @@ public class PurchaseOrdersService {
                 .query(BigDecimal.class).single());
     }
 
-    /** {@link #stocked} in SQL over {@code Product p}: the receipt vouchers (and stocks) these lines only. */
-    private static final String STOCKED_SQL = "p.\"trackInventory\" AND COALESCE(p.\"productType\"::text, '') <> 'service'";
-
     /** Receipt-priced value of the PO's received quantity that supplier bills have taken over (ACR-2). */
     private BigDecimal billedVouchered(String poId, String orgId) {
         return Money.dec(jdbc.sql("SELECT COALESCE(SUM(LEAST(l.\"billedQuantity\", l.quantity) * l.\"unitCost\" * (1 +"
@@ -1400,7 +1437,8 @@ public class PurchaseOrdersService {
                 .query(BigDecimal.class).single());
     }
 
-    private static Object[] paymentParams(String orgId, String id, BigDecimal amount, Instant paidAt, PayInput dto) {
+    private static Object[] paymentParams(String orgId, String id, BigDecimal amount, Instant paidAt, PayInput dto,
+            String method, String funds) {
         List<Object> p = new ArrayList<>(List.of(UUID.randomUUID().toString(), orgId, id, amount));
         if (paidAt != null) {
             p.add(SqlRows.ts(paidAt));
@@ -1408,6 +1446,8 @@ public class PurchaseOrdersService {
         p.add(user());
         p.add(dto.reference());
         p.add(dto.notes());
+        p.add(method);
+        p.add(funds);
         return p.toArray();
     }
 

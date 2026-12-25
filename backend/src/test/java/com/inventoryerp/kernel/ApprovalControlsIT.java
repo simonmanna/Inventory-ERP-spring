@@ -223,8 +223,8 @@ class ApprovalControlsIT extends ApiTestSupport {
         JsonNode rules = okAs(senior, 200, "GET", "/approval-controls/sod-rules", null);
         // + supplier_claim_settlement, stock_write_off, inventory_valuation, landed_cost_approval, sales_return;
         // Wave C (C5): + journal_reversal, vat_settlement, bank_statement_signoff; Wave D (D6): + pos_write_off,
-        // stored_value_write_off; Wave D13: + cash_session_reconcile
-        assertThat(rules).hasSize(18);
+        // stored_value_write_off; Wave D13: + cash_session_reconcile; ADR-S108: + opening_balance
+        assertThat(rules).hasSize(19);
         Res off = call("PUT", "/approval-controls/sod-rules/" + SegregationOfDutiesService.WEIGHBRIDGE_EXCEPTION,
                 Map.of("isActive", false), senior.token());
         assertThat(off.status()).isEqualTo(400);

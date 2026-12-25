@@ -49,7 +49,20 @@ public class PosController {
             // ADR-S099: restaurant service charge (partial patches merge into the stored setting).
             @Valid ServiceChargeSettings serviceCharge,
             // R-series: retail till settings (partial patches merge into the stored setting).
-            @Valid RetailSettingsRequest retail) {}
+            @Valid RetailSettingsRequest retail,
+            // ADR-S106: tills that take other currencies (partial patches merge into the stored setting).
+            @Valid MultiCurrencySettingsRequest multiCurrency) {}
+
+    /**
+     * ADR-S106 {@code multiCurrency} setting: how a refund of a sale paid in another currency may be paid out, and from
+     * which age on a till shows its rate as an old one (hours, 0 = never).
+     */
+    public record MultiCurrencySettingsRequest(
+            List<@OneOf({"base_original", "tender_original", "tender_current"}) String> refundPolicies,
+            @OneOf({"base_original", "tender_original", "tender_current"}) String defaultRefundPolicy,
+            @Min(value = 0, message = "multiCurrency.rateOldAfterHours must not be less than 0")
+            @Max(value = 720, message = "multiCurrency.rateOldAfterHours must not be greater than 720")
+            Integer rateOldAfterHours) {}
 
     /** R-series {@code retail} setting (docs/spec/pos-retail.md); every field optional. */
     public record RetailSettingsRequest(
@@ -62,6 +75,8 @@ public class PosController {
             @Max(value = 3650, message = "retail.returnWindowDays must not be greater than 3650") Integer returnWindowDays,
             Boolean refundToStoreCredit,
             Boolean noSaleRequiresApproval,
+            // a sale below cost needs a manager's approval and a reason
+            Boolean belowCostRequiresApproval,
             Boolean autoPrintReceipt,
             Boolean taxExemptCustomers,
             @OneOf({"off", "store_credit", "any"}) String noReceiptReturns) {}
@@ -103,7 +118,8 @@ public class PosController {
             @NotNull(message = STR) String operationKey,
             @NotNull(message = STR) String endpoint,
             @NotNull(message = OBJ) Map<String, Object> payload,
-            @OneOf({"discount", "price_change", "void", "manual_refund", "write_off"}) String overrideKind) {}
+            @OneOf({"discount", "price_change", "below_cost", "void", "manual_refund", "write_off"})
+            String overrideKind) {}
 
     private final PosSettingsService settings;
     private final PosOverridesService overrides;
@@ -119,7 +135,7 @@ public class PosController {
     @GetMapping("/settings")
     @RequirePermissions(Permissions.POS__READ)
     public Map<String, Object> getSettings() {
-        return settings.getPosSettings();
+        return settings.getTillSettings();
     }
 
     @PostMapping("/operation-approval")

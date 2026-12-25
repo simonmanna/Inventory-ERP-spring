@@ -455,6 +455,21 @@ public class ApprovalsService {
      */
     @Transactional
     public Map<String, Object> decide(String requestId, String status, String comment) {
+        return decide(requestId, status, comment, events::publish);
+    }
+
+    /**
+     * ADR-S108: as {@link #decide(String, String, String)}, for a caller that acts on the decision in the same
+     * transaction and can still be refused: the decision is announced when that transaction commits. If it rolls back,
+     * nobody hears of a decision that was never taken.
+     */
+    @Transactional
+    public Map<String, Object> decideWithin(String requestId, String status, String comment) {
+        return decide(requestId, status, comment, events::publishOnCommit);
+    }
+
+    private Map<String, Object> decide(String requestId, String status, String comment,
+            java.util.function.BiConsumer<String, Map<String, Object>> announce) {
         String userId = TenantContext.userId();
         if (userId == null) {
             throw ApiException.badRequest("Not authenticated");
@@ -568,12 +583,12 @@ public class ApprovalsService {
         if (advancedTo != null) {
             Map<String, Object> ev = event(orgId, req);
             ev.put("stepOrder", advancedTo);
-            events.publish("approval.step_advanced", ev);
+            announce.accept("approval.step_advanced", ev);
         }
         if (nextStatus != ApprovalStatus.PENDING) {
             Map<String, Object> ev = event(orgId, req);
             ev.put("status", nextStatus.value());
-            events.publish("approval.decided", ev);
+            announce.accept("approval.decided", ev);
         }
         Map<String, Object> nv = new LinkedHashMap<>();
         nv.put("status", nextStatus.value());
@@ -729,6 +744,23 @@ public class ApprovalsService {
     public void withdraw(String requestId, String reason) {
         int n = em.createNativeQuery("UPDATE \"ApprovalRequest\" SET status = 'cancelled', \"updatedAt\" = now()"
                         + " WHERE id = ?1 AND \"organizationId\" = ?2 AND status = 'pending'")
+                .setParameter(1, requestId).setParameter(2, TenantContext.organizationId()).executeUpdate();
+        if (n > 0) {
+            audit.recordInTx(AuditInput.of("ApprovalRequest", requestId, "cancel", null,
+                    java.util.Map.of("status", "cancelled", "reason", reason)));
+        }
+    }
+
+    /**
+     * ADR-S108: the document changed, so nothing decided about it before counts any more: a request that waits is
+     * withdrawn and an approval that was given but not used yet is cancelled. No-op when it was refused or used;
+     * audited.
+     */
+    @Transactional
+    public void supersede(String requestId, String reason) {
+        int n = em.createNativeQuery("UPDATE \"ApprovalRequest\" SET status = 'cancelled', \"updatedAt\" = now()"
+                        + " WHERE id = ?1 AND \"organizationId\" = ?2 AND status IN ('pending', 'approved')"
+                        + " AND \"consumedAt\" IS NULL")
                 .setParameter(1, requestId).setParameter(2, TenantContext.organizationId()).executeUpdate();
         if (n > 0) {
             audit.recordInTx(AuditInput.of("ApprovalRequest", requestId, "cancel", null,

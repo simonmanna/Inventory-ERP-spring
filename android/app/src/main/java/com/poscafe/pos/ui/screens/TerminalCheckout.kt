@@ -23,6 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.poscafe.pos.ui.theme.LocalPosAccents
 import androidx.compose.material.icons.outlined.Loyalty
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -83,6 +87,10 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.tween
 
 // =====================================================================
 // Checkout
@@ -113,9 +121,11 @@ internal fun CheckoutSheet(
     /** Configured tiles; when empty the legacy fixed tiles are shown. */
     methods: List<com.poscafe.pos.data.local.entity.PaymentMethodEntity>,
     onDismiss: () -> Unit,
+    /** ADR-S106: how cash is rounded here, and the other currencies this till takes right now. */
+    desk: PaymentDesk,
     /** Review M2: offer a tip (the server's `tips` capability is on). */
     tipsEnabled: Boolean = false,
-    onCharge: (tenders: List<SaleRepository.Tender>, tip: SaleRepository.Tip?) -> Unit,
+    onCharge: (tenders: List<SaleRepository.Tender>, tip: SaleRepository.Tip?, change: List<TillCurrencyEngine.ChangeLeg>) -> Unit,
 ) {
     // Split tender: legs accumulate until they cover the total. The common
     // single-payment case is still one tap — the amount field is prefilled to
@@ -123,11 +133,19 @@ internal fun CheckoutSheet(
     val legs = remember { mutableStateListOf<SaleRepository.Tender>() }
     // Review M2: a tip is collected with the payment but never changes the bill.
     var tipText by remember { mutableStateOf("") }
-    var tipError by remember { mutableStateOf<String?>(null) }
     val tipAmount = if (tipsEnabled) tipText.toDoubleOrNull()?.takeIf { it > 0 } ?: 0.0 else 0.0
-    val due = Money.sum(listOf(total, tipAmount))
-    val paid = Money.sum(legs.map { it.amount })
-    val remaining = Money.sum(listOf(due, -paid)).coerceAtLeast(0.0)
+    val tip = java.math.BigDecimal.valueOf(tipAmount)
+    val sums = remember(total, tipAmount, desk) { PaymentSums(total, tipAmount, desk) }
+    // A rate changed, or grew too old, while the payment was being taken: what was counted at it is taken off again.
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(desk) {
+        val gone = legs.filterNot(desk::holdsRateOf)
+        if (gone.isNotEmpty()) {
+            legs.removeAll(gone)
+            val codes = gone.mapNotNull { it.currency }.distinct().joinToString()
+            notice = if (desk.blocked != null) "The payment in $codes was taken off." else "The $codes rate changed. Take that payment again at the new rate."
+        }
+    }
 
     var method by remember { mutableStateOf("cash") }
     // The configured tile picked (its receiving account travels with the tender).
@@ -138,24 +156,61 @@ internal fun CheckoutSheet(
     var tileId by remember(tiles) { mutableStateOf(tiles.firstOrNull { it.kind == "cash" }?.id ?: tiles.firstOrNull()?.id) }
     val tile = tiles.firstOrNull { it.id == tileId }
     LaunchedEffect(tile) { tile?.let { method = it.kind } }
-    var tendered by remember(remaining) { mutableStateOf(Money.input(remaining)) }
-    var reference by remember { mutableStateOf("") }
-    val pending = tendered.toDoubleOrNull() ?: 0.0
-    val covered = remaining < Money.minor / 2
-    val wouldCover = Money.sum(listOf(paid, pending)) >= due - Money.minor / 2
-    // Change is only meaningful on a cash overpay.
-    val change = Money.sum(listOf(paid, pending, -due)).let { if (it > 0 && method == "cash") it else 0.0 }
-    /** The tip rides on the last leg that can carry one (cash, card, mobile money, bank). */
-    fun finish(all: List<SaleRepository.Tender>) {
-        if (tipAmount <= 0.0) { onCharge(all, null); return }
-        val carrier = all.lastOrNull { it.method in SaleRepository.TIP_METHODS }
-        if (carrier == null || (carrier.method != "cash" && carrier.amount < tipAmount)) {
-            tipError = "Take the tip with a cash, card, mobile money or bank payment."
-            return
-        }
-        tipError = null
-        onCharge(all, SaleRepository.Tip(tipAmount, carrier.method))
+
+    // ADR-S106: the currency of the payment being typed, null for the company's. An account held in another currency
+    // decides it; for cash the cashier picks it.
+    val held = tile?.takeIf { it.kind == method }?.accountCurrency
+    var cashCurrency by remember { mutableStateOf<String?>(null) }
+    val code = held ?: cashCurrency?.takeIf { c -> method == "cash" && desk.cash.any { it.code == c } }
+    val currency = desk.currency(code)
+    val rate = currency?.buy
+    val decimals = currency?.decimals ?: desk.terms.decimals
+
+    val remaining = sums.remaining(legs, method, code != null)
+    val covered = legs.isNotEmpty() && sums.result(legs).complete
+    var tendered by remember(remaining, code, rate?.rateId) {
+        mutableStateOf(when {
+            code == null -> TillCurrencyEngine.input(remaining)
+            rate == null -> ""
+            // an account gives no change: at most what is owed; notes cover it
+            held != null -> TillCurrencyEngine.input(TillCurrencyEngine.amountWithin(remaining, rate.rate, decimals, desk.terms.decimals))
+            else -> TillCurrencyEngine.input(TillCurrencyEngine.amountCovering(remaining, rate.rate, decimals, desk.terms.decimals))
+        })
     }
+    var reference by remember { mutableStateOf("") }
+    val pending = tendered.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+    val amountError = when {
+        covered -> null
+        // the server takes a card in the company's currency only, whatever its account is held in
+        held != null && method !in TillCurrencyEngine.FOREIGN_METHODS ->
+            "${TillPayment.ownCurrencyOnly(method, desk.base.code)}, and the account of ${tile?.label} is held in $held. Choose another payment."
+        held != null && rate == null -> desk.blocked ?: "There is no $held rate on this till. Choose another payment, or sync."
+        code != null -> TillCurrencyEngine.decimalsProblem(pending, code, decimals)
+        // money of another currency may come next to it, and then only amounts that can be handed over are booked
+        desk.offered.isNotEmpty() -> listOf(pending, tip).firstNotNullOfOrNull { TillCurrencyEngine.decimalsProblem(it, desk.base.code, decimals) }
+        else -> null
+    }
+    val leg = if (covered || pending.signum() <= 0 || amountError != null) null else SaleRepository.Tender(
+        method = method,
+        amount = (if (rate == null) pending else TillCurrencyEngine.valueAt(pending, rate.rate, desk.terms.decimals)).toDouble(),
+        reference = reference.takeIf { it.isNotBlank() },
+        accountId = tile?.accountId.takeIf { tile?.kind == method },
+        currency = code,
+        tenderAmount = pending.takeIf { code != null },
+        rateId = rate?.rateId,
+        rate = rate?.rate,
+    )
+    val taken = legs + listOfNotNull(leg)
+    val open = sums.result(taken)
+    // The change: the first way (all in the company's currency) unless the cashier picks another or types a split.
+    val ways = if (open.complete && open.problem == null) sums.changeWays(open) else emptyList()
+    var way by remember(open.changeDue, open.settled.overCurrency) { mutableStateOf<String?>(null) }
+    val split = remember(open.changeDue, open.settled.overCurrency) { mutableStateMapOf<String, String>() }
+    val typed = if (way != SPLIT_CHANGE) null else sums.typedChange(open, split.mapNotNull { (c, v) -> v.toBigDecimalOrNull()?.let { c to it } }.toMap())
+    val change = typed?.legs ?: (ways.firstOrNull { it.key == way } ?: ways.firstOrNull())?.legs.orEmpty()
+    val problem = amountError ?: open.problem ?: typed?.error ?: if (open.complete) sums.result(taken, change).problem else null
+    val dueNow = sums.toCollect(legs, method, code != null)
+    val bill = sums.bill
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -178,18 +233,30 @@ internal fun CheckoutSheet(
             ) {
                 Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Amount due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(Money.format(total), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        Money.format(dueNow.subtract(tip).toDouble()),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    // Cash is handed over in whole steps; anything else pays the bill as it is.
+                    if (dueNow.compareTo(bill) != 0) {
+                        Text(
+                            "Rounded for cash from ${Money.format(bill.subtract(tip).toDouble())}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (tipAmount > 0) {
                         Spacer(Modifier.height(8.dp))
                         KVRow("Tip", Money.format(tipAmount))
-                        KVRow("To collect", Money.format(due), emphasize = true)
+                        KVRow("To collect", Money.format(dueNow.toDouble()), emphasize = true)
                     }
                     if (legs.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        KVRow("Paid", Money.format(paid))
+                        KVRow("Paid", Money.format(sums.paid(legs).toDouble()))
                         KVRow(
                             "Remaining",
-                            Money.format(remaining),
+                            Money.format(remaining.toDouble()),
                             emphasize = true,
                             valueColor = if (covered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         )
@@ -211,7 +278,7 @@ internal fun CheckoutSheet(
                         val amount = if (pct == 0) "" else Money.input(total * pct / 100.0)
                         val selected = tipText == amount
                         Surface(
-                            onClick = { tipText = amount; tipError = null },
+                            onClick = { tipText = amount },
                             shape = RoundedCornerShape(999.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -225,17 +292,13 @@ internal fun CheckoutSheet(
                     }
                     OutlinedTextField(
                         value = tipText,
-                        onValueChange = { v -> tipText = v.filter { c -> c.isDigit() || c == '.' }; tipError = null },
+                        onValueChange = { v -> tipText = v.filter { c -> c.isDigit() || c == '.' } },
                         label = { Text("Tip amount") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.width(160.dp),
+                        modifier = Modifier.width(160.dp).testTag("tip"),
                     )
-                }
-                tipError?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
 
@@ -245,11 +308,19 @@ internal fun CheckoutSheet(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        methods.firstOrNull { it.kind == leg.method && it.accountId == leg.accountId }?.label ?: tenderLabel(leg.method),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            methods.firstOrNull { it.kind == leg.method && it.accountId == leg.accountId }?.label ?: tenderLabel(leg.method),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (leg.currency != null && leg.tenderAmount != null && leg.rate != null) {
+                            Text(
+                                "${TillCurrencyEngine.text(leg.tenderAmount, leg.currency)} at ${TillCurrencyEngine.input(leg.rate)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     Text(Money.format(leg.amount), style = MaterialTheme.typography.bodyMedium)
                     IconButton(onClick = { legs.removeAt(i) }) {
                         Icon(Icons.Outlined.DeleteOutline, "Remove", tint = MaterialTheme.colorScheme.error)
@@ -290,29 +361,54 @@ internal fun CheckoutSheet(
                 }
 
                 Spacer(Modifier.height(16.dp))
+                if (method == "cash" && desk.cash.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CurrencyChip(desk.base.code, code == null) { cashCurrency = null }
+                        desk.cash.forEach { c -> CurrencyChip(c.code, code == c.code) { cashCurrency = c.code; notice = null } }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (method == "cash") {
+                    (desk.blocked ?: desk.nextShift.takeIf { it.isNotEmpty() }
+                        ?.let { "${it.joinToString(" and ")} can be taken from the next shift on: this one was opened without a float in it." })
+                        ?.let {
+                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                }
                 OutlinedTextField(
                     value = tendered,
                     onValueChange = { tendered = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text(if (method == "cash") "Amount tendered" else "Amount") },
+                    label = { Text((if (method == "cash") "Amount tendered" else "Amount") + (code?.let { " in $it" } ?: "")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = MaterialTheme.shapes.medium,
                     textStyle = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("tendered"),
                 )
+                if (currency != null && rate != null) {
+                    Spacer(Modifier.height(6.dp))
+                    RateLine(currency, rate, pending, desk)
+                }
                 if (method == "cash") {
+                    val quick = if (currency == null || rate == null) quickCashAmounts(remaining.toDouble()).map { java.math.BigDecimal.valueOf(it) }
+                        else TillCurrencyEngine.quickAmounts(
+                            TillCurrencyEngine.amountCovering(remaining, rate.rate, decimals, desk.terms.decimals), currency.faces)
                     Spacer(Modifier.height(10.dp))
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        quickCashAmounts(remaining).forEach { amt ->
+                        quick.forEach { amt ->
                             Surface(
-                                onClick = { tendered = Money.input(amt) },
+                                onClick = { tendered = TillCurrencyEngine.input(amt) },
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
                                 Text(
-                                    Money.bare(amt),
+                                    if (code == null) Money.bare(amt.toDouble()) else TillCurrencyEngine.text(amt, code),
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 )
@@ -320,7 +416,7 @@ internal fun CheckoutSheet(
                         }
                     }
                 }
-                if (due > 0) {
+                if (dueNow.signum() > 0 && (code == null || rate != null)) {
                     Spacer(Modifier.height(10.dp))
                     Row(
                         Modifier.fillMaxWidth(),
@@ -330,7 +426,7 @@ internal fun CheckoutSheet(
                         Text("Split evenly", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         listOf(2, 3, 4).forEach { n ->
                             Surface(
-                                onClick = { tendered = Money.input(splitShare(due, n)) },
+                                onClick = { tendered = TillCurrencyEngine.input(shareOf(dueNow, n, method, rate, decimals, desk.terms)) },
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
@@ -349,13 +445,22 @@ internal fun CheckoutSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (change > 0) {
-                    Spacer(Modifier.height(12.dp))
-                    KVRow("Change", Money.format(change), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
-                }
             }
 
-            error?.let {
+            if (open.changeDue.signum() > 0 && ways.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                ChangeChoice(
+                    changeDue = open.changeDue,
+                    ways = ways,
+                    picked = way ?: ways.first().key,
+                    onPick = { way = it },
+                    desk = desk,
+                    amounts = split,
+                    typed = typed,
+                )
+            }
+
+            listOfNotNull(notice, problem, error).distinct().forEach {
                 Spacer(Modifier.height(10.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
@@ -364,30 +469,140 @@ internal fun CheckoutSheet(
             PrimaryButton(
                 text = when {
                     charging -> "Completing…"
-                    covered || wouldCover -> "Complete payment"
+                    open.complete -> "Complete payment"
                     else -> "Add payment"
                 },
                 onClick = {
-                    if (covered && pending <= 0.0) {
-                        finish(legs.toList())
-                    } else if (pending > 0.0) {
-                        legs.add(
-                            SaleRepository.Tender(
-                                method,
-                                pending,
-                                reference.takeIf { it.isNotBlank() },
-                                accountId = tile?.accountId.takeIf { tile?.kind == method },
-                            ),
-                        )
+                    notice = null
+                    if (open.complete) {
+                        onCharge(open.tenders, open.tip, change)
+                    } else if (leg != null) {
+                        legs.add(leg)
                         reference = ""
-                        if (Money.sum(legs.map { it.amount }) >= due - Money.minor / 2) finish(legs.toList())
                     }
                 },
-                enabled = !charging && (covered || pending > 0.0) &&
+                enabled = !charging && problem == null && (covered || leg != null) &&
                     (covered || tile?.requiresReference != true || reference.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/** The key of "another split" among the ways to give the change. */
+private const val SPLIT_CHANGE = "split"
+
+/** One of [n] even shares of [due], in the currency being paid with; own cash in whole steps, so that it can be handed over. */
+internal fun shareOf(
+    due: java.math.BigDecimal,
+    n: Int,
+    method: String,
+    rate: TillCurrencyEngine.Rate?,
+    decimals: Int,
+    terms: TillPayment.Terms,
+): java.math.BigDecimal {
+    val share = java.math.BigDecimal.valueOf(splitShare(due.toDouble(), n, terms.decimals))
+    if (rate != null) return TillCurrencyEngine.amountCovering(share, rate.rate, decimals, terms.decimals)
+    return if (method == "cash") TillCurrencyEngine.steps(share, terms.rule?.copy(mode = "up")) else share
+}
+
+@Composable
+private fun CurrencyChip(code: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.testTag("currency-$code").semantics { this.selected = selected },
+    ) {
+        Text(code, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
+    }
+}
+
+/** What the typed amount is worth, the rate, and since when it holds; an old one stands out but stops nothing. */
+@Composable
+private fun RateLine(
+    currency: TillCurrencyEngine.Currency,
+    rate: TillCurrencyEngine.Rate,
+    amount: java.math.BigDecimal,
+    desk: PaymentDesk,
+) {
+    val old = TillCurrencyEngine.isOld(rate, desk.rateOldAfterHours, java.time.Instant.now())
+    val since = rate.since?.let { " · since ${RateTime.format(it.atZone(java.time.ZoneId.systemDefault()))}" } ?: ""
+    Column {
+        Text(
+            "= ${Money.format(TillCurrencyEngine.valueAt(amount, rate.rate, desk.terms.decimals).toDouble())}",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            "1 ${currency.code} = ${TillCurrencyEngine.text(rate.rate, desk.base.code)}$since",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (old) LocalPosAccents.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (old) {
+            Text(
+                "This rate is old. Ask the manager for the rate of today.",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalPosAccents.current.warning,
+            )
+        }
+    }
+}
+
+private val RateTime = java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale.ENGLISH)
+
+/** The change, and where the till has other currencies the choice how to give it: a suggestion, or an own split. */
+@Composable
+private fun ChangeChoice(
+    changeDue: java.math.BigDecimal,
+    ways: List<TillCurrencyEngine.ChangeWay>,
+    picked: String,
+    onPick: (String) -> Unit,
+    desk: PaymentDesk,
+    amounts: MutableMap<String, String>,
+    typed: TillCurrencyEngine.TypedChange?,
+) {
+    fun text(legs: List<TillCurrencyEngine.ChangeLeg>) =
+        if (legs.isEmpty()) "None: ${Money.format(changeDue.toDouble())} is rounded off"
+        else legs.joinToString(" + ") { TillCurrencyEngine.text(it.amount, it.currency) }
+    if (desk.change.isEmpty()) {
+        KVRow("Change", text(ways.first().legs), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
+        return
+    }
+    Text("Change ${Money.format(changeDue.toDouble())}", style = MaterialTheme.typography.titleMedium)
+    Spacer(Modifier.height(8.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ways.forEach { w -> ChangeRow(text(w.legs), picked == w.key, "change-${w.key}") { onPick(w.key) } }
+        ChangeRow("Another split", picked == SPLIT_CHANGE, "change-split") { onPick(SPLIT_CHANGE) }
+        if (picked == SPLIT_CHANGE) {
+            desk.change.forEach { c ->
+                OutlinedTextField(
+                    value = amounts[c.code] ?: "",
+                    onValueChange = { v -> amounts[c.code] = v.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Change in ${c.code}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().testTag("change-in-${c.code}"),
+                )
+            }
+            typed?.takeIf { it.error == null }?.let {
+                KVRow("Gives back", text(it.legs), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangeRow(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth().testTag(tag).semantics { this.selected = selected },
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
     }
 }
 
@@ -507,6 +722,9 @@ internal fun PayMethodCard(
 // Success overlay
 // =====================================================================
 
+private val SuccessGlow = Color(0xFF10B981)
+private val SuccessGradient = Brush.linearGradient(listOf(Color(0xFF34D399), Color(0xFF059669)))
+
 @Composable
 internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -> Unit) {
     var shown by remember { mutableStateOf(false) }
@@ -515,6 +733,12 @@ internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -
         targetValue = if (shown) 1f else 0.4f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "checkScale",
+    )
+    // One soft ring that grows out of the badge and fades: "done", without a loop competing for attention.
+    val halo by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 900, delayMillis = 120),
+        label = "halo",
     )
     AnimatedVisibility(visible = shown, enter = fadeIn(), exit = fadeOut()) {
         Surface(color = MaterialTheme.colorScheme.scrim, modifier = Modifier.fillMaxSize()) {
@@ -528,26 +752,33 @@ internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -
                         Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(
-                            Modifier
-                                .size(88.dp)
-                                .scale(checkScale)
-                                .background(MaterialTheme.colorScheme.primary, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Filled.Check, null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(44.dp),
+                        Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier
+                                    .size(88.dp)
+                                    .scale(1f + 0.5f * halo)
+                                    .graphicsLayer { alpha = (1f - halo) * 0.45f }
+                                    .background(SuccessGlow, CircleShape),
                             )
+                            Box(
+                                Modifier
+                                    .size(88.dp)
+                                    .scale(checkScale)
+                                    .shadow(18.dp, CircleShape, ambientColor = SuccessGlow, spotColor = SuccessGlow)
+                                    .background(SuccessGradient, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(46.dp))
+                            }
                         }
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text("Payment successful", style = MaterialTheme.typography.headlineSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Receipt ${sale.provisionalNumber} · provisional until synced",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         Spacer(Modifier.height(16.dp))
                         Text("Total paid", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -559,11 +790,10 @@ internal fun SuccessOverlay(sale: SaleRepository.CompletedSale, onNewOrder: () -
                         if (sale.change > 0.005) {
                             Spacer(Modifier.height(12.dp))
                             Text("Change due", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                Money.format(sale.change),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            // ADR-S106: what to hand back of each currency
+                            sale.changeLegs.map { TillCurrencyEngine.text(it.amount, it.currency) }.ifEmpty { listOf(Money.format(sale.change)) }.forEach {
+                                Text(it, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                         Spacer(Modifier.height(24.dp))
                         PrimaryButton(

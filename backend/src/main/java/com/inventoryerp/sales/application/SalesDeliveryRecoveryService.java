@@ -49,6 +49,15 @@ public class SalesDeliveryRecoveryService {
         this.audit = audit;
     }
 
+    private SalesAccess access;
+    private SalesAtpService atp;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCollaborators(SalesAccess access, @org.springframework.context.annotation.Lazy SalesAtpService atp) {
+        this.access = access;
+        this.atp = atp;
+    }
+
     // ------------------------------------------------------------------ send again
 
     /** Per product line of the order: lost on deliveries, credited for it, already sent again, and what can be. */
@@ -106,6 +115,7 @@ public class SalesDeliveryRecoveryService {
         // the live delivery order takes the open quantity again (no delivery order: the next one created offers it)
         fleet.resyncFromSource("sales_order", orderId);
         orders.refreshStatus(orderId);
+        atp.followOrder(orderId); // the units to send again are reserved like any other open quantity
         audit.recordWithCommand(AuditInput.of("SalesOrder", orderId, "update", null, Obj.of("sendAgain", Obj.of("lineId",
                 lineId, "quantity", JsNumbers.js(qty), "reason", reason))));
         return redeliverable(orderId);
@@ -144,21 +154,48 @@ public class SalesDeliveryRecoveryService {
                 .stream().map(x -> str(x.get("id"))).toList();
     }
 
-    /** Stock waiting in the sales quarantine, per product (and variant) and location, with its value. */
+    /**
+     * The default quarantine belongs to no branch and is shared by every warehouse, so it is open to all who may handle
+     * returns; a quarantine location that does belong to a branch is limited to the users of that branch.
+     */
+    private boolean quarantineInScope(String locationId) {
+        if (access.scope().allowsLocation(locationId)) {
+            return true;
+        }
+        Map<String, Object> l = db.row("SELECT \"branchId\" FROM \"InventoryLocation\" WHERE id = ? AND"
+                + " \"organizationId\" = ?", locationId, org());
+        return l != null && l.get("branchId") == null;
+    }
+
+    private static ApiException outsideScope() {
+        return ApiException.forbidden("This location is outside your data access");
+    }
+
+    /**
+     * Stock waiting in the sales quarantine, per product (and variant) and location, with its value (cost figures only
+     * for users who may see cost).
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> quarantine() {
-        List<String> locs = quarantineLocations();
+        List<String> locs = quarantineLocations().stream().filter(this::quarantineInScope).toList();
         if (locs.isEmpty()) {
             return List.of();
         }
-        return db.rows("SELECT s.\"productId\", s.\"variantId\", s.\"locationId\", loc.name AS \"locationName\", p.name AS"
-                + " \"productName\", p.sku, s.quantity, s.\"runningAverageCost\" AS \"unitCost\", round(s.quantity *"
+        List<Map<String, Object>> rows = db.rows("SELECT s.\"productId\", s.\"variantId\", s.\"locationId\", loc.name AS \"locationName\", p.name AS"
+                + " \"productName\", p.sku, COALESCE(p.\"serialTracking\", false) AS \"serialTracking\", s.quantity, s.\"runningAverageCost\" AS \"unitCost\", round(s.quantity *"
                 + " s.\"runningAverageCost\", 2) AS value, (SELECT max(g.\"createdAt\") FROM \"InventoryLedger\" g WHERE"
                 + " g.\"organizationId\" = s.\"organizationId\" AND g.\"productId\" = s.\"productId\" AND g.\"locationId\" ="
                 + " s.\"locationId\" AND g.\"quantityChange\" > 0) AS \"lastInAt\" FROM \"StockItem\" s JOIN \"Product\" p ON"
                 + " p.id = s.\"productId\" JOIN \"InventoryLocation\" loc ON loc.id = s.\"locationId\" WHERE"
                 + " s.\"organizationId\" = ? AND s.\"locationId\" = ANY(?::text[]) AND s.quantity > 0 ORDER BY p.name", org(),
                 locs.toArray(String[]::new));
+        if (!access.canSeeCost()) {
+            rows.forEach(r -> {
+                r.remove("unitCost");
+                r.remove("value");
+            });
+        }
+        return rows;
     }
 
     /** Release quarantined goods back to a saleable location: {@code productId, variantId?, quantity, locationId}. */
@@ -173,6 +210,9 @@ public class SalesDeliveryRecoveryService {
         }
         if ("virtual".equals(target.get("type")) || h.locationId.equals(to)) {
             throw ApiException.badRequest("Released goods go back to a stock location, not a virtual one");
+        }
+        if (!access.scope().allowsLocation(to)) {
+            throw outsideScope();
         }
         lockAndCheck(h, to);
         StockMove m = StockMove.transfer(h.productId, h.locationId, to, h.quantity).variant(h.variantId)
@@ -218,6 +258,9 @@ public class SalesDeliveryRecoveryService {
                 : str(in.get("fromLocationId"));
         if (from == null || !locs.contains(from)) {
             throw ApiException.badRequest("Only goods in the sales quarantine can be released or scrapped here");
+        }
+        if (!quarantineInScope(from)) {
+            throw outsideScope();
         }
         return new Held(product, variant, from, qty, str(in.get("notes")) == null ? str(in.get("reason"))
                 : str(in.get("notes")));

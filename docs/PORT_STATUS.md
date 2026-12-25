@@ -240,10 +240,16 @@ reversals of one entry yield exactly one — `Acc8PostingIntegrityIT`.
 | S094-C6 | ADR-S094 C6, the cash sale on the Sale screens ([sales deviation](spec/sales.md#deviations), no migration): Sales → Cash Sales (`/sales/cash`, `/sales/cash/new`; detail `/sales/orders/:id`, now open to `sales:cash_sale:read`); the sale list filters by type (orders, cash sales, all). Cash screen: buyer identity, branch and counter, tender lines (payment mode or method + MTN / Airtel provider, cash handed over and change, card approval code, attachments, verify / not received / remove), "Confirm sale & hand over" with the handover block and serial numbers (sale lines now carry `serialTracking`), fiscal operations with Send again / Reconcile, the Reverse wizard, partial return, timeline. Order-type sales list their invoices' fiscal registrations (C4b). The sale list search also matches a cash sale's buyer name. Legacy cash sales: no new sale from the web, drafts discard-only, confirmed ones finish head-office processing; legacy routes unchanged until C8. Tours `sales.cash-sale` v3 and `sales.branch-cash-full` v2 | done — web: vitest `sale-cash-api.test.ts` (7), tour catalog, offline cache policy, typecheck, lint, i18n check; backend: `SalesCashSaleIT` (serialTracking, buyer-name search), `SalesOrderIT`, `SalesCashReversalIT` (full build not run; no browser e2e suite exists) |
 | S094-C7 | ADR-S094 C7, central sales reporting ([sales deviation](spec/sales.md#deviations), V739): channel per billed sale (12 keys from `sourceKind`; a credit note follows the invoice it credits; old keys `sales_order` / `branch_cash` still filter); POS invoice and refund lines in the report center fact; functional amounts at each document's carrying rate (fixes foreign API documents reported at the stated rate 1); Branch Cash Sales on cash Sales plus legacy submissions; new category `reconciliation` (`report:accounting`): `ledger-reconciliation` (R5a–R5g per document, tolerance 0.01), `revenue-bridge` (R5f), `reconciliation-exceptions`; views `reporting.sales_orders`, `reporting.sales_register`, `bi.sales_orders`, `bi.sales_lines` + `channel` / `functionalSubtotal`; BI datasets `sales-orders`, `sales-register`. Web: Sales → Reporting → Ledger Reconciliation page | done — `SalesCentralReportingIT` (7: channels, POS facts, branch cash, views, reconciliation incl. a planted difference, FX carrying rate, authorization), `SalesReportCenterIT`, `BiExportIT`, `CashSaleIT`, `SalesCashSaleIT`, `SalesStabilizationIT`, `SalesAccessIT`, `SalesCommissionTargetIT`; web tsc / eslint / i18n / vitest (full build not run) |
 | S094-C7b | ADR-S094 C7b, period-end accrual of revenue delivered but not invoiced ([sales deviation](spec/sales.md#deviations), V740; AD-3 = period-end accrual): per sale line A = max(D − R − W − N, 0) as of the end of the period-end day (org time zone), valued at the net unit price and the sale's rate; `SalesUnbilledAccrual` / `SalesUnbilledAccrualLine` (RLS; one posted accrual per organization and day); accrual Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end (source `sales_unbilled_accrual`) and its mirror dated `reverseOn` (source `sales_unbilled_accrual_reversal`), posted together; cancel reverses both. Routes `GET /sales/unbilled-accruals`, `GET /sales/unbilled-accruals/preview`, `GET /sales/unbilled-accruals/:id` (`report:accounting`), `POST /sales/unbilled-accruals` (`journal_entry:post`), `POST /sales/unbilled-accruals/:id/cancel` (`journal_entry:reverse`), both commands with a required Idempotency-Key. Sources registered in `SubledgerSources`; classified by the R5f bridge. Refused under revenue policy `at_ownership_transfer`. Web: Sales → Reporting → Unbilled Revenue Accruals (preview, problems, post, list, cancel) | done — `SalesUnbilledAccrualIT` (5: entries and dates, 409 on a second accrual, R5f difference 0; figures as of the period end incl. backdated dispatch and a return; foreign sale at its rate; cancel reverses both and frees the day; authorization and validation), `GenericReversalAllowlistIT`, `TenantRowSecurityIT`, `SalesCentralReportingIT`, `SalesReportCenterIT`, `SalesRevenueDeferralIT`, the architecture and modularity tests; web tsc / eslint / i18n / vitest (full build not run) |
+| Invoice lock order 2026-12-23 | Posting or cancelling an invoice of a sale and posting a credit note on it take the sale first ([ADR-S094](adr/ADR-S094-centralized-sales.md), LO-2; no migration): no more HTTP 409 from a deadlock with the reaction to an earlier delivery or invoice |
 | S095 | ADR-S095, cash sales retired ([sales deviation](spec/sales.md#deviations), V741, owner request 2026-11-29): branch cash sales (`/sales/cash-sales`, `/sales/branch-profiles`, `SalesSubmission*`) and the cash Sale (`saleType = cash`, payments / events / reverse routes, `SalesOrderPayment`, `SalesOrderEvent`, cash-only columns) removed with their permissions, events, reports and web screens; users sell through sales orders. Fiscal outbox kept for order invoices and credit notes, provider now `SalesSettings.fiscalProvider` (AD-5 deviation). V741 refuses to run while cash-sale transactions remain | done — `CashSaleRetiredIT`, `SalesInvoiceFiscalIT`, `SalesFiscalRecoveryIT`, `SalesCentralReportingIT`, `SalesAccountingPolicyIT`, `GatePassIT`, `ApplicationIT` plus the sales / delivery / credit / fleet regression set; V741 applied to a copy of live (full build not run) |
+| Sales reports 2026-12-22 | Sales → Reporting made reliable ([sales reports](spec/sales-reports.md), [ADR-S057](adr/ADR-S057-sales-report-center.md) and [ADR-S094 §9.4](adr/ADR-S094-centralized-sales.md), revisions of 2026-12-22; no new route; V876 rewrites the function `company_between` with the same answers): every filter a report offers is applied to the whole report, an unknown one is refused with 400, and the answer names what was applied, cut and compared; till sales, till returns (also those without a receipt) and menu items are in the invoice, billing, collection, tax and return reports; the report center, analytics, targets, presentation and performance KPIs take the same figure from one query; periods are compared by one rule, which goes by what the page says the period stands for (`span`); a past "as of" date rebuilds balances; new report Orders to Invoice; money paid back is not "paid", write-offs are shown apart, deposits count when they are received (M4), commissions follow the invoice, and the unbilled revenue accrual leaves out what can never be invoiced (damaged, missing or refused on delivery); a report over a year of 60,000 sales answers in seconds instead of minutes, and one that runs longer than 60 seconds is stopped ([speed](spec/sales-reports.md#speed)). Web: the six pages of the menu keep their filters in the address, ask again on every change and say which figures are still loading; files and prints follow the screen; all of their phrases in ti, lg, sw, am and ar (the titles, descriptions and column names of the reports, which the server sends, stay English) | done — `SalesReportFilterIT` (13), `SalesReportFiguresIT` (19, worked out by hand), `SalesTillReportingIT` (3), `SalesReportQueriesIT` (5), `SalesReportPeriodTest`, `SalesReportFileTest`, extended `SalesCommissionTargetIT` (18), `SalesUnbilledAccrualIT` (7), `SyncSalesIT` (10), `CompanyDayFunctionsIT` (5), `SalesCentralReportingIT`, `SalesKpiSourceIT`; the other sales, performance and till report tests, the architecture and modularity tests; web tsc / eslint / i18n / vitest (full build not run) |
+| Sales report totals 2026-12-25 | The rows of a sales report add up to the total under them ([sales reports](spec/sales-reports.md#rows-and-their-total); no migration, no new route, same fields): lists by day, week, month, quarter and year leave out the periods without activity and say so (the chart keeps them), rows are drawn inside the list as the reader scrolls instead of stopping at 200 above the total, a total that counts a customer or invoice once says so, Slow-Moving Products totals every product, the target reports say which targets their total leaves out; a period opens its sales or receipts and a figure of Sales Summary opens the list it is made of. The totals themselves were right and are unchanged. `SalesReportRowsTest`, `SalesReportFiguresIT`, `SalesReportFilterIT`, `SalesCommissionTargetIT` |
+| Excel files of the sales reports 2026-12-25 | Each Excel file of a sales report is built through a temporary file of its own, no longer through the library's shared folder `/tmp/poifiles`: when another user of the machine had made that folder, every Excel export answered 500 (no migration, no new route, same files). Tests: `SalesReportFileTest` |
+| Own password and PIN 2026-12-23 | Web only: *Change password* in the user menu for everybody (`POST /auth/change-password`); *Change PIN* and *Change password* in the user menu of the till, for the person signed in there (`/pos/auth/change-pin`, `/pos/auth/change-password`); one window for the menu, the settings page and the till; the till says when a password or PIN was refused or changed; the branch picker only for logins with `branch:read` |
 | Wave C | Accounting readiness audit 2026-12-03, C0–C8 ([spec](spec/accounting.md#accounting-readiness-wave-c-audit-2026-12-03-owner-approved); V820–V828): posting correctness in the posting modules, bank statement files into reconciliation, sub-ledger tie-outs with alerting and the close gate, close and periods, controls and audit trail, operations and performance, rental deposits on the GL, hygiene | done, on main and live (PRs #142, #143) |
 | Wave D | Accounting readiness review 2026-12-14, D0–D11 ([spec](spec/accounting.md#accounting-readiness-wave-d-review-2026-12-14-owner-approved); V860–V862; decisions S1–S7): D1 unpaid supplier expenses are supplier debts, D2 tie-outs I21–I28 for the remaining sub-ledgers, D3 a ledger finding reminds daily and reaches someone, D4 money requests sent twice post once, D5 posting correctness (manual post audit, delivery-loss date, no-receipt return tax, tips, 366-day limit), D6 controls (sign-off permission, POS write-off pairs, closed-books and same-company guards), D7 evidence (stored integrity report, restore test compares the ledger, VAT reports count POS returns, volume result), D8 web and documents, D9 till shifts can be reconciled on screen (found by the gate rehearsal of 2026-12-15, [record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)), D10 recovery drill record and runbook fixes ([record](audits/2026-12-15-acct-wave-d-pitr-drill.md)), D11 rental amounts are exact decimals | built, tests green per step; PRs #195–#205 merged 2026-12-17 (`main` d56f3211, CI green) and deployed to the demo server the same day. Release gates rehearsed on a restored copy 2026-12-15 and repeated on `main` and on the deployed server 2026-12-17 ([record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)). The production-server checklist is in the spec |
 | Wave D go-live | Follow-ups of the Wave D review, decided 2026-12-18 ([spec](spec/accounting.md#d12--a-paid-payroll-run-is-not-reversed-decision-s8-finding-n1); no migration; decisions S8–S9): D12 a payroll run whose pay was sent or paid, or whose deductions were remitted, is not reversed; D13 the "Till shift reconciliation" separation-of-duties pair (on until a company switches it off) lets a company with one user reconcile its own shift, audited; D14 the landed-cost reconciliation report measures clearing as the nightly check I26 does | built on branch `phase/D-acct-golive`; `HrPayrollV2IT`, `TreasuryIT`, `AcctD2IT` and the separation-of-duties ITs run (full build not run); not merged |
+| Past-day lists 2026-12-23 | Open receivables and payables at a past day follow the ledger ([spec](spec/reporting.md#deviations-and-limits); no migration, no new route, same fields): AR / AP ageing, open documents, the reconciliation reports and the AR / AP line of the month-end checklist count refunds, applied credit notes, deposits, write-offs, debit notes, claims, and voids, reversals and cancellations made after the month was closed; the order of a list is fixed. `OpenItemsAtPastDayIT` (4), `ArApTieOutIT`, `FinancialReportIntegrityIT` |
 | later | Accounting-policy engine, posting-rule versioning | open. Built since this row was written: the ledger-integrity screen (A0, D7), recurring and deferred entries and impairment (ADR-S073, `GlAutomationIT`), assets under construction (ADR-S074), tax groups (`core/TaxesIT`), bank matching rules (`BankLedgerMatchIT`) |
 
 ## kernel
@@ -482,6 +488,8 @@ freeze `uomId` + `uomFactor` (V5). Owner-approved 2026-11-27 — see "Deviations
 - [x] POST /api/v1/bank-reconciliation/match — BankReconciliationController.match
 - [x] GET /api/v1/bank-reconciliation/status — BankReconciliationController.status
 - [x] POST /api/v1/bank-reconciliation/unmatch/:lineId — BankReconciliationController.unmatch
+- [x] GET /api/v1/bank-reconciliation/statements — BankReconciliationController.statements (extension)
+- [x] POST /api/v1/bank-reconciliation/statements/:id/reopen — BankReconciliationController.reopen (extension)
 - [x] GET /api/v1/cash-registers — CashRegisterController.list
 - [x] POST /api/v1/cash-registers — CashRegisterController.create
 - [x] DELETE /api/v1/cash-registers/:id — CashRegisterController.remove
@@ -705,6 +713,7 @@ freeze `uomId` + `uomFactor` (V5). Owner-approved 2026-11-27 — see "Deviations
 - [x] PATCH /api/v1/crm/deals/:id/stage — DealsController.changeStage
 - [x] GET /api/v1/crm/deals/deleted — DealsController.listDeleted
 - [x] Sales suite extension (ADR-S010): 67 routes, see docs/spec/crm.md
+- [x] Marketing extension (ADR-S109): campaigns, audiences, messages, follow-ups, opt-outs, see docs/spec/crm.md
 
 ## task
 
@@ -2260,7 +2269,7 @@ Not verified yet: the tours driven by hand in a browser.
 ## Performance and goals (ADR-S104, extension: no Nest counterpart)
 
 [Spec](spec/performance.md). The specification and the ADR are the contract for five pull requests, each with an
-acceptance gate. Migrations: V865, V866 and V868 (V867 belongs to the delivery and returns work).
+acceptance gate. Migrations: V865, V866 and V868 (V867 is not used).
 - [x] Contract approved by the owner (2026-12-19); three client questions are open (spec 19.5)
 - [x] Existing reports count days in company time (spec SRC-3): ADR-S105, own pull request
 - [x] PR 1 foundation (V865): organisation teams, attendance check list, line managers as approvers, strict document
@@ -2362,6 +2371,47 @@ Audit `docs/audits/2026-12-01-pos-retail-readiness.md`; contract `docs/spec/pos-
   `retail-extras.test.ts`; Android JVM unit tests (PackUnits, HidScanBuffer, EscPos, SalePayload, SnapshotPull,
   RoomMigration16).
 
+## POS multi-currency tender (ADR-S106, V870–V879 reserved; deviation from Nest)
+
+[ADR](adr/ADR-S106-pos-multi-currency-tender.md). A till takes several currencies in one sale, gives change in any
+currency its drawer holds, and counts each currency at shift close. One phase per pull request; a phase starts when
+the one before it has been reviewed.
+- [x] MC-0: design accepted by the owner (2026-12-21), numbers reserved
+- [x] MC-1: till rates (buy and sell, reason, history, approval), till currencies, drawer accounts, denominations,
+  refund-policy setting, release switch (V870–V871; 11 routes under `/pos`, listed in `docs/spec/pos.md`). Set-up
+  only: no sale, shift or receipt reads it yet, and it is off on an installation until `POS_MULTI_CURRENCY_ENABLED`
+- [x] MC-2: tender in a till currency (cash, mobile money, bank), change legs at the sell rate with the exchange
+  difference posted, three refund pay-out policies, receipts, offline replay (V872–V873; no new route: optional fields
+  on checkout, tab settle, invoice payment, split-bill settle and refund). `PosTillCurrencySaleIT` proves ADR examples
+  A, B and C to the unit
+- [x] MC-3: shift per currency (V874; no new route: optional fields on shift open, close, force-close, handover,
+  movement and banking). Float, movements, count and over/short per drawer, posted at carrying value; banking within
+  the currency or as an exchange; reconciliation, X and Z reports carry a block per currency. `PosTillShiftCurrencyIT`
+- [x] MC-3.5: reconciliation gate (no migration; route `GET /pos/reports/currency-reconciliation`, integrity check
+  I29 `currency_drawers`, the checks as SQL). All seven proofs pass:
+  [record](audits/2026-12-22-pos-multi-currency-reconciliation.md). `PosTillCurrencyReconciliationIT`. The owner's
+  sign-off of the record is open
+- [x] MC-4: web tills (payment screen with change suggestions, refund policy, shift open / close / handover /
+  offline close per currency, cash in and out, safe drop and banking per drawer, X and Z report rows, "Till
+  currencies" set-up, drawer accounts per register, am and ar, offline keys). No new route: `accountCurrency` on the
+  payment modes, `currencies[]` on `drawer-balance` and on `drop-targets`. Screens are listed in `docs/spec/pos.md`
+- [x] MC-5: check in the browser as a cashier, a manager and an administrator on the production bundle (cafe and
+  retail tills, English, Amharic, Arabic). 19 flows pass; 14 faults found and fixed, each with a test or a screen
+  check: [record](audits/2026-12-22-pos-multi-currency-browser-check.md). The close of a shift answers
+  `currencies[]`; `GET /pos/payment-accounts` and `GET /returns/invoices/{id}` gained an optional key. The owner's
+  approval of the deviations and of the points in the record is open
+- [x] Cash rounding next to another currency, split bills included; a new till rate far from the one in force is
+  confirmed first, approvers are told (notice and header button), an old rate is marked (no migration, no new route; ADR
+  sections 15 and 16).
+  `PosTillCurrencyRoundingIT`, `PosTillCurrencySyncIT`, `RefundPayoutTest`; the owner's approval is open
+- [x] The report of the money in other currencies (`GET /pos/reports/currency-takings`, tab "Other Currencies"); a bill sold
+  on credit paid in another currency and closed in whole steps (no migration; ADR sections 17 and 18).
+  `PosCurrencyTakingsIT`, `PosCreditBillCurrencyIT`; the owner's approval is open
+- [x] A payment the till sends again is booked at the rate it was made at, on every payment route, and is never refused for
+  good without being seen (no migration, no new route; ADR rule 12). `PosKeptPaymentIT`, `kept-payments.test.ts`; the
+  owner's approval is open
+- [ ] Android till (planned separately)
+
 ## Company time zone (ADR-S105, V864; deviation from Nest)
 
 [ADR](adr/ADR-S105-company-time-zone.md). Each company's own time zone cuts its days, weeks, months, quarters and years
@@ -2444,6 +2494,7 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Blind close on the server: GET /api/v1/pos/reports/x-report, /cash-sessions/{id}/reconciliation,
   /cash-sessions/{id}/expected
 - [x] GET /api/v1/reports/accounting/pos-gl-reconciliation — POS entries only, no-receipt returns, rounding, `tenders`
+  (2026-12-23: stock taken back without a receipt and a tax without its own account no longer show as differences)
 - [x] GET /api/v1/cash-sessions/tender-settlements/sources — `directToBank`
 - Tests: `PosTillStockGuardIT` (4), `PosSoldNotIssuedIT` (2), `PosClosedPeriodSaleIT` (2),
   `PosBlindCloseAndLedgerReportIT` (3)
@@ -2491,6 +2542,83 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
 
+### Retail till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; `docs/spec/pos-retail.md` "Till rehearsal"; no migration)
+- [x] No new route. Keys added: `GET /pos/settings` `receipt`; `GET /pos/customers/{id}/credit` `allowUnlimited`;
+  `GET /cash-sessions/{id}/drop-targets` `expenses`, `wallets`, `owner`, `owed`; `GET /pos/auth/staff` `canSell`,
+  `canApproveShift`; `POST /pos/orders/quote` `baseLines[].originalUnitPrice`; the resume and tab views `overridePrice`,
+  `priceOverrideReason`, `serialNumbers`, `lotId`; receipts `payments`, `serviceCharge`, `rounding`; reports
+  `noReceiptReturns`; `POST /pos/override/verify` takes the kinds `no_sale` and `cash_out`; `POST /pos/receipts/{id}/print`
+  and `/reprint` `html`, only when the server did not print
+- [x] A receipt counts as printed once it is printed: a till prints the original on its own printer when the server has none
+- [x] A saved sale is priced for the customer it is saved with; an explicit `"partnerId": null` takes the customer off
+- [x] Shift close in retail mode answers for its own parked sales; signed picture addresses are stable and cacheable
+- [x] Web tills: server prices on screen, one approval per sale, returns on the till, scans after a search, offline sales
+  sent by themselves, notice when the shift belongs to a colleague, reports in shop words, Z-reports of finished shifts,
+  selling goes on after a restart without a connection
+- Tests: `PosRetailShopDayIT` (8), `PosSaleIT.printerDoesNotAnswer`, `PosRetailIT.priceOverride`, `ReceiptLayoutTest`, `ReceiptBarcodeTest`, `SignedAddressTest`, `SecurityChecklistIT.picturesMayBeKept`,
+  `PosTillW3IT.dropTargets`; web `priced-cart`, `sale-approval`, `till-search`, `offline-sales`, `bill-text`,
+  `landing-page`, `w3-till`, `retail-till`, `capabilities`, `currency-drawers`, `print-ticket`, `kept-shift`, `offline-queue`
+
+### Refused offline sales and customers offline (2026-12-23, branch `fix/till-offline-retry`; `docs/spec/pos-retail.md` "Till" 28–29; web only)
+- [x] No new route. *Retry* sends a refused sale under a new key when the server said `safeToRetry`; the outcome is shown
+- [x] The customers of the till: `GET /partners?type=customer&status=active`, kept on the device and searched there offline
+- Tests: web `offline-queue` (6 new), `customer-search`
+
+### Below-cost approval, cash rounding, handover record (2026-12-23, owner decisions; `docs/spec/pos-retail.md`; no migration)
+- [x] GET /api/v1/pos/reports/below-cost-sales — PosReportsController.belowCostSales (new, `pos:reports`)
+- [x] GET /api/v1/pos/reports/shift-handovers — PosReportsController.shiftHandovers (new, `pos:reports`)
+- [x] `retail.belowCostRequiresApproval` (off by default): a line below cost needs a manager and a reason, at every till and
+  for a split bill (`belowCostReason`; approval kind `below_cost`); the quote names the lines (`authority.belowCostLines`)
+- [x] Cash rounding rounds the part paid in cash only, refunds and returns without a receipt too; a return takes the rounding
+  of its bill along (`lines[].lineKind`); the quote says how (`rounding.mode`)
+- [x] Web tills: one window for approval and reason, two reports (*Sales Below Cost*, *Shift Handovers*), the handover slip
+- [x] The handover window: a manager who opens it on a cashier's shift is its approver; an empty count is refused
+- [x] Changes of the till settings are in the audit trail
+- Tests: `PosBelowCostIT` (12), `PosCashRoundingIT` (8); web `sale-approval`, `retail-till`, `retail-extras`,
+  `offline-queue`, `handover-start`, `handover-slip`
+
+### Sales on account: one limit for the till and the office (2026-12-23, branch `fix/till-credit-limit`; `docs/spec/pos.md`; no migration)
+- [x] GET /api/v1/pos/customers/{id}/credit, POST /pos/checkout, /pos/orders/{id}/settle, /pos/invoices/{id}/credit: the limit
+  counts everything the customer owes (`CreditService.standing`), extra room and a waived hold granted by the office, and
+  a blocked credit risk; an open till cart is no debt, also not in the office; optional `orderId` on the first route
+- [x] A sale on account takes the customer's payment term and its due date
+- [x] Web till without a connection: an unknown debt is shown as unknown, not as "No limit, owing 0"
+- Tests: `PosCreditLimitIT` (7)
+
+## Opening balances and the move from the old books (ADR-S108; no Nest counterpart)
+
+[ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request. Off on an installation until
+`OPENING_BALANCE_MIGRATION_ENABLED`, which stays off until step 6a is live.
+- [x] Step 1: balance date on opening entries, cut-off date, Opening Balance Equity (3900), entries for old customer debts
+  and advances with preview, approval, correction and reversal, duplicate check, integrity check I30 (V877–V879). Permissions
+  `opening_balance:create`, `:approve`, `:close`; pair `opening_balance` (off by default); event `opening_balance.posted`
+  - [x] GET and PUT /api/v1/opening-balances/migration — OpeningBalanceEntriesController
+  - [x] POST /api/v1/opening-balances/preview
+  - [x] GET, POST /api/v1/opening-balances/entries; GET, PUT /api/v1/opening-balances/entries/{id}
+  - [x] POST /api/v1/opening-balances/entries/{id}/approve, /return, /cancel, /reverse, /lines/{lineId}/vat
+  - Existing routes: `POST /opening-balances` answers 409 once a cut-off date is set. Opening count, opening stock import and
+    asset import post to 3900 while a migration is open. Unchanged without a cut-off date
+- [x] Step 2a: old balances are no sales; the two dates in every report (V879_1, views only). No new route. Optional
+  fields `oldBalances`, `oldNumber`, `oldDate` in existing answers, only where a company has old balances. Also corrects
+  the sales, tax and purchase figures of companies that used `POST /opening-balances`
+- [x] Step 2b: old debts wait until the move is finished: no reminder, fee, statement run or credit refusal over them. No
+  new route and no new column. Optional fields `oldDebts` (credit, till, quotation, follow-up card, statement run) and
+  `oldDebt` (its lines), only where such debts exist
+- [x] Step 3: screens for customers (cut-off date, entries and their approval, section on the customer form, tab on the
+  customer page). `POST /opening-balances/preview` takes an optional `newPartner`; `GET /opening-balances/migration` says
+  `twoPersonRule`; `GET /opening-balances` leaves the entries of the new way out
+  - [x] GET /api/v1/opening-balances/summary
+  - [x] GET /api/v1/opening-balances/customers/{partnerId} (`invoice:read`)
+- [x] Step 6a: old supplier debts and advances, bank, cash, taxes and other accounts, with their screens (V879_2: `side` and
+  `paymentId` on a line; `bi.payments` leaves old advances out). After it is live the first company can start
+  - [x] GET /api/v1/opening-balances/accounts
+  - [x] GET /api/v1/opening-balances/suppliers/{partnerId} (`expense:read`)
+- [ ] Step 4: Excel; steps 5a and 5b: finishing, late balances; step 6b: stock and fixed assets; step 2c: VAT on old advances
+- Tests: `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`, `OpeningMigrationIT`; nothing changes without a migration:
+  `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`; reports: `OldBalancesInReportsIT`,
+  `OldBalancesAreOpeningIT`, `OldBalancesElsewhereIT`; collection and credit: `OldDebtsWaitIT`; the screens' figures:
+  `OpeningBalanceOverviewIT`, web `features/opening-balances/form.test.ts`; suppliers and accounts: `OpeningBalanceAreasIT`
+
 ## Approval rules fail closed, appraisal scores (2026-12-19, owner decision; ADR-S061 amendment, ADR-S048 §12)
 
 No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assignee `reason`.
@@ -2502,3 +2630,117 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Hub, notifications and the rule Test dialog follow the engine; department heads are now notified
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
+
+## Decision Center (ADR-S107, extension: no Nest counterpart)
+
+[Spec](spec/decision-center.md). Eight phases, DC-0 to DC-7, each with a review gate; migrations V880–V889. Off unless
+`ENABLE_DECISION_CENTER=true`.
+- [x] Direction approved by the owner (2026-12-22); long-term roadmap LR-1–LR-3 recorded, not authorized
+- [x] DC-0 foundation (V880, V881): module `decision`, seven `decision:*` permissions, data quality grade A–D, frozen
+  baselines with SHA-256 and verify, cost classes, settings, overview; screens `/decision`, `/decision/setup`.
+  Tests: `DecisionCenterIT` (reconciliation to `fs.profit-and-loss` / `fs.cash-flow` over 3 months and 2 branches,
+  verify, security and settings, authorization matrix), `DecisionMathTest`, `OverviewMathTest`, `DecisionIsolationTest`.
+  Awaiting the owner's gate review
+- [x] GET /api/v1/decision/overview, GET /api/v1/decision/data-quality — DecisionController
+- [x] GET/PUT /api/v1/decision/settings, GET /api/v1/decision/cost-classes, PUT /api/v1/decision/cost-classes/:accountId —
+  DecisionController
+- [x] GET/POST /api/v1/decision/baselines, GET /api/v1/decision/baselines/:id, POST /api/v1/decision/baselines/:id/verify —
+  BaselineController
+- [x] DC-1 scenario engine, pricing and profitability simulator (V882): business scenarios (9 driver types, ramp,
+  elasticity, step costs, templates), versions, run/preview/verify, finalize pins the baseline, copy, archive, compare;
+  pricing (thresholds, flags, estimated elasticity with fit statistics); nightly retention purge; screens
+  `/decision/scenarios`, `/decision/scenarios/:id`, `/decision/scenarios/compare`. Tests: `ScenarioEngineTest`,
+  `PricingEngineTest`, `BaselineScopeTest`, `DecisionScenarioIT`, `SalesProductMonthsIT`. Awaiting the owner's gate review
+- [x] GET/POST /api/v1/decision/scenarios, GET /api/v1/decision/scenarios/templates, POST /api/v1/decision/scenarios/compare,
+  GET/PUT /api/v1/decision/scenarios/:id, POST /api/v1/decision/scenarios/:id/{run,preview,finalize,archive,copy} —
+  ScenarioController
+- [x] GET /api/v1/decision/runs/:id, POST /api/v1/decision/runs/:id/verify — RunController
+- [x] GET /api/v1/decision/pricing/products, GET /api/v1/decision/pricing/products/:productId/elasticity,
+  GET /api/v1/decision/pricing/elasticity-rules — PricingController
+- [x] DC-2 cash flow, working capital, expansion (no new migration; kinds in V882): cash-flow projection from open items,
+  the projected P&L and cash items with late-payer shock; working capital equal to `mgmt.ratios` with targets; expansion
+  appraisal (break-even, payback, ROI, NPV, IRR); final business scenario → draft budget via `BudgetService.create`;
+  screen `/decision/planning`. Tests: `PlanningEnginesTest`, `DecisionPlanningIT`, `DecisionIsolationTest.draftBudgetsOnly`.
+  Awaiting the owner's gate review
+- [x] GET /api/v1/decision/planning/position — FinancialPlanningController;
+  POST /api/v1/decision/scenarios/:id/adopt-budget — ScenarioController
+- [x] DC-3 forecast engine and monitoring (V883 jobs + forecasts): DcJob queue with lease/fencing/recovery; naive,
+  seasonal naive, Holt, Holt-Winters chosen by rolling-origin backtest; ranges from backtest errors; MAE/WAPE/MASE/
+  coverage stored; withheld/low-reliability labels; nightly run; actuals of ended months; drift alert
+  `forecast_drift`; screen `/decision/forecasts`. Tests: `ForecastEngineTest`, `DecisionForecastIT`, `AlertsIT`.
+  Gate open: backtest on real DEMO history needs the owner's decision (DEMO has 2 months). Awaiting gate review
+- [x] GET /api/v1/decision/forecasts, POST /api/v1/decision/forecasts/runs, GET /api/v1/decision/forecasts/runs/:id,
+  POST /api/v1/decision/forecasts/runs/:id/verify, GET /api/v1/decision/forecasts/monitoring,
+  GET /api/v1/decision/jobs/:id — DecisionForecastController
+- [x] DC-4 demand and customer intelligence (V884): nightly scoring job; per product pace, cover, stock-out date,
+  reorder suggestion (inventory's own rule where one exists), not selling / too much / slow, ABC; draft purchase request
+  only through `PurchaseRequestsService.create` (ArchUnit); per customer late-payment points, credit in 30 days against
+  `CreditService`, buying rhythm, expected profit, RFM segment, evidence documents; `/decision/demand`,
+  `/decision/customers`; tests `DemandEngineTest`, `CustomerScoringTest`, `DecisionIntelligenceIT`. Awaiting gate review
+- [x] POST /api/v1/decision/intelligence/runs, GET /api/v1/decision/demand, POST /api/v1/decision/demand/requisition,
+  GET /api/v1/decision/customers, GET /api/v1/decision/customers/:partnerId — DecisionIntelligenceController
+- [x] DC-5 insights and Business Health Scorecard (V885): robust (median/MAD) anomaly test with minimum sample and
+  materiality on expenses, discounts, returns, stock losses, supplier prices, manual journals; profit leakage (low
+  margin, discount excess, write-offs, loss branches, unprofitable customers); early warnings (cash, budget, stock-out,
+  credit) as alert type `decision_warning`; health scorecard of 7 areas with configurable weights, coverage, weakest
+  areas, trend; `/decision/insights`, overview panel, weights in setup. Tests `AnomalyEngineTest`,
+  `HealthEngineTest`, `DecisionInsightIT`, `AlertsIT`. Awaiting gate review
+- [x] GET /api/v1/decision/insights, GET /api/v1/decision/health, GET|PUT /api/v1/decision/health/weights —
+  DecisionInsightController
+- [x] DC-6 goals, optimization, Action Board and Decision Register (V886): goal seek over scenario levers (grid +
+  bisection, all roots, closest result and its bound, combined paths); tornado; seeded Monte Carlo with Gaussian-copula
+  correlations (background job); capital allocation by dynamic programming with minimums, P10 floor and cash floor;
+  Action Board from each scoring run (effect, confidence, rank, accept / dismiss / register, kept across runs);
+  Decision Register (draft → submitted → approved → implemented → reviewed; approvals inbox when a `decision` workflow
+  exists; baseline frozen at approval; actuals from the books; review-due alert `decision_review_due`);
+  `/decision/actions`, `/decision/analysis`, `/decision/decisions`. Tests `GoalSeekEngineTest`,
+  `MonteCarloEngineTest`, `CapitalSplitEngineTest`, `DcActionRulesTest`, `DecisionRegisterIT`, `AlertsIT`. Awaiting gate
+  review
+- [x] POST /api/v1/decision/analysis/goal-seek, POST /api/v1/decision/analysis/sensitivity, GET|POST
+  /api/v1/decision/analysis/monte-carlo, POST /api/v1/decision/analysis/allocation — DecisionAnalysisController
+- [x] GET /api/v1/decision/actions, PUT /api/v1/decision/actions/:id/status, GET|POST /api/v1/decision/decisions,
+  GET|PUT /api/v1/decision/decisions/:id, POST /api/v1/decision/decisions/:id/{submit,approve,reject,implement,review,
+  cancel} — DecisionRegisterController
+- [x] DC-7 AI Business Advisor and executive brief (V887): provider layer moved to `kernel.ai` (loss prevention
+  unchanged); questions routed by fixed rules to 8 read-only tools; deterministic answer card without any model;
+  optional AI narrative (off; company activation with key, provider terms and acknowledgement; category allowlist with
+  aliases; figure check against the payload; outbound log with payload SHA-256; daily limit; key bound to its company);
+  executive brief as cards and PDF; `/decision/advisor`. Tests `FigureCheckTest`, `DcAdvisorRulesTest`,
+  `DecisionAdvisorIT`, `LpAssistantIT`, `LpAssistantProvidersTest`. Awaiting gate review
+- [x] POST /api/v1/decision/advisor/ask, GET|PUT /api/v1/decision/advisor/settings, GET
+  /api/v1/decision/advisor/outbound, GET /api/v1/decision/brief, GET /api/v1/decision/brief/pdf —
+  DecisionAdvisorController
+- [x] Browser walkthrough on a copy of live, DEMO, en/am/ar, desktop and phone (no new routes or migrations): scores
+  job failed on DEMO vendor bills (fixed), pages now refresh after a run, readable job errors, cash projection leaves
+  out non-cash income (`cashflow-2`), advisor amounts and "not worked out yet" cards, layout and caption fixes. Spec
+  section "Browser walkthrough". Tests `DecisionInsightIT.supplierPriceRise`, `DecisionAdvisorIT`, `DcJobRunnerTest`,
+  `PlanningEnginesTest.bookEntriesWithoutCash`, `DcAdvisorRulesTest`. Awaiting review
+- [x] Main merged into the Decision Center stack (ADR-S108 balances from other books, 2026-12-24; no new routes or
+  migrations): old invoices and bills are no sale, purchase or payment behaviour, opening entries no movement, an old
+  balance without a due date is never overdue (`cashflow-3`); sales facts follow main's report filter and a return lowers a
+  customer's sales. Spec DC-RULE-8 and section "Main merged in". Tests `DecisionInsightIT.supplierPriceRise`,
+  `DecisionIntelligenceIT.customerScore`, `CustomerScoringTest`, `PlanningEnginesTest`.
+
+## Purchases: payment timing and method (2026-12-24, V887_1; deviation, pending owner review)
+
+Additive: `GET /api/v1/procurement/purchase-orders/payment-accounts`, the list filter `toPay`, the pay field `accountId`
+and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`, "Payment timing and method".
+
+- [x] Receiving never pays: a payment is recorded when it is made, on orders of either payment type
+- [x] A payment keeps its method and the account the money left
+- [x] Web: the two payment types by name, the payment step after a receipt, "To pay" for every open order
+- [x] The list of orders follows the supplier bill (2026-12-25): additive `paymentState` and `toPay` on its rows and the
+  filter `paymentState`; "On the supplier bill" without a Pay button instead of "Unpaid"
+- Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
+
+## Site measurements (ADR-S111, V887_2; no Nest counterpart)
+
+[ADR](adr/ADR-S111-field-measurements.md), contract in `docs/spec/sales.md`, "Site measurements".
+
+- [x] Step 1: 18 routes under `/api/v1/sales/measurements` (SalesMeasurementController), size list behind the quotation PDF,
+  web pages `/sales/measurements`. Tests `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`
+- [x] Step 2: 12 routes under `/api/v1/sales/field-devices` (SalesFieldDeviceController), sign-in of a phone in
+  `/auth/login`, web page `/sales/measurements/phones`, Android app `android/field`. Tests `SalesFieldDeviceIT`,
+  `:field:testDebugUnitTest`, and `EncryptionTest` on an emulator in CI
+- [ ] Step 2: Android app for field operators
+- [ ] Step 3: notifications, questions back to the operator, time from measured to quoted

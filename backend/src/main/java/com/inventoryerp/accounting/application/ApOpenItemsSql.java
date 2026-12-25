@@ -1,5 +1,7 @@
 package com.inventoryerp.accounting.application;
 
+import com.inventoryerp.shared.persistence.OpeningDocument;
+
 /**
  * One measure of what is owed to suppliers (purchase readiness fix B2, owner-approved 2026-11-27), shared by the AP
  * aging ({@code invoicing.ApAgingService}), its nightly snapshot ({@link ReportSnapshotService}), the AP open items of
@@ -62,8 +64,9 @@ public final class ApOpenItemsSql {
      * {@code STOCKED_SQL} predicate of the PO pay route and of {@code GoodsReceiptsService.post}); a received service
      * line raises no AP until its bill. {@code amountResidual} is in the PO currency; {@code rate} is the receipts'
      * value-weighted rate (the PO rate before any receipt rate was recorded, 1 for a functional-currency PO), so
-     * {@code amountResidual × rate} is what AP carries. Columns: po, orderNumber, partnerId, partnerName, dueDate,
-     * issueDate, currency, branchId, amountResidual, rate. Two organisation parameters.
+     * {@code amountResidual × rate} is what AP carries. The receipt lines are joined by organisation as well, because
+     * their index starts with it: the list of orders looks up one order at a time. Columns: po, orderNumber, partnerId,
+     * partnerName, dueDate, issueDate, currency, branchId, amountResidual, rate. Two organisation parameters.
      */
     public static final String RECEIPT_VOUCHER_PAYABLES = "SELECT po.id AS po, po.\"orderNumber\", po.\"partnerId\","
             + " p.name AS \"partnerName\", v.at AS \"dueDate\", v.at AS \"issueDate\", nullif(upper(po.\"currencyCode\"),"
@@ -77,9 +80,10 @@ public final class ApOpenItemsSql {
             + " AS billed, SUM(CASE WHEN g.\"exchangeRate\" IS NOT NULL THEN l.quantity * l.\"unitCost\" *"
             + " g.\"exchangeRate\" END) / nullif(SUM(CASE WHEN g.\"exchangeRate\" IS NOT NULL THEN l.quantity *"
             + " l.\"unitCost\" END), 0) AS rate FROM \"GoodsReceiptLine\" l JOIN \"GoodsReceiptNote\" g ON g.id ="
-            + " l.\"goodsReceiptId\" JOIN \"Product\" pr ON pr.id = l.\"productId\" AND pr.\"organizationId\" ="
-            + " g.\"organizationId\" LEFT JOIN \"PurchaseOrderLine\" pl ON pl.id = l.\"purchaseOrderLineId\" WHERE"
-            + " g.\"organizationId\" = ? AND g.status::text = 'posted' AND g.\"deletedAt\" IS NULL AND"
+            + " l.\"goodsReceiptId\" AND g.\"organizationId\" = l.\"organizationId\" JOIN \"Product\" pr ON pr.id ="
+            + " l.\"productId\" AND pr.\"organizationId\" = g.\"organizationId\" LEFT JOIN \"PurchaseOrderLine\" pl ON"
+            + " pl.id = l.\"purchaseOrderLineId\" WHERE"
+            + " g.\"organizationId\" = ? AND g.status = 'posted' AND g.\"deletedAt\" IS NULL AND"
             + " g.\"purchaseOrderId\" IS NOT NULL AND pr.\"trackInventory\" AND COALESCE(pr.\"productType\"::text, '') <>"
             + " 'service' GROUP BY g.\"purchaseOrderId\") v JOIN \"PurchaseOrder\" po ON po.id = v.po JOIN"
             + " \"Organization\" org ON org.id = po.\"organizationId\" LEFT JOIN \"Partner\" p ON p.id = po.\"partnerId\""
@@ -91,11 +95,13 @@ public final class ApOpenItemsSql {
             + " 0), COALESCE(po.\"totalPaid\", 0)) - COALESCE(ap.applied, 0)) > 0.005";
 
     /**
-     * Open posted vendor bills: id, partnerId, partnerName, dueDate, issueDate, currency (null = base), residual
-     * (document currency), rate (carrying), base (residual × rate, 2 dp). One organisation parameter.
+     * Open posted vendor bills: id, partnerId, partnerName, dueDate, issueDate, due (the due date, else the issue date;
+     * null for an old balance without a due date, which is never overdue), currency (null = base), residual (document
+     * currency), rate (carrying), base (residual × rate, 2 dp). One organisation parameter.
      */
     public static final String OPEN_BILLS = "SELECT d.id, d.\"partnerId\", pt.name AS \"partnerName\", d.\"dueDate\","
-            + " d.\"issueDate\", " + currencyOf("d") + " AS currency, d.\"amountResidual\" AS residual, "
+            + " d.\"issueDate\", " + OpeningDocument.due("d") + " AS due, " + currencyOf("d")
+            + " AS currency, d.\"amountResidual\" AS residual, "
             + carryingRate("d") + " AS rate, round(d.\"amountResidual\" * " + carryingRate("d") + ", 2) AS base FROM"
             + " \"Document\" d JOIN \"Organization\" org ON org.id = d.\"organizationId\" LEFT JOIN \"Partner\" pt ON"
             + " pt.id = d.\"partnerId\" LEFT JOIN \"Currency\" c ON (c.id = d.\"currencyId\" OR c.code = d.\"currencyId\") WHERE d.\"organizationId\" = ?"

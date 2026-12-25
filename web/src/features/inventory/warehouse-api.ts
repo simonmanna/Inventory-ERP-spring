@@ -65,6 +65,20 @@ export interface WarehouseBin {
   products: number;
 }
 
+/** One product (variant, lot) held in a bin; `id` is made here from those four keys. */
+export interface BinStock {
+  id: string;
+  binId: string;
+  binCode: string;
+  productId: string;
+  productName: string;
+  variantKey: string;
+  variantName?: string | null;
+  batchKey: string;
+  batchNumber?: string | null;
+  quantity: Num;
+}
+
 export interface PutawayRule {
   id: string;
   productId: string | null;
@@ -163,6 +177,17 @@ export function useWarehouseBins(locationId?: string) {
     enabled: !!locationId,
     queryFn: async () =>
       (await api.get<WarehouseBin[]>('/warehouse/bins', { params: { locationId, includeInactive: 'true' } })).data,
+  });
+}
+
+/** What a location's bins hold; one bin when `binId` is given. */
+export function useBinStock(locationId?: string, binId?: string, enabled = true) {
+  return useQuery({
+    queryKey: [...KEY, 'bin-stock', locationId, binId ?? ''],
+    enabled: !!locationId && enabled,
+    queryFn: async () =>
+      (await api.get<Omit<BinStock, 'id'>[]>('/warehouse/bin-stock', { params: { locationId, binId } })).data
+        .map((s): BinStock => ({ ...s, id: [s.binId, s.productId, s.variantKey, s.batchKey].join('|') })),
   });
 }
 

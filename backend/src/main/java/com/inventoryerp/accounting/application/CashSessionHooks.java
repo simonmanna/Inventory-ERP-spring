@@ -17,6 +17,22 @@ public interface CashSessionHooks {
         return false;
     }
 
+    /**
+     * Whether a blind close hides the sales totals of the open shift too (the POS {@code blindSales} capability). Read
+     * only while {@link #blindClose} is on.
+     */
+    default boolean blindSales() {
+        return true;
+    }
+
+    /**
+     * Till rehearsal (2026-12-22): whether the organisation's tills are a counter shop's, each selling for itself. A shift
+     * then answers for its own parked sales, not for those of the whole branch.
+     */
+    default boolean counterShop(String organizationId) {
+        return false;
+    }
+
     /** Generate (and persist) the Z-report snapshot of a closed session; {@code false} when unavailable. */
     default boolean generateZReport(String cashSessionId) {
         return false;

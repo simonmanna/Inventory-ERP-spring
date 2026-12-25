@@ -248,12 +248,24 @@ class InventoryIT extends ApiTestSupport {
     void serials() {
         String loc = location("warehouse");
         String p = product("SPECIFIC", false, true);
-        Map<String, Object> in = line(p, 2, 10);
-        in.put("serialNumbers", List.of("SN-1", "SN-2"));
-        Res extra = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", adminId,
+        // INV-prod B6: direct stock may name its units: at most one number per unit, and never the same number twice
+        String named = product("SPECIFIC", false, true);
+        Map<String, Object> in = line(named, 2, 10);
+        in.put("serialNumbers", List.of("SN-1-" + named, "SN-2-" + named));
+        stockIn(loc, List.of(in));
+        in.put("serialNumbers", List.of("SN-3-" + named, "SN-4-" + named, "SN-5-" + named));
+        Res many = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", adminId,
                 "approvedById", adminId, "items", List.of(in)));
-        assertThat(extra.status()).isEqualTo(400);
-        assertThat(extra.body().get("message").get(0).asString()).isEqualTo("items.0.property serialNumbers should not exist");
+        assertThat(many.status()).as(many.raw().body()).isEqualTo(400);
+        assertThat(many.body().get("message").asString())
+                .isEqualTo("Received 2 base unit(s) but 3 serial number(s) provided");
+        in.put("serialNumbers", List.of("SN-6-" + named, "SN-6-" + named));
+        Res twice = as("POST", "/inventory/direct-stock/in", Map.of("locationId", loc, "responsibleById", adminId,
+                "approvedById", adminId, "items", List.of(in)));
+        assertThat(twice.status()).as(twice.raw().body()).isEqualTo(400);
+        assertThat(jdbc.sql("SELECT count(*) FROM \"InventorySerial\" WHERE \"productId\" = ?").param(named)
+                .query(Long.class).single()).isEqualTo(2);
+        assertThat(onHand(named, loc)).isEqualByComparingTo("2");
         stockIn(loc, List.of(line(p, 2, 10)));
         JsonNode out = ok(200, "POST", "/inventory/direct-stock/out", Map.of("locationId", loc, "responsibleById",
                 adminId, "approvedById", adminId, "items", List.of(line(p, 1, null))));

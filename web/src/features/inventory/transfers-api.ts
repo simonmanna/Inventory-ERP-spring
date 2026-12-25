@@ -63,7 +63,7 @@ export function useCreateTransfer() {
       approvedById: string;
       mode?: 'immediate' | 'transit';
       notes?: string;
-      items: { productId: string; qtyRequested: number; distStrategy?: string }[];
+      items: { productId: string; variantId?: string; qtyRequested: number; distStrategy?: string; batchNumber?: string }[];
     }) => {
       // A stable key per payload: a retry after a lost answer replays instead of creating a second transfer.
       return idempotentPost<StockTransfer>('/inventory/transfers', data);
@@ -84,10 +84,7 @@ export function useApproveTransfer() {
     },
     onSuccess: (d: StockTransfer) => {
       notify.success(d?.mode === 'transit' ? tx('Transfer approved — dispatch it when the goods leave') : tx('Transfer approved'));
-      qc.invalidateQueries({ queryKey: ['inventory-transfers'] });
-      qc.invalidateQueries({ queryKey: ['inventory-product-stock-levels'] });
-      qc.invalidateQueries({ queryKey: ['inventory-stats'] });
-      qc.invalidateQueries({ queryKey: ['inventory-ledger'] });
+      invalidateTransferViews(qc);
     },
     onError: (e: unknown) => notifyApiError(e, tx('Failed to approve transfer')),
   });
@@ -100,9 +97,7 @@ export function useReverseTransfer() {
       idempotentPost<StockTransfer>(`/inventory/transfers/${v.id}/reverse`, { reason: v.reason }),
     onSuccess: (d) => {
       notify.success(tx('{{transferCode}} reversed — stock moved back', { transferCode: d.transferCode }));
-      for (const key of ['inventory-transfers', 'inventory-product-stock-levels', 'inventory-stats', 'inventory-ledger']) {
-        qc.invalidateQueries({ queryKey: [key] });
-      }
+      invalidateTransferViews(qc);
     },
     onError: (e: unknown) => notifyApiError(e, tx('Failed to reverse transfer')),
   });
@@ -127,7 +122,8 @@ export interface ReceiveTransferLine {
 }
 
 function invalidateTransferViews(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of ['inventory-transfers', 'inventory-product-stock-levels', 'inventory-stats', 'inventory-ledger']) {
+  for (const key of ['inventory-transfers', 'inventory-product-stock-levels', 'inventory-stats', 'inventory-ledger',
+    'inventory-serials', 'inventory-item-detail']) {
     qc.invalidateQueries({ queryKey: [key] });
   }
 }

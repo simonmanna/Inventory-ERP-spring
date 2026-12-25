@@ -26,6 +26,7 @@ export interface RetailSettingsForm {
   returnWindowDays: string;
   refundToStoreCredit: boolean;
   noSaleRequiresApproval: boolean;
+  belowCostRequiresApproval: boolean;
   autoPrintReceipt: boolean;
   taxExemptCustomers: boolean;
   noReceiptReturns: 'off' | 'store_credit' | 'any';
@@ -66,6 +67,7 @@ export function retailSettingsForm(raw?: RetailSettings | null): RetailSettingsF
     returnWindowDays: r.returnWindowDays == null ? '' : String(r.returnWindowDays),
     refundToStoreCredit: r.refundToStoreCredit !== false,
     noSaleRequiresApproval: r.noSaleRequiresApproval === true,
+    belowCostRequiresApproval: r.belowCostRequiresApproval === true,
     autoPrintReceipt: r.autoPrintReceipt === true,
     taxExemptCustomers: r.taxExemptCustomers !== false,
     noReceiptReturns: pick(r.noReceiptReturns, ['off', 'store_credit', 'any'] as const, 'store_credit'),
@@ -122,6 +124,7 @@ export function retailSettingsPatch(f: RetailSettingsForm): Required<Omit<Retail
     returnWindowDays: days === '' ? null : Number(days),
     refundToStoreCredit: f.refundToStoreCredit,
     noSaleRequiresApproval: f.noSaleRequiresApproval,
+    belowCostRequiresApproval: f.belowCostRequiresApproval,
     autoPrintReceipt: f.autoPrintReceipt,
     taxExemptCustomers: f.taxExemptCustomers,
     noReceiptReturns: f.noReceiptReturns,

@@ -15,6 +15,7 @@ import { roundQty, subtractQty } from '@/lib/quantity';
 import { tx } from '@/lib/i18n/tx';
 import { useUomCode } from '@/features/uom/api';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { payPageAfterReceipt } from '@/features/procurement/api';
 
 interface PO {
   id: string; orderNumber: string; status: string;
@@ -65,7 +66,7 @@ export function PurchaseOrderReceivePage() {
             variantId: l.variantId || undefined,
           })) ?? [],
       }),
-    onSuccess: (res: any) => {
+    onSuccess: async (res: any) => {
       if (res?.approvalRequired) {
         notify.success(tx('Receipt {{v1}} saved as a draft — awaiting goods-receipt approval before stock is posted', { v1: res.grn?.receiptNumber ?? '' }));
       } else {
@@ -73,7 +74,10 @@ export function PurchaseOrderReceivePage() {
       }
       qc.invalidateQueries({ queryKey: ['purchase-order', id] });
       qc.invalidateQueries({ queryKey: ['purchase-orders'] });
-      navigate(`/procurement/purchase-orders/${id}`);
+      const payPage = res?.approvalRequired ? null : await payPageAfterReceipt(id);
+      // Replaces this page: going back from the payment must not lead to a receipt that is already recorded.
+      if (payPage) navigate(payPage, { replace: true });
+      else navigate(`/procurement/purchase-orders/${id}`);
     },
     onError: (e: unknown) => notifyApiError(e, tx('Failed')),
   });
@@ -203,8 +207,8 @@ export function PurchaseOrderReceivePage() {
             <div>
               <p className="text-sm font-medium">
                 {data.paymentType === 'cash'
-                  ? tx('This is a cash purchase — payment will be auto-settled on receive.')
-                  : tx('This is a credit purchase — payment will be recorded separately.')}
+                  ? tx('This purchase is paid on receipt. It stays unpaid until the payment is recorded.')
+                  : tx('This purchase is paid later. Receiving the goods creates a supplier payable.')}
               </p>
             </div>
           </div>

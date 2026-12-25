@@ -2,6 +2,7 @@ package com.inventoryerp.pos.application;
 
 import com.inventoryerp.accounting.application.CashSessionService;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
@@ -23,13 +24,14 @@ public class PosShiftService {
     public Map<String, Object> handover(String cashRegisterId, BigDecimal closingCounted, String incomingUserId,
             String incomingPin, String approvedById, String managerPin, String varianceReason, BigDecimal openingFloat,
             String notes, Map<String, Object> closingDenomination, Map<String, Object> closingAccounts,
-            Map<String, Object> uncountedAccounts) {
+            Map<String, Object> uncountedAccounts, List<Map<String, Object>> closingCurrencies) {
         // Post-parity hardening (owner-approved 2026-11-10): verify-only checks. Nest ran two full PIN logins here,
         // which minted tokens, clocked the manager in (HR), wrote login audit rows and reset failure counters even
         // when the handover then failed. The manager PIN goes through the override lockout after the permission check.
         auth.verifyPin(incomingUserId, incomingPin);
         overrides.verifyPinForOverride(approvedById, managerPin == null ? "" : managerPin, "shift_handover");
         return sessions.handover(new CashSessionService.HandoverInput(cashRegisterId, closingCounted, incomingUserId,
-                varianceReason, openingFloat, notes, approvedById, closingDenomination, closingAccounts, uncountedAccounts));
+                varianceReason, openingFloat, notes, approvedById, closingDenomination, closingAccounts, uncountedAccounts,
+                closingCurrencies));
     }
 }

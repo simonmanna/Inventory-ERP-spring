@@ -263,6 +263,15 @@ public class SalesSettingsService {
             sets.add("\"quoteExpiryReminderDays\" = ?");
             params.add(v);
         }
+        if (in.containsKey("measurementOfflineDays")) {
+            // ADR-S111: how long the field app works without reaching the server
+            int v = in.get("measurementOfflineDays") instanceof Number n ? n.intValue() : 0;
+            if (v < 1 || v > 60) {
+                throw ApiException.badRequest("measurementOfflineDays must be between 1 and 60");
+            }
+            sets.add("\"measurementOfflineDays\" = ?");
+            params.add(v);
+        }
         for (String k : List.of("quoteEmailSubject", "quoteEmailBody")) {
             if (in.containsKey(k)) {
                 String v = str(in.get(k));

@@ -156,7 +156,11 @@ public class StockReversalService {
         if (doc == null) {
             throw ApiException.notFound(spec.label() + " not found");
         }
-        scope.assertAllowed(str(doc, "StockTransfer".equals(spec.table()) ? "fromLocId" : "locationId"));
+        boolean transfer = "StockTransfer".equals(spec.table());
+        scope.assertAllowed(str(doc, transfer ? "fromLocId" : "locationId"));
+        if (transfer) {
+            scope.assertAllowed(str(doc, "toLocId")); // the reversal takes the goods back out of the destination
+        }
         String code = str(doc, spec.codeField());
         if (doc.get("reversedAt") != null || "reversed".equals(str(doc, "status"))) {
             throw ApiException.conflict(spec.label() + " " + code + " is already reversed");

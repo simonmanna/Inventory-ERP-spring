@@ -41,10 +41,14 @@ export const RULES: readonly Rule[] = [
     'pos-sale-quote', 'pos-kds', 'pos-kds-live', 'pos-kds-tickets', 'pos-print-health', 'pos-print-jobs', 'approvals', 'handover', 'posting-monitor',
     'budget-check', 'pos-store-credit', 'pos-loyalty-balance', 'pos-credit', 'credit', 'sync-stock-discrepancies',
     'sync-sales-reviews', 'sync-payment-reconciliation', 'gate-pass',
+    // ADR-S107 DC-7: the advisor's provider settings and its outbound-data log are never kept on a device
+    /^decision-advisor/,
     // R-series POS fiscal outbox: send status changes every minute
     'pos-fiscal', 'pos-fiscal-queue',
     // W3 till stock badges: on-hand shown as current must not be an old figure
     'pos-stock-levels',
+    // ADR-S106 till rates: the history holds rates that wait for a second person's approval
+    'pos-till-rates',
     // previews and pickers (transient, query-specific)
     /-preview$/, 'search-picker', 'product-picker', 'report-filter', 'mrp-run', 'process-period',
     // files are fetched through signed URLs that expire
@@ -57,8 +61,12 @@ export const RULES: readonly Rule[] = [
     'opening-stock-runs', 'opening-stock-run', 'opening-stock-reconciliation',
     // IIP E3 product import runs: history of a write action, read fresh
     'product-import-runs',
+    // ADR-S108: entries of the move from the old books wait for a decision of somebody
+    'opening-balance-entries',
     // ADR-S103 fixed-asset go-live import batches: history of a write action, read fresh
     'fixed-assets-import',
+    // ADR-S109 marketing: what is being sent right now, who has opted out, the provider accounts
+    'crm-marketing-live',
     // ADR-S104 scorecards: they wait for decisions of other people, and say how somebody performed
     'performance',
   ]],
@@ -74,7 +82,9 @@ export const RULES: readonly Rule[] = [
     'standard-variances', 'mfg-variances', 'cost-explanation', 'lineage-exceptions', 'loyalty-earned',
     'inventory-stats', 'partners-stats', 'hr-me-payslips', 'hr-workforce-sales', 'hr-pos-activity',
     'settlement-history', 'supplier-performance', 'pos-modifier-sales', 'close-checklist', 'year-close-checklist',
-    'loss-prevention', 'commitments', 'stage-wip', 'where-used', 'bom-compare', 'bom-cost', 'cost-close',
+    'loss-prevention', 'commitments', 'stage-wip',
+    // ADR-S107 Decision Center: management figures (its advisor settings and outbound log are never, above)
+    /^decision-/, 'where-used', 'bom-compare', 'bom-cost', 'cost-close',
     'advanced-costing', 'mfg-costing',
   ]],
   ['cache', [
@@ -82,6 +92,8 @@ export const RULES: readonly Rule[] = [
     'products', 'products-lite', 'all-products', 'product-categories', /^menu-/, 'pos-categories', 'pos-products',
     // W4: the till's own catalogue reads (pos:read / cash_session:open)
     'pos-till-products', 'pos-till-categories', 'pos-till-variants', 'pos-till-registers', 'pos-till-staff',
+    // ADR-S106: the currencies a till takes, their rates in force, notes and coins, and each register's drawers
+    'pos-till-currencies', 'pos-till-currency-setup', 'pos-till-drawers', 'pos-denominations',
     'pos-variants', 'pos-combos', 'pos-modifier-groups', 'pos-accompaniment-groups', /^pos-menu-item/,
     'pos-group-menu-items', 'pos-product-bundle', 'pos-tables', 'pos-lookup', 'pos-kitchen-stations', 'pos-printers',
     'pos-payment-methods', 'pos-payment-method-config', 'pos-payment-accounts', 'pos-settings', 'receipt-settings',
@@ -105,7 +117,7 @@ export const RULES: readonly Rule[] = [
   ]],
   ['cache-permissioned', [
     // people
-    'partners', 'partner', /^crm-/, 'quote-editor', 'pos-customers', 'customer-deposits', /^procurement-suppliers/, 'supplier-portal',
+    'partners', 'partner', 'measurements', 'field-phones', /^crm-/, 'quote-editor', 'pos-customers', 'customer-deposits', /^procurement-suppliers/, 'supplier-portal',
     /^hr/,
     // stock
     /^inventory/, 'stock-adjustments', 'replenishment', 'mfg-availability', 'shipments', 'returns', 'return',

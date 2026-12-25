@@ -36,6 +36,9 @@ public class SessionReconciliation {
     /** {@code InvoiceItem.lineKind} of the POS service-charge line (ADR-S099). */
     private static final String SERVICE_CHARGE = "service_charge";
 
+    /** {@code InvoiceItem.lineKind} of the rounding of a POS bill to whole currency units. */
+    private static final String ROUNDING = "rounding";
+
     /** Most open orders returned for display; the blocker itself is a full count. */
     public static final int OPEN_ORDER_DISPLAY_LIMIT = 50;
 
@@ -45,6 +48,22 @@ public class SessionReconciliation {
     private final PosPaymentMethodService paymentMethods;
     private final PostingService posting;
     private final AuditService audit;
+
+    private CashSessionCurrencies sessionCurrencies;
+
+    /** ADR-S106 (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSessionCurrencies(CashSessionCurrencies sessionCurrencies) {
+        this.sessionCurrencies = sessionCurrencies;
+    }
+
+    private org.springframework.beans.factory.ObjectProvider<CashSessionHooks> hooks;
+
+    /** What the POS module knows about its tills (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setHooks(org.springframework.beans.factory.ObjectProvider<CashSessionHooks> hooks) {
+        this.hooks = hooks;
+    }
 
     public SessionReconciliation(JdbcClient jdbc, PosPaymentMethodService paymentMethods, PostingService posting,
             AuditService audit) {
@@ -79,9 +98,11 @@ public class SessionReconciliation {
             if (amount.signum() < 0) {
                 throw ApiException.badRequest("Account balances must be non-negative numbers");
             }
+            // A device counted it hours ago; the office may have removed the account since (ADR-S106 rule 12).
             Map<String, Object> account = SqlRows.one(jdbc.sql("SELECT a.id, a.code, a.name, c.key FROM \"Account\" a"
                             + " LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.id = ? AND a.\"organizationId\" = ?"
-                            + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL").params(id, organizationId));
+                            + " AND (? OR a.\"isActive\" = true AND a.\"deletedAt\" IS NULL)").params(id, organizationId,
+                                    com.inventoryerp.kernel.common.OfflineReplay.active()));
             String key = account == null ? null : (String) account.get("key");
             if (account == null || !List.of("bank", "mobile_money", "current_asset").contains(key == null ? "" : key)) {
                 throw ApiException.badRequest("Select a bank, wallet or card clearing account");
@@ -255,10 +276,14 @@ public class SessionReconciliation {
         return out;
     }
 
-    /** Accounts the terminal asks the cashier to count at close. */
+    /**
+     * Accounts the terminal asks the cashier to count at close. ADR-S106: an account held in another currency is not
+     * among them. What its provider shows is in that currency, and a shift's expectation is kept in the company's; it
+     * is reconciled in its own currency in Cash and Banks.
+     */
     List<String> trackedTenderAccountIds() {
         return paymentMethods.terminalPaymentMethods().stream()
-                .filter(m -> m.trackInShift() && m.accountId() != null)
+                .filter(m -> m.trackInShift() && m.accountId() != null && m.accountCurrency() == null)
                 .map(PosPaymentMethodService.View::accountId).toList();
     }
 
@@ -276,11 +301,41 @@ public class SessionReconciliation {
     private static final String SAME_BRANCH = " AND (o.\"branchId\" IS NULL OR CAST(:branch AS text) IS NULL"
             + " OR o.\"branchId\" = CAST(:branch AS text))";
 
-    private List<Map<String, Object>> openOrderSummaries(String organizationId, String sessionId, String branchId) {
-        var spec = jdbc.sql("SELECT o.*" + heldOrderSql() + (sessionId == null ? SAME_BRANCH : " AND o.\"cashSessionId\" = :sid")
-                + " ORDER BY o.\"openedAt\" ASC LIMIT " + OPEN_ORDER_DISPLAY_LIMIT).param("org", organizationId);
-        spec = sessionId != null ? spec.param("sid", sessionId) : spec.param("branch", branchId);
-        List<Map<String, Object>> orders = SqlRows.list(spec);
+    /**
+     * Held orders an open shift of a shop answers for (deviation, docs/spec/pos-retail.md). A shop has no floor shared
+     * by its tills: a parked sale belongs to the till that rang it up, and one parked sale stopped every other till from
+     * closing. The shift answers for its own parked sales, and for those of its branch no open shift answers for.
+     */
+    private static final String OWN_OR_UNATTENDED = " AND (o.\"cashSessionId\" = :sid OR (NOT EXISTS (SELECT 1 FROM"
+            + " \"CashSession\" cs WHERE cs.id = o.\"cashSessionId\" AND cs.status::text = 'open')" + SAME_BRANCH + "))";
+
+    /** Which held orders a shift answers for, and the parameters that say so. */
+    private record HeldOrders(String condition, Map<String, Object> params) {}
+
+    private HeldOrders heldOrdersOf(String organizationId, String sessionId, boolean open, String branchId) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("org", organizationId);
+        if (!open) {
+            params.put("sid", sessionId);
+            return new HeldOrders(" AND o.\"cashSessionId\" = :sid", params);
+        }
+        params.put("branch", branchId);
+        if (!counterShop(organizationId)) {
+            return new HeldOrders(SAME_BRANCH, params);
+        }
+        params.put("sid", sessionId);
+        return new HeldOrders(OWN_OR_UNATTENDED, params);
+    }
+
+    /** The tills of the organisation are a counter shop's (the POS module knows). */
+    private boolean counterShop(String organizationId) {
+        CashSessionHooks h = hooks == null ? null : hooks.getIfAvailable();
+        return h != null && h.counterShop(organizationId);
+    }
+
+    private List<Map<String, Object>> openOrderSummaries(HeldOrders held) {
+        List<Map<String, Object>> orders = SqlRows.list(jdbc.sql("SELECT o.*" + heldOrderSql() + held.condition()
+                + " ORDER BY o.\"openedAt\" ASC LIMIT " + OPEN_ORDER_DISPLAY_LIMIT).params(held.params()));
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> o : orders) {
             String tableName = o.get("tableId") == null ? null : jdbc.sql("SELECT name FROM \"PosTable\" WHERE id = ?")
@@ -306,12 +361,9 @@ public class SessionReconciliation {
     public Map<String, Object> reconcileSession(String organizationId, Map<String, Object> session) {
         String sessionId = (String) session.get("id");
         boolean open = "open".equals(session.get("status"));
-        String orderScope = open ? null : sessionId;
-        String branchId = (String) session.get("branchId");
-        var countSpec = jdbc.sql("SELECT count(*)" + heldOrderSql() + (orderScope == null ? SAME_BRANCH : " AND o.\"cashSessionId\" = :sid"))
-                .param("org", organizationId);
-        countSpec = orderScope != null ? countSpec.param("sid", orderScope) : countSpec.param("branch", branchId);
-        long unsettledOrders = countSpec.query(Long.class).single();
+        HeldOrders held = heldOrdersOf(organizationId, sessionId, open, (String) session.get("branchId"));
+        long unsettledOrders = jdbc.sql("SELECT count(*)" + heldOrderSql() + held.condition()).params(held.params())
+                .query(Long.class).single();
         List<Map<String, Object>> payments = SqlRows.list(jdbc.sql("SELECT * FROM \"Payment\" WHERE \"organizationId\" = ?"
                 + " AND \"cashSessionId\" = ? AND status::text <> 'cancelled'").params(organizationId, sessionId));
         List<Map<String, Object>> movements = SqlRows.list(jdbc.sql("SELECT * FROM \"CashMovement\" WHERE \"organizationId\" = ?"
@@ -323,7 +375,7 @@ public class SessionReconciliation {
                 .params(organizationId, organizationId, sessionId).query(Long.class).single();
         Map<String, Object> register = SqlRows.one(jdbc.sql("SELECT * FROM \"CashRegister\" WHERE id = ? AND \"organizationId\" = ?")
                 .params(session.get("cashRegisterId"), organizationId));
-        List<Map<String, Object>> openOrders = unsettledOrders > 0 ? openOrderSummaries(organizationId, orderScope, branchId) : List.of();
+        List<Map<String, Object>> openOrders = unsettledOrders > 0 ? openOrderSummaries(held) : List.of();
         List<String> issues = new ArrayList<>();
         String drawerAccountId = session.get("drawerAccountId") != null ? (String) session.get("drawerAccountId")
                 : register == null ? null : (String) register.get("defaultAccountId");
@@ -348,6 +400,22 @@ public class SessionReconciliation {
                             + " AND i.\"organizationId\" = :org WHERE a.\"paymentId\" IN (:ids) AND a.\"invoiceId\" IS NOT NULL")
                     .param("org", organizationId).param("ids", allPaymentIds))) {
                 allocationsByPayment.computeIfAbsent((String) a.get("paymentId"), k -> new ArrayList<>()).add(a);
+            }
+        }
+        // ADR-S106: what payments of this shift gave out as change or refund pay-out, and the movements of its
+        // drawers of other currencies, by payment
+        Map<String, List<Map<String, Object>>> cashOutByPayment = new HashMap<>();
+        Map<String, List<Map<String, Object>>> currencyMovesByPayment = new HashMap<>();
+        if (!allPaymentIds.isEmpty()) {
+            for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT * FROM \"PosCashOutLine\" WHERE"
+                    + " \"organizationId\" = :org AND \"paymentId\" IN (:ids)").param("org", organizationId)
+                    .param("ids", allPaymentIds))) {
+                cashOutByPayment.computeIfAbsent((String) l.get("paymentId"), k -> new ArrayList<>()).add(l);
+            }
+            for (Map<String, Object> m : SqlRows.list(jdbc.sql("SELECT * FROM \"CashCurrencyMovement\" WHERE"
+                    + " \"organizationId\" = :org AND \"paymentId\" IN (:ids)").param("org", organizationId)
+                    .param("ids", allPaymentIds))) {
+                currencyMovesByPayment.computeIfAbsent((String) m.get("paymentId"), k -> new ArrayList<>()).add(m);
             }
         }
         for (Map<String, Object> p : payments) {
@@ -385,7 +453,11 @@ public class SessionReconciliation {
                     postedAmount = postedAmount.add(SqlRows.dec(l, "debit").subtract(SqlRows.dec(l, "credit")));
                 }
             }
-            if (postedAmount.compareTo(settled.multiply(BigDecimal.valueOf(sign))) != 0) {
+            List<Map<String, Object>> cashOut = cashOutByPayment.getOrDefault((String) p.get("id"), List.of());
+            BigDecimal rounded = tillRounding(journalLines);
+            boolean tillSide = p.get("tenderCurrencyId") != null || !cashOut.isEmpty() || rounded.signum() != 0;
+            if (postedAmount.compareTo(tillSide ? tillAccountNet(p, cashOut, sign, rounded)
+                    : settled.multiply(BigDecimal.valueOf(sign))) != 0) {
                 issues.add("Payment " + number + " differs from its account journal");
             }
             Map<String, BigDecimal> allocatedAr = new LinkedHashMap<>();
@@ -409,7 +481,12 @@ public class SessionReconciliation {
                 }
             }
             List<Map<String, Object>> cashMoves = movements.stream().filter(m -> Objects.equals(m.get("paymentId"), p.get("id"))).toList();
-            if ("cash".equals(method)) {
+            if (tillSide) {
+                if (!tillMovementsMatch(p, cashOut, sign, rounded, "cash".equals(method), cashMoves,
+                        currencyMovesByPayment.getOrDefault((String) p.get("id"), List.of()))) {
+                    issues.add("Payment " + number + " differs from the physical drawer movement");
+                }
+            } else if ("cash".equals(method)) {
                 List<String> allowed = sign == 1 ? List.of("sale")
                         : p.get("refundOfId") != null ? List.of("refund") : List.of("supplier_payment", "refund");
                 if (!Objects.equals(accountId, drawerAccountId) || cashMoves.size() != 1
@@ -496,7 +573,7 @@ public class SessionReconciliation {
         BigDecimal expectedCash = SqlRows.dec(session, "openingFloat").add(movementTotal(movements, "sale"))
                 .add(movementTotal(movements, "pay_in")).add(movementTotal(movements, "adjustment"))
                 .subtract(movementTotal(movements, "pay_out")).subtract(movementTotal(movements, "refund"))
-                .subtract(movementTotal(movements, "supplier_payment"));
+                .subtract(movementTotal(movements, "supplier_payment")).subtract(movementTotal(movements, "change"));
         BigDecimal ledgerCash = drawerAccountId == null ? BigDecimal.ZERO
                 : accountLedgerBalance(jdbc, organizationId, drawerAccountId);
         BigDecimal expectedLedger = open ? expectedCash
@@ -512,12 +589,23 @@ public class SessionReconciliation {
         for (Map<String, Object> r : refundEvents) {
             refundedTotal = refundedTotal.add(SqlRows.dec(r, "amount"));
             if (r.get("items") instanceof JsonNode items && items.isArray()) {
+                BigDecimal tax = BigDecimal.ZERO;
                 for (JsonNode it : items) {
-                    refundedRevenue = refundedRevenue.add(num(it.get("subtotal")));
-                    refundedTax = refundedTax.add(num(it.get("taxAmount")));
+                    tax = tax.add(num(it.get("taxAmount")));
                 }
+                refundedTax = refundedTax.add(tax);
+                // like a bill's own rounding line, what the refund was rounded by is part of its revenue
+                refundedRevenue = refundedRevenue.add(SqlRows.dec(r, "amount").subtract(tax));
             }
         }
+        // Goods taken back without a receipt take revenue and tax back too, without a PosRefund row
+        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT coalesce(sum(amount - \"taxAmount\"), 0) AS revenue,"
+                + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(amount), 0) AS total FROM \"PosNoReceiptReturn\""
+                + " WHERE \"organizationId\" = ? AND \"cashSessionId\" = ?").params(organizationId, sessionId));
+        BigDecimal noReceiptTotal = SqlRows.dec(noReceipt, "total");
+        refundedTotal = refundedTotal.add(noReceiptTotal);
+        refundedRevenue = refundedRevenue.add(SqlRows.dec(noReceipt, "revenue"));
+        refundedTax = refundedTax.add(SqlRows.dec(noReceipt, "tax"));
         Map<String, Map<String, Object>> categories = new LinkedHashMap<>();
         BigDecimal approvedDiscounts = BigDecimal.ZERO;
         BigDecimal serviceCharge = BigDecimal.ZERO;
@@ -543,7 +631,9 @@ public class SessionReconciliation {
                 if (service) {
                     serviceCharge = serviceCharge.add(SqlRows.dec(item, "subtotal"));
                 }
+                boolean rounding = ROUNDING.equals(item.get("lineKind"));
                 Map<String, Object> category = service ? Map.of("id", SERVICE_CHARGE, "name", "Service charge")
+                        : rounding ? Map.of("id", ROUNDING, "name", "Rounding")
                         : item.get("_catId") == null ? null
                         : Map.of("id", item.get("_catId"), "name", item.get("_catName"));
                 String key = category == null ? "uncategorised" : (String) category.get("id");
@@ -556,7 +646,8 @@ public class SessionReconciliation {
                     b.put("total", "0");
                     return b;
                 });
-                bucket.put("count", ((BigDecimal) bucket.get("count")).add(SqlRows.dec(item, "quantity")));
+                bucket.put("count", ((BigDecimal) bucket.get("count"))
+                        .add(rounding ? BigDecimal.ZERO : SqlRows.dec(item, "quantity")));
                 bucket.put("total", plain(new BigDecimal((String) bucket.get("total")).add(SqlRows.dec(item, "total"))));
                 if (item.get("discountApprovedBy") != null) {
                     approvedDiscounts = approvedDiscounts.add(SqlRows.dec(item, "discountAmount"));
@@ -594,6 +685,9 @@ public class SessionReconciliation {
         totals.put("netRevenueAfterRefunds", plain(netRevenue.subtract(refundedRevenue)));
         totals.put("taxAfterRefunds", plain(taxTotal.subtract(refundedTax)));
         totals.put("netSalesAfterRefunds", plain(grossSales.subtract(refundedTotal)));
+        if (noReceiptTotal.signum() != 0) {
+            totals.put("noReceiptReturns", plain(noReceiptTotal)); // part of refundedTotal
+        }
         totals.put("saleCount", invoices.size());
         totals.put("salesTotal", plain(grossSales));
         totals.put("cashCollected", plain(movementTotal(movements, "sale")));
@@ -603,6 +697,10 @@ public class SessionReconciliation {
         totals.put("payOutsTotal", plain(movementTotal(movements, "pay_out")));
         totals.put("adjustments", plain(movementTotal(movements, "adjustment")));
         totals.put("expectedCash", plain(expectedCash));
+        if (movementTotal(movements, "change").signum() != 0) {
+            // ADR-S106: change given from this drawer for tenders taken in other currencies (absent without any)
+            totals.put("changeForOtherCurrencies", plain(movementTotal(movements, "change")));
+        }
         if (serviceCharge.signum() != 0) {
             totals.put("serviceChargeTotal", plain(serviceCharge)); // ADR-S099: net of tax, part of netRevenue
         }
@@ -616,8 +714,26 @@ public class SessionReconciliation {
         report.put("byCategory", new ArrayList<>(categories.values()));
         report.put("refunds", refundEvents);
 
+        // ADR-S106 rule 11: each drawer of another currency. While the shift is open, what it should hold (float and
+        // movements) is what its ledger holds; a difference means a movement that never reached the ledger, or the
+        // reverse, and blocks the close like the same check on the functional drawer.
+        List<Map<String, Object>> otherDrawers = sessionCurrencies == null ? List.of()
+                : sessionCurrencies.block(organizationId, sessionId);
+        for (Map<String, Object> d : otherDrawers) {
+            if (open && new BigDecimal((String) d.get("expectedCash"))
+                    .compareTo(new BigDecimal((String) d.get("ledgerBalance"))) != 0) {
+                issues.add("The " + d.get("currency") + " drawer movements differ from its ledger balance");
+            }
+        }
+        if (!otherDrawers.isEmpty()) {
+            report.put("currencies", otherDrawers);
+        }
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ledgerCash", plain(ledgerCash));
+        if (!otherDrawers.isEmpty()) {
+            out.put("currencies", otherDrawers);
+        }
         out.put("unsettledOrders", unsettledOrders);
         out.put("openOrderCount", unsettledOrders);
         out.put("openOrders", openOrders);
@@ -632,16 +748,113 @@ public class SessionReconciliation {
     }
 
     /**
+     * ADR-S106: what the functional cash of a till payment was rounded by, as its journal says: more given to the
+     * customer than was due ({@code > 0}), or less ({@link TillTenderService.Side#rounding}).
+     */
+    private static BigDecimal tillRounding(List<Map<String, Object>> journalLines) {
+        BigDecimal rounding = BigDecimal.ZERO;
+        for (Map<String, Object> l : journalLines) {
+            if (TillTenderService.ROUNDING_LINE.equals(l.get("description"))) {
+                rounding = rounding.add(SqlRows.dec(l, "debit").subtract(SqlRows.dec(l, "credit")));
+            }
+        }
+        return rounding;
+    }
+
+    /**
+     * ADR-S106: what the journal of a till payment with a currency side moved on the payment's own account, in that
+     * account's currency. A tender in another currency came in for its amount less the change given back in it; a
+     * tender in the functional currency took in what it paid plus the value of the change given in other currencies
+     * (its functional change is netted, as it was given: {@code rounded}); a refund gave out the leg of its account.
+     */
+    private static BigDecimal tillAccountNet(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign,
+            BigDecimal rounded) {
+        BigDecimal ownLegs = BigDecimal.ZERO;
+        BigDecimal otherCurrencyValue = BigDecimal.ZERO;
+        for (Map<String, Object> l : cashOut) {
+            if (Objects.equals(l.get("accountId"), p.get("accountId"))) {
+                ownLegs = ownLegs.add(SqlRows.dec(l, "amount"));
+            } else {
+                otherCurrencyValue = otherCurrencyValue.add(SqlRows.dec(l, "baseAmount"));
+            }
+        }
+        if (sign < 0) {
+            return ownLegs.negate();
+        }
+        return p.get("tenderCurrencyId") != null ? SqlRows.dec(p, "tenderAmount").subtract(ownLegs)
+                : SqlRows.dec(p, "amount").add(otherCurrencyValue).subtract(rounded);
+    }
+
+    /**
+     * ADR-S106: the drawer movements a till payment with a currency side must have. The functional drawer: one sale of
+     * what it took in (tender in the functional currency), or one {@code change} / {@code refund} of its functional
+     * legs (none without such a leg). The drawers of other currencies: the tender in and each leg out, to the unit.
+     */
+    private static boolean tillMovementsMatch(Map<String, Object> p, List<Map<String, Object>> cashOut, int sign,
+            BigDecimal rounded, boolean cash, List<Map<String, Object>> cashMoves,
+            List<Map<String, Object>> currencyMoves) {
+        if (!cash) {
+            return cashMoves.isEmpty() && currencyMoves.isEmpty();
+        }
+        String tenderCurrency = (String) p.get("tenderCurrencyId");
+        BigDecimal functionalLegs = BigDecimal.ZERO;
+        BigDecimal otherCurrencyValue = BigDecimal.ZERO;
+        List<String> expected = new ArrayList<>();
+        for (Map<String, Object> l : cashOut) {
+            boolean ownCurrency = SqlRows.dec(l, "rate").compareTo(BigDecimal.ONE) == 0 && l.get("rateId") == null;
+            if (ownCurrency) {
+                functionalLegs = functionalLegs.add(SqlRows.dec(l, "amount"));
+            } else {
+                otherCurrencyValue = otherCurrencyValue.add(SqlRows.dec(l, "baseAmount"));
+                expected.add(l.get("kind") + "|" + l.get("currencyCode") + "|" + plain(SqlRows.dec(l, "amount")));
+            }
+        }
+        if (sign > 0 && tenderCurrency != null) {
+            expected.add("sale|" + tenderCurrency + "|" + plain(SqlRows.dec(p, "tenderAmount")));
+        }
+        List<String> actual = new ArrayList<>();
+        for (Map<String, Object> m : currencyMoves) {
+            actual.add(m.get("movementType") + "|" + m.get("currencyCode") + "|" + plain(SqlRows.dec(m, "amount")));
+        }
+        java.util.Collections.sort(expected);
+        java.util.Collections.sort(actual);
+        if (!expected.equals(actual)) {
+            return false;
+        }
+        String type = sign < 0 ? "refund" : tenderCurrency == null ? "sale" : "change";
+        BigDecimal amount = sign > 0 && tenderCurrency == null
+                ? SqlRows.dec(p, "amount").add(otherCurrencyValue).subtract(rounded) : functionalLegs;
+        if (amount.signum() == 0) {
+            return cashMoves.isEmpty();
+        }
+        return cashMoves.size() == 1 && type.equals(String.valueOf(cashMoves.getFirst().get("movementType")))
+                && SqlRows.dec(cashMoves.getFirst(), "amount").compareTo(amount) == 0;
+    }
+
+    /**
      * POS readiness W2 (2026-12-14): the reconciliation of an open shift as a cashier who closes blind may see it.
      * Every figure that gives away the cash the drawer should hold is blanked ({@code null}): the drawer's ledger
-     * balance, expected cash, cash collected and refunded, the cash row of the tender totals and the drawer account's
-     * own row. Blind close was only a rule of the screen before; the same numbers came back from the API. Orders,
+     * balance, expected cash, cash collected, refunded and given as change for other currencies, the cash row of the
+     * tender totals and the drawer account's own row. Blind close was only a rule of the screen before; the same numbers came back from the API. Orders,
      * issues, non-cash tenders and provider accounts are unchanged (the close needs them). Marks {@code blind: true}.
+     *
+     * @param hideSales blank the sales totals of the shift as well; the number of sales stays
      */
     @SuppressWarnings("unchecked")
-    public static Map<String, Object> blind(Map<String, Object> evidence, Object drawerAccountId) {
+    public static Map<String, Object> blind(Map<String, Object> evidence, Object drawerAccountId, boolean hideSales) {
         evidence.put("ledgerCash", null);
         evidence.put("blind", true);
+        // ADR-S106: the same for each drawer of another currency (the currency and its drawer account stay)
+        for (Object block : new Object[] {evidence.get("currencies"),
+                evidence.get("report") instanceof Map<?, ?> r ? r.get("currencies") : null}) {
+            if (block instanceof List<?> rows) {
+                for (Object o : rows) {
+                    if (o instanceof Map<?, ?> row) {
+                        CashSessionCurrencies.blind((Map<String, Object>) row);
+                    }
+                }
+            }
+        }
         blindCashRows(evidence.get("byMethod"));
         if (evidence.get("accounts") instanceof List<?> accounts) {
             for (Object o : accounts) {
@@ -662,10 +875,23 @@ public class SessionReconciliation {
                 for (String k : List.of("expectedCash", "cashCollected", "cashRefunds")) {
                     ((Map<String, Object>) totals).put(k, null);
                 }
+                ((Map<String, Object>) totals).replaceAll((k, v) -> "changeForOtherCurrencies".equals(k) ? null : v);
+                if (hideSales) {
+                    ((Map<String, Object>) totals).replaceAll((k, v) -> SALES_TOTALS.contains(k) ? null : v);
+                }
+            }
+            if (hideSales && report.get("byCategory") instanceof List<?> categories) {
+                for (Object o : categories) {
+                    ((Map<String, Object>) o).put("total", null);
+                }
             }
         }
         return evidence;
     }
+
+    /** The totals of a shift's report that tell how much it sold. */
+    private static final Set<String> SALES_TOTALS = Set.of("grossSales", "netRevenue", "taxTotal", "netRevenueAfterRefunds",
+            "taxAfterRefunds", "netSalesAfterRefunds", "salesTotal", "serviceChargeTotal");
 
     @SuppressWarnings("unchecked")
     private static void blindCashRows(Object byMethod) {

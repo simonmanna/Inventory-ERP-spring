@@ -24,6 +24,18 @@ public final class CostVisibility {
         return TenantContext.has(Permissions.INVENTORY_VALUATION__READ);
     }
 
+    /**
+     * What a route answers with a stock document: its costs and values are null for a caller who does not see costs.
+     * Writes are guarded here, where the API answers, not in the services: other modules (sync, beverage counts, PLM)
+     * call the same services and need the real values.
+     */
+    public static <T> T guarded(T answer) {
+        if (!seesCost()) {
+            hideCostDeep(answer, DOCUMENT_COST_KEYS);
+        }
+        return answer;
+    }
+
     /** Null the given cost / value fields of a row (present keys only). */
     public static void hideCost(Map<String, Object> row, String... keys) {
         if (row == null) {

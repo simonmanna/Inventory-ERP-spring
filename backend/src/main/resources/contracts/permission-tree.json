@@ -88,7 +88,9 @@
     "close": "fiscal_year:close"
   },
   "bankReconciliation": {
-    "approve": "bank_reconciliation:approve"
+    "approve": "bank_reconciliation:approve",
+    "reopen": "bank_reconciliation:reopen",
+    "reopenApprove": "bank_reconciliation:reopen_approve"
   },
   "setting": {
     "read": "setting:read",
@@ -193,7 +195,10 @@
   },
   "openingBalance": {
     "read": "opening_balance:read",
-    "post": "opening_balance:post"
+    "post": "opening_balance:post",
+    "create": "opening_balance:create",
+    "approve": "opening_balance:approve",
+    "close": "opening_balance:close"
   },
   "account": {
     "create": "account:create",
@@ -681,7 +686,10 @@
     "reportRead": "crm:report:read",
     "configure": "crm:configure",
     "caseRead": "crm:case:read",
-    "caseWrite": "crm:case:write"
+    "caseWrite": "crm:case:write",
+    "marketingRead": "crm:marketing:read",
+    "marketingWrite": "crm:marketing:write",
+    "marketingSend": "crm:marketing:send"
   },
   "sales": {
     "quotationRead": "sales:quotation:read",
@@ -690,6 +698,11 @@
     "orderApprove": "sales:order:approve",
     "quotationSend": "sales:quotation:send",
     "quotationConvert": "sales:quotation:convert",
+    "measurementRead": "sales:measurement:read",
+    "measurementWrite": "sales:measurement:write",
+    "measurementAssign": "sales:measurement:assign",
+    "measurementQuote": "sales:measurement:quote",
+    "fieldDeviceManage": "sales:field_device:manage",
     "orderRead": "sales:order:read",
     "orderReadAll": "sales:order:read_all",
     "orderWrite": "sales:order:write",
@@ -1078,5 +1091,14 @@
     "approve": "performance:approve",
     "approveOwn": "performance:approve_own",
     "configure": "performance:configure"
+  },
+  "decision": {
+    "view": "decision:view",
+    "finance": "decision:finance",
+    "customers": "decision:customers",
+    "simulate": "decision:simulate",
+    "approve": "decision:approve",
+    "advisor": "decision:advisor",
+    "configure": "decision:configure"
   }
 }

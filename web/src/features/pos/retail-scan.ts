@@ -6,14 +6,25 @@
  *   Keys that arrive slower than `maxGapMs` are a person typing and start a new buffer.
  * - `createScanQueue`: scans are processed one at a time, in arrival order; a scan that arrives during a lookup waits
  *   its turn instead of being lost or concatenated with the next one.
+ * - `createScanLookup`: the server answers a scan; the till's own list does when the server cannot or is slow.
  * - `pickLookupRow` / `lookupRowToHit` / `resolveBarcodeToHit` / `matchOffline`: turn a code into one cart line.
  */
 import { companyClock, localDay, localDayOf } from '@/lib/dates';
+
+/**
+ * When the key was pressed (the event's own time), not when the till got to it: a busy page must not split one
+ * scanner burst into two because the queued keys were handled late.
+ */
+export function keyTime(e: { timeStamp?: number }): number {
+  return typeof e.timeStamp === 'number' && e.timeStamp > 0 ? e.timeStamp : performance.now();
+}
 
 /** Keyboard-wedge capture outside the search box. */
 export class WedgeBuffer {
   private buf = '';
   private last = 0;
+  private skipped = 0;
+  private cut = false;
 
   constructor(private readonly maxGapMs = 50, private readonly minLength = 3) {}
 
@@ -22,6 +33,12 @@ export class WedgeBuffer {
    * after a pause longer than `maxGapMs` restarts the buffer (a person typing, not a scanner).
    */
   key(key: string, at: number): string | null {
+    if (this.skipped && at - this.skipped <= this.maxGapMs * (key === 'Enter' || key === 'Tab' ? 4 : 1)) {
+      // The start of this burst went elsewhere: what is left of the code is not a code.
+      if (key === 'Enter' || key === 'Tab') { this.reset(); this.cut = true; } else this.skipped = at;
+      return null;
+    }
+    this.skipped = 0;
     if (key === 'Enter' || key === 'Tab') {
       const code = this.buf;
       const fresh = at - this.last <= this.maxGapMs * 4; // the terminator follows the last digit closely
@@ -38,6 +55,19 @@ export class WedgeBuffer {
     return null;
   }
 
+  /** A printable key that went elsewhere (a window was open): the rest of the same burst is not taken for a code. */
+  skip(key: string, at: number): void {
+    this.reset();
+    if (key.length === 1) this.skipped = at;
+  }
+
+  /** True once after a burst that lost its start: the cashier scans again. */
+  takeCut(): boolean {
+    const was = this.cut;
+    this.cut = false;
+    return was;
+  }
+
   /** True while a fast burst is being collected (the caller may swallow the key). */
   get collecting(): boolean {
     return this.buf.length > 0;
@@ -46,7 +76,46 @@ export class WedgeBuffer {
   reset(): void {
     this.buf = '';
     this.last = 0;
+    this.skipped = 0;
   }
+}
+
+/**
+ * Keeps a scanned code out of a box meant for an amount: a bottle read while the payment window is open would become
+ * the amount paid. Feed it every keydown with what the box holds; when a fast burst turns out to be a code it answers
+ * with what the box held before that burst, to be put back. A person typing "50000" is far slower than a scanner.
+ */
+export class ScanGuard<T> {
+  private before: T | null = null;
+  private last = 0;
+  private readonly wedge: WedgeBuffer;
+
+  constructor(private readonly maxGapMs = 50) {
+    this.wedge = new WedgeBuffer(maxGapMs);
+  }
+
+  key(key: string, at: number, held: T): T | null {
+    if (!this.wedge.collecting || at - this.last > this.maxGapMs) this.before = held;
+    if (key.length === 1) this.last = at;
+    const code = this.wedge.key(key, at);
+    return code && (code.length >= 8 || !/^[\d.,]+$/.test(code)) ? this.before : null;
+  }
+}
+
+/**
+ * The code to look up when Enter (or a scanner's Tab) lands in the search box. A scanner that fires while a name is
+ * still in the box adds its code to it ("absolut5449000000996"): only the fast burst is the code then. When everything
+ * around the burst is digits the whole text counts (a number typed by hand, or a scanner slow on its first digits). A
+ * burst that began before the cursor was in the box is longer than the text: the burst counts.
+ */
+export function codeInBox(boxText: string, burst: string | null): string {
+  const text = boxText.trim();
+  const code = burst?.trim() ?? '';
+  if (!code) return text;
+  if (code.endsWith(text)) return code;
+  const at = text.lastIndexOf(code);
+  if (at < 0) return text;
+  return /^\d*$/.test(text.slice(0, at) + text.slice(at + code.length)) ? text : code;
 }
 
 /** A FIFO that runs `process` for one code at a time. A failing scan never blocks the next one. */
@@ -84,6 +153,42 @@ export interface ScanHit {
   expiry?: { nearest?: string | null; expiredOnHand?: number; sellableOnHand?: number } | null;
   taxInclusive?: boolean;
   match?: string;
+}
+
+/** How long a scan waits for the server before a product the till knows itself goes on the sale. */
+const PATIENCE_MS = 2_000;
+/** The same while the server is known to be slow. */
+const SHORT_PATIENCE_MS = 400;
+
+/**
+ * Where a scanned code is looked up. The server answers first. When it cannot be reached or fails, the products on the
+ * device answer. When it is slow, a product the device knows goes on the sale after `PATIENCE_MS`, so that the queue at
+ * the counter moves on (the server still decides price and stock rules at payment); a code the device does not know
+ * keeps waiting for the server.
+ */
+export function createScanLookup(
+  server: (code: string) => Promise<ScanHit | null>,
+  device: (code: string) => Promise<ScanHit | null>,
+) {
+  let slow = false;
+  return async (code: string, noConnection: boolean): Promise<{ hit: ScanHit | null; offline: boolean }> => {
+    if (noConnection) return { hit: await device(code), offline: true };
+    const asked = server(code).then(
+      (hit) => ({ hit, offline: false }),
+      (e: any) => ({ hit: null, offline: !e?.response || e.response.status >= 500 }),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), slow ? SHORT_PATIENCE_MS : PATIENCE_MS); });
+    let answer = await Promise.race([asked, late]);
+    clearTimeout(timer);
+    slow = !answer;
+    if (!answer) {
+      const known = await device(code);
+      if (known) return { hit: known, offline: false };
+      answer = await asked;
+    }
+    return !answer.hit && answer.offline ? { hit: await device(code), offline: true } : answer;
+  };
 }
 
 const MATCH_ORDER = ['sku', 'barcode', 'variant', 'packaging', 'scale', 'code'];

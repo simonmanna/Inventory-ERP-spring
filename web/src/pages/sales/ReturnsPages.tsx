@@ -21,6 +21,9 @@ import { Field } from '@/pages/crm/crm-ui';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { HeaderSelect, useHeaderOptions } from './OrderHeaderFields';
 import { useAsk } from '@/components/ask-dialog';
+import { LoadError } from '@/components/money/money-ui';
+import { RemotePicker } from '@/pages/fleet/fleet-ui';
+import { useSalesOrders } from '@/features/sales/api';
 
 interface ReturnLine {
   id: string; orderLineId: string; description: string; quantity: number; receivedQty: number; disposition: string | null; creditQty: number | null; inspectionNotes: string | null;
@@ -48,10 +51,11 @@ const REASONS: Record<string, string> = {
 /** Return (RMA) register (ADR-S011 S7). */
 export function ReturnsPage() {
   const navigate = useNavigate();
-  const { data, isLoading } = useQuery({ queryKey: ['sales', 'returns'], queryFn: async () => (await api.get<SalesReturn[]>('/sales/returns')).data });
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({ queryKey: ['sales', 'returns'], queryFn: async () => (await api.get<SalesReturn[]>('/sales/returns')).data });
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Undo2} title={tx('Returns')} description={tx('Return authorisations: receive, inspect, then credit, refund or replace.')} />
+      {isError && <LoadError message={tx('The returns could not be loaded.')} onRetry={() => void refetch()} retrying={isFetching} />}
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[760px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>
@@ -80,11 +84,11 @@ export function ReturnDetailPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const has = useAuthStore((s) => s.hasPermission);
-  const { data: r } = useQuery({ queryKey: ['sales', 'return', id], queryFn: async () => (await api.get<SalesReturn>(`/sales/returns/${id}`)).data, enabled: !!id });
+  const { data: r, isError, isFetching, refetch } = useQuery({ queryKey: ['sales', 'return', id], queryFn: async () => (await api.get<SalesReturn>(`/sales/returns/${id}`)).data, enabled: !!id });
   const options = useHeaderOptions();
   const [disp, setDisp] = useState<Record<string, { disposition: string; locationId?: string; rejectedQty?: number; rejectReason?: string; condition?: string }>>({});
   const [recv, setRecv] = useState<Record<string, { receivedQty?: number; serials?: string }>>({});
-  const [outcome, setOutcome] = useState('credit_note');
+  const [closing, setClosing] = useState(false);
   // SF-08: where the goods come back into (default: the warehouse their delivery left from)
   const [recvLoc, setRecvLoc] = useState('');
   const act = useMutation({
@@ -96,9 +100,12 @@ export function ReturnDetailPage() {
     onError: (e) => toast.error(apiErrorMessage(e, tx('Action failed'))),
   });
   const { ask, dialog } = useAsk();
+  if (!r && isError) return <LoadError message={tx('The return could not be loaded.')} onRetry={() => void refetch()} retrying={isFetching} />;
   if (!r) return <Skeleton className="h-64 w-full" />;
   const canWrite = has(PERMISSIONS.sales.returnWrite);
   const canApprove = has(PERMISSIONS.sales.returnApprove);
+  const confirmed = async (o: { title: string; description: string; confirmLabel: string; destructive?: boolean }, run: () => void) => { if (await ask(o) !== null) run(); };
+  const scrapped = (r.lines ?? []).some((l) => disp[l.id]?.disposition === 'scrap');
   const closable = r.physicalReturn ? r.status === 'inspected' : r.status === 'approved';
   return (
     <div className="space-y-4">
@@ -106,21 +113,15 @@ export function ReturnDetailPage() {
       <div className="text-sm"><button className="font-medium text-primary hover:underline" onClick={() => navigate('/sales/returns')}>{tx('Returns')}</button> / <strong>{r.number}</strong> · {r.status}
         <button className="ml-3 text-primary hover:underline" onClick={() => navigate(`/sales/orders/${r.orderId}`)}>{r.orderNumber}</button></div>
       <div className="flex flex-wrap gap-2">
-        {r.status === 'requested' && canApprove && <Button onClick={() => act.mutate({ action: 'approve' })}>{tx('Approve')}</Button>}
-        {['requested', 'approved'].includes(r.status) && canApprove && <Button variant="outline" onClick={async () => { const reason = await ask({ title: `${tx('Reject')} ${r.number}?`, label: tx('Reason'), confirmLabel: tx('Reject'), destructive: true }); if (reason) act.mutate({ action: 'reject', body: { reason } }); }}>{tx('Reject')}</Button>}
+        {r.status === 'requested' && canApprove && <Button disabled={act.isPending} onClick={() => void confirmed({ title: `${tx('Approve')} ${r.number}?`, description: r.physicalReturn ? tx('The customer may send the goods back.') : tx('The customer keeps the goods and is credited when the claim is closed.'), confirmLabel: tx('Approve') }, () => act.mutate({ action: 'approve' }))}>{tx('Approve')}</Button>}
+        {['requested', 'approved'].includes(r.status) && canApprove && <Button variant="outline" disabled={act.isPending} onClick={async () => { const reason = await ask({ title: `${tx('Reject')} ${r.number}?`, label: tx('Reason'), confirmLabel: tx('Reject'), destructive: true }); if (reason) act.mutate({ action: 'reject', body: { reason } }); }}>{tx('Reject')}</Button>}
         {r.status === 'approved' && r.physicalReturn && canWrite && <div className="w-56"><HeaderSelect value={recvLoc} options={options.locations.filter((x) => x.code !== 'SALES-QUARANTINE')} none={tx('Delivery warehouse')} onChange={setRecvLoc} /></div>}
-        {r.status === 'approved' && r.physicalReturn && canWrite && <Button onClick={() => act.mutate({ action: 'receive', body: { ...(recvLoc ? { locationId: recvLoc } : {}), lines: (r.lines ?? []).map((l) => ({
+        {r.status === 'approved' && r.physicalReturn && canWrite && <Button disabled={act.isPending} onClick={() => void confirmed({ title: `${tx('Receive goods')}: ${r.number}`, description: tx('The received quantities go into stock. This cannot be undone here.'), confirmLabel: tx('Receive goods') }, () => act.mutate({ action: 'receive', body: { ...(recvLoc ? { locationId: recvLoc } : {}), lines: (r.lines ?? []).map((l) => ({
           lineId: l.id, ...(recv[l.id]?.receivedQty != null ? { receivedQty: recv[l.id]?.receivedQty } : {}), serialNumbers: serialList(recv[l.id]?.serials),
-        })) } })}>{tx('Receive goods')}</Button>}
+        })) } }))}>{tx('Receive goods')}</Button>}
         {/* Every line is sent with the disposition its select shows ("Restock" until changed, the server's own default). */}
-        {r.status === 'received' && canWrite && <Button onClick={() => act.mutate({ action: 'inspect', body: { lines: (r.lines ?? []).map((l) => ({ lineId: l.id, ...disp[l.id], disposition: disp[l.id]?.disposition ?? 'restock' })) } })}>{tx('Record inspection')}</Button>}
-        {closable && canApprove && <>
-          <select className="h-9 rounded-md border bg-background px-2 text-sm" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
-            <option value="credit_note">{tx('Credit note')}</option><option value="refund">{tx('Credit note + refund')}</option>
-            <option value="replacement">{tx('Replacement order')}</option><option value="none">{tx('No settlement')}</option>
-          </select>
-          <Button onClick={() => act.mutate({ action: 'close', body: { outcome } })}>{tx('Close return')}</Button>
-        </>}
+        {r.status === 'received' && canWrite && <Button disabled={act.isPending} onClick={() => void confirmed({ title: `${tx('Record inspection')}: ${r.number}`, description: scrapped ? tx('Goods marked Scrap are written off from stock. This cannot be undone here.') : tx('The goods move to where you chose. This cannot be undone here.'), confirmLabel: tx('Record inspection'), destructive: scrapped }, () => act.mutate({ action: 'inspect', body: { lines: (r.lines ?? []).map((l) => ({ lineId: l.id, ...disp[l.id], disposition: disp[l.id]?.disposition ?? 'restock' })) } }))}>{tx('Record inspection')}</Button>}
+        {closable && canApprove && <Button onClick={() => setClosing(true)}>{tx('Close return')}</Button>}
       </div>
       <div className="rounded-xl border bg-card p-4 text-sm shadow-sm">
         <p>{tx('Customer')}: {r.partnerName} · {tx('Reason')}: {REASONS[r.reason]} · {r.physicalReturn ? tx('Goods returned') : tx('Claim without goods')}</p>
@@ -161,7 +162,42 @@ export function ReturnDetailPage() {
         </table>
       </div>
       <AttachmentPanel resType="sales_return" resId={r.id} />
+      {closing && <CloseReturnDialog number={r.number} busy={act.isPending} onClose={() => setClosing(false)} onConfirm={(body) => act.mutate({ action: 'close', body }, { onSuccess: () => setClosing(false) })} />}
     </div>
+  );
+}
+
+const OUTCOMES: Record<string, { label: string; effect: string }> = {
+  credit_note: { label: tx('Credit note'), effect: tx('Posts a credit note for the invoiced part of these goods. It lowers what the customer owes; no money is paid out.') },
+  refund: { label: tx('Credit note + refund'), effect: tx('Posts a credit note, then pays out what is left of it after the open balance of the invoice.') },
+  replacement: { label: tx('Replacement order'), effect: tx('Creates a draft order for the same goods at no charge. Nothing is credited.') },
+  none: { label: tx('No settlement'), effect: tx('Closes the return without a credit, a refund or a replacement.') },
+};
+const REFUND_METHODS: Array<[string, string]> = [
+  ['cash', tx('Cash')], ['bank', tx('Bank transfer')], ['mobile_money', tx('Mobile money')], ['card', tx('Card')], ['cheque', tx('Cheque')],
+];
+
+/** Closing settles the return (it posts to the accounts), so the outcome and how a refund is paid are shown first. */
+function CloseReturnDialog({ number, busy, onClose, onConfirm }: { number: string; busy: boolean; onClose: () => void; onConfirm: (body: Record<string, unknown>) => void }) {
+  const [outcome, setOutcome] = useState('credit_note');
+  const [method, setMethod] = useState('');
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>{tx('Close return')} {number}</DialogTitle></DialogHeader>
+        <Field label={tx('Outcome')}><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+          {Object.entries(OUTCOMES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
+        <p className="text-sm text-muted-foreground">{OUTCOMES[outcome].effect}</p>
+        {outcome === 'refund' && (
+          <Field label={tx('Refund by')}><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="">{tx('The way the invoice was paid (bank transfer if unknown)')}</option>
+            {REFUND_METHODS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        )}
+        <p className="text-xs text-muted-foreground">{tx('This cannot be undone here.')}</p>
+        <DialogFooter><Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
+          <Button disabled={busy} onClick={() => onConfirm({ outcome, ...(outcome === 'refund' && method ? { paymentMethod: method } : {}) })}>{busy ? tx('Saving…') : tx('Close return')}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -173,7 +209,7 @@ export function NewReturnDialog({ order, onClose }: { order: SalesOrder; onClose
   const [physical, setPhysical] = useState(true);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [from, setFrom] = useState<Record<string, string>>({});
-  const { data: returnable } = useQuery({
+  const { data: returnable, isError, isFetching, refetch } = useQuery({
     queryKey: ['sales', 'returnable', order.id],
     queryFn: async () => (await api.get<Returnable[]>('/sales/returns/returnable', { params: { orderId: order.id } })).data,
   });
@@ -193,6 +229,7 @@ export function NewReturnDialog({ order, onClose }: { order: SalesOrder; onClose
           {Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={physical} disabled={physical && !canWriteOff} onChange={(e) => setPhysical(e.target.checked)} />{tx('Goods come back')}</label>
         {!physical && <p className="text-xs text-muted-foreground">{tx('A claim without goods credits what the customer keeps or lost (a write-off). Someone else approves it.')}</p>}
+        {isError && <LoadError message={tx('What can come back could not be loaded.')} onRetry={() => void refetch()} retrying={isFetching} />}
         {(returnable ?? []).map((l) => {
           const open = l.deliveries.filter((d) => d.returnable > 0);
           return (
@@ -215,12 +252,49 @@ export function NewReturnDialog({ order, onClose }: { order: SalesOrder; onClose
   );
 }
 
+const CATEGORIES: Array<[string, string]> = [
+  ['quality', tx('Quality')], ['quantity', tx('Quantity')], ['delivery', tx('Delivery')], ['billing', tx('Billing')], ['other', tx('Other')],
+];
+
+/** Record a complaint a customer made about one of their orders. */
+function NewComplaintDialog({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [order, setOrder] = useState<{ id: string; label: string }>({ id: '', label: '' });
+  const [category, setCategory] = useState('quality');
+  const [description, setDescription] = useState('');
+  const found = useSalesOrders({ search: search.trim() || undefined, page: 1, pageSize: 20 });
+  const save = useMutation({
+    mutationFn: () => idempotentPost<Complaint>('/sales/complaints', { orderId: order.id, category, description: description.trim() }),
+    onSuccess: (c) => { qc.invalidateQueries({ queryKey: ['sales'] }); toast.success(tx('Complaint {{number}} recorded', { number: c.number })); onClose(); },
+    onError: (e) => toast.error(apiErrorMessage(e, tx('Could not save'))),
+  });
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>{tx('New complaint')}</DialogTitle></DialogHeader>
+        <Field label={tx('Sales order')}>
+          <RemotePicker value={order.id} selectedLabel={order.label} search={search} onSearch={setSearch} loading={found.isFetching}
+            results={(found.data?.data ?? []).map((o) => ({ value: o.id, label: o.number, hint: o.partnerName ?? undefined }))}
+            onPick={(id, label) => setOrder({ id, label })} placeholder={tx('Search order or customer…')} clearLabel={tx('Clear')} />
+        </Field>
+        <Field label={tx('Category')}><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={category} onChange={(e) => setCategory(e.target.value)}>
+          {CATEGORIES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label={tx('What happened')}><Textarea rows={4} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <DialogFooter><Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button><Button disabled={!order.id || !description.trim() || save.isPending} onClick={() => save.mutate()}>{tx('Save')}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Customer complaints / service requests. */
 export function ComplaintsPage() {
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ['sales', 'complaints'], queryFn: async () => (await api.get<Complaint[]>('/sales/complaints')).data });
+  const { data, isError, isFetching, refetch } = useQuery({ queryKey: ['sales', 'complaints'], queryFn: async () => (await api.get<Complaint[]>('/sales/complaints')).data });
   const canWrite = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.complaintWrite));
+  const canPickOrder = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.orderRead));
   const [edit, setEdit] = useState<Complaint | null>(null);
+  const [adding, setAdding] = useState(false);
   const [status, setStatus] = useState('investigating');
   const [resolution, setResolution] = useState('');
   const save = useMutation({
@@ -229,7 +303,10 @@ export function ComplaintsPage() {
   });
   return (
     <div className="space-y-4">
-      <ListPageHeader icon={MessageSquareWarning} title={tx('Complaints')} description={tx('Quality, quantity, delivery and billing complaints; approved delivery discrepancies open one automatically.')} />
+      <ListPageHeader icon={MessageSquareWarning} title={tx('Complaints')} description={tx('Quality, quantity, delivery and billing complaints; approved delivery discrepancies open one automatically.')}
+        actions={canWrite && canPickOrder ? <Button onClick={() => setAdding(true)}>{tx('New complaint')}</Button> : undefined} />
+      {adding && <NewComplaintDialog onClose={() => setAdding(false)} />}
+      {isError && <LoadError message={tx('The complaints could not be loaded.')} onRetry={() => void refetch()} retrying={isFetching} />}
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[760px] text-sm">
           <thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr>
@@ -253,7 +330,7 @@ export function ComplaintsPage() {
             <Field label={tx('Status')}><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="open">{tx('Open')}</option><option value="investigating">{tx('Investigating')}</option><option value="resolved">{tx('Resolved')}</option><option value="closed">{tx('Closed')}</option></select></Field>
             <Field label={tx('Resolution')}><Textarea rows={3} value={resolution} onChange={(e) => setResolution(e.target.value)} /></Field>
-            <DialogFooter><Button variant="outline" onClick={() => setEdit(null)}>{tx('Cancel')}</Button><Button onClick={() => save.mutate()}>{tx('Save')}</Button></DialogFooter>
+            <DialogFooter><Button variant="outline" onClick={() => setEdit(null)}>{tx('Cancel')}</Button><Button disabled={save.isPending} onClick={() => save.mutate()}>{tx('Save')}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
       )}

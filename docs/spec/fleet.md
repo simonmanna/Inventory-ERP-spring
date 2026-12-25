@@ -326,7 +326,24 @@ cost centre on the expense line and dimensions `vehicleId, driverId, claimId`; a
 
 ## Web
 
-Sidebar **Fleet**: Fleet Overview `/fleet`, Vehicles & Equipment `/fleet/vehicles` (+ `/new`, `/:id`, `/:id/edit`),
+Sidebar section **Fleet and Transportation**, one parent per job (sub-headings in brackets):
+
+| Parent | Pages |
+|---|---|
+| Fleet | Fleet Overview, Live Fleet, Vehicles & Equipment, Fixed Plant; [Reporting] Fleet Reports, Fixed Plant Costs; [Configuration] Vehicle Classes, Telematics |
+| Transport & Dispatch | Dispatch Board, Delivery Orders, Trips, Customer Sites, Freight Bills; [Exceptions] Delivery Discrepancies; [Configuration] Dispatch Settings |
+| Weighbridge | Weighbridge, Stored Tares; [Exceptions] Weighbridge Exceptions; [Reporting] Weighbridge Discrepancies; [Configuration] Weighbridge Settings |
+| Drivers | Drivers & Operators, Check-out / Check-in, Driver Claims; [Configuration] Allowance Rules |
+| Fuel | Fuel Logs, Fuel Tanks, Fuel Cards; [Exceptions] Fuel Anomalies; [Configuration] Fuel Settings |
+| Fleet Maintenance | Services Due, Maintenance Work Orders, Vehicle Inspections, Defects, Downtime, Tyres; [Reporting] Availability & Reliability; [Configuration] Service Templates, Inspection Checklists |
+| Compliance & Safety | Compliance & Renewals, Fleet Reminders, Incidents & Claims, Traffic Fines |
+
+The driver's own pages have no menu link (owner, 2026-12-24): drivers open the Driver App at `/driver`, where the phone
+can keep it as an app of its own, and My Trips at `/fleet/my-trips`. The `fleet` switch (Developer Settings: Fleet and
+Transportation) and the licence hide the section.
+`web/src/lib/__tests__/menu-guard.test.ts` guards the grouping.
+
+1.1 screens: Fleet Overview `/fleet`, Vehicles & Equipment `/fleet/vehicles` (+ `/new`, `/:id`, `/:id/edit`),
 Compliance & Renewals `/fleet/compliance`, Vehicle Classes `/fleet/settings/classes`. Detail tabs: overview, meters
 (record reading, corrections), compliance, status history, fixed asset, photos & documents, **driver assignments /
 check-outs** (1.2). 1.2 screens: Drivers & Operators `/fleet/drivers` (+ `/new`, `/:id`, `/:id/edit`; detail tabs
@@ -625,7 +642,7 @@ branch, dimensions and the expense account; expenses no tagger claims post exact
 
 ### Web (1.5)
 
-Menu Fleet → Fuel Logs `/fleet/fuel`, Fuel Tanks `/fleet/fuel/tanks` (+ `/:id`), Fuel Cards `/fleet/fuel/cards`, Fuel
+Menu Fuel → Fuel Logs `/fleet/fuel`, Fuel Tanks `/fleet/fuel/tanks` (+ `/:id`), Fuel Cards `/fleet/fuel/cards`, Fuel
 Anomalies `/fleet/fuel/anomalies`, Fuel Settings `/fleet/settings/fuel`; quick entry `/fleet/fuel/new` (phone first:
 large inputs, segment buttons, camera capture, sticky save bar; `?vehicleId=` / `?tankId=` prefill), detail
 `/fleet/fuel/logs/:id` (+ `/edit` for drafts); vehicle detail tab **Fuel** (totals, efficiency trend chart with the class
@@ -761,8 +778,8 @@ Consumed: `expense.paid`, `expense.voided` (`FleetExpenseSubscriber`). **hr wiri
 
 ### Web (1.7)
 
-Fleet → Tyres `/fleet/tyres` (+ `/:id`), Incidents & Claims `/fleet/incidents` (+ `/new`, `/:id`, `/:id/edit`),
-Traffic Fines `/fleet/fines` (+ `/:id`, salary-deductions tab); vehicle detail tab **Tyres** (axle diagram; tap a
+Fleet Maintenance → Tyres `/fleet/tyres` (+ `/:id`); Compliance & Safety → Incidents & Claims `/fleet/incidents`
+(+ `/new`, `/:id`, `/:id/edit`), Traffic Fines `/fleet/fines` (+ `/:id`, salary-deductions tab); vehicle detail tab **Tyres** (axle diagram; tap a
 position to fit / rotate / remove / measure). Hooks in `web/src/features/fleet/tyres-api.ts`.
 
 ### Tests (1.7)
@@ -1628,3 +1645,22 @@ reservations) is short. The same guard runs for invoice auto-issue, `issue-undel
   `invoiced` for a draft too, and keeps the cash sale's mark. An invoice awaiting delivery (D4) is unchanged.
   Lock levels: invoice `Document` FOR UPDATE (L1), then reads only.
 
+## Delivery order fixes (2026-12-20, V869)
+
+- **New delivery order after a short close.** A delivery order closed short hands its goods back to the invoice. The
+  unique source key (`FleetDeliveryOrder_source_key`) freed only cancelled orders, so the next order for the rest was
+  always refused. It now frees closed ones too, and `GET /fleet/dispatch/sources` lists such an invoice again.
+- **Cancelling an invoice with an open delivery order.** While a delivery order in stock mode `invoiced` is open, planned
+  or in progress, `POST /invoices/:id/cancel` answers 409 ("Delivery order ... still carries the goods of this invoice;
+  finish or cancel it first"). Dispatch checks the same from its side (the invoice row is locked `FOR SHARE`).
+- **Loaded quantity of an invoice's delivery.** Dispatch refuses more than the invoice line sold (no tolerance), as for a
+  sales order line without a tolerance. Manual delivery orders are unchanged: they bill what is delivered.
+- **Transport charge of a cancelled invoice** is billed again on the next invoice of the delivery order, and
+  `goodsInvoiceId` then names the live invoice. `GET /fleet/delivery-orders/:id` adds `goodsInvoiceCancelled` and
+  `chargesInvoiceCancelled`; charges on cancelled invoices are left out of it and of the trip profit report (the rows
+  stay in `FleetDeliveryCharge`).
+- A minimum charge on nothing measured (product without weight data) is one lump sum; it was a division by zero.
+- **Manual form.** The price is left to the server (customer price list, else the catalogue price in the line's unit)
+  unless one is typed, and a product with variants asks for one (`variants` in the product lookup).
+- **Notification of a dispatched trip.** A trip without a linked driver (typed name) made the whole notification fail, so
+  roles and users added to it were not told either. An empty event field now counts as "nobody" for that recipient only.

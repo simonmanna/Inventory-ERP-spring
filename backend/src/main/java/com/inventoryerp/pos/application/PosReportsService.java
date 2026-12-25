@@ -83,6 +83,11 @@ public class PosReportsService {
     private static final SaleCategory UNCATEGORISED = new SaleCategory(null, null, "Uncategorised", null);
     private static final SaleCategory LEGACY_UNRESOLVED = new SaleCategory(null, null, "Legacy unresolved", null);
 
+    /** Invoice lines that are no goods: groups of their own, so that the item reports still add up to the sales. */
+    private static final Map<String, SaleCategory> NON_ITEM_LINES = Map.of(
+            PosRounding.LINE_KIND, new SaleCategory(null, null, PosRounding.LABEL, null),
+            PosServiceCharge.LINE_KIND, new SaleCategory(null, null, "Service charge", null));
+
     private final JdbcClient jdbc;
     private final SessionReconciliation reconciliation;
     private final TransactionTemplate tx;
@@ -417,6 +422,10 @@ public class PosReportsService {
         }
 
         SaleCategory resolve(Map<String, Object> line) {
+            SaleCategory nonItem = line.get("lineKind") == null ? null : NON_ITEM_LINES.get(line.get("lineKind"));
+            if (nonItem != null) {
+                return nonItem;
+            }
             String[] mi = line.get("menuItemId") == null ? null : menuItems.get((String) line.get("menuItemId"));
             if (mi != null && mi[1] != null) {
                 return new SaleCategory("menu:" + mi[1], mi[1], mi[2] == null ? "Uncategorised" : mi[2], "menu");
@@ -499,6 +508,15 @@ public class PosReportsService {
             }
         });
         return out;
+    }
+
+    /** The rounding of a bill to whole currency units: an amount, not an item that was sold. */
+    private static boolean isRounding(Map<String, Object> line) {
+        return PosRounding.LINE_KIND.equals(line.get("lineKind"));
+    }
+
+    private static BigDecimal soldQuantity(Map<String, Object> line) {
+        return isRounding(line) ? BigDecimal.ZERO : dec(line.get("quantity"));
     }
 
     private static boolean matchesCategory(SaleCategory c, String filter) {
@@ -585,7 +603,7 @@ public class PosReportsService {
         Map<String, Object> evidence = tx.execute(st -> reconciliation.reconcileSession(orgId, session));
         // POS readiness W2 (2026-12-14): a cashier who closes blind gets no expected cash for an open shift
         if (cashSessions != null && cashSessions.blindFor(session)) {
-            SessionReconciliation.blind(evidence, session.get("drawerAccountId"));
+            cashSessions.blind(evidence, session);
         }
         Map<String, Object> out = new LinkedHashMap<>((Map<String, Object>) evidence.get("report"));
         out.put("accounts", evidence.get("accounts"));
@@ -692,7 +710,8 @@ public class PosReportsService {
             throw ApiException.badRequest("Unknown groupBy \"" + (groupBy == null ? "undefined" : groupBy) + "\"");
         }
         List<Map<String, Object>> invoices = invoices(r, filters, "i.\"createdAt\" ASC");
-        List<Map<String, Object>> refunds = loadRefundsForScope(orgId, r, filters, invoices);
+        List<Map<String, Object>> refunds = new ArrayList<>(loadRefundsForScope(orgId, r, filters, invoices));
+        refunds.addAll(noReceiptReturns(orgId, r, filters));
         Map<String, Bucket> grouped = new LinkedHashMap<>();
         Bucket overall = new Bucket();
         for (Map<String, Object> row : invoices) {
@@ -713,9 +732,10 @@ public class PosReportsService {
             if (itemsRaw instanceof List<?> items) {
                 for (Object o : items) {
                     Map<String, Object> item = PosSql.map(o);
-                    net = net.add(dec(item == null || item.get("subtotal") == null ? 0 : item.get("subtotal")));
                     tax = tax.add(dec(item == null || item.get("taxAmount") == null ? 0 : item.get("taxAmount")));
                 }
+                // like a bill's own rounding line, what the refund was rounded by is part of its revenue
+                net = dec(refund.get("amount")).subtract(tax);
             }
             BigDecimal amount = dec(refund.get("amount"));
             cur.refunds = cur.refunds.add(amount);
@@ -790,6 +810,24 @@ public class PosReportsService {
             }
             cursor = cursor.plusDays(1);
         }
+    }
+
+    /**
+     * Goods taken back without a receipt take revenue and tax back like a refund, but have no {@code PosRefund} row; the
+     * summary left them out. They belong to no sale: they count without a filter, and in the summary of their shift.
+     */
+    private List<Map<String, Object>> noReceiptReturns(String orgId, Range r, Filters f) {
+        if (f.waiterId() != null || f.paymentMethod() != null || f.orderType() != null || f.search() != null
+                || f.tableId() != null) {
+            return List.of();
+        }
+        return SqlRows.list(jdbc.sql("SELECT \"createdAt\", amount, subtotal, \"taxAmount\" FROM \"PosNoReceiptReturn\""
+                        + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?"
+                        + " AND (CAST(? AS text) IS NULL OR \"cashSessionId\" = CAST(? AS text))")
+                .params(java.util.Arrays.asList(orgId, Timestamp.from(r.start()), Timestamp.from(r.end()),
+                        f.cashSessionId(), f.cashSessionId()))).stream()
+                .map(n -> Obj.of("createdAt", n.get("createdAt"), "amount", n.get("amount"), "items",
+                        List.of(Obj.of("subtotal", n.get("subtotal"), "taxAmount", n.get("taxAmount"))))).toList();
     }
 
     /** Refunds dated in the range, narrowed to parents that satisfy the active filters (same date window, as Nest). */
@@ -1090,6 +1128,8 @@ public class PosReportsService {
                 BigDecimal amt = dec(m.get("amount"));
                 switch (String.valueOf(m.get("movementType"))) {
                     case "sale" -> cash = cash.add(amt);
+                    // ADR-S106: change given from this drawer for a tender in another currency comes off its cash
+                    case "change" -> cash = cash.subtract(amt);
                     case "refund" -> refunds = refunds.add(amt);
                     case "pay_in" -> payIns = payIns.add(amt);
                     case "pay_out", "supplier_payment" -> payOuts = payOuts.add(amt);
@@ -1154,7 +1194,7 @@ public class PosReportsService {
                 m.put("orderType", orderField(orders, inv, "orderType", null));
                 m.put("tableName", tableId == null ? null : tables.get((String) tableId));
                 m.put("item", it.get("description"));
-                m.put("quantity", fx(dec(it.get("quantity"))));
+                m.put("quantity", fx(soldQuantity(it)));
                 m.put("unitPrice", fx(dec(it.get("unitPrice"))));
                 m.put("discountPercent", fx(dec(it.get("discountPercent"))));
                 m.put("discountType", it.get("discountType") == null ? "percentage" : it.get("discountType"));
@@ -1281,7 +1321,7 @@ public class PosReportsService {
                 m.put("discountType", it.get("discountType") == null ? "percentage" : it.get("discountType"));
                 m.put("discountAmount", fx(dec(it.get("discountAmount"))));
                 m.put("discountReason", it.get("discountReason"));
-                m.put("quantity", fx(dec(it.get("quantity"))));
+                m.put("quantity", fx(soldQuantity(it)));
                 m.put("totalAmount", fx(dec(it.get("total"))));
                 m.put("waiterName", name(waiters, inv.get("waiterId")));
                 m.put("servedBy", servedBy);
@@ -1402,7 +1442,7 @@ public class PosReportsService {
                     n.categoryName = c.name();
                     return n;
                 });
-                cur.quantity = cur.quantity.add(dec(it.get("quantity")));
+                cur.quantity = cur.quantity.add(soldQuantity(it));
                 cur.gross = cur.gross.add(gross);
                 cur.discount = cur.discount.add(discount);
                 cur.net = cur.net.add(dec(it.get("total")));
@@ -1414,9 +1454,11 @@ public class PosReportsService {
                     n.serverName = sn;
                     return n;
                 });
-                s.quantity = s.quantity.add(dec(it.get("quantity")));
+                s.quantity = s.quantity.add(soldQuantity(it));
                 s.gross = s.gross.add(dec(it.get("total")));
-                s.items.add(it.get("description"));
+                if (!isRounding(it)) {
+                    s.items.add(it.get("description"));
+                }
                 s.orderIds.add(inv.get("id"));
             }
         }
@@ -1479,9 +1521,9 @@ public class PosReportsService {
                 String key = c.key() != null ? c.key() : c.name();
                 Object[] b = groups.computeIfAbsent(key, k -> new Object[] {c.name(), c.key(), BigDecimal.ZERO,
                         BigDecimal.ZERO, 0L});
-                b[2] = ((BigDecimal) b[2]).add(dec(it.get("quantity")));
+                b[2] = ((BigDecimal) b[2]).add(soldQuantity(it));
                 b[3] = ((BigDecimal) b[3]).add(dec(it.get("total")));
-                b[4] = (long) b[4] + 1;
+                b[4] = (long) b[4] + (isRounding(it) ? 0 : 1);
             }
         }
         List<Object[]> sorted = new ArrayList<>(groups.values());
@@ -1518,7 +1560,9 @@ public class PosReportsService {
                         : PosSql.truthy(it.get("productId")) ? cat.productName((String) it.get("productId")) : null;
                 Object name = resolved != null ? resolved : it.get("description");
                 SaleCategory c = cat.resolve(it);
-                itemOptions.put(key, name);
+                if (!isRounding(it)) {
+                    itemOptions.put(key, name);
+                }
                 if (c.key() != null) {
                     categoryOptions.put(c.key(), c.name());
                 }
@@ -1536,7 +1580,7 @@ public class PosReportsService {
                 }
                 Object[] b = buckets.computeIfAbsent(key, k -> new Object[] {k, name, c.key(), c.name(), BigDecimal.ZERO,
                         BigDecimal.ZERO});
-                b[4] = ((BigDecimal) b[4]).add(dec(it.get("quantity")));
+                b[4] = ((BigDecimal) b[4]).add(soldQuantity(it));
                 b[5] = ((BigDecimal) b[5]).add(dec(it.get("total")));
             }
         }

@@ -7,6 +7,7 @@ import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -41,12 +42,13 @@ public class SalesAnalysisService {
                    l.quantity, l.subtotal
               FROM "DocumentLine" l JOIN "Document" d ON d.id = l."documentId"
              WHERE d."organizationId" = ? AND d."documentType"::text = 'sales_invoice'
-               AND d.status::text IN ('posted', 'paid') AND l."lineType" = 'product'
+               AND d.status::text IN ('posted', 'paid') AND l."lineType" = 'product' AND {sold}
             UNION ALL
             SELECT i."productId", i.description, v."partnerId", v."branchId", NULL, company_day(v."issueDate"),
                    i.quantity, i.subtotal
               FROM "InvoiceItem" i JOIN "Invoice" v ON v.id = i."invoiceId"
-             WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid')""";
+             WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid')"""
+            .replace("{sold}", OpeningDocument.not("d"));
 
     /** The salesperson of a line: an employee, found by their login or their own id, else a user without a record. */
     private static final String PERSON = """

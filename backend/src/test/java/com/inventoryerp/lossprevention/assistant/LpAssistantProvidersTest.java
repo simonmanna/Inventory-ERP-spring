@@ -1,12 +1,12 @@
 package com.inventoryerp.lossprevention.assistant;
 
+import com.inventoryerp.kernel.ai.AiHttp;
+import com.inventoryerp.kernel.ai.AiProvider;
+import com.inventoryerp.kernel.ai.AiProviderException;
+import com.inventoryerp.kernel.ai.AnthropicAiProvider;
+import com.inventoryerp.kernel.ai.OpenAiCompatibleProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.inventoryerp.lossprevention.application.assistant.AiHttp;
-import com.inventoryerp.lossprevention.application.assistant.AiProvider;
-import com.inventoryerp.lossprevention.application.assistant.AiProviderException;
-import com.inventoryerp.lossprevention.application.assistant.AnthropicAiProvider;
-import com.inventoryerp.lossprevention.application.assistant.OpenAiCompatibleProvider;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;

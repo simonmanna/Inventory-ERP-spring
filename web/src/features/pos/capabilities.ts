@@ -20,21 +20,23 @@ export interface PosCapabilities {
   priceOverride: boolean;
   /** R-series: the customer's sales pricelist prices POS lines. */
   pricelists: boolean;
+  /** A blind close hides the sales totals of the open shift too. No effect without `blindClose`. */
+  blindSales: boolean;
 }
 
-const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge', 'tips', 'priceOverride', 'pricelists'];
+const KEYS: (keyof PosCapabilities)[] = ['tables', 'courses', 'kds', 'autoFireOnSave', 'holdRecall', 'splitBySeat', 'blindClose', 'serviceCharge', 'tips', 'priceOverride', 'pricelists', 'blindSales'];
 
 const PROFILES: Record<string, boolean[]> = {
-  // tables courses kds autoFire hold seat blind service tips priceOverride pricelists
-  cafe: [true, false, true, true, true, false, false, false, false, false, false],
-  restaurant: [true, true, true, false, true, true, false, true, true, false, false],
-  takeaway: [false, false, true, true, true, false, false, false, false, false, false],
-  bar: [true, false, true, true, true, false, false, false, false, false, false],
-  retail: [false, false, false, true, true, false, true, false, false, true, true],
-  rental: [false, false, false, true, false, false, false, false, false, false, false],
+  // tables courses kds autoFire hold seat blind service tips priceOverride pricelists blindSales
+  cafe: [true, false, true, true, true, false, false, false, false, false, false, true],
+  restaurant: [true, true, true, false, true, true, false, true, true, false, false, true],
+  takeaway: [false, false, true, true, true, false, false, false, false, false, false, true],
+  bar: [true, false, true, true, true, false, false, false, false, false, false, true],
+  retail: [false, false, false, true, true, false, true, false, false, true, true, true],
+  rental: [false, false, false, true, false, false, false, false, false, false, false, true],
 };
 
-/** Labels for the settings page (blind close is set by "show closing amounts"). */
+/** Labels for the settings page (blind close and blind sales have switches of their own there). */
 export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> = {
   tables: tx('Tables and floor plan'),
   courses: tx('Courses (send each course to the kitchen)'),
@@ -68,9 +70,22 @@ export function resolveCapabilities(settings: { posMode?: string; capabilities?:
   return out;
 }
 
+/**
+ * The settings that switch blind closing on or off. The choice is stored as an override, because a mode may close blind
+ * by default (retail): `showClosingAmounts` alone can turn it on but never off. It is kept in step for older clients.
+ */
+export function withBlindClose(overrides: Partial<PosCapabilities>, on: boolean): { capabilities: Partial<PosCapabilities>; showClosingAmounts: boolean } {
+  return { capabilities: { ...overrides, blindClose: on }, showClosingAmounts: !on };
+}
+
 /** Which terminal shell a mode uses — the one place that maps a mode to a screen. */
 export function terminalShell(posMode: string | undefined): 'cafe' | 'retail' | 'rental' {
   return posMode === 'retail' || posMode === 'rental' ? posMode : 'cafe';
+}
+
+/** The tills are a counter shop's: cashiers instead of waiters, no tables, no kitchen (the API's `counterShop`). */
+export function counterShop(posMode: string | undefined): boolean {
+  return terminalShell(posMode) === 'retail';
 }
 
 /** Courses that still have quantity not sent to the kitchen, ascending (null = lines without a course). */
@@ -98,5 +113,17 @@ export function isStaleOrderError(e: any): boolean {
   // Only the explicit "it moved" refusals: a bare 409 can also mean "the same payment is still in progress", and
   // reloading then would mint a new idempotency key — a second charge. Those keep the existing recovery path.
   return (status === 400 || status === 409)
-    && /saved order changed|price changed|refresh the quote|refresh the bill|changed on another terminal/i.test(msg);
+    && /saved order changed|price (has )?changed|refresh the quote|refresh the bill|changed on another terminal/i.test(msg);
+}
+
+/** The refusal is about the price: the saved order keeps the old one until it is saved again. */
+export function isPriceMovedError(e: any): boolean {
+  return isStaleOrderError(e) && /price (has )?changed|refresh the (quote|bill)/i.test(String(e?.response?.data?.message ?? ''));
+}
+
+/** Refused because the order was cancelled, or paid, on another terminal: nothing can be added to it or paid on it. */
+export function isClosedOrderError(e: any): boolean {
+  const status = Number(e?.response?.status);
+  return (status === 400 || status === 409)
+    && /^Order is (cancelled|closed)\b|already billed|^No open tab to settle/i.test(String(e?.response?.data?.message ?? ''));
 }

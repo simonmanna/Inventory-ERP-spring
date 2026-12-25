@@ -20,6 +20,7 @@ import { submitSaleOperation } from '@/features/pos/offline-queue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useCartStore } from './cart.store';
+import type { RefundPolicy } from './till-currency-api';
 import type {
   CartLine,
   CheckoutResult,
@@ -138,6 +139,9 @@ export interface TillStaff {
   email: string;
   hasPin: boolean;
   roles: string[];
+  /** May take payments; may approve a shift handover or close. Absent from an older API: then nobody is left out. */
+  canSell?: boolean;
+  canApproveShift?: boolean;
 }
 
 /** W4: the till's staff names (`GET /pos/auth/staff`, `pos:read`), for pickers such as the shift handover. */
@@ -211,7 +215,7 @@ export function useCheckout() {
 export function useRefundSale() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
+    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; /** ADR-S106: how cash that came in another currency goes back. */ refundPolicy?: 'base_original' | 'tender_original' | 'tender_current'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-reports'] });
@@ -327,10 +331,21 @@ export interface RetailSettings {
   returnWindowDays?: number | null;
   refundToStoreCredit?: boolean;
   noSaleRequiresApproval?: boolean;
+  /** A line below what it costs needs a manager's approval and a reason; the sale keeps both. */
+  belowCostRequiresApproval?: boolean;
   autoPrintReceipt?: boolean;
   taxExemptCustomers?: boolean;
   /** Returns without a receipt: off | refunded to store credit only | cash or store credit. */
   noReceiptReturns?: 'off' | 'store_credit' | 'any';
+}
+
+/** `multiCurrency` of the POS settings (ADR-S106). */
+export interface MultiCurrencySettings {
+  /** How a refund of a sale paid in another currency may be paid out, and the way offered first. */
+  refundPolicies?: RefundPolicy[];
+  defaultRefundPolicy?: RefundPolicy;
+  /** From this age on the till shows a rate as an old one (hours; 0 = never). Absent on an older server: 24. */
+  rateOldAfterHours?: number;
 }
 
 /** Sidebar visibility of optional Point of Sale pages. Absent = shown. */
@@ -361,6 +376,10 @@ export function usePosSettings() {
       capabilities?: Partial<import('./capabilities').PosCapabilities>;
       /** R-series retail settings (docs/spec/pos-retail.md); absent on an older API. */
       retail?: RetailSettings;
+      /** The head and foot of the shop's receipts, for what the till prints by itself. */
+      receipt?: { businessName?: string | null; contact?: string[]; taxId?: string | null; footer?: string | null };
+      /** ADR-S106: tills that take other currencies; absent on an older API. */
+      multiCurrency?: MultiCurrencySettings;
     } & PosNavVisibility>('/pos/settings')).data),
     staleTime: 60_000,
   });

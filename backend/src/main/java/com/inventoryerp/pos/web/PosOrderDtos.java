@@ -131,6 +131,8 @@ final class PosOrderDtos {
             @DecimalMin(value = "0", message = MIN0) Double transactionDiscountAmount,
             String discountReason,
             String overrideById,
+            // R-series: why a line goes for less than it costs (retail.belowCostRequiresApproval)
+            String belowCostReason,
             String branchId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
 
@@ -164,7 +166,20 @@ final class PosOrderDtos {
                     + " gift_card")
             @OneOf({"cash", "bank", "card", "mobile_money", "store_credit", "gift_card"}) String method,
             @NotNull(message = NUM) @Positive(message = POSITIVE) Double amount,
-            String reference) {}
+            String reference,
+            // ADR-S106 (optional): the currency the customer handed over, how much of it, and the till rate shown.
+            // amount stays what this tender pays of the bill in the company's currency.
+            @Pattern(regexp = "^[A-Za-z]{3}$", message = "tenderCurrency must be a 3-letter currency code")
+            String tenderCurrency,
+            @Positive(message = "tenderAmount must be a positive number") java.math.BigDecimal tenderAmount,
+            String rateId) {}
+
+    /** ADR-S106: one leg of the change, in the company's currency or in a till currency that may be given out. */
+    public record ChangeLegRequest(
+            @NotNull(message = "currency must be a string")
+            @Pattern(regexp = "^[A-Za-z]{3}$", message = "currency must be a 3-letter currency code") String currency,
+            @NotNull(message = NUM) @Positive(message = POSITIVE) java.math.BigDecimal amount,
+            String rateId) {}
 
     /** {@code ReceivePaymentDto}. */
     public record ReceivePaymentRequest(
@@ -176,7 +191,8 @@ final class PosOrderDtos {
             String cashSessionId,
             Boolean allowPartial,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
-            @Valid TipRequest tip) {}
+            @Valid TipRequest tip,
+            @Valid List<ChangeLegRequest> change) {}
 
     /** ADR-S100: a tip taken with the payment (not revenue; never on the invoice). */
     public record TipRequest(
@@ -208,5 +224,7 @@ final class PosOrderDtos {
             String cashSessionId,
             @Valid List<RefundLineRequest> lines,
             // R-series: original (default) or store_credit (exchange flow).
-            @OneOf({"original", "store_credit"}) String refundTo) {}
+            @OneOf({"original", "store_credit"}) String refundTo,
+            // ADR-S106: how cash taken in another currency goes back (default: the company's setting).
+            @OneOf({"base_original", "tender_original", "tender_current"}) String refundPolicy) {}
 }

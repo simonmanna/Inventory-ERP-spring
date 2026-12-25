@@ -62,7 +62,7 @@ export function sourceRoute(source: LedgerSourceRef | null | undefined): string 
     case 'waste':
       return source.code ? `/inventory/waste?code=${encodeURIComponent(source.code)}` : '/inventory/waste';
     case 'stock_out':
-      return '/inventory/adjustments';
+      return source.code ? `/inventory/stock-outs?code=${encodeURIComponent(source.code)}` : '/inventory/stock-outs';
     case 'stock_adjustment':
       return '/inventory/adjustments';
     case 'stock_transfer':

@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { OldBalancesBlock } from '@/components/accounting/old-balances';
 import { useConsolidated, localDay } from '@/features/finance/api';
 import { tx } from '@/lib/i18n/tx';
 import { useAccountingMoney } from '@/features/accounting/api';
@@ -88,6 +89,29 @@ export function ConsolidatedReportPage() {
             </TableBody>
           </Table>
         </div>
+      )}
+
+      {data?.oldBalances && (
+        <OldBalancesBlock>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="min-w-[220px]">{tx('Account')}</TableHead>
+                {data.branches.map((b) => <TableHead key={b.id} className="text-right">{b.name}</TableHead>)}
+                <TableHead className="text-right">{tx('Consolidated')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.oldBalances.map((r) => (
+                <TableRow key={r.accountId}>
+                  <TableCell>{r.code} · {r.name}</TableCell>
+                  {data.branches.map((b) => <TableCell key={b.id} className="text-right">{money(r.byBranch[b.id])}</TableCell>)}
+                  <TableCell className="text-right font-medium">{money(r.total)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </OldBalancesBlock>
       )}
     </div>
   );

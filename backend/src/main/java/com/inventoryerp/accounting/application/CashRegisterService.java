@@ -27,10 +27,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class CashRegisterService extends BaseCrudService<CashRegister> {
 
     private final JdbcClient jdbc;
+    private final CashSessionCurrencies sessionCurrencies;
+    private final CashSessionService sessions;
 
-    public CashRegisterService(EntityManager em, JdbcClient jdbc) {
+    public CashRegisterService(EntityManager em, JdbcClient jdbc, CashSessionCurrencies sessionCurrencies,
+            CashSessionService sessions) {
         super(em, CashRegister.class);
         this.jdbc = jdbc;
+        this.sessionCurrencies = sessionCurrencies;
+        this.sessions = sessions;
     }
 
     @Override
@@ -166,7 +171,10 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
                 + " id ASC").param(TenantContext.organizationId()));
     }
 
-    /** What the GL says is in this register's drawer. */
+    /**
+     * What the GL says is in this register's drawer. ADR-S106: {@code currencies} lists its drawers of other currencies
+     * (offered at the tills, or still holding cash), each in its own currency; the key is absent without one.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> drawerBalance(String id) {
         CashRegister register = find(id);
@@ -179,6 +187,15 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
         out.put("ledger", register.getDefaultAccountId() == null ? 0
                 : SessionReconciliation.accountLedgerBalance(jdbc, TenantContext.organizationId(),
                         register.getDefaultAccountId()));
+        List<Map<String, Object>> currencies = sessionCurrencies.registerDrawers(id);
+        if (!currencies.isEmpty()) {
+            out.put("currencies", currencies);
+        }
+        // the drawer of an open shift: a caller who closes it blind is not told what it holds
+        if (sessions.blindOnRegister(id)) {
+            out.put("ledger", null);
+            currencies.forEach(c -> c.put("ledger", null));
+        }
         return out;
     }
 

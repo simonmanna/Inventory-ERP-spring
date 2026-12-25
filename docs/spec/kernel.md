@@ -154,6 +154,12 @@ Idempotency lease and fencing (owner-approved deviation OD-14, 2026-11-28, [ADR-
   `OPERATION_PENDING` with a "took this operation over" message, or the winner's stored response. Completion, the
   `safeToRetry` cache, release and the sync `releaseStale` only touch the record of their own attempt, never one with
   commit evidence. Contract text: `docs/CONTRACT.md` §6. Tests: `IdempotencyLeaseIT` (IL-1…IL-10, TP-6).
+- **A lock or a check is no evidence** (2026-12-24). Settling a table or a saved order first locks it, and a payment is
+  checked before anything is written, each in a transaction of its own that commits. Both stamped `committedAttempt`, so
+  a refusal after them was kept as `OPERATION_PENDING` for good, where Nest answers `safeToRetry: true`. They run as
+  `RETRY_SAFE_TX` now (`PosService`, `PosInvoiceService.preflightPayment`); the sync ledger leaves them out as well, so
+  the same refusal of a synced sale is a `BUSINESS_RULE` that can be retried, not a `PARTIAL_COMMIT`. Test:
+  `PosRefusedSaleIT`.
 - **TA-6.** `VirtualLocationService.ensure` (find-or-create of system locations) runs its `REQUIRES_NEW` transaction as
   `RETRY_SAFE_TX`, so it neither holds a failed request's key nor passes through the fence. Saving the sales settings
   creates the default `SALES-QUARANTINE` location up front, so the first rejecting proof of delivery does not.

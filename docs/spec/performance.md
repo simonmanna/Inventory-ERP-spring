@@ -290,7 +290,7 @@ expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 
 
 | KPI | Method | Definition | Belongs to | Must equal |
 |---|---|---|---|---|
-| Net sales | Sum, money | Product lines of posted invoices and POS sales less credit notes and refunds, after discount, before tax | Salesperson of the invoice, else owner of the order, else the customer's salesperson. POS: the person who served | Sales by Salesperson |
+| Net sales | Sum, money | Every line of posted invoices and POS sales that posts to revenue (products, menu items, charges) less credit notes and refunds, after discount, before tax | Salesperson of the invoice, else owner of the order, else the customer's salesperson. POS: the person who served | Sales by Salesperson |
 | Units sold | Sum, units | The quantities of the same lines, in base units | Same | Sales by Salesperson |
 | Gross profit | Difference, money | Net sales less the cost of the goods issued | Same | Gross Profit by Salesperson |
 | Confirmed orders | Count | Sales orders confirmed in the period and not cancelled | Owner of the order | Sales target "Number of orders" on Commissions & Targets |
@@ -300,16 +300,16 @@ expected. Present on 17 days, all with a shift, and late on 2: attendance 17 ÷ 
 Filters: branch; product category for the first three.
 
 Differences allowed:
-- **New customers.** The report counts a customer under every salesperson who sold to them and looks at invoices only.
-  The KPI counts each customer once and includes POS. It leaves out the walk-in customer, and customers who came in
-  with an opening balance, because they are not new.
+- **New customers.** None: report and KPI count each customer once, till sales included. Both leave out the walk-in
+  customer, and customers who came in with an opening balance, because they are not new.
 - **Cash collected.** The KPI leaves out payments by gift card or store credit, because that money came in earlier, and
   money received back from suppliers. Example: 52,000 received, of which 2,000 by gift card, and 1,500 refunded =
-  48,500. A deposit counts when it pays an invoice, as in the report. Tax that a customer withholds counts as received,
+  48,500. A deposit counts on the day it is received, as in the report, and not again when it pays an invoice (ADR-S094
+  M4); paying it back lowers the figure. Tax that a customer withholds counts as received,
   because it settles the invoice. A refund paid on a credit note carries no branch, so it lowers the figure of the
-  company and the salesperson but of no branch, as in the Refund Report.
-- **Units sold.** The report adds up the quantities as sold, the KPI the same lines in base units: two cartons of 24 are
-  2 in the report and 48 in the KPI. Both are the same for a product sold in its base unit.
+  company and the salesperson but of no branch, as in the Refund Report. Cash that the till pays back without a receipt
+  is a refund too, although it is no payment document; it counts for the branch of the till.
+- **Units sold.** None: report and KPI add up base units, so two cartons of 24 are 48 in both.
 
 ### Finance
 

@@ -11,7 +11,7 @@ import { orgCur } from '@/features/pos/currency';
  * adds items or tenders, the customer's screen updates in real time.
  */
 import React, { useEffect, useState } from 'react';
-import { Coffee, Check } from 'lucide-react';
+import { Coffee, Check, ShoppingBag } from 'lucide-react';
 import type { CartLine } from '@/features/pos/types';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
@@ -23,9 +23,13 @@ interface CartSnapshot {
   total: number;
   tendered: number;
   change: number;
+  /** ADR-S106: the change as it is handed over when part of it is in another currency ("USD 76 + SSP 400"). */
+  changeText?: string;
   status: 'idle' | 'building' | 'tendering' | 'paid';
   lastInvoiceNumber?: string;
   lastTotal?: number;
+  /** Sent by the retail till: a shop, not a cafe. */
+  shop?: boolean;
 }
 
 const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -62,6 +66,7 @@ const DisplayPage: React.FC = () => {
     } catch { /* noop */ }
   }, []);
 
+  const Emblem = snap.shop ? ShoppingBag : Coffee;
   return (
     <div
       className="pos-shell-pro"
@@ -76,7 +81,7 @@ const DisplayPage: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between mb-8">
         <div className="flex items-center gap-3 text-3xl font-extrabold">
-          <Coffee className="h-10 w-10 text-amber-400" /> {orgName}
+          <Emblem className="h-10 w-10 shrink-0 text-amber-400" /> {orgName}
         </div>
         <div className="text-2xl text-slate-300 font-mono">
           {dateTime(new Date())}
@@ -88,9 +93,9 @@ const DisplayPage: React.FC = () => {
         <div className="rounded-3xl bg-emerald-500 text-white p-8 text-center shadow-2xl mb-6 animate-pulse">
           <Check className="h-20 w-20 mx-auto mb-3" />
           <div className="text-5xl font-extrabold">{tx('Thank you!')}</div>
-          <div className="text-2xl mt-2">{tx('Receipt #')}{snap.lastInvoiceNumber} — {fmt(snap.lastTotal ?? 0)}</div>
+          <div className="text-2xl mt-2">{snap.lastInvoiceNumber ? <>{tx('Receipt #')}{snap.lastInvoiceNumber} — </> : null}{fmt(snap.lastTotal ?? snap.total)}</div>
           {snap.change > 0 ? (
-            <div className="text-3xl mt-3">{tx('Change:')} <strong>{fmt(snap.change)}</strong></div>
+            <div className="text-3xl mt-3">{tx('Change:')} <strong dir="ltr">{snap.changeText ?? fmt(snap.change)}</strong></div>
           ) : null}
         </div>
       ) : snap.status === 'tendering' && snap.tendered > 0 ? (
@@ -98,14 +103,14 @@ const DisplayPage: React.FC = () => {
           <div className="text-2xl">{tx('Tendered')}</div>
           <div className="text-5xl font-extrabold">{fmt(snap.tendered)}</div>
           {snap.change > 0 ? (
-            <div className="text-3xl mt-3">{tx('Change:')} <strong>{fmt(snap.change)}</strong></div>
+            <div className="text-3xl mt-3">{tx('Change:')} <strong dir="ltr">{snap.changeText ?? fmt(snap.change)}</strong></div>
           ) : null}
         </div>
       ) : snap.lines.length === 0 ? (
         <div className="rounded-3xl bg-slate-800 text-slate-300 p-12 text-center shadow-2xl mb-6">
-          <Coffee className="h-20 w-20 mx-auto mb-4 opacity-50" />
+          <Emblem className="h-20 w-20 mx-auto mb-4 opacity-50" />
           <div className="text-3xl font-bold">{tx('Welcome!')}</div>
-          <div className="text-xl mt-2 opacity-80">{tx('Please place your order at the counter.')}</div>
+          {snap.shop ? null : <div className="text-xl mt-2 opacity-80">{tx('Please place your order at the counter.')}</div>}
         </div>
       ) : null}
 

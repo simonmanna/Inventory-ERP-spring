@@ -57,11 +57,12 @@ CUSTOM_ROLES = {
 FINANCE_MANAGER_EXTRA = ["inventory_valuation:read", "inventory_valuation:post", "opening_balance:read",
                          "opening_balance:post"]
 
-BRANCHES = [("MAIN", "Namasuba Head Office & Yard"), ("SHOW", "Ntinda Granite Showroom")]
+# SHOW was the Ntinda showroom until 2026-12-22; the owner chose to rename it to Kabalagala (step `branches`).
+BRANCHES = [("MAIN", "Namasuba Head Office & Yard"), ("SHOW", "Kabalagala Granite Showroom")]
 # code, name, type, branch. The first is the default sales warehouse.
 LOCATIONS = [("YARD", "Namasuba Main Yard", "warehouse", "MAIN"),
              ("FACT", "Namasuba Block Plant & Cutting Floor", "production", "MAIN"),
-             ("SHOW", "Ntinda Showroom Floor", "warehouse", "SHOW")]
+             ("SHOW", "Kabalagala Showroom Floor", "warehouse", "SHOW")]
 
 # GL accounts added on top of the bootstrap chart: code, name, category key, parent code
 ACCOUNTS = [
@@ -312,4 +313,107 @@ SALES = [
                                      {"Slab Thickness": "20 mm"}),
                                     ("GRN-GW", {"pieces": 2, "length": 2.8, "width": 1.6}, None,
                                      {"Slab Thickness": "30 mm"})], []),
+]
+
+
+# ------------------------------------------------------------------------------------- additions of 2026-12-22
+# Owner, 2026-12-22: employees Daniel and Alena with full admin rights, both salespeople; branches Namasuba and
+# Kabalagala with stock and sales; supplier "Market". Steps `team`, `branches`, `suppliers`, `branch_sales`.
+
+# email local part, first name, last name (None: the owner gave first names only), role, job title, department,
+# branch code, employee code. Codes are explicit: the `staff` step numbers STAFF + WORKERS by position.
+NEW_STAFF = [
+    ("daniel", "Daniel", None, "Administrator", "Branch Sales Lead - Namasuba", "Sales", "MAIN", "MG-017"),
+    ("alena", "Alena", None, "Administrator", "Showroom Sales Lead - Kabalagala", "Sales", "SHOW", "MG-018"),
+]
+# Who works at the showroom; everybody else works at Namasuba
+SHOWROOM_STAFF = {"MG-003", "MG-016", "MG-018"}  # Brian Okello, Juliet Namatovu, Alena
+# employee code -> line manager's employee code (HR org chart; Goals & Performance follows it)
+SUPERVISORS = {"MG-002": "MG-001", "MG-006": "MG-001", "MG-008": "MG-001", "MG-009": "MG-001", "MG-010": "MG-001",
+               "MG-005": "MG-006", "MG-007": "MG-006", "MG-011": "MG-010", "MG-012": "MG-010", "MG-013": "MG-010",
+               "MG-014": "MG-009", "MG-015": "MG-009", "MG-017": "MG-002", "MG-018": "MG-002",
+               "MG-004": "MG-017", "MG-003": "MG-018", "MG-016": "MG-018"}
+
+# Open-market purchases (cash, no fixed supplier): code, name, customer?, supplier?, term, phone, email, company?
+MARKET_SUPPLIER = ("S-MKT", "Market", False, True, "CASH", None, None, False)
+MARKET_NOTE = "Open-market purchases paid in cash (small items bought at the market, no fixed supplier)."
+
+# Stock the head office sends to the Kabalagala showroom (immediate transfer YARD -> SHOW)
+KABALAGALA_TRANSFER = [
+    ("GRN-RR", {"Slab Thickness": "30 mm"}, 5), ("GRN-VW", {"Slab Thickness": "30 mm"}, 4),
+    ("GRN-GW", {"Slab Thickness": "30 mm"}, 4), ("GRN-SG", {"Slab Thickness": "30 mm"}, 4),
+    ("PAV", {"Paver Thickness": "60 mm", "Paver Colour": "Grey"}, 60),
+    ("PAV", {"Paver Thickness": "60 mm", "Paver Colour": "Red"}, 40),
+    ("PAV", {"Paver Thickness": "80 mm", "Paver Colour": "Charcoal"}, 20),
+    ("BLK-HOL", {"Block Size": "4 inch"}, 800), ("BLK-HOL", {"Block Size": "6 inch"}, 600),
+]
+
+# Branch sales: key, seller (NEW_STAFF local part: the invoice takes the seller's branch, and its stock comes from that
+# branch's warehouse), day offset, customer, payment mode, lines, payments. Line and payment as in SALES. Kabalagala
+# sells only what it held before the transfer on earlier days (granite 20 mm and skirting); the transfer is today.
+BRANCH_SALES = [
+    ("N01", "daniel", -18, "C-FIDEL", "credit", [("BLK-HOL", 800, None, {"Block Size": "4 inch"}),
+                                                  ("BLK-HOL", 600, None, {"Block Size": "6 inch"}),
+                                                  ("SND-WHT", 12, None, {})], [(-10, "bank", "1220", 1.0)]),
+    ("N02", "daniel", -15, "C-WALKIN", "mobile_money", [("BLK-SOL", 150, None, {"Block Size": "6 inch"}),
+                                                         ("SRV-TRN", 1, None, {"Delivery Zone": "Within 10 km"})],
+     [(-15, "mobile_money", "MOMO-MTN", 1.0)]),
+    ("N03", "daniel", -12, "C-ZERI", "credit", [("AGG-STONE", 40, None, {"Aggregate Size": "14-25 mm"}),
+                                                 ("AGG-DUST", 25, None, {"Stone Dust Grade": "0-5 mm"}),
+                                                 ("AGG-HARD", 60, None, {}),
+                                                 ("SRV-TRN", 4, None, {"Delivery Zone": "25-50 km"})],
+     [(-4, "bank", "1210", 0.5)]),
+    ("N04", "daniel", -9, "C-CANAN", "credit", [("GRN-VW", {"pieces": 2, "length": 2.8, "width": 0.6}, None,
+                                                  {"Slab Thickness": "30 mm"}),
+                                                 ("GRN-GW", {"pieces": 3, "length": 2.4, "width": 0.6}, None,
+                                                  {"Slab Thickness": "20 mm"}),
+                                                 ("SRV-CUT", {"pieces": 1, "length": 9.0}, None, {"Slab Thickness": "30 mm"}),
+                                                 ("SRV-MLD", {"pieces": 1, "length": 9.0}, None,
+                                                  {"Molding Profile": "Full bullnose"})], [(-2, "bank", "1210", 1.0)]),
+    ("N05", "daniel", -6, "C-PAUL", "cash", [("PAV", {"pieces": 1, "length": 7.0, "width": 5.0}, None,
+                                               {"Paver Thickness": "60 mm", "Paver Colour": "Grey"}),
+                                              ("BLK-HOL", 300, None, {"Block Size": "6 inch"})],
+     [(-6, "cash", "1100", 1.0)]),
+    ("N06", "daniel", -3, "C-KABS", "credit", [("BLK-HOL", 1200, None, {"Block Size": "8 inch"}),
+                                                ("BLK-SOL", 400, None, {"Block Size": "8 inch"}),
+                                                ("SND-WHT", 8, None, {}),
+                                                ("SRV-TRN", 2, None, {"Delivery Zone": "10-25 km"})], []),
+    ("N07", "daniel", -1, "C-FIDEL", "credit", [("AGG-DUST", 15, None, {"Stone Dust Grade": "0-8 mm"}),
+                                                 ("SND-WHT", 10, None, {})], []),
+    ("N08", "daniel", 0, "C-WALKIN", "mobile_money", [("PAV", {"pieces": 1, "length": 4.0, "width": 3.0}, None,
+                                                       {"Paver Thickness": "80 mm", "Paver Colour": "Charcoal"}),
+                                                      ("SRV-TRN", 1, None, {"Delivery Zone": "Within 10 km"})],
+     [(0, "mobile_money", "MOMO-MTN", 1.0)]),
+    ("K01", "alena", -17, "C-WALKIN", "mobile_money", [("GRN-RR", {"pieces": 1, "length": 2.4, "width": 0.6}, None,
+                                                        {"Slab Thickness": "20 mm"}),
+                                                       ("GRN-SKT", {"pieces": 3, "length": 2.4}, None,
+                                                        {"Granite Colour": "Royal Red", "Skirting Height": "10 cm"})],
+     [(-17, "mobile_money", "MOMO-MTN", 1.0)]),
+    ("K02", "alena", -14, "C-KABS", "credit", [("GRN-SBB", {"pieces": 2, "length": 2.8, "width": 0.6}, None,
+                                                 {"Slab Thickness": "20 mm"}),
+                                                ("GRN-SKT", {"pieces": 4, "length": 2.4}, None,
+                                                 {"Granite Colour": "Spotted Black with Brown",
+                                                  "Skirting Height": "10 cm"})], [(-5, "bank", "1220", 1.0)]),
+    ("K03", "alena", -11, "C-PAUL", "cash", [("GRN-DF", {"pieces": 1, "length": 3.0, "width": 0.6}, None,
+                                               {"Slab Thickness": "20 mm"}),
+                                              ("SRV-CUT", {"pieces": 1, "length": 3.0}, None, {"Slab Thickness": "20 mm"}),
+                                              ("SRV-MLD", {"pieces": 1, "length": 3.0}, None,
+                                               {"Molding Profile": "Half bullnose"})], [(-11, "cash", "1100", 1.0)]),
+    ("K04", "alena", -8, "C-WALKIN", "mobile_money", [("GRN-SG", {"pieces": 1, "length": 2.4, "width": 0.6}, None,
+                                                       {"Slab Thickness": "20 mm"}),
+                                                      ("GRN-SKT", {"pieces": 2, "length": 2.4}, None,
+                                                       {"Granite Colour": "Spotted Green", "Skirting Height": "10 cm"})],
+     [(-8, "mobile_money", "MOMO-MTN", 1.0)]),
+    ("K05", "alena", -5, "C-CANAN", "credit", [("GRN-VW", {"pieces": 2, "length": 2.4, "width": 0.6}, None,
+                                                 {"Slab Thickness": "20 mm"}),
+                                                ("SRV-MLD", {"pieces": 1, "length": 4.8}, None, {"Molding Profile": "Ogee"})],
+     []),
+    ("K06", "alena", -2, "C-WALKIN", "cash", [("GRN-SGB", {"pieces": 1, "length": 2.8, "width": 0.6}, None,
+                                                {"Slab Thickness": "20 mm"}),
+                                               ("SRV-CUT", {"pieces": 1, "length": 2.8}, None, {"Slab Thickness": "20 mm"})],
+     [(-2, "cash", "1100", 1.0)]),
+    ("K07", "alena", 0, "C-KABS", "credit", [("PAV", {"pieces": 1, "length": 5.0, "width": 4.0}, None,
+                                               {"Paver Thickness": "60 mm", "Paver Colour": "Red"}),
+                                              ("BLK-HOL", 300, None, {"Block Size": "4 inch"})],
+     [(0, "bank", "1210", 0.5)]),
 ]

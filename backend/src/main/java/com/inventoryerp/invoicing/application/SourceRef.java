@@ -231,7 +231,7 @@ public sealed interface SourceRef {
         }
     }
 
-    /** Opening-balance invoice of an import batch. */
+    /** Opening-balance invoice of an import batch, or an old customer or supplier balance of an entry (ADR-S108). */
     record OpeningBalance(String batchId) implements SourceRef {
         public OpeningBalance {
             require(batchId, "batchId");
@@ -249,7 +249,7 @@ public sealed interface SourceRef {
 
         @Override
         public Set<String> documentTypes() {
-            return INVOICE;
+            return Set.of("sales_invoice", "vendor_bill");
         }
     }
 

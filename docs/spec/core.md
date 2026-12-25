@@ -173,6 +173,9 @@ Additive routes for the redesigned customer / supplier detail page and the new f
 
 - `Contact.isActive` (default true) — `Contact.java` is now hand-owned (generator marker removed).
 - `Partner.followupExcluded` = dunning runs skip the customer (counted as `skipped`).
+- Old debts that wait for the end of the move from other books (ADR-S108, section 12) are in the amounts of the card, come
+  in `oldDebts` as well and are marked `oldDebt` in the lines. They ask for no action and suggest no level, and a promise to pay
+  is for the rest (for the old debt when that is all they owe).
 - `autoPostBills`, `paymentModeId`, `incoterm*` are stored preferences; no posting/document defaulting reads them yet.
 - Tests: `core/PartnerProfileIT`.
 

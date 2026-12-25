@@ -8,3 +8,9 @@
 -keep class kotlin.** { *; }
 -keep class kotlinx.** { *; }
 -keep class org.jetbrains.annotations.** { *; }
+# Room's MigrationTestHelper opens schemas with the framework SQLite factory the app itself never uses.
+-keep class androidx.sqlite.** { *; }
+-keep class androidx.room.** { *; }
+-keep class androidx.arch.core.** { *; }
+# MigrationTest reads the migrations straight off PosDatabase.Companion.
+-keep class com.poscafe.pos.data.local.PosDatabase** { *; }

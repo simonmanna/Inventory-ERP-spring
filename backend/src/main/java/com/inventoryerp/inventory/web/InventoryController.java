@@ -7,6 +7,7 @@ import static com.inventoryerp.inventory.web.InventoryDtos.LOCATION_TYPES;
 import static com.inventoryerp.inventory.web.InventoryDtos.WASTE_CATEGORIES;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.inventoryerp.inventory.application.CostVisibility;
 import com.inventoryerp.inventory.application.DirectStockService;
 import com.inventoryerp.inventory.application.InventoryIntegrityService;
 import com.inventoryerp.inventory.application.InventoryIntegrityService.IntegrityReport;
@@ -98,7 +99,9 @@ public class InventoryController {
             @Pattern(regexp = ISO_DATE, message = "must be a valid ISO 8601 date string") String expiryDate,
             @Size(max = 2000, message = NOTES) String notes,
             // IPR C-3 / GL-6 (D3, additive): why a stock-in line is taken in at an explicit cost of 0.
-            @Size(max = 500, message = "must be shorter than or equal to 500 characters") String zeroCostReason) {}
+            @Size(max = 500, message = "must be shorter than or equal to 500 characters") String zeroCostReason,
+            // 2026-12-19 (additive): the units of a serial-tracked line; the engine checks them against the quantity.
+            @Size(max = 10000) List<@NotNull @Size(min = 1, max = 190) String> serialNumbers) {}
 
     /** {@code DirectStockInDto} / {@code DirectStockOutDto}. */
     public record DirectStockRequest(
@@ -278,21 +281,21 @@ public class InventoryController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.INVENTORY__MOVE)
     public Map<String, Object> directStockIn(@Valid @RequestBody DirectStockRequest dto) {
-        return directStock.directInChecked(direct(dto));
+        return CostVisibility.guarded(directStock.directInChecked(direct(dto)));
     }
 
     @PostMapping("/direct-stock/out")
     @Idempotent(required = true)
     @RequirePermissions(Permissions.INVENTORY__MOVE)
     public Map<String, Object> directStockOut(@Valid @RequestBody DirectStockRequest dto) {
-        return directStock.directOutChecked(direct(dto));
+        return CostVisibility.guarded(directStock.directOutChecked(direct(dto)));
     }
 
     private static DirectStockService.Request direct(DirectStockRequest dto) {
         return new DirectStockService.Request(dto.locationId(), dto.responsibleById(), dto.approvedById(),
                 dto.approverPin(), dto.items().stream().map(i -> new DirectStockService.Line(i.productId(), i.variantId(),
                         i.quantity(), i.unitCost(), i.batchNumber(), i.expiryDate(), i.distStrategy(), i.notes(),
-                        i.zeroCostReason())).toList(),
+                        i.zeroCostReason(), i.serialNumbers())).toList(),
                 dto.notes());
     }
 
@@ -448,10 +451,10 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__CREATE)
     public Map<String, Object> createStockOut(@Valid @RequestBody CreateStockOutRequest dto) {
-        return stockDocs.createStockOut(new DocInput(dto.locationId(), null, null, null, dto.responsibleById(),
+        return CostVisibility.guarded(stockDocs.createStockOut(new DocInput(dto.locationId(), null, null, null, dto.responsibleById(),
                 dto.approvedById(), dto.category(), dto.reason(), dto.notes(), dto.items().stream()
                 .map(i -> new DocLine(i.productId(), i.variantId(), i.unit(), i.batchNumber(), i.qty(), i.distStrategy(),
-                        null, null, null)).toList()));
+                        null, null, null)).toList())));
     }
 
     @GetMapping("/stock-outs")
@@ -466,7 +469,7 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> approveStockOut(@PathVariable String id) {
-        return stockDocs.approveStockOut(id);
+        return CostVisibility.guarded(stockDocs.approveStockOut(id));
     }
 
     /** IIP S8 (not in Nest): discard a pending stock-out, as the waste and adjustment cancel routes do. */
@@ -474,7 +477,7 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> cancelStockOut(@PathVariable String id) {
-        return stockDocs.cancelStockOut(id);
+        return CostVisibility.guarded(stockDocs.cancelStockOut(id));
     }
 
     // ---- Waste
@@ -483,10 +486,10 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__CREATE)
     public Map<String, Object> createWaste(@Valid @RequestBody CreateWasteRequest dto) {
-        return stockDocs.createWaste(new DocInput(dto.locationId(), null, null, null, dto.responsibleById(),
+        return CostVisibility.guarded(stockDocs.createWaste(new DocInput(dto.locationId(), null, null, null, dto.responsibleById(),
                 dto.approvedById(), dto.category(), null, dto.notes(), dto.items().stream()
                 .map(i -> new DocLine(i.productId(), i.variantId(), i.unit(), i.batchNumber(), i.qty(), null,
-                        i.isExpiry(), null, null)).toList()));
+                        i.isExpiry(), null, null)).toList())));
     }
 
     @GetMapping("/waste")
@@ -517,14 +520,14 @@ public class InventoryController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> approveWaste(@PathVariable String id) {
-        return stockDocs.approveWaste(id);
+        return CostVisibility.guarded(stockDocs.approveWaste(id));
     }
 
     @PostMapping("/waste/{id}/cancel")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> cancelWaste(@PathVariable String id) {
-        return stockDocs.cancelWaste(id);
+        return CostVisibility.guarded(stockDocs.cancelWaste(id));
     }
 
     // ---- Adjustments
@@ -533,10 +536,10 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__CREATE)
     public Map<String, Object> createAdjustment(@Valid @RequestBody CreateAdjustmentRequest dto) {
-        return stockDocs.createAdjustment(new DocInput(dto.locationId(), null, null, null, dto.responsibleById(),
+        return CostVisibility.guarded(stockDocs.createAdjustment(new DocInput(dto.locationId(), null, null, null, dto.responsibleById(),
                 dto.approvedById(), null, dto.reason(), dto.notes(), dto.items().stream()
                 .map(i -> new DocLine(i.productId(), i.variantId(), i.unit(), i.batchNumber(), null, null, null,
-                        i.qtyActual(), null)).toList()), false);
+                        i.qtyActual(), null)).toList()), false));
     }
 
     @GetMapping("/adjustments")
@@ -552,15 +555,15 @@ public class InventoryController {
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> approveAdjustment(@PathVariable String id,
             @Valid @RequestBody(required = false) ApproveAdjustmentRequest dto) {
-        return stockDocs.approveAdjustment(id, false, dto == null ? null : dto.force(),
-                dto == null ? null : dto.forceReason());
+        return CostVisibility.guarded(stockDocs.approveAdjustment(id, false, dto == null ? null : dto.force(),
+                dto == null ? null : dto.forceReason()));
     }
 
     @PostMapping("/adjustments/{id}/cancel")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> cancelAdjustment(@PathVariable String id) {
-        return stockDocs.cancelAdjustment(id);
+        return CostVisibility.guarded(stockDocs.cancelAdjustment(id));
     }
 
     // ---- Transfers
@@ -569,10 +572,10 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__CREATE)
     public Map<String, Object> createTransfer(@Valid @RequestBody CreateTransferRequest dto) {
-        return stockDocs.createTransfer(new DocInput(null, dto.fromLocationId(), dto.toLocationId(), dto.mode(),
+        return CostVisibility.guarded(stockDocs.createTransfer(new DocInput(null, dto.fromLocationId(), dto.toLocationId(), dto.mode(),
                 dto.responsibleById(), dto.approvedById(), null, null, dto.notes(), dto.items().stream()
                 .map(i -> new DocLine(i.productId(), i.variantId(), i.unit(), i.batchNumber(), null, i.distStrategy(),
-                        null, null, i.qtyRequested())).toList()));
+                        null, null, i.qtyRequested())).toList())));
     }
 
     @GetMapping("/transfers")
@@ -587,7 +590,7 @@ public class InventoryController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> approveTransfer(@PathVariable String id) {
-        return stockDocs.approveTransfer(id);
+        return CostVisibility.guarded(stockDocs.approveTransfer(id));
     }
 
     @GetMapping("/transfers/{id}")
@@ -600,7 +603,7 @@ public class InventoryController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.INVENTORY_DOC__UPDATE)
     public Map<String, Object> dispatchTransfer(@PathVariable String id) {
-        return stockDocs.dispatchTransfer(id);
+        return CostVisibility.guarded(stockDocs.dispatchTransfer(id));
     }
 
     /**
@@ -611,23 +614,23 @@ public class InventoryController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.INVENTORY_DOC__UPDATE)
     public Map<String, Object> receiveTransfer(@PathVariable String id, @Valid @RequestBody ReceiveTransferRequest dto) {
-        return stockDocs.receiveTransfer(id, dto.lines().stream().map(l -> new ReceiveLine(l.itemId(), l.received(),
+        return CostVisibility.guarded(stockDocs.receiveTransfer(id, dto.lines().stream().map(l -> new ReceiveLine(l.itemId(), l.received(),
                 l.damaged(), l.shortQty())).toList(), dto.notes(),
-                new StockDocService.LossApproval(dto.lossReason(), dto.approvedById(), dto.approverPin()));
+                new StockDocService.LossApproval(dto.lossReason(), dto.approvedById(), dto.approverPin())));
     }
 
     @PostMapping("/transfers/{id}/recall")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> recallTransfer(@PathVariable String id, @Valid @RequestBody ReverseRequest dto) {
-        return stockDocs.recallTransfer(id, dto.reason());
+        return CostVisibility.guarded(stockDocs.recallTransfer(id, dto.reason()));
     }
 
     @PostMapping("/transfers/{id}/cancel")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> cancelTransfer(@PathVariable String id) {
-        return stockDocs.cancelTransfer(id);
+        return CostVisibility.guarded(stockDocs.cancelTransfer(id));
     }
 
     // ---- Reversals
@@ -636,27 +639,27 @@ public class InventoryController {
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> reverseStockOut(@PathVariable String id, @Valid @RequestBody ReverseRequest dto) {
-        return reversals.reverseDocument("stock_out", id, dto.reason());
+        return CostVisibility.guarded(reversals.reverseDocument("stock_out", id, dto.reason()));
     }
 
     @PostMapping("/waste/{id}/reverse")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> reverseWaste(@PathVariable String id, @Valid @RequestBody ReverseRequest dto) {
-        return reversals.reverseDocument("waste", id, dto.reason());
+        return CostVisibility.guarded(reversals.reverseDocument("waste", id, dto.reason()));
     }
 
     @PostMapping("/adjustments/{id}/reverse")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> reverseAdjustment(@PathVariable String id, @Valid @RequestBody ReverseRequest dto) {
-        return reversals.reverseDocument("stock_adjustment", id, dto.reason());
+        return CostVisibility.guarded(reversals.reverseDocument("stock_adjustment", id, dto.reason()));
     }
 
     @PostMapping("/transfers/{id}/reverse")
     @Idempotent
     @RequirePermissions(Permissions.INVENTORY_DOC__APPROVE)
     public Map<String, Object> reverseTransfer(@PathVariable String id, @Valid @RequestBody ReverseRequest dto) {
-        return reversals.reverseDocument("stock_transfer", id, dto.reason());
+        return CostVisibility.guarded(reversals.reverseDocument("stock_transfer", id, dto.reason()));
     }
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { Eye, FileText } from 'lucide-react';
+import { Eye, FileText, ImageUp, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -32,6 +32,9 @@ export type QuoteLayout = {
   showSignature: boolean;
   headerText: string;
   footerText: string;
+  template: 'classic' | 'letterhead';
+  bannerFileId: string;
+  titleColor: string;
 };
 
 const SELECT = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
@@ -53,6 +56,61 @@ const FOOT_FLAGS: Array<[keyof QuoteLayout, string]> = [
   ['showTerms', 'Terms and conditions'],
   ['showSignature', 'Signature block (prepared by / accepted by)'],
 ];
+
+function ColorField({ label, value, fallback, onChange }: { label: string; value: string; fallback: string; onChange: (v: string) => void }) {
+  return (
+    <Field label={label}>
+      <div className="flex items-center gap-2">
+        <input type="color" aria-label={label} className="h-9 w-12 cursor-pointer rounded border bg-background"
+          value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback} onChange={(e) => onChange(e.target.value)} />
+        <Input value={value} maxLength={7} onChange={(e) => onChange(e.target.value)} className="font-mono" />
+      </div>
+    </Field>
+  );
+}
+
+/** The banner across the top of a letterhead quotation: an uploaded PNG / JPEG; saved with the layout. */
+function BannerField({ fileId, onChange }: { fileId: string; onChange: (id: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const url = useQuery({
+    queryKey: ['sales', 'settings', 'quote-banner', fileId],
+    queryFn: async () => (await api.post(`/files/${fileId}/signed-url`)).data.url as string,
+    enabled: !!fileId,
+  });
+  const upload = async (file?: File) => {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg'].includes(file.type)) { toast.error(tx('Please choose a PNG or JPEG image')); return; }
+    if (file.size > 5 * 1024 * 1024) { toast.error(tx('The image must be smaller than 5 MB')); return; }
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('ownerType', 'organization');
+      form.append('ownerId', 'quotation-banner');
+      onChange((await api.post('/files/upload', form, { headers: { 'Content-Type': 'multipart/form-data' } })).data.id);
+    } catch (e) {
+      toast.error(apiErrorMessage(e, tx('Upload failed')));
+    } finally {
+      setUploading(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+  return (
+    <Field label={tx('Banner image')} hint={tx('Printed across the top of the page. Without a banner, the logo and company details print instead.')}>
+      <div className="space-y-2">
+        {fileId && url.data && <img src={url.data} alt={tx('Banner image')} className="max-h-24 w-full rounded border bg-white object-contain" />}
+        <input ref={input} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => void upload(e.target.files?.[0])} />
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => input.current?.click()}>
+            <ImageUp className="mr-2 h-4 w-4" />{uploading ? tx('Uploading…') : tx('Upload banner')}
+          </Button>
+          {fileId && <Button type="button" size="sm" variant="ghost" onClick={() => onChange('')}><X className="mr-2 h-4 w-4" />{tx('Remove')}</Button>}
+        </div>
+      </div>
+    </Field>
+  );
+}
 
 function Check({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
@@ -85,6 +143,11 @@ export function QuoteLayoutSettings({ saved }: { saved?: QuoteLayout }) {
 
   if (!layout) return null;
   const set = <K extends keyof QuoteLayout>(k: K, v: QuoteLayout[K]) => setLayout((l) => (l ? { ...l, [k]: v } : l));
+
+  /** The letterhead style starts in its own navy when the accent is still the classic default. */
+  const setTemplate = (template: QuoteLayout['template']) => setLayout((l) => (l ? {
+    ...l, template, accentColor: template === 'letterhead' && l.accentColor === '#1F2937' ? '#1F4E79' : l.accentColor,
+  } : l));
 
   const showPreview = async () => {
     setLoading(true);
@@ -123,6 +186,13 @@ export function QuoteLayoutSettings({ saved }: { saved?: QuoteLayout }) {
       </div>
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="space-y-4">
+          <Field label={tx('Style')}>
+            <select className={SELECT} value={layout.template} onChange={(e) => setTemplate(e.target.value as QuoteLayout['template'])}>
+              <option value="classic">{tx('Classic')}</option>
+              <option value="letterhead">{tx('Letterhead (banner, bill-to block, ruled table)')}</option>
+            </select>
+          </Field>
+          {layout.template === 'letterhead' && <BannerField fileId={layout.bannerFileId} onChange={(v) => set('bannerFileId', v)} />}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={tx('Document title')}>
               <Input value={layout.title} maxLength={60} onChange={(e) => set('title', e.target.value)} placeholder="QUOTATION" />
@@ -130,14 +200,10 @@ export function QuoteLayoutSettings({ saved }: { saved?: QuoteLayout }) {
             <Field label={tx('Company name')} hint={tx('Leave empty to use the name from the company settings.')}>
               <Input value={layout.companyName} maxLength={120} onChange={(e) => set('companyName', e.target.value)} placeholder={companyName} />
             </Field>
-            <Field label={tx('Accent colour')}>
-              <div className="flex items-center gap-2">
-                <input type="color" aria-label={tx('Accent colour')} className="h-9 w-12 cursor-pointer rounded border bg-background"
-                  value={/^#[0-9a-fA-F]{6}$/.test(layout.accentColor) ? layout.accentColor : '#1F2937'}
-                  onChange={(e) => set('accentColor', e.target.value)} />
-                <Input value={layout.accentColor} maxLength={7} onChange={(e) => set('accentColor', e.target.value)} className="font-mono" />
-              </div>
-            </Field>
+            <ColorField label={tx('Accent colour')} value={layout.accentColor} fallback="#1F2937" onChange={(v) => set('accentColor', v)} />
+            {layout.template === 'letterhead' && (
+              <ColorField label={tx('Title colour')} value={layout.titleColor} fallback="#632423" onChange={(v) => set('titleColor', v)} />
+            )}
             <div className="grid grid-cols-2 gap-2">
               <Field label={tx('Paper')}>
                 <select className={SELECT} value={layout.paperSize} onChange={(e) => set('paperSize', e.target.value as QuoteLayout['paperSize'])}>

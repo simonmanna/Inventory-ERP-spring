@@ -50,6 +50,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@code PostingKeyConflict} rows, {@link PostingKeyReplayGuard});
  * <li>I12 {@value #CASH_DRAWERS} (gate G1): each closed cash session's own journals moved its drawer account by the
  * counted cash less the opening float;
+ * <li>I29 {@value #CURRENCY_DRAWERS} (ADR-S106): the drawers a till keeps in other currencies: none below zero, every
+ * drawer movement of a shift is its journal entry's lines on the drawer (amount in the currency and value), and each
+ * counted shift's own journals moved the drawer by the count less the float;
+ * <li>I30 {@value #OPENING_BALANCES} (ADR-S108): the balances brought from the old books keep their balance date and
+ * stay out of profit and loss, and nothing else is dated before the cut-off date;
  * <li>I10 {@value #FIXED_ASSETS} (gate G1): the fixed-asset register ties to the fixed-asset accounts
  * ({@link FixedAssetTieOut}, the measure of the fixed asset reconciliation report);
  * <li>I9 {@value #INVENTORY_GL}: inventory valuation ties to the GL (the inventory GL tie-out).
@@ -82,6 +87,7 @@ public class LedgerIntegrityService {
     public static final String AR_AP_TIEOUT = "ar_ap_tieout";
     public static final String POSTING_KEY_REUSE = "posting_key_reuse";
     public static final String CASH_DRAWERS = "cash_drawers";
+    public static final String CURRENCY_DRAWERS = "currency_drawers";
     public static final String FIXED_ASSETS = "fixed_assets";
     public static final String INVENTORY_GL = "inventory_gl";
     public static final String TIPS_PAYABLE = "tips_payable";
@@ -99,13 +105,14 @@ public class LedgerIntegrityService {
     public static final String LANDED_COST = "landed_cost";
     public static final String PETTY_CASH = "petty_cash";
     public static final String INTERCOMPANY = "intercompany";
+    public static final String OPENING_BALANCES = "opening_balances";
 
     /** Every check, in report order. */
     public static final List<String> CHECKS = List.of(ENTRY_BALANCED, ENTRY_CURRENCY_BALANCED, FX_LINES, TRIAL_BALANCE,
             ACCOUNT_CLASSIFICATION, PERIOD_COVERAGE, CLOSED_PERIODS, REVERSAL_LINKS, TAX_LOCK, POSTING_KEY_REUSE,
-            CASH_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, RENTAL_DEPOSITS, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
+            CASH_DRAWERS, CURRENCY_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, RENTAL_DEPOSITS, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
             CUSTOMER_DEPOSITS, GRNI, EMPLOYEE_REIMBURSEMENTS, EXPENSE_ADVANCES, PAYROLL_NET_PAY, LANDED_COST, PETTY_CASH,
-            INTERCOMPANY, AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
+            INTERCOMPANY, OPENING_BALANCES, AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
 
     /**
      * Tolerance of the Wave D2 sub-ledger tie-outs (I21–I26): one unit of the base currency. Their sub-ledgers convert
@@ -184,9 +191,9 @@ public class LedgerIntegrityService {
         ZoneId zone = AccountingDay.zone(jdbc, org());
         return List.of(entryBalanced(), entryCurrencyBalanced(base), fxLines(base), trialBalance(),
                 accountClassification(), periodCoverage(zone), closedPeriods(zone), reversalLinks(), taxLock(zone),
-                postingKeyReuse(), cashDrawers(), tipsPayable(), giftCards(), storeCredit(), rentalDeposits(), deferredRevenue(),
+                postingKeyReuse(), cashDrawers(), currencyDrawers(), tipsPayable(), giftCards(), storeCredit(), rentalDeposits(), deferredRevenue(),
                 unbilledRevenue(zone), bankStatements(zone), customerDeposits(), grni(), employeeReimbursements(),
-                expenseAdvances(), payrollNetPay(), landedCost(), pettyCash(), intercompany());
+                expenseAdvances(), payrollNetPay(), landedCost(), pettyCash(), intercompany(), openingBalances(zone));
     }
 
     // ------------------------------------------------------------------ I14–I19: liability / asset sub-ledgers (Wave C)
@@ -330,7 +337,7 @@ public class LedgerIntegrityService {
                 SELECT DISTINCT ON (s."bankAccountId") s.id, s."bankAccountId", s."statementDate", s."ledgerBalance",
                        a.code
                   FROM "BankReconciliationStatement" s JOIN "Account" a ON a.id = s."bankAccountId"
-                 WHERE s."organizationId" = ?
+                 WHERE s."organizationId" = ? AND s."reopenedAt" IS NULL
                  ORDER BY s."bankAccountId", s."statementDate" DESC""").param(org()))) {
             String accountId = (String) st.get("bankAccountId");
             ForeignCash.Denomination fx = ForeignCash.of(jdbc, org(), accountId);
@@ -607,6 +614,84 @@ public class LedgerIntegrityService {
                  ORDER BY t."updatedAt\"""", params(null));
         return check(INTERCOMPANY, invariant, null, failed, "balances between the companies: the intercompany"
                 + " reconciliation report of the parent company");
+    }
+
+    // ------------------------------------------------------------------ I30: balances brought from the old books
+
+    /**
+     * I30 (ADR-S108): what the reports rely on when they tell an opening balance from a movement by its balance date.
+     * The posting service writes it so, and the books lock keeps the time before the cut-off date closed; this finds
+     * what was changed or added by other means. An entry that was reversed may describe an earlier cut-off date: the
+     * date can change while nothing stands. The day is compared, not the hour: a company may still move its time zone
+     * eastwards, which leaves the position on its day.
+     */
+    private IntegrityCheck openingBalances(ZoneId zone) {
+        String invariant = "an opening entry describes the position at the start of the cut-off date and uses balance"
+                + " sheet accounts only; a reversal keeps its original's balance date; Opening Balance Equity holds"
+                + " opening entries only; with an opening balance posted, no other entry is dated before the cut-off"
+                + " date and the books are locked through the day before; a line of an entry stands as long as its"
+                + " journal does";
+        Map<String, Object> migration = SqlRows.one(jdbc.sql("SELECT \"cutOffDate\", \"equityAccountId\" FROM"
+                + " \"OpeningBalanceMigration\" WHERE \"organizationId\" = ?").param(org()));
+        if (migration == null && !exists("SELECT 1 FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
+                + " \"balanceDate\" IS NOT NULL", org())) {
+            return skipped(OPENING_BALANCES, invariant, null, "the organisation has no cut-off date");
+        }
+        Map<String, Object> p = params(null);
+        LocalDate cutOff = migration == null ? null
+                : LocalDate.parse(String.valueOf(migration.get("cutOffDate")).substring(0, 10));
+        p.put("cutOff", cutOff);
+        p.put("zone", zone.getId());
+        p.put("start", cutOff == null ? null : FiscalPeriodControl.ts(AccountingDay.start(cutOff, zone)));
+        p.put("equity", migration == null ? null : migration.get("equityAccountId"));
+        Found f = find("""
+                SELECT x.problem, e.id AS "journalEntryId", e."entryNumber", e."sourceType", e.status::text AS status,
+                       e."postingDate", e."balanceDate", count(*) OVER () AS rows_total
+                  FROM (
+                    SELECT 'balance date is not the cut-off date' AS problem, e.id
+                      FROM "JournalEntry" e
+                     WHERE e."organizationId" = :org AND e."balanceDate" IS NOT NULL AND e.status::text = 'posted'
+                       AND e."reversalOfId" IS NULL
+                       AND journal_wall_clock(e."balanceDate", :zone)::date IS DISTINCT FROM :cutOff::date
+                    UNION ALL
+                    SELECT 'reversal has another balance date than its original', r.id
+                      FROM "JournalEntry" r JOIN "JournalEntry" o ON o.id = r."reversalOfId"
+                     WHERE r."organizationId" = :org AND r."balanceDate" IS DISTINCT FROM o."balanceDate"
+                    UNION ALL
+                    SELECT DISTINCT 'account outside the balance sheet', e.id
+                      FROM "JournalEntry" e
+                      JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                      JOIN "Account" a ON a.id = l."accountId"
+                      LEFT JOIN "AccountCategory" cat ON cat.id = a."categoryId"
+                     WHERE e."organizationId" = :org AND e."balanceDate" IS NOT NULL
+                       AND coalesce(cat.classification::text, '') NOT IN ('asset', 'liability', 'equity')
+                    UNION ALL
+                    SELECT DISTINCT 'other entry on Opening Balance Equity', e.id
+                      FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                     WHERE e."organizationId" = :org AND e."balanceDate" IS NULL AND l."accountId" = :equity::text
+                       AND %1$s
+                    UNION ALL
+                    SELECT 'other entry before the cut-off date', e.id
+                      FROM "JournalEntry" e
+                     WHERE %2$s AND %1$s
+                       AND EXISTS (SELECT 1 FROM "JournalEntry" s WHERE s."organizationId" = :org
+                            AND s."balanceDate" IS NOT NULL AND s.status::text = 'posted' AND s."reversalOfId" IS NULL)
+                    UNION ALL
+                    (SELECT 'books open before the cut-off date', e.id
+                       FROM "JournalEntry" e JOIN "Organization" o ON o.id = e."organizationId"
+                      WHERE e."organizationId" = :org AND %3$s
+                        AND (o."booksLockDate" IS NULL OR o."booksLockDate"::date < :cutOff::date - 1)
+                      ORDER BY e."postingDate", e.id LIMIT 1)
+                    UNION ALL
+                    SELECT 'the line of the entry says something else', e.id
+                      FROM "OpeningBalanceLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                     WHERE l."organizationId" = :org AND l.status IN ('posted', 'reversed')
+                       AND (l.status = 'posted') <> (e.status::text = 'posted')
+                  ) x JOIN "JournalEntry" e ON e.id = x.id
+                 ORDER BY x.problem, e."postingDate", e."entryNumber\"""".formatted(POSTED,
+                OpeningEntries.ORDINARY_BEFORE_START.replace(":start", ":start::timestamp"),
+                OpeningEntries.STANDING), p);
+        return check(OPENING_BALANCES, invariant, null, f, null);
     }
 
     // ------------------------------------------------------------------ I1–I4: entries and the trial balance
@@ -897,6 +982,7 @@ public class LedgerIntegrityService {
                     FROM "TaxSettlement" s
                     LEFT JOIN ("JournalLine" l
                                JOIN "JournalEntry" e ON e.id = l."journalEntryId" AND e."organizationId" = :org
+                                    AND e."balanceDate" IS NULL
                                     AND %s AND coalesce(e."sourceType", '') <> 'tax_settlement'
                                     AND coalesce(e.dimensions ->> 'treasuryOperation', '') <> 'tax_payment'
                                     AND NOT EXISTS (SELECT 1 FROM "JournalEntry" o WHERE o.id = e."reversalOfId"
@@ -995,6 +1081,100 @@ public class LedgerIntegrityService {
                  ORDER BY s."closedAt" DESC NULLS LAST, s.id""", params(TOLERANCE));
         return check(CASH_DRAWERS, "a closed cash session's own journals (payments, drawer movements, over / short)"
                 + " moved its drawer account by its counted cash less its opening float", TOLERANCE, f, null);
+    }
+
+    // ------------------------------------------------------------------ I29: drawers of other currencies
+
+    /**
+     * I29 (ADR-S106, reconciliation gate MC-3.5): the drawers a till keeps in a currency other than the company's. I12
+     * ties the company-currency drawer of a shift; this is the same for each other currency, in that currency. Three
+     * things can be wrong: a drawer holds less than nothing; a drawer movement of a shift ({@code CashCurrencyMovement})
+     * is not what its journal entry put on the drawer account, in the currency or in value (or has no entry); a counted
+     * shift's own journals (the entries of its movements and its over / short entry) did not move the drawer by the
+     * count less the opening float. The opening entry and banking after the close are outside the shift, as in I12; a
+     * drawer left uncounted (an offline close) has nothing to tie until it is counted.
+     */
+    private IntegrityCheck currencyDrawers() {
+        String invariant = "no drawer of another currency holds less than nothing; each drawer movement of a shift is"
+                + " its journal entry's lines on the drawer, in the currency and in value; a counted shift's own journals"
+                + " moved each drawer by its count less its opening float";
+        if (!exists("SELECT 1 FROM \"CashSessionCurrency\" WHERE \"organizationId\" = ?", org())
+                && !exists("SELECT 1 FROM \"CashCurrencyMovement\" WHERE \"organizationId\" = ?", org())) {
+            return skipped(CURRENCY_DRAWERS, invariant, TOLERANCE, "no till of the organisation holds another currency");
+        }
+        Found negative = find("""
+                SELECT 'negative balance' AS problem, NULL::text AS "sessionId", a.code AS "accountCode",
+                       d."currencyCode" AS currency, NULL::text AS "journalEntryId", NULL::numeric AS expected,
+                       b.amount AS gl, count(*) OVER () AS rows_total
+                  FROM (SELECT c."accountId", c."currencyCode" FROM "CashSessionCurrency" c
+                         WHERE c."organizationId" = :org
+                        UNION
+                        SELECT m."accountId", m."currencyCode" FROM "CashCurrencyMovement" m
+                         WHERE m."organizationId" = :org) d
+                  JOIN "Account" a ON a.id = d."accountId"
+                  CROSS JOIN LATERAL (
+                       SELECT coalesce(sum(l.debit - l.credit), 0) AS amount
+                         FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                        WHERE l."organizationId" = :org AND l."accountId" = d."accountId"
+                          AND upper(l."currencyId") = upper(d."currencyCode") AND %s) b
+                 WHERE b.amount < -:tol
+                 ORDER BY a.code, d."currencyCode\"""".formatted(POSTED), params(TOLERANCE));
+        Found movements = find("""
+                WITH m AS (
+                    SELECT m."journalEntryId" AS entry, m."accountId", m."currencyCode", min(m."cashSessionId") AS sid,
+                           sum(CASE WHEN m."movementType" IN ('sale', 'pay_in', 'adjustment') THEN m.amount
+                                    ELSE -m.amount END) AS amount,
+                           sum(CASE WHEN m."movementType" IN ('sale', 'pay_in', 'adjustment') THEN m."baseAmount"
+                                    ELSE -m."baseAmount" END) AS value
+                      FROM "CashCurrencyMovement" m
+                     WHERE m."organizationId" = :org
+                     GROUP BY m."journalEntryId", m."accountId", m."currencyCode"
+                )
+                SELECT 'movement differs from its journal entry' AS problem, m.sid AS "sessionId",
+                       a.code AS "accountCode", m."currencyCode" AS currency, m.entry AS "journalEntryId",
+                       m.amount AS expected, coalesce(gl.amount, 0) AS gl, count(*) OVER () AS rows_total
+                  FROM m
+                  JOIN "Account" a ON a.id = m."accountId"
+                  LEFT JOIN LATERAL (
+                       SELECT sum(l.debit - l.credit) AS amount, sum(l."baseDebit" - l."baseCredit") AS value
+                         FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                        WHERE e.id = m.entry AND l."accountId" = m."accountId"
+                          AND upper(l."currencyId") = upper(m."currencyCode") AND %s) gl ON true
+                 WHERE abs(m.amount - coalesce(gl.amount, 0)) > :tol OR abs(m.value - coalesce(gl.value, 0)) > :tol
+                 ORDER BY a.code, m."currencyCode", m.entry""".formatted(POSTED), params(TOLERANCE));
+        Found counted = find("""
+                WITH c AS (
+                    SELECT c.id, c."cashSessionId", c."currencyCode", c."accountId", c."openingFloat",
+                           c."closingCounted", c."varianceJournalEntryId"
+                      FROM "CashSessionCurrency" c
+                     WHERE c."organizationId" = :org AND c."closingCounted" IS NOT NULL
+                ), own AS (
+                    SELECT c.id AS cid, m."journalEntryId" AS entry
+                      FROM c
+                      JOIN "CashCurrencyMovement" m ON m."cashSessionId" = c."cashSessionId"
+                       AND m."currencyCode" = c."currencyCode" AND m."journalEntryId" IS NOT NULL
+                    UNION
+                    SELECT c.id, c."varianceJournalEntryId" FROM c WHERE c."varianceJournalEntryId" IS NOT NULL
+                ), gl AS (
+                    SELECT o.cid, sum(l.debit - l.credit) AS amount
+                      FROM own o
+                      JOIN c ON c.id = o.cid
+                      JOIN "JournalEntry" e ON e.id = o.entry AND e.status::text IN ('posted', 'reversed')
+                      JOIN "JournalLine" l ON l."journalEntryId" = e.id AND l."accountId" = c."accountId"
+                       AND upper(l."currencyId") = upper(c."currencyCode")
+                     GROUP BY o.cid
+                )
+                SELECT 'count differs from the shift''s journals' AS problem, c."cashSessionId" AS "sessionId",
+                       a.code AS "accountCode", c."currencyCode" AS currency, NULL::text AS "journalEntryId",
+                       c."closingCounted" - c."openingFloat" AS expected, coalesce(gl.amount, 0) AS gl,
+                       count(*) OVER () AS rows_total
+                  FROM c
+                  JOIN "Account" a ON a.id = c."accountId"
+                  LEFT JOIN gl ON gl.cid = c.id
+                 WHERE abs(coalesce(gl.amount, 0) - (c."closingCounted" - c."openingFloat")) > :tol
+                 ORDER BY c."cashSessionId", c."currencyCode\"""", params(TOLERANCE));
+        return check(CURRENCY_DRAWERS, invariant, TOLERANCE, merge(negative, movements, counted), "amounts are in the"
+                + " drawer's currency; the same checks per drawer and shift: GET /pos/reports/currency-reconciliation");
     }
 
     // ------------------------------------------------------------------ I8: AR / AP sub-ledgers

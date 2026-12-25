@@ -1,10 +1,15 @@
 import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
+import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { draftPricing } from '@/features/pos/cart-payload';
+import { creditStatusKey, lastKnownCredit } from '@/features/pos/payment-rules';
+import type { QuoteRounding } from '@/features/pos/retail-money';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
+import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { submitCashOperation } from '@/features/pos/cash-operation';
+import type { CashCounterpart } from '@/features/pos/till-cash';
 import { useAuthStore } from '@/stores/auth.store';
 import { pointDeviceAtRegister, REGISTER_CHANGED } from '@/features/pos/till-register';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
@@ -30,15 +35,16 @@ import { submitEntitySaleOperation, submitSaleOperation, syncSessionOperations }
  *   /pos/reports/{sales-by-hour,top-items}
  *   /pos/override/{verify,pin}   → Manager PIN flow
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { serverUnreachable } from '@/lib/api';
 import { api } from '@/lib/api';
 import { useCartStore } from '@/features/pos/cart.store';
 import type { PaginatedResult } from '@erp/shared';
 import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
-  Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
+  ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
+  BelowCostRow, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -90,14 +96,19 @@ export function useLookupSku(sku: string | null) {
 
 /* ============== Customers (Partners with isCustomer=true) ============== */
 
-export function useCustomers(q?: string) {
-  return useQuery({
-    queryKey: ['pos-customers', q ?? ''],
-    queryFn: async () => {
-      const res = await api.get<PaginatedResult<any>>('/partners', { params: { pageSize: 50, search: q || undefined } });
-      return (res.data?.data ?? []).filter((p: any) => p.isCustomer) as Customer[];
+/**
+ * Active customers, for the sale. The list stays on the device; a search asks the server, and looks in that list until it
+ * answers. Without a connection the list is all there is.
+ */
+export function useCustomers(q?: string): { data: Customer[] } {
+  const read = async (search?: string) => (await api.get<PaginatedResult<Customer>>('/partners', {
+    params: {
+      type: 'customer', status: 'active', sortBy: 'name', sortOrder: 'asc', pageSize: search ? CUSTOMERS_SHOWN : CUSTOMERS_KEPT, search,
     },
-  });
+  })).data?.data ?? [];
+  const kept = useQuery({ queryKey: ['pos-customers', ''], queryFn: () => read() });
+  const found = useQuery({ queryKey: ['pos-customers', q], enabled: !!q, queryFn: () => read(q) });
+  return { data: (q && found.data) || matchingCustomers(kept.data ?? [], q ?? '').slice(0, CUSTOMERS_SHOWN) };
 }
 
 export function useCreateCustomer() {
@@ -157,7 +168,11 @@ export function useTillRegisters(enabled = true) {
 export function useDrawerBalance(registerId?: string, enabled = true) {
   return useQuery({
     queryKey: ['cash-register-drawer-balance', registerId],
-    queryFn: async () => (await api.get<{ ledger: number }>(`/cash-registers/${registerId}/drawer-balance`)).data,
+    queryFn: async () => (await api.get<{
+      ledger: number;
+      /** ADR-S106: the register's drawers of other currencies and what the ledger says each holds. */
+      currencies?: Array<{ currencyCode: string; decimals: number; accountId: string; ledger: number | string }>;
+    }>(`/cash-registers/${registerId}/drawer-balance`)).data,
     enabled: !!registerId && enabled,
     staleTime: 10_000,
     retry: false,
@@ -221,15 +236,20 @@ export function useOpenSession() {
         // W4: the till remembers the register of a shift it finds (as it does when the shift is opened here), so staff
         // who sign in by PIN after the cashier find the same shift.
         if (!registerId && org && res.data?.cashRegisterId) localStorage.setItem(`pos-register:${org}`, res.data.cashRegisterId);
+        keepShift(org, operator, res.data);
         return res.data ?? local ?? null;
       } catch (e: any) {
-        if (!e?.response && local) return local;
+        // No answer at all: the till goes on with the shift it knows, also after its computer was restarted.
+        const known = e?.response ? undefined : local ?? (keptShift(org, operator, registerId) as CashSession | null);
+        if (known) return known;
         throw e;
       }
     },
+    // While the first answer is on its way the till goes on with the shift it knows, instead of asking for a new one.
+    placeholderData: () => (keptShift(org, operator, registerId) as CashSession | null) ?? undefined,
     // Open session is stable; rely on mutation invalidation, not polling.
-    // Long staleTime prevents flicker; no refetchInterval needed.
-    staleTime: 5 * 60_000,
+    // Long staleTime prevents flicker; no refetchInterval needed. One from the device is asked for again at once.
+    staleTime: (q) => ((q.state.data as { kept?: boolean } | null | undefined)?.kept ? 0 : 5 * 60_000),
     refetchOnMount: true,
     refetchOnReconnect: true,
     refetchOnWindowFocus: false,
@@ -251,7 +271,7 @@ export function useRegisterOpenSession(registerId?: string) {
 export function useOpenShift() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { openingSourceAccountId?: string; cashRegisterId: string; openingFloat?: number; notes?: string; openingAccounts?: Record<string, number>; autoAdjust?: boolean; adjustmentReason?: string; approverEmail?: string; managerPin?: string }) =>
+    mutationFn: async (body: { openingCurrencies?: Array<{ currency: string; amount: number; denomination?: Record<string, number> }>; openingSourceAccountId?: string; cashRegisterId: string; openingFloat?: number; notes?: string; openingAccounts?: Record<string, number>; autoAdjust?: boolean; adjustmentReason?: string; approverEmail?: string; managerPin?: string }) =>
       submitCashOperation('/cash-sessions/open', body),
     onSuccess: (session: any) => { if (session?.cashRegisterId) localStorage.setItem(`pos-register:${useAuthStore.getState().organization?.id}`, session.cashRegisterId); qc.invalidateQueries({ queryKey: ['cash-session'] }); },
   });
@@ -270,9 +290,13 @@ export function useCloseShift() {
       varianceStatus?: string;
       /** Accepted drawer difference: auto-recorded as a pay-out / pay-in movement. */
       autoAdjustCash?: boolean;
+      /** The manager who signs off, chosen from the staff of the till; by e-mail where that list cannot be read. */
+      approvedById?: string;
       approverEmail?: string;
       managerPin?: string;
       closingDenomination?: Record<string, number>;
+      /** ADR-S106: the count of each drawer of another currency. */
+      closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
       sessionId?: string;
       /** Supervisor's reason for closing while this till still holds unconfirmed payments (pos:override). */
       syncOverrideReason?: string;
@@ -312,6 +336,8 @@ export function useForceCloseShift() {
       closingAccounts?: Record<string, number>;
       uncountedAccounts?: Record<string, string>;
       closingDenomination?: Record<string, number>;
+      /** ADR-S106: the count of each drawer of another currency. */
+      closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
     }) => idempotentPost(`/cash-sessions/${sessionId}/force-close`, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -340,6 +366,8 @@ export function useShiftHandover() {
       openingFloat?: number;
       notes?: string;
       closingDenomination?: Record<string, number>;
+      /** ADR-S106: the count of each drawer of another currency; the incoming shift opens with it. */
+      closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
       uncountedAccounts?: Record<string, string>;
     }) => submitCashOperation('/pos/shift/handover', body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cash-session'] }),
@@ -358,7 +386,7 @@ export function useExpectedCash(sessionId?: string) {
 export function useRecordMovement() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { sessionId?: string; movementType: 'pay_in' | 'pay_out' | 'adjustment'; amount: number; reason?: string; counterpartAccountId?: string; correctionOfSessionId?: string; approverEmail?: string; managerPin?: string }) =>
+    mutationFn: async (body: { sessionId?: string; movementType: 'pay_in' | 'pay_out' | 'adjustment'; amount: number; /** ADR-S106: the drawer of another currency the movement is of. */ currency?: string; reason?: string; counterpartAccountId?: string; correctionOfSessionId?: string; approvedById?: string; approverEmail?: string; managerPin?: string }) =>
       submitCashOperation('/cash-sessions/movement', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -398,7 +426,7 @@ export function useSessionHistory(page = 1, perPage = 20, registerId?: string) {
 export function useRecordBankDeposit() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ sessionId, ...body }: { sessionId: string; amount: number; bankName: string; destinationAccountId?: string; reference?: string; notes?: string; exchangeRate?: number }) =>
+    mutationFn: async ({ sessionId, ...body }: { sessionId: string; amount: number; bankName: string; destinationAccountId?: string; reference?: string; notes?: string; exchangeRate?: number; /** ADR-S106: bank a drawer of another currency; `receivedAmount` is what a bank in the company's currency credited. */ currency?: string; receivedAmount?: number }) =>
       submitCashOperation(`/cash-sessions/${sessionId}/banking`, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cash-session'] });
@@ -408,8 +436,16 @@ export function useRecordBankDeposit() {
 }
 
 /** W3: the safe and bank accounts the cashier of a shift may send drawer cash to (no balances). */
-export interface DropTarget { id: string; code: string; name: string; bankName?: string | null; currencyId?: string | null }
-export interface DropTargets { sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[] }
+export interface DropTarget extends CashCounterpart { bankName?: string | null }
+export interface DropTargets {
+  sessionId: string; status: string; safes: DropTarget[]; banks: DropTarget[];
+  /** Mobile money, and what a cash-out may be spent on. */
+  wallets?: DropTarget[]; expenses?: DropTarget[];
+  /** Only for those who may read accounts. */
+  owner?: DropTarget[]; owed?: DropTarget[];
+  /** ADR-S106: the shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: Array<{ currency: string; decimals: number }>;
+}
 
 /** `GET /cash-sessions/{id}/drop-targets` (cash_session:open). Read when a till cash dialog opens. */
 export function useDropTargets(sessionId: string | undefined, enabled = true) {
@@ -429,39 +465,6 @@ export function useDropTargets(sessionId: string | undefined, enabled = true) {
 export function tillUserCan(permission: string): boolean {
   const posUser = usePosAuthStore.getState().user;
   return posUser ? posUser.permissions.includes(permission) : useAuthStore.getState().hasPermission(permission);
-}
-
-/**
- * W3: the accounts a Cash In / Cash Out may name as its other side, read when the dialog opens. A user holding
- * `account:read` gets every posting account. A cashier does not hold it: the account list is not requested, and the
- * list is the safes and banks of the shift's drop targets.
- */
-export function useCounterpartAccounts(sessionId: string | undefined, enabled = true) {
-  return useQuery({
-    queryKey: ['cash-session', 'counterparts', sessionId],
-    enabled: !!sessionId && enabled,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async (): Promise<DropTarget[]> => {
-      if (tillUserCan('account:read')) try {
-        const all: DropTarget[] = [];
-        for (let page = 1; page <= 50; page++) {
-          const res = (await api.get<PaginatedResult<any>>('/accounts', {
-            params: { page, pageSize: 1000 }, silentForbidden: true,
-          } as any)).data;
-          for (const a of res.data ?? []) {
-            if (a.isPostable !== false && a.isActive && !a.deprecatedAt) all.push({ id: a.id, code: a.code, name: a.name });
-          }
-          if (page >= (res.meta?.totalPages ?? 1) || (res.data ?? []).length === 0) break;
-        }
-        return all;
-      } catch (e: any) {
-        if (e?.response?.status !== 403) throw e;
-      }
-      const targets = (await api.get<DropTargets>(`/cash-sessions/${sessionId}/drop-targets`)).data;
-      return [...targets.safes, ...targets.banks];
-    },
-  });
 }
 
 /** W3: what the till can still sell at its stock location (`GET /pos/stock-levels`, pos:read). */
@@ -620,9 +623,15 @@ export interface CheckoutBody {
     comboId?: string;
     taxInclusive?: boolean;
   }>;
-  tenders?: Array<{ method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card'; amount: number; reference?: string }>;
+  tenders?: Array<{
+    method: 'cash' | 'bank' | 'card' | 'mobile_money' | 'store_credit' | 'gift_card'; amount: number; reference?: string;
+    /** ADR-S106: a tender in a till currency, or (tenderAmount alone) cash handed over in the company's currency. */
+    tenderCurrency?: string; tenderAmount?: number; rateId?: string;
+  }>;
   paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
   amountTendered?: number;
+  /** ADR-S106: how the change is given when part of it is in another currency. */
+  change?: ChangeLegInput[];
   tip?: TipInput;
   transactionDiscountPercent?: number;
   transactionDiscountType?: 'percentage' | 'fixed_amount';
@@ -630,6 +639,8 @@ export interface CheckoutBody {
   discountReason?: string;
   overrideById?: string;
   overridePin?: string;
+  /** Why the sale goes below cost (with a manager's approval). */
+  belowCostReason?: string;
   cashSessionId?: string;
   branchId?: string;
   reference?: string;
@@ -722,9 +733,12 @@ export function useSettleTab() {
       expectedTotal?: number; expectedVersion?: number;
       overrideById?: string;
       overridePin?: string;
+      /** Why the sale goes below cost (with a manager's approval). */
+      belowCostReason?: string;
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      change?: ChangeLegInput[];
       tip?: TipInput;
       transactionDiscountPercent?: number;
       transactionDiscountType?: 'percentage' | 'fixed_amount';
@@ -810,9 +824,12 @@ export function useSettleOrder() {
       expectedTotal?: number; expectedVersion?: number;
       overrideById?: string;
       overridePin?: string;
+      /** Why the sale goes below cost (with a manager's approval). */
+      belowCostReason?: string;
       tenders?: CheckoutBody['tenders'];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      change?: ChangeLegInput[];
       tip?: TipInput;
       transactionDiscountPercent?: number;
       transactionDiscountType?: 'percentage' | 'fixed_amount';
@@ -860,7 +877,8 @@ export function useSaveTab() {
       const version = expectedVersion ?? useCartStore.getState().tabVersion;
       return (await api.post<TabDocument | null>(
         `/pos/tabs/${tableId}/save`,
-        { ...draftPricing(useCartStore.getState()), cashSessionId: useCartStore.getState().cashSessionId, ...body, ...(version != null ? { expectedVersion: version } : {}) },
+        // partnerId null, not left out: a customer taken off the cart must come off the saved order too
+        { ...draftPricing(useCartStore.getState()), cashSessionId: useCartStore.getState().cashSessionId, ...body, partnerId: body.partnerId ?? null, ...(version != null ? { expectedVersion: version } : {}) },
         // An order save on a till's own LAN answers in well under a second. The
         // 30s default meant a dead service froze the terminal for half a minute
         // per keystroke before it could fall back to the local cart.
@@ -895,11 +913,19 @@ export function useFireKitchen() {
   });
 }
 
-/** Print a pre-payment bill for a table's draft order. */
+/** Print a pre-payment bill for a table's draft order. The caller says so itself when the bill was printed before (403). */
 export function usePrintBill() {
   return useMutation({
     mutationFn: async (body: { invoiceId: string }) =>
-      (await api.post(`/pos/receipts/${body.invoiceId}/print-bill`, {})).data,
+      (await api.post(`/pos/receipts/${body.invoiceId}/print-bill`, {}, { silentForbidden: true } as any)).data,
+  });
+}
+
+/** A copy of a bill that was printed before: for a manager, and it leaves a trace. */
+export function useReprintBill() {
+  return useMutation({
+    mutationFn: async (body: { invoiceId: string; reason: string }) =>
+      (await api.post(`/pos/receipts/${body.invoiceId}/reprint-bill`, { reason: body.reason })).data,
   });
 }
 
@@ -955,7 +981,7 @@ export function useReceipt(id: string | undefined) {
 export function useRefundSale() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; _idemKey: string }) =>
+    mutationFn: async ({ _idemKey, invoiceId, ...body }: { invoiceId: string; reason: string; cashSessionId?: string; overrideById: string; overridePin?: string; stockDisposition: 'restock' | 'waste' | 'no_return'; lines?: Array<{ lineId: string; quantity: number }>; refundTo?: 'original' | 'store_credit'; /** ADR-S106: how cash that came in another currency goes back. */ refundPolicy?: 'base_original' | 'tender_original' | 'tender_current'; _idemKey: string }) =>
       submitSaleOperation(`/pos/invoices/${invoiceId}/refund`, { ...body, cashSessionId: body.cashSessionId ?? useCartStore.getState().cashSessionId }, _idemKey),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-reports'] });
@@ -997,7 +1023,7 @@ export function useSendToKitchen() {
 
 export function useVerifyOverride() {
   return useMutation({
-    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' }) =>
+    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' | 'below_cost' | 'no_sale' | 'cash_out' }) =>
       (await api.post('/pos/override/verify', body)).data,
   });
 }
@@ -1115,6 +1141,52 @@ export function useWaiterReport(fromDate: string, toDate: string, filters: Repor
     queryKey: ['pos-reports', 'waiter-report', fromDate, toDate, filterKey(filters)],
     queryFn: async () => (await api.get('/pos/reports/waiter-report', { params: { fromDate, toDate, ...clean(filters) } })).data,
     enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The lines sold below cost in these days, with their reasons and approvals. */
+export function useBelowCostSales(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { waiterId, search } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'below-cost-sales', fromDate, toDate, filterKey({ waiterId, search })],
+    queryFn: async () => (await api.get<BelowCostRow[]>('/pos/reports/below-cost-sales', {
+      params: { fromDate, toDate, ...clean({ search }), cashierId: waiterId?.trim() || undefined },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The shifts handed over in these days: who to whom, approved by whom, and the cash. */
+export function useShiftHandovers(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { registerId } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'shift-handovers', fromDate, toDate, filterKey({ registerId })],
+    queryFn: async () => (await api.get<ShiftHandoverRow[]>('/pos/reports/shift-handovers', {
+      params: { fromDate, toDate, ...clean({ registerId }) },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** ADR-S106: the money the tills took in other currencies on these days, and what their drawers hold now. */
+export function useCurrencyTakings(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { registerId } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'currency-takings', fromDate, toDate, filterKey({ registerId })],
+    queryFn: async () => (await api.get<CurrencyTakingsReport>('/pos/reports/currency-takings', {
+      params: { fromDate, toDate, ...clean({ registerId }) },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** Whether that money agrees with the ledger: every drawer, shift, payment and refund, with a sentence per difference. */
+export function useCurrencyCheck(registerId?: string) {
+  return useQuery({
+    queryKey: ['pos-reports', 'currency-reconciliation', registerId ?? 'all'],
+    queryFn: async () => (await api.get<{ ok: boolean; issues: string[] }>('/pos/reports/currency-reconciliation', {
+      params: { cashRegisterId: registerId || undefined },
+    })).data,
   });
 }
 
@@ -1276,10 +1348,11 @@ export function useSaveOrderItems() {
   return useMutation({
     mutationFn: async ({ orderId, ...body }: {
       orderId: string; lines: OrderLineBody[]; expectedVersion?: number;
-      guestCount?: number; partnerId?: string; transactionDiscountPercent?: number;
+      guestCount?: number; transactionDiscountPercent?: number;
     }) => (await api.put<Order>(
       `/pos/orders/${orderId}/items`,
-      { ...draftPricing(useCartStore.getState()), partnerId: useCartStore.getState().customer?.id, ...body },
+      // null, not left out: a customer taken off the cart must come off the saved order too (name and prices)
+      { ...draftPricing(useCartStore.getState()), partnerId: useCartStore.getState().customer?.id ?? null, ...body },
       { timeout: 8000 },
     )).data,
     onSuccess: (_d, v) => {
@@ -1407,26 +1480,28 @@ export function useGenerateInvoice() {
 export function useReceivePayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ invoiceId, ...body }: {
+    mutationFn: async ({ invoiceId, own, ...body }: {
       invoiceId: string;
+      /** The key of this very payment when it is tried again; null for a new one (`submitEntitySaleOperation`). */
+      own: string | null;
       tenders?: PaymentTender[];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number; cashSessionId?: string;
+      /** ADR-S106: how the change of a payment in another currency is given. */
+      change?: ChangeLegInput[];
       // When true, tenders summing to LESS than the balance leave the invoice
       // partially settled (table stays held). Default false = settle in full.
       allowPartial?: boolean;
-    }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['pos-tables'] });
-      qc.invalidateQueries({ queryKey: ['pos-reports'] });
-      qc.invalidateQueries({ queryKey: ['pos-credit'] });
-      qc.invalidateQueries({ queryKey: ['customer-statement'] });
-      qc.invalidateQueries({ queryKey: ['invoice'] });
-      qc.invalidateQueries({ queryKey: ['cash-session'] });
-      qc.invalidateQueries({ queryKey: ['cash-session', 'expected'] });
-      qc.invalidateQueries({ queryKey: ['cash-session', 'movements'] });
-    },
+    }) => submitEntitySaleOperation(`/pos/invoices/${invoiceId}/payments`, body, own),
+    onSuccess: () => refreshAfterPayment(qc),
   });
+}
+
+/** Everything on screen that a payment on a bill changes; also after one whose answer was lost has been recovered. */
+export function refreshAfterPayment(qc: QueryClient) {
+  for (const key of ['pos-tables', 'pos-reports', 'pos-credit', 'customer-statement', 'invoice', 'cash-session']) {
+    qc.invalidateQueries({ queryKey: [key] });
+  }
 }
 
 /** Settle an invoice on credit (postpaid house account). */
@@ -1441,12 +1516,15 @@ export function useSettleCredit() {
 
 /* ============== Credit / receivables ============== */
 
-/** A customer's credit standing — drives the Charge dialog's credit panel. */
-export function useCreditInfo(partnerId?: string) {
+/** A customer's credit standing — drives the Charge dialog's credit panel. `orderId` is the saved sale being charged:
+ *  the dialog adds its amount, so the server leaves it out. */
+export function useCreditInfo(partnerId?: string, orderId?: string | null) {
+  const qc = useQueryClient();
   return useQuery({
-    queryKey: ['pos-credit', 'status', partnerId],
+    queryKey: creditStatusKey(partnerId, orderId),
     enabled: !!partnerId,
-    queryFn: async () => (await api.get<CreditStatus>(`/pos/customers/${partnerId}/credit`)).data,
+    placeholderData: () => lastKnownCredit<CreditStatus>(qc, partnerId),
+    queryFn: async () => (await api.get<CreditStatus>(`/pos/customers/${partnerId}/credit`, { params: orderId ? { orderId } : {} })).data,
   });
 }
 
@@ -1529,6 +1607,8 @@ export interface SplitBill {
   totalAmount: number;
   amountPaid: number;
   items: SplitBillItem[];
+  /** How cash is rounded and what the bill comes to in cash; on an open bill, where the company rounds cash. */
+  rounding?: QuoteRounding | null;
 }
 
 export interface SplitState {
@@ -1656,15 +1736,22 @@ export function useSettleSplitBill() {
       tenders?: PaymentTender[];
       paymentMethod?: 'cash' | 'bank' | 'card' | 'mobile_money';
       amountTendered?: number;
+      change?: ChangeLegInput[];
       cashSessionId?: string;
       expectedTotal?: number;
       tip?: TipInput;
+      /** A manager's approval of this bill (a line below cost, a discount over the limit). */
+      overrideById?: string;
+      overridePin?: string;
+      belowCostReason?: string;
       _idemKey?: string;
     }) => {
       const body = {
+        overrideById: vars.overrideById, overridePin: vars.overridePin, belowCostReason: vars.belowCostReason,
         tenders: vars.tenders,
         paymentMethod: vars.paymentMethod,
         amountTendered: vars.amountTendered,
+        change: vars.change,
         tip: vars.tip,
         cashSessionId: vars.cashSessionId, expectedTotal: vars.expectedTotal,
       };

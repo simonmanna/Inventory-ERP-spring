@@ -14,7 +14,15 @@ import { usePosSettings, useVoidSale } from '@/features/pos/api';
 import { OverrideDialog } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
 import { money, useOrgCurrency } from '@/lib/format';
-import { notifyRefundTips } from '@/features/pos/refund-tip-toasts';
+import { notifyPayout, notifyRefundTips } from '@/features/pos/refund-tip-toasts';
+import { keptOnDevice, stillRunning } from '@/features/pos/refusal';
+import { useTillCurrencies, type RefundPolicy } from '@/features/pos/till-currency-api';
+
+/** ADR-S106: the cashier's words for the three ways a refund of a sale paid in another currency is paid out. */
+const policyLabel = (p: RefundPolicy, base: string): string =>
+  p === 'base_original' ? tx('In {{ccy}}', { ccy: base })
+    : p === 'tender_original' ? tx('In the currency paid, at the rate of the sale')
+      : tx('In the currency paid, at today\'s rate');
 
 interface Props {
   open: boolean;
@@ -32,6 +40,14 @@ export const CancelOrderDialog: React.FC<Props> = ({
   const { data: posSettings } = usePosSettings();
   const storeCreditOffered = posSettings?.retail?.refundToStoreCredit === true && hasCustomer;
   const [refundTo, setRefundTo] = useState<'original' | 'store_credit'>('original');
+  // ADR-S106: offered only when the tills take another currency and the company allows more than one way. It applies
+  // to cash that came in another currency; a sale paid in the company's currency is refunded as before.
+  const { data: till } = useTillCurrencies(undefined, undefined, open);
+  const multi = ((posSettings as any)?.multiCurrency ?? {}) as { refundPolicies?: RefundPolicy[]; defaultRefundPolicy?: RefundPolicy };
+  const policies = multi.refundPolicies ?? [];
+  const policyOffered = !!till?.enabled && till.currencies.length > 0 && policies.length > 1;
+  const [refundPolicy, setRefundPolicy] = useState<RefundPolicy | ''>('');
+  const chosenPolicy = (refundPolicy || multi.defaultRefundPolicy || policies[0] || 'base_original') as RefundPolicy;
   const [reason, setReason] = useState('');
   const [stockDisposition, setStockDisposition] = useState<'restock' | 'waste' | 'no_return'>('no_return');
   const voidSale = useVoidSale();
@@ -44,7 +60,7 @@ export const CancelOrderDialog: React.FC<Props> = ({
   const idemKeyRef = React.useRef<string>(crypto.randomUUID());
 
   React.useEffect(() => {
-    if (!open) { setReason(''); setShowOverride(false); setRefundTo('original'); }
+    if (!open) { setReason(''); setShowOverride(false); setRefundTo('original'); setRefundPolicy(''); }
     else { idemKeyRef.current = crypto.randomUUID(); }
   }, [open]);
 
@@ -57,17 +73,24 @@ export const CancelOrderDialog: React.FC<Props> = ({
         reason: reason.trim(),
         overrideById, overridePin, stockDisposition,
         ...(storeCreditOffered ? { refundTo } : {}),
+        ...(policyOffered && refundTo !== 'store_credit' ? { refundPolicy: chosenPolicy } : {}),
         _idemKey: idemKeyRef.current,
       });
       toast.success(tx('Refund recorded for {{invoiceNumber}}', { invoiceNumber }));
+      notifyPayout((res as { payoutLines?: Array<{ currency: string; amount: number | string }> } | undefined)?.payoutLines);
       notifyRefundTips(res?.tips, (v) => money(v, currency));
       onDone();
       onClose();
     } catch (e: any) {
-      // 409 = the identical void is already in flight (server-side idempotency
+      // The identical void is already in flight (server-side idempotency
       // lock). Not an error — the first request will complete.
-      if (e?.response?.status === 409) {
+      if (stillRunning(e)) {
         toast.info(tx('This cancellation is already being processed.'));
+        return;
+      }
+      if (keptOnDevice(e)) {
+        toast.warning(tx('The server has not answered. The refund is kept on this device and sent again by itself: do not enter it a second time.'), { duration: 15000 });
+        onClose();
         return;
       }
       if (e?.response?.data?.safeToRetry) idemKeyRef.current = crypto.randomUUID();
@@ -109,6 +132,13 @@ export const CancelOrderDialog: React.FC<Props> = ({
                 <select className="w-full border rounded p-2" value={refundTo} onChange={(e) => setRefundTo(e.target.value as typeof refundTo)}>
                   <option value="original">{tx('Original payment')}</option>
                   <option value="store_credit">{tx('Store credit')}</option>
+                </select>
+              </label>
+            ) : null}
+            {policyOffered && refundTo !== 'store_credit' ? (
+              <label className="block text-sm" data-testid="refund-policy">{tx('Cash paid in another currency goes back')}
+                <select className="w-full border rounded p-2" value={chosenPolicy} onChange={(e) => setRefundPolicy(e.target.value as RefundPolicy)}>
+                  {policies.map((p) => <option key={p} value={p}>{policyLabel(p, till?.baseCurrency.currencyCode ?? currency)}</option>)}
                 </select>
               </label>
             ) : null}

@@ -51,7 +51,7 @@ public class SalesOrderDocumentService {
         QuoteLayout layout = new QuoteLayout("SALES ORDER", q.companyName(), q.showLogo(), q.showCompanyDetails(),
                 q.accentColor(), q.paperSize(), q.orientation(), q.showUnit(), q.showDiscount(), q.showTax(),
                 q.showSize(), q.showSections(), q.showSalesperson(), q.showNotes(), q.showTerms(), q.showSignature(),
-                q.headerText(), q.footerText());
+                q.headerText(), q.footerText(), QuoteLayout.DEFAULT.template(), "", q.titleColor());
         SalesLetterhead.Head head = letterhead.company(layout.companyName());
         List<SalesQuotationPdf.Fact> facts = new ArrayList<>();
         for (String[] f : facts(o, layout.showSalesperson())) {

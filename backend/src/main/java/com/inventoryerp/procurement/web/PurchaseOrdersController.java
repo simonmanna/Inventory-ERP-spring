@@ -109,13 +109,16 @@ public class PurchaseOrdersController {
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String paidAt,
             String reference,
             String notes,
-            @OneOf({"cash", "bank"}) String method,
+            /* How the supplier was paid (deviation: Nest knows cash and bank only); when is the order's paymentType. */
+            @OneOf({"cash", "bank", "mobile_money", "cheque"}) String method,
             String cashRegisterId,
             /* FX-3: the payment-date rate for a foreign PO (else the rate table). */
             @jakarta.validation.constraints.Positive(message = "exchangeRate must be a positive number")
             BigDecimal exchangeRate,
             /* Purchase readiness H7: the supplier's verified bank account a bank transfer goes to. */
-            String supplierBankAccountId) {}
+            String supplierBankAccountId,
+            /* The bank account or mobile-money wallet the money leaves (else the one mapped for the method). */
+            String accountId) {}
 
     /** {@code UpdatePODto}. */
     public record UpdatePORequest(
@@ -136,10 +139,19 @@ public class PurchaseOrdersController {
             @RequestParam(required = false) String pageSize, @RequestParam(required = false) String search,
             @RequestParam(required = false) String status, @RequestParam(required = false) String paymentType,
             @RequestParam(required = false) String paymentStatus, @RequestParam(required = false) String partnerId,
-            @RequestParam(required = false) String dateFrom, @RequestParam(required = false) String dateTo) {
+            @RequestParam(required = false) String dateFrom, @RequestParam(required = false) String dateTo,
+            @RequestParam(required = false) String toPay, @RequestParam(required = false) String paymentState) {
         int p = ProcurementDtos.parseInt(page, 1);
         int ps = ProcurementDtos.parseInt(pageSize, 25);
-        return svc.list(new ListQuery(status, paymentType, paymentStatus, partnerId, search, p, ps, dateFrom, dateTo));
+        return svc.list(new ListQuery(status, paymentType, paymentStatus, partnerId, search, p, ps, dateFrom, dateTo,
+                "true".equals(toPay), paymentState));
+    }
+
+    /** Additive: the bank accounts and mobile-money wallets a payment can leave, for the Pay screen. */
+    @GetMapping("/payment-accounts")
+    @RequirePermissions(Permissions.PROCUREMENT__PURCHASE_ORDER__PAY)
+    public List<Map<String, Object>> paymentAccounts() {
+        return svc.paymentAccounts();
     }
 
     @GetMapping("/{id}")
@@ -185,13 +197,13 @@ public class PurchaseOrdersController {
                         .toList()));
     }
 
-    /** Step 3: register a payment (credit purchases only). */
+    /** Step 3: record a payment made to the supplier for received goods. */
     @PostMapping("/{id}/pay")
     @Idempotent(required = true)
     @RequirePermissions(Permissions.PROCUREMENT__PURCHASE_ORDER__PAY)
     public Map<String, Object> pay(@PathVariable String id, @Valid @RequestBody PayPORequest dto) {
         return svc.pay(id, new PayInput(dto.amount(), dto.paidAt(), dto.reference(), dto.notes(), dto.method(),
-                dto.cashRegisterId(), dto.exchangeRate(), dto.supplierBankAccountId()));
+                dto.cashRegisterId(), dto.exchangeRate(), dto.supplierBankAccountId(), dto.accountId()));
     }
 
     @PostMapping("/{id}/cancel")

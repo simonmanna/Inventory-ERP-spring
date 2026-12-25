@@ -1518,11 +1518,16 @@ public class ProductionService {
      */
     @Transactional
     public Map<String, Object> createMenuItemForProduct(String productId) {
-        Map<String, Object> product = SqlRows.one(db.jdbc().sql("SELECT id, name, \"salesPrice\", \"taxId\""
+        Map<String, Object> product = SqlRows.one(db.jdbc().sql("SELECT id, name, \"salesPrice\", \"taxId\","
+                        + " \"hasVariants\" AND \"trackInventory\" AS \"perVariant\""
                         + " FROM \"Product\" WHERE id = ? AND " + MfgDb.scope(Product.class, null) + " LIMIT 1")
                 .params(productId, MfgDb.org()));
         if (product == null) {
             throw ApiException.notFound("Product not found");
+        }
+        if (Boolean.TRUE.equals(product.get("perVariant"))) {
+            // As saving such a recipe by hand: the sale would be paid and its stock issue refused.
+            throw ApiException.badRequest("Choose a variant for " + product.get("name"));
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("name", product.get("name"));

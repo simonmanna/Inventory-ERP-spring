@@ -63,6 +63,11 @@ public final class EntityJson {
         return value;
     }
 
+    /** A tree read from a JSON column as plain maps, lists and values; anything else passes through. */
+    public static Object plain(Object value) {
+        return value instanceof JsonNode n ? MAPPER.treeToValue(n, Object.class) : value;
+    }
+
     /** Serialize a value for a JSON column. */
     public static String toJson(Object value) {
         return value == null ? null : MAPPER.writeValueAsString(value);

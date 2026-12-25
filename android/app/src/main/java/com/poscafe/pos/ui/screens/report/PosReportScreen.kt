@@ -1,23 +1,26 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 
 package com.poscafe.pos.ui.screens.report
 
 import android.content.Intent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,329 +28,1005 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.DeliveryDining
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Percent
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.poscafe.pos.data.repo.PosReport
+import com.poscafe.pos.data.repo.PosReport.SaleStatus
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import com.poscafe.pos.ui.components.Money
+import com.poscafe.pos.ui.screens.report.PosReportViewModel.AttentionTarget
+import com.poscafe.pos.ui.screens.report.PosReportViewModel.Period
+import com.poscafe.pos.ui.screens.report.PosReportViewModel.Preset
+import com.poscafe.pos.ui.theme.LocalPosAccents
+import com.poscafe.pos.ui.theme.PosColors
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.launch
 
-/** The report hero in the sky-blue brand (owner decision D6); white text stays >= 4.5:1 across it. */
-private val Sapphire = Brush.linearGradient(listOf(Color(0xFF07466E), Color(0xFF075985), Color(0xFF0369A1)))
-private val Champagne = Color(0xFFD9B872)
-private val DAY = DateTimeFormatter.ofPattern("d MMM")
-private val DAY_LONG = DateTimeFormatter.ofPattern("EEE d MMM")
+// ---------------------------------------------------------------------------
+// Look: the owner's "POS · Sales Records" mock-up (2026-12-21) — royal-blue header, period chips, search,
+// three KPI cards with a trend wave, receipt cards with a status pill, and a bottom bar.
+// ---------------------------------------------------------------------------
+
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY_TIME = DateTimeFormatter.ofPattern("d MMM HH:mm")
+private val RECEIPT_TIME = DateTimeFormatter.ofPattern("d MMM yyyy • HH:mm")
+private val RECEIPT_TIME_LONG = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy • HH:mm")
 
-private enum class ReportTab(val label: String) {
-    Overview("Overview"), Sales("Sales"), Items("Items"), Groups("Item groups"), Shifts("Shifts"), Cash("Cash flow")
+/** Receipts shown per page of the list. */
+private const val PAGE = 25
+
+/** Report sections; the sales records come first, as in the mock-up. */
+internal enum class ReportTab(val label: String, val title: String, val icon: ImageVector) {
+    Records("Sales records", "Sales Records", Icons.AutoMirrored.Outlined.ReceiptLong),
+    Overview("Overview", "Sales Overview", Icons.Outlined.Insights),
+    Items("Items", "Items Sold", Icons.Outlined.Inventory2),
+    Groups("Item groups", "Item Groups", Icons.Outlined.Category),
+    Shifts("Shifts", "Shifts", Icons.Outlined.PointOfSale),
+    Cash("Cash flow", "Cash Flow", Icons.Outlined.Payments),
 }
+
+/** The status chips above the receipts. */
+internal enum class RecordFilter(val label: String) {
+    All("All"), Paid("Paid"), Pending("Pending sync"), Refunds("Refunds"), Failed("Sync failed");
+
+    fun matches(s: SaleStatus): Boolean = when (this) {
+        All -> true
+        Paid -> s == SaleStatus.Paid
+        Pending -> s == SaleStatus.Pending
+        Refunds -> s == SaleStatus.PartRefunded || s == SaleStatus.Refunded || s == SaleStatus.Voided
+        Failed -> s == SaleStatus.Failed
+    }
+}
+
+/** Everything the report draws, so the screen renders the same in a JVM test as on the till. */
+internal data class ReportUi(
+    val period: Period,
+    val preset: Preset?,
+    val customLabel: String,
+    val compareLabel: String,
+    val filter: PosReport.Filter,
+    val result: PosReport.Result?,
+    val previous: PosReport.Result?,
+    val shifts: List<PosReportViewModel.ShiftRow>,
+    val options: PosReportViewModel.Options,
+    val attention: List<PosReportViewModel.Attention>,
+    val loading: Boolean,
+    val zone: ZoneId,
+    val standalone: Boolean,
+    val canOpenSettings: Boolean,
+)
+
+internal class ReportActions(
+    val onBack: () -> Unit = {},
+    val onHome: () -> Unit = {},
+    val onSales: () -> Unit = {},
+    val onSettings: () -> Unit = {},
+    val onPeriod: (Period) -> Unit = {},
+    val onPreset: (Preset) -> Unit = {},
+    val onRange: (LocalDate, LocalDate) -> Unit = { _, _ -> },
+    val onFilter: (PosReport.Filter) -> Unit = {},
+    val onClearFilters: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
+    val onExport: () -> Unit = {},
+)
+
+private enum class Sheet { Filters, Period, Range, Attention }
 
 /**
- * POS report: one screen, six lenses (overview, sales, items, item groups, shifts, cash flow)
- * over the same period + filters. Everything is computed from the till's own database.
+ * POS report: sales records first (receipts with customer, time, amount and status), then an overview, items, item
+ * groups, shifts and cash flow over the same period and filters. Everything is computed from the till's own database.
+ * [onHome], [onSales] and [onSettings] back the bottom bar.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PosReportScreen(onBack: () -> Unit, vm: PosReportViewModel = hiltViewModel()) {
+fun PosReportScreen(
+    onBack: () -> Unit,
+    onHome: () -> Unit = onBack,
+    onSales: () -> Unit = onBack,
+    onSettings: () -> Unit = {},
+    vm: PosReportViewModel = hiltViewModel(),
+) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var showFilters by remember { mutableStateOf(false) }
-    var showRange by remember { mutableStateOf(false) }
-    val r = vm.result
-    val f = vm.filter
-
-    LazyColumn(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 32.dp),
-    ) {
-        item {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Column(Modifier.weight(1f)) {
-                    Text("POS Report", style = MaterialTheme.typography.headlineSmall)
-                    Text(rangeLabel(f.from, f.to), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val ui = ReportUi(
+        period = vm.period,
+        preset = vm.preset,
+        customLabel = vm.customLabel,
+        compareLabel = vm.compareLabel,
+        filter = vm.filter,
+        result = vm.result,
+        previous = vm.previous,
+        shifts = vm.shifts,
+        options = vm.options,
+        attention = vm.attention,
+        loading = vm.loading,
+        zone = vm.zone,
+        standalone = vm.standalone,
+        canOpenSettings = vm.canOpenSettings,
+    )
+    PosReportContent(
+        ui,
+        ReportActions(
+            onBack = onBack,
+            onHome = onHome,
+            onSales = onSales,
+            onSettings = onSettings,
+            onPeriod = vm::choosePeriod,
+            onPreset = vm::choosePreset,
+            onRange = vm::setRange,
+            onFilter = vm::update,
+            onClearFilters = vm::clearFilters,
+            onRefresh = vm::load,
+            onExport = {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/csv"
+                    putExtra(Intent.EXTRA_SUBJECT, "POS report ${vm.filter.from} – ${vm.filter.to}")
+                    putExtra(Intent.EXTRA_TEXT, vm.csv())
                 }
-                BadgedBox(badge = { if (f.activeCount > 0) Badge { Text("${f.activeCount}") } }) {
-                    IconButton(onClick = { showFilters = true }) { Icon(Icons.Outlined.FilterList, "Filters") }
-                }
-                IconButton(onClick = {
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/csv"
-                        putExtra(Intent.EXTRA_SUBJECT, "POS report ${f.from} – ${f.to}")
-                        putExtra(Intent.EXTRA_TEXT, vm.csv())
-                    }
-                    context.startActivity(Intent.createChooser(intent, "Export report"))
-                }) { Icon(Icons.Outlined.IosShare, "Export CSV") }
-            }
-        }
-        item {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PosReportViewModel.Period.entries.forEach { p ->
-                    FilterChip(
-                        selected = vm.period == p,
-                        onClick = { if (p == PosReportViewModel.Period.Custom) showRange = true else vm.choosePeriod(p) },
-                        label = { Text(p.label) },
-                        leadingIcon = if (p == PosReportViewModel.Period.Custom) ({ Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(16.dp)) }) else null,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    )
-                }
-            }
-        }
-        if (f.activeCount > 0) item { ActiveFilters(vm) }
-        item {
-            if (vm.loading && r == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
-            r?.let { Hero(it, vm.previous, f) }
-        }
-        item {
-            ScrollableTabRow(
-                selectedTabIndex = tab,
-                edgePadding = 16.dp,
-                containerColor = MaterialTheme.colorScheme.background,
-                divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) },
-            ) {
-                ReportTab.entries.forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t.label, maxLines = 1) })
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        if (r != null) {
-            when (ReportTab.entries[tab]) {
-                ReportTab.Overview -> overview(r, f)
-                ReportTab.Sales -> sales(r, f)
-                ReportTab.Items -> items(r)
-                ReportTab.Groups -> groups(r, vm)
-                ReportTab.Shifts -> shifts(vm)
-                ReportTab.Cash -> cash(r, vm)
-            }
-        }
-    }
-
-    if (showFilters) FilterSheet(vm) { showFilters = false }
-    if (showRange) RangeDialog(vm) { showRange = false }
+                context.startActivity(Intent.createChooser(intent, "Export report"))
+            },
+        ),
+    )
 }
 
-// ---------------------------------------------------------------------------
-// Header pieces
-// ---------------------------------------------------------------------------
-
-private fun rangeLabel(from: LocalDate, to: LocalDate): String {
-    val today = LocalDate.now()
-    return when {
-        from == to && from == today -> "Today · ${from.format(DAY_LONG)}"
-        from == to -> from.format(DAY_LONG)
-        else -> "${from.format(DAY)} – ${to.format(DAY)} · ${Duration.between(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).toDays()} days"
-    }
-}
-
-/** Sapphire hero: net sales, change vs the previous period, and the trend line. */
 @Composable
-private fun Hero(r: PosReport.Result, prev: PosReport.Result?, f: PosReport.Filter) {
-    val singleDay = f.from == f.to
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Column(Modifier.background(Sapphire).padding(20.dp)) {
+internal fun PosReportContent(ui: ReportUi, actions: ReportActions, startTab: ReportTab = ReportTab.Records) {
+    var tab by rememberSaveable { mutableStateOf(startTab) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf(RecordFilter.All) }
+    var shown by remember(ui.result, query, status) { mutableIntStateOf(PAGE) }
+    var detail by remember { mutableStateOf<PosReport.Sale?>(null) }
+    var sheet by remember { mutableStateOf<Sheet?>(null) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val r = ui.result
+    // header, periods, search, [active filters], KPIs, tabs
+    val tabsIndex = if (ui.filter.activeCount > 0) 5 else 4
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLowest)) {
+        LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 20.dp)) {
+            item(key = "header") { Header(ui, tab, actions) { sheet = Sheet.Attention } }
+            item(key = "periods") {
+                PeriodChips(ui.period, ui.customLabel) { p -> if (p == Period.Custom) sheet = Sheet.Period else actions.onPeriod(p) }
+            }
+            item(key = "search") {
+                SearchRow(
+                    query = query,
+                    onQuery = { q ->
+                        query = q
+                        if (q.isNotBlank()) tab = ReportTab.Records
+                    },
+                    filterCount = ui.filter.activeCount,
+                    onFilters = { sheet = Sheet.Filters },
+                )
+            }
+            if (ui.filter.activeCount > 0) item(key = "active") { ActiveFilters(ui, actions) }
+            item(key = "kpis") { KpiRow(ui) }
+            item(key = "tabs") {
+                SectionTabs(tab) {
+                    tab = it
+                    if (it != ReportTab.Records) query = ""
+                }
+            }
+            when {
+                r == null -> item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
+                tab == ReportTab.Records -> recordsTab(
+                    r, ui, query, status, shown,
+                    onStatus = { status = it },
+                    onOpen = { detail = it },
+                    onMore = { shown += PAGE },
+                    onRefresh = actions.onRefresh,
+                )
+                tab == ReportTab.Overview -> overviewTab(r, ui) { tab = it }
+                tab == ReportTab.Items -> item(key = "items") { ItemsSection(r) }
+                tab == ReportTab.Groups -> groupsTab(r, ui, actions)
+                tab == ReportTab.Shifts -> shiftsTab(ui, actions)
+                tab == ReportTab.Cash -> cashTab(r, ui)
+            }
+        }
+        BottomBar(ui.canOpenSettings, actions)
+    }
+
+    detail?.let { ReceiptDetail(it, ui) { detail = null } }
+    when (sheet) {
+        Sheet.Filters -> FilterSheet(ui, actions) { sheet = null }
+        Sheet.Period -> PeriodSheet(
+            ui.zone, ui.period, ui.preset, ui.customLabel,
+            onPreset = { actions.onPreset(it); sheet = null },
+            onPickDates = { sheet = Sheet.Range },
+            onDismiss = { sheet = null },
+        )
+        Sheet.Range -> RangeDialog(ui.filter.from, ui.filter.to, actions.onRange) { sheet = null }
+        Sheet.Attention -> AttentionSheet(
+            ui.attention,
+            onGo = { target ->
+                sheet = null
+                when (target) {
+                    AttentionTarget.Pending -> { tab = ReportTab.Records; status = RecordFilter.Pending }
+                    AttentionTarget.Failed -> { tab = ReportTab.Records; status = RecordFilter.Failed }
+                    AttentionTarget.Refunds -> { tab = ReportTab.Records; status = RecordFilter.Refunds }
+                    AttentionTarget.Shifts -> tab = ReportTab.Shifts
+                }
+                query = ""
+                scope.launch { listState.animateScrollToItem(tabsIndex) }
+            },
+            onDismiss = { sheet = null },
+        )
+        null -> Unit
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Header, period, search, KPIs, tabs
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun Header(ui: ReportUi, tab: ReportTab, actions: ReportActions, onBell: () -> Unit) {
+    ReportHeaderBand(loading = ui.loading && ui.result != null) {
+        Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 34.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Insights, null, tint = Champagne, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("NET SALES", color = Champagne, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                prev?.let { Delta(r.net, it.net, singleDay) }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(Money.format(r.net), color = Color.White, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                HeroStat("Receipts", "${r.count}")
-                HeroStat("Avg ticket", Money.bare(r.avgTicket))
-                HeroStat("Items", qty(r.itemsSold))
-                HeroStat("Profit", shortMoney(r.profit))
-            }
-            Spacer(Modifier.height(16.dp))
-            if (singleDay) {
-                val hours = r.byHour.filter { it.count > 0 }.map { it.key.toInt() }
-                // One empty hour either side, so a single busy hour reads as a peak, not a cliff.
-                val span = if (hours.isEmpty()) (8..20) else ((hours.min() - 1).coerceAtLeast(0)..(hours.max() + 1).coerceAtMost(23))
-                TrendChart(
-                    values = span.map { r.byHour[it].amount },
-                    labels = span.map { "%02d:00".format(it) },
-                    color = Champagne,
-                    onColor = Color.White,
-                )
-            } else {
-                TrendChart(
-                    values = r.byDay.map { it.amount },
-                    labels = r.byDay.map { it.date.format(DAY_LONG) },
-                    color = Champagne,
-                    onColor = Color.White,
-                )
+                IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+                Icon(Icons.Outlined.ShoppingCart, null, tint = Color.White, modifier = Modifier.size(38.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("POS", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineMedium)
+                    Text(tab.title, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                }
+                IconButton(onClick = actions.onExport, enabled = ui.result != null) {
+                    Icon(Icons.Outlined.IosShare, "Export CSV", tint = Color.White.copy(alpha = if (ui.result != null) 1f else 0.5f))
+                }
+                IconButton(onClick = onBell) {
+                    BadgedBox(
+                        badge = {
+                            if (ui.attention.isNotEmpty()) {
+                                Badge(containerColor = Color(0xFFEF4444), contentColor = Color.White) { Text("${ui.attention.size}") }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Outlined.Notifications,
+                            if (ui.attention.isEmpty()) "Alerts" else "${ui.attention.size} alerts",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Delta(now: Double, before: Double, singleDay: Boolean) {
-    val pct = if (before > 0) (now - before) / before * 100 else null
-    val up = now >= before
-    Surface(shape = RoundedCornerShape(999.dp), color = Color.White.copy(alpha = 0.12f)) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (up) Icons.AutoMirrored.Outlined.TrendingUp else Icons.AutoMirrored.Outlined.TrendingDown, null,
-                tint = if (up) Color(0xFF6EE7B7) else Color(0xFFFCA5A5), modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                (pct?.let { "%+.0f%%".format(it) } ?: if (now > 0) "new" else "–") + if (singleDay) " vs prev. day" else " vs prev.",
-                color = Color.White, style = MaterialTheme.typography.labelSmall,
-            )
+private fun SearchRow(query: String, onQuery: (String) -> Unit, filterCount: Int, onFilters: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            placeholder = { Text("Search by receipt #, customer…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { onQuery("") }) { Icon(Icons.Outlined.Close, "Clear search") } }),
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                focusedBorderColor = Royal,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        Box {
+            Surface(
+                onClick = onFilters,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(56.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.FilterAlt, if (filterCount > 0) "Filters, $filterCount on" else "Filters", tint = Royal, modifier = Modifier.size(28.dp))
+                }
+            }
+            if (filterCount > 0) {
+                Badge(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)) { Text("$filterCount") }
+            }
         }
     }
 }
 
 @Composable
-private fun HeroStat(label: String, value: String) {
-    Column {
-        Text(value, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(label, color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-@Composable
-private fun ActiveFilters(vm: PosReportViewModel) {
-    val f = vm.filter
-    val o = vm.options
+private fun ActiveFilters(ui: ReportUi, actions: ReportActions) {
+    val f = ui.filter
+    val o = ui.options
     fun name(list: List<PosReportViewModel.Option>, id: String) = list.firstOrNull { it.id == id }?.label ?: id
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        f.sessionId?.let { FilterPill("Shift: ${name(o.shifts, it)}") { vm.update(f.copy(sessionId = null)) } }
-        f.cashierId?.let { FilterPill(name(o.cashiers, it)) { vm.update(f.copy(cashierId = null)) } }
-        f.method?.let { FilterPill(PosReport.methodLabel(it)) { vm.update(f.copy(method = null)) } }
-        f.orderType?.let { FilterPill(PosReport.orderTypeLabel(it)) { vm.update(f.copy(orderType = null)) } }
-        f.group?.let { FilterPill(it) { vm.update(f.copy(group = null)) } }
-        TextButton(onClick = vm::clearFilters) { Text("Clear all") }
+        f.sessionId?.let { FilterPill("Shift: ${name(o.shifts, it)}") { actions.onFilter(f.copy(sessionId = null)) } }
+        f.cashierId?.let { FilterPill(name(o.cashiers, it)) { actions.onFilter(f.copy(cashierId = null)) } }
+        f.method?.let { FilterPill(PosReport.methodLabel(it)) { actions.onFilter(f.copy(method = null)) } }
+        f.orderType?.let { FilterPill(PosReport.orderTypeLabel(it)) { actions.onFilter(f.copy(orderType = null)) } }
+        f.group?.let { FilterPill(it) { actions.onFilter(f.copy(group = null)) } }
+        TextButton(onClick = actions.onClearFilters) { Text("Clear all") }
     }
 }
 
 @Composable
-private fun FilterPill(label: String, onRemove: () -> Unit) {
-    InputChip(
-        selected = true,
-        onClick = onRemove,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp)) },
-        trailingIcon = { Icon(Icons.Outlined.Close, "Remove", Modifier.size(16.dp)) },
-        shape = RoundedCornerShape(999.dp),
-    )
-}
-
-// ---------------------------------------------------------------------------
-// Tabs
-// ---------------------------------------------------------------------------
-
-private fun LazyListScope.overview(r: PosReport.Result, f: PosReport.Filter) {
-    if (r.unsynced > 0) item { UnsyncedNote(r.unsynced) }
-    item {
-        val margin = if (r.gross - r.tax > 0) r.profit / (r.gross - r.tax) * 100 else 0.0
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Kpi("Gross sales", Money.format(r.gross), plural(r.count, "receipt"), ChartColors[0], Modifier.weight(1f))
-                Kpi("Refunds & voids", Money.format(r.refunds), "${r.refundCount} refunds · ${r.voidCount} voids", ChartColors[4], Modifier.weight(1f))
+private fun KpiRow(ui: ReportUi) {
+    val r = ui.result
+    val p = ui.previous
+    val single = ui.filter.from == ui.filter.to
+    val sales = r?.let { Money.format(it.gross) } ?: "—"
+    val profit = r?.let { Money.format(it.profit) } ?: "—"
+    val orders = r?.let { "%,d".format(it.count) } ?: "—"
+    val valueStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        // One size for all three values, as in the design: the largest at which the longest fits. A card's text gets
+        // a third of the row, less the two 10 dp gaps and the card's 22 dp of padding.
+        val textWidth = with(LocalDensity.current) { ((maxWidth - 20.dp) / 3 - 22.dp).toPx() }
+        val valueSize = remember(sales, profit, orders, textWidth, valueStyle) {
+            val widest = listOf(sales, profit, orders).maxOf {
+                measurer.measure(it, valueStyle.copy(fontSize = 16.sp), maxLines = 1, softWrap = false).size.width
             }
+            (kotlin.math.floor(16f * textWidth / widest.coerceAtLeast(1) * 2f) / 2f).coerceIn(10f, 16f).sp
+        }
+        Column {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Kpi("Gross profit", Money.format(r.profit), "%.0f%% margin · cost %s".format(margin, shortMoney(r.cogs)), ChartColors[1], Modifier.weight(1f))
-                Kpi("Tax collected", Money.format(r.tax), "Discounts ${shortMoney(r.lineDiscounts)}", ChartColors[2], Modifier.weight(1f))
+                KpiCard(
+                    "Total Sales", sales, valueStyle, valueSize,
+                    now = r?.gross, before = p?.gross,
+                    series = r?.let { series(it, single, { b -> b.amount }, { d -> d.amount }) }.orEmpty(),
+                    accent = KpiBlue, icon = Icons.Outlined.ShoppingCart, modifier = Modifier.weight(1f),
+                )
+                KpiCard(
+                    "Total Profit", profit, valueStyle, valueSize,
+                    now = r?.profit, before = p?.profit,
+                    series = r?.let { series(it, single, { b -> b.profit }, { d -> d.profit }) }.orEmpty(),
+                    accent = KpiGreen, icon = Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.weight(1f),
+                )
+                KpiCard(
+                    "Total Orders", orders, valueStyle, valueSize,
+                    now = r?.count?.toDouble(), before = p?.count?.toDouble(),
+                    series = r?.let { series(it, single, { b -> b.count.toDouble() }, { d -> d.count.toDouble() }) }.orEmpty(),
+                    accent = KpiPurple, icon = Icons.AutoMirrored.Outlined.ReceiptLong, modifier = Modifier.weight(1f),
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Kpi("Items sold", qty(r.itemsSold), "%.1f per receipt".format(r.itemsPerSale), ChartColors[3], Modifier.weight(1f))
-                Kpi("Cash in drawer", Money.format(r.cash.net), "sales − refunds ± movements", ChartColors[5], Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Event, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    rangeLabel(ui.filter.from, ui.filter.to, ui.zone),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (p != null) Text("Change ${ui.compareLabel}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(10.dp))
+            // What was sold, what went back, what is left: the same three lines as the Summary's sales card.
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                SalesStatement(r?.gross, r?.refunds, r?.net, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
             }
         }
     }
-    item {
-        Section("Payment mix") {
+}
+
+@Composable
+private fun KpiCard(
+    label: String,
+    value: String,
+    valueStyle: TextStyle,
+    valueSize: TextUnit,
+    now: Double?,
+    before: Double?,
+    series: List<Double>,
+    accent: Color,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.18f)),
+        modifier = modifier,
+    ) {
+        Column(Modifier.background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.13f), accent.copy(alpha = 0.04f))))) {
+            Column(Modifier.padding(start = 12.dp, end = 10.dp, top = 12.dp)) {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.CenterStart) {
+                    // Same size in all three cards; autosize only steps in should a card come out a pixel narrower.
+                    BasicText(
+                        value,
+                        style = valueStyle.copy(fontSize = valueSize),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = valueSize, stepSize = 0.5.sp),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Delta(now, before)
+            }
+            Spacer(Modifier.height(4.dp))
+            Sparkline(series, accent)
+        }
+    }
+}
+
+@Composable
+private fun SectionTabs(tab: ReportTab, onTab: (ReportTab) -> Unit) {
+    val scroll = rememberScrollState()
+    val spans = remember { HashMap<ReportTab, IntRange>() }
+    KeepInView(scroll, spans, tab)
+    Column(Modifier.padding(top = 4.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 8.dp)) {
+            ReportTab.entries.forEach { t ->
+                val selected = t == tab
+                val tint = if (selected) Royal else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    Modifier
+                        .onPlaced { spans[t] = it.span() }
+                        .clip(RoundedCornerShape(12.dp))
+                        .selectable(selected = selected, onClick = { onTab(t) }, role = Role.Tab)
+                        .padding(start = 10.dp, end = 10.dp, top = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(t.icon, null, Modifier.size(18.dp), tint = tint)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            t.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = tint,
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .alpha(if (selected) 1f else 0f)
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .background(Royal),
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sales records
+// ---------------------------------------------------------------------------
+
+private fun matches(s: PosReport.Sale, q: String): Boolean = q.isBlank() ||
+    s.number.contains(q, true) ||
+    (s.customer ?: "Walk-in customer").contains(q, true) ||
+    s.cashier.contains(q, true) ||
+    s.lines.any { it.name.contains(q, true) }
+
+private fun LazyListScope.recordsTab(
+    r: PosReport.Result,
+    ui: ReportUi,
+    query: String,
+    status: RecordFilter,
+    shown: Int,
+    onStatus: (RecordFilter) -> Unit,
+    onOpen: (PosReport.Sale) -> Unit,
+    onMore: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val searched = r.sales.filter { matches(it, query.trim()) }
+    val counts = RecordFilter.entries.associateWith { f -> searched.count { f.matches(it.status(ui.standalone)) } }
+    val rows = searched.filter { status.matches(it.status(ui.standalone)) }
+    // Chips only when something is not plainly paid; "Paid 12 of 12" says nothing.
+    if (counts.any { (f, n) -> f != RecordFilter.All && f != RecordFilter.Paid && n > 0 } || status != RecordFilter.All) {
+        item(key = "status") {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RecordFilter.entries.filter { it == RecordFilter.All || it == status || (counts[it] ?: 0) > 0 }.forEach { f ->
+                    FilterChip(
+                        selected = status == f,
+                        onClick = { onStatus(f) },
+                        label = { Text("${f.label} · ${counts[f] ?: 0}", style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    if (rows.isEmpty()) {
+        item(key = "empty") {
+            EmptyState(
+                if (r.sales.isEmpty()) "No sales in this period" else "No receipts match",
+                if (r.sales.isEmpty()) "Pick another period or clear the filters." else "Try another receipt number, customer or item.",
+            )
+        }
+        return
+    }
+    items(rows.take(shown), key = { it.id }) { s -> ReceiptCard(s, ui, Modifier.animateItem()) { onOpen(s) } }
+    item(key = "footer") {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Info, null, Modifier.size(20.dp), tint = Royal)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Showing 1 – ${minOf(shown, rows.size)} of ${plural(rows.size, "sale")} · ${Money.format(rows.sumOf { it.total })}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, "Refresh", tint = Royal) }
+                }
+            }
+            if (rows.size > shown) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onMore, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                    Text("Show ${minOf(PAGE, rows.size - shown)} more")
+                }
+            }
+        }
+    }
+}
+
+private data class Tone(val fg: Color, val bg: Color)
+
+/** The tender's colour on a receipt's icon: cash green, card blue, mobile money orange, ... */
+private fun methodColor(method: String): Color = when (method) {
+    "cash" -> Color(0xFF059669)
+    "card" -> Color(0xFF2563EB)
+    "mobile_money" -> Color(0xFFEA580C)
+    "bank" -> Color(0xFF7C3AED)
+    "store_credit" -> Color(0xFFDB2777)
+    else -> Color(0xFF0D9488)
+}
+
+private fun methodIcon(method: String): ImageVector = when (method) {
+    "cash" -> Icons.Outlined.Payments
+    "card" -> Icons.Outlined.CreditCard
+    "mobile_money" -> Icons.Outlined.PhoneAndroid
+    "bank" -> Icons.Outlined.AccountBalance
+    "store_credit" -> Icons.Outlined.CardGiftcard
+    else -> Icons.Outlined.Savings
+}
+
+private fun orderTypeIcon(type: String): ImageVector = when (type) {
+    "dine_in" -> Icons.Outlined.Restaurant
+    "takeaway" -> Icons.Outlined.ShoppingBag
+    "delivery" -> Icons.Outlined.DeliveryDining
+    else -> Icons.Outlined.ShoppingCart
+}
+
+@Composable
+private fun statusTone(s: SaleStatus): Pair<Tone, ImageVector> {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val accents = LocalPosAccents.current
+    return when (s) {
+        SaleStatus.Paid -> Tone(accents.success, if (dark) accents.successContainer else PosColors.GreenLight) to Icons.Filled.CheckCircle
+        SaleStatus.Pending -> Tone(if (dark) PosColors.SkyLight else Color(0xFF1D4ED8), if (dark) Color(0xFF0C3A5C) else Color(0xFFDBEAFE)) to Icons.Filled.Schedule
+        SaleStatus.Failed -> Tone(MaterialTheme.colorScheme.onErrorContainer, MaterialTheme.colorScheme.errorContainer) to Icons.Outlined.ErrorOutline
+        SaleStatus.PartRefunded, SaleStatus.Refunded -> Tone(accents.onWarningContainer, accents.warningContainer) to Icons.AutoMirrored.Outlined.Undo
+        SaleStatus.Voided -> Tone(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceContainerHighest) to Icons.Outlined.Block
+    }
+}
+
+@Composable
+private fun StatusPill(s: SaleStatus) {
+    val (tone, icon) = statusTone(s)
+    Surface(shape = RoundedCornerShape(999.dp), color = tone.bg) {
+        Row(Modifier.padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(16.dp), tint = tone.fg)
+            Spacer(Modifier.width(4.dp))
+            Text(s.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tone.fg, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ReceiptCard(s: PosReport.Sale, ui: ReportUi, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val color = methodColor(s.primaryMethod)
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Icon(orderTypeIcon(s.orderType), PosReport.orderTypeLabel(s.orderType), tint = color, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(
+                    "#${s.number}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
+                )
+                Spacer(Modifier.height(4.dp))
+                MetaLine(Icons.Outlined.Person, s.customer ?: "Walk-in customer")
+                Spacer(Modifier.height(2.dp))
+                MetaLine(Icons.Outlined.Schedule, s.at.atZone(ui.zone).format(RECEIPT_TIME))
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(Money.format(s.total), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                Spacer(Modifier.height(6.dp))
+                StatusPill(s.status(ui.standalone))
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Details", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MetaLine(icon: ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, hint: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(72.dp).clip(CircleShape).background(Royal.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, null, tint = Royal, modifier = Modifier.size(34.dp))
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(4.dp))
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+/** Everything about one receipt: who, when, what, how it was paid, refunds, profit and sync. */
+@Composable
+private fun ReceiptDetail(s: PosReport.Sale, ui: ReportUi, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        ReceiptDetailContent(s, ui)
+    }
+}
+
+@Composable
+internal fun ReceiptDetailContent(s: PosReport.Sale, ui: ReportUi) {
+    val color = methodColor(s.primaryMethod)
+    val st = s.status(ui.standalone)
+    val shift = s.sessionId?.let { id -> ui.shifts.firstOrNull { it.session.id == id } }
+    run {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Icon(orderTypeIcon(s.orderType), null, tint = color, modifier = Modifier.size(26.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("#${s.number}", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.at.atZone(ui.zone).format(RECEIPT_TIME_LONG), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(shape = RoundedCornerShape(20.dp), color = Color.Transparent) {
+                Column(Modifier.fillMaxWidth().background(HeaderBrush).padding(18.dp)) {
+                    Text("TOTAL", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text(Money.format(s.total), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.displaySmall)
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill(st)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "${s.tenders.joinToString(" + ") { PosReport.methodLabel(it.method) }.ifBlank { "No payment" }} · ${plural(s.itemCount.toInt().coerceAtLeast(if (s.lines.isEmpty()) 0 else 1), "item")}",
+                            color = Color.White.copy(alpha = 0.9f),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
+                Fact("Customer", s.customer ?: "Walk-in customer", Icons.Outlined.Person, Modifier.weight(1f))
+                Fact("Cashier", s.cashier.ifBlank { "Unknown" }, Icons.Outlined.PointOfSale, Modifier.weight(1f))
+                Fact("Order type", PosReport.orderTypeLabel(s.orderType), orderTypeIcon(s.orderType), Modifier.weight(1f))
+                Fact(
+                    "Shift",
+                    shift?.let { "${it.register} · ${Instant.ofEpochMilli(it.session.openedAt).atZone(ui.zone).format(TIME)}" } ?: if (s.sessionId == null) "No shift" else "Earlier shift",
+                    Icons.Outlined.Schedule,
+                    Modifier.weight(1f),
+                )
+            }
+            DetailTitle("Items")
+            s.lines.forEach { l ->
+                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                    Text(qty(l.qty) + " ×", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(48.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.name, style = MaterialTheme.typography.bodyMedium)
+                        if (l.lineDiscount > 0.004) {
+                            Text("Discount ${Money.bare(l.lineDiscount)}", style = MaterialTheme.typography.labelSmall, color = LocalPosAccents.current.success)
+                        }
+                    }
+                    Text(Money.bare(l.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            AmountLine("Before tax", s.total - s.tax)
+            AmountLine("Tax", s.tax)
+            AmountLine("Total", s.total, bold = true)
+            if (s.cost > 0.004) {
+                val profit = s.total - s.tax - s.cost
+                AmountLine("Cost of goods", s.cost)
+                AmountLine(
+                    "Gross profit" + if (s.total - s.tax > 0) " · %.0f%%".format(profit / (s.total - s.tax) * 100) else "",
+                    profit,
+                    bold = true,
+                    color = if (profit >= 0) LocalPosAccents.current.success else MaterialTheme.colorScheme.error,
+                )
+            }
+            DetailTitle("Payments")
+            if (s.tenders.isEmpty()) Text("No payment recorded", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.tenders.forEach { t ->
+                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val c = methodColor(t.method)
+                    Box(Modifier.size(30.dp).clip(CircleShape).background(c.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                        Icon(methodIcon(t.method), null, tint = c, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(PosReport.methodLabel(t.method), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(Money.format(t.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (s.refundRows.isNotEmpty()) {
+                DetailTitle("Refunds & voids")
+                s.refundRows.forEach { rf ->
+                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (rf.type == "void") "Void" else "Refund", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                listOfNotNull(rf.at.atZone(ui.zone).format(DAY_TIME), rf.reason?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text("−" + Money.format(rf.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            if (!ui.standalone) {
+                DetailTitle("Back office")
+                val (tone, icon) = statusTone(if (s.failed) SaleStatus.Failed else if (s.synced) SaleStatus.Paid else SaleStatus.Pending)
+                Surface(shape = RoundedCornerShape(14.dp), color = tone.bg) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, tint = tone.fg, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            when {
+                                s.failed -> "Rejected by the server" + (s.syncNote?.let { ": $it" } ?: "") + ". Open Sync to retry or discard."
+                                s.synced -> "Synced to the back office."
+                                else -> "Sold offline; waiting for the next sync."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tone.fg,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Fact(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(18.dp), tint = Royal)
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailTitle(text: String) {
+    Spacer(Modifier.height(18.dp))
+    Text(text, style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun AmountLine(label: String, amount: Double, bold: Boolean = false, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+        Text(Money.format(amount), style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, color = color)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Overview
+// ---------------------------------------------------------------------------
+
+private fun LazyListScope.overviewTab(r: PosReport.Result, ui: ReportUi, onTab: (ReportTab) -> Unit) {
+    val f = ui.filter
+    val singleDay = f.from == f.to
+    item(key = "trend") {
+        val values = series(r, singleDay, { it.amount }, { it.amount })
+        val labels = series(r, singleDay, { "${it.label}:00" }, { it.date.format(DAY_LONG) })
+        Section("Sales trend", if (singleDay) "Takings by hour — tap the chart to inspect" else "Takings by day — tap the chart to inspect", Icons.AutoMirrored.Outlined.TrendingUp) {
+            if (r.count == 0) Empty() else TrendChart(values = values, labels = labels, color = Royal)
+        }
+    }
+    item(key = "glance") {
+        // Sales, refunds and net sales sit under the totals above; these tiles are after refunds too.
+        val exTax = r.net - r.netTax
+        val margin = if (exTax > 0.005) r.profit / exTax * 100 else 0.0
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Metric("Gross margin", "%.0f%%".format(Locale.US, margin), "cost ${shortMoney(r.netCogs)}", Icons.Outlined.Percent, KpiGreen, Modifier.weight(1f))
+                Metric("Avg ticket", Money.format(r.avgTicket), plural(r.count, "receipt"), Icons.AutoMirrored.Outlined.ReceiptLong, KpiPurple, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Metric("Items sold", qty(r.itemsSold), "%.1f per receipt".format(Locale.US, r.itemsPerSale), Icons.Outlined.Inventory2, chartColor(3), Modifier.weight(1f))
+                Metric("Tax collected", signedMoney(r.netTax), "on ${shortMoney(r.net)} net sales", Icons.Outlined.AccountBalance, chartColor(7), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Metric("Discounts", Money.format(r.lineDiscounts), "on item lines", Icons.Outlined.LocalOffer, chartColor(6), Modifier.weight(1f))
+                Metric("Cash in drawer", Money.format(r.cash.net), "cash in − cash out", Icons.Outlined.Savings, ChartColors[0], Modifier.weight(1f))
+            }
+        }
+    }
+    item(key = "mix") {
+        Section("Payment mix", "How customers paid", Icons.Outlined.CreditCard) {
             if (r.byMethod.isEmpty()) Empty() else Row(verticalAlignment = Alignment.CenterVertically) {
-                Donut(r.byMethod.map { it.amount }, shortMoney(r.byMethod.sumOf { it.amount }), if (r.byMethod.size == 1) r.byMethod.first().label.lowercase() else "${r.byMethod.size} methods", Modifier.width(130.dp))
+                Donut(
+                    r.byMethod.map { it.amount },
+                    shortMoney(r.byMethod.sumOf { it.amount }),
+                    if (r.byMethod.size == 1) r.byMethod.first().label.lowercase() else "${r.byMethod.size} methods",
+                    Modifier.width(130.dp),
+                    colors = r.byMethod.map { methodColor(it.key) },
+                )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val total = r.byMethod.sumOf { it.amount }.coerceAtLeast(0.01)
-                    r.byMethod.forEachIndexed { i, m ->
+                    r.byMethod.forEach { m ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Swatch(chartColor(i))
+                            Swatch(methodColor(m.key))
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(m.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -360,24 +1039,51 @@ private fun LazyListScope.overview(r: PosReport.Result, f: PosReport.Filter) {
             }
         }
     }
-    item {
-        Section("Busiest hours") {
+    item(key = "hours") {
+        Section("Busiest hours", null, Icons.Outlined.Schedule) {
             val peak = r.byHour.maxByOrNull { it.amount }
             if (peak == null || peak.amount <= 0) Empty() else {
                 Text(
-                    "Peak %s:00–%02d:00 · %d receipts · %s".format(peak.label, (peak.key.toInt() + 1) % 24, peak.count, Money.format(peak.amount)),
+                    "Peak %s:00–%02d:00 · %s · %s".format(peak.label, (peak.key.toInt() + 1) % 24, plural(peak.count, "receipt"), Money.format(peak.amount)),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
-                HourBars(r.byHour.map { it.amount }, ChartColors[0])
+                HourBars(r.byHour.map { it.amount }, Royal)
             }
         }
     }
-    if (f.from != f.to) item {
-        Section("Weekly rhythm", "When the till is busiest, by weekday and hour") { Heatmap(r.heat, ChartColors[1]) }
+    if (!singleDay) {
+        item(key = "days") {
+            val trading = r.byDay.filter { it.count > 0 }
+            val quiet = r.byDay.size - trading.size
+            val best = trading.maxByOrNull { it.amount }
+            Section(
+                "Daily sales",
+                plural(trading.size, "trading day") + (if (quiet > 0) " · $quiet without sales" else "") + (best?.let { " · best ${it.date.format(DAY)}" } ?: ""),
+                Icons.Outlined.CalendarMonth,
+            ) {
+                if (trading.isEmpty()) Empty()
+                val max = trading.maxOfOrNull { it.amount }?.coerceAtLeast(0.01) ?: 1.0
+                trading.reversed().forEach { d ->
+                    Column(Modifier.padding(vertical = 5.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(d.date.format(DAY_LONG), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(plural(d.count, "receipt"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(12.dp))
+                            Text(Money.bare(d.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.widthIn(min = 88.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        ShareBar((d.amount / max).toFloat(), Royal)
+                    }
+                }
+            }
+        }
+        item(key = "heat") {
+            Section("Weekly rhythm", "When the till is busiest, by weekday and hour", Icons.Outlined.DateRange) { Heatmap(r.heat, KpiPurple) }
+        }
     }
-    item {
-        Section("Top sellers") {
+    item(key = "top") {
+        Section("Top sellers", null, Icons.Outlined.Inventory2, action = { TextButton(onClick = { onTab(ReportTab.Items) }) { Text("All items") } }) {
             if (r.items.isEmpty()) Empty()
             val top = r.items.take(5)
             val max = top.maxOfOrNull { it.amount }?.coerceAtLeast(0.01) ?: 1.0
@@ -386,47 +1092,13 @@ private fun LazyListScope.overview(r: PosReport.Result, f: PosReport.Filter) {
             }
         }
     }
-}
-
-private fun LazyListScope.sales(r: PosReport.Result, f: PosReport.Filter) {
-    if (f.from != f.to) item {
-        val trading = r.byDay.filter { it.count > 0 }
-        val quiet = r.byDay.size - trading.size
-        val best = trading.maxByOrNull { it.amount }
-        Section(
-            "Daily sales",
-            "${plural(trading.size, "trading day")}" + (if (quiet > 0) " · $quiet without sales" else "") +
-                (best?.let { " · best ${it.date.format(DAY)}" } ?: ""),
-        ) {
-            if (trading.isEmpty()) Empty()
-            val max = trading.maxOfOrNull { it.amount }?.coerceAtLeast(0.01) ?: 1.0
-            trading.reversed().forEach { d ->
-                Column(Modifier.padding(vertical = 5.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(d.date.format(DAY_LONG), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        Text(plural(d.count, "receipt"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            Money.bare(d.amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(min = 88.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    ShareBar((d.amount / max).toFloat(), ChartColors[0])
-                }
-            }
-        }
-    }
-    item {
-        Section("Cashier leaderboard") {
+    item(key = "cashiers") {
+        Section("Cashier leaderboard", null, Icons.Outlined.Person) {
             if (r.byCashier.isEmpty()) Empty()
             val max = r.byCashier.maxOfOrNull { it.amount }?.coerceAtLeast(0.01) ?: 1.0
             r.byCashier.forEachIndexed { i, c ->
                 Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(38.dp).clip(CircleShape).background(chartColor(i).copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(chartColor(i).copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
                         Text(initials(c.label), color = chartColor(i), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                     }
                     Spacer(Modifier.width(12.dp))
@@ -446,8 +1118,8 @@ private fun LazyListScope.sales(r: PosReport.Result, f: PosReport.Filter) {
             }
         }
     }
-    item {
-        Section("Order types") {
+    item(key = "types") {
+        Section("Order types", null, Icons.Outlined.ShoppingBag) {
             if (r.byOrderType.isEmpty()) Empty()
             val total = r.byOrderType.sumOf { it.amount }.coerceAtLeast(0.01)
             // One stacked bar, then the legend.
@@ -469,92 +1141,41 @@ private fun LazyListScope.sales(r: PosReport.Result, f: PosReport.Filter) {
             }
         }
     }
-    item { ReceiptList(r) }
 }
 
 @Composable
-private fun ReceiptList(r: PosReport.Result) {
-    var query by remember { mutableStateOf("") }
-    var shown by remember(r) { mutableIntStateOf(25) }
-    val rows = r.sales.filter { query.isBlank() || it.number.contains(query, true) || it.lines.any { l -> l.name.contains(query, true) } }
-    Section("Receipts", "${r.sales.size} in this view") {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Receipt no. or item") },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
-        if (rows.isEmpty()) Empty()
-        rows.take(shown).forEach { s -> ReceiptRow(s) }
-        if (rows.size > shown) {
-            TextButton(onClick = { shown += 25 }, modifier = Modifier.fillMaxWidth()) { Text("Show ${minOf(25, rows.size - shown)} more") }
-        }
-    }
-}
-
-@Composable
-private fun ReceiptRow(s: PosReport.Sale) {
-    var open by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .animateContentSize()
-            .padding(vertical = 2.dp),
+private fun Metric(label: String, value: String, hint: String, icon: ImageVector, accent: Color, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier,
     ) {
-        Surface(onClick = { open = !open }, color = Color.Transparent, shape = RoundedCornerShape(12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.number, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        if (!s.synced) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Outlined.CloudOff, "Not synced", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Text(
-                        "${s.at.atZone(java.time.ZoneId.systemDefault()).format(DAY_TIME)} · ${PosReport.orderTypeLabel(s.orderType)} · ${s.tenders.joinToString { PosReport.methodLabel(it.method) }}",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(Money.bare(s.total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.13f)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = accent, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                BasicText(
+                    value,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
+                )
+                Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        AnimatedVisibility(open) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                s.lines.forEach { l ->
-                    Row {
-                        Text("${qty(l.qty)} × ${l.name}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        Text(Money.bare(l.amount), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                s.tenders.forEach { t ->
-                    Row {
-                        Text(PosReport.methodLabel(t.method), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(Money.bare(t.amount), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 }
+
+// ---------------------------------------------------------------------------
+// Items, groups, shifts, cash flow
+// ---------------------------------------------------------------------------
 
 private enum class ItemSort(val label: String) { Revenue("Revenue"), Qty("Qty"), Profit("Profit"), Margin("Margin") }
-
-private fun LazyListScope.items(r: PosReport.Result) {
-    item { ItemsSection(r) }
-}
 
 @Composable
 private fun ItemsSection(r: PosReport.Result) {
@@ -572,14 +1193,14 @@ private fun ItemsSection(r: PosReport.Result) {
         }
     val max = rows.maxOfOrNull { it.amount }?.coerceAtLeast(0.01) ?: 1.0
     val total = r.items.sumOf { it.amount }.coerceAtLeast(0.01)
-    Section("Items sold", "${r.items.size} products · ${qty(r.itemsSold)} units") {
+    Section("Items sold", "${r.items.size} products · ${qty(r.itemsSold)} units", Icons.Outlined.Inventory2) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             placeholder = { Text("Find an item or group") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(8.dp))
@@ -590,10 +1211,7 @@ private fun ItemsSection(r: PosReport.Result) {
                     onClick = { sort = s },
                     label = { Text(s.label, maxLines = 1, softWrap = false) },
                     shape = RoundedCornerShape(999.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Royal, selectedLabelColor = Color.White),
                 )
             }
         }
@@ -618,15 +1236,15 @@ private fun ItemsSection(r: PosReport.Result) {
                     }
                 }
                 Spacer(Modifier.height(5.dp))
-                ShareBar((it.amount / max).toFloat(), chartColor(i).takeIf { i < 3 } ?: ChartColors[0].copy(alpha = 0.55f))
+                ShareBar((it.amount / max).toFloat(), chartColor(i).takeIf { i < 3 } ?: Royal.copy(alpha = 0.55f))
             }
         }
     }
 }
 
-private fun LazyListScope.groups(r: PosReport.Result, vm: PosReportViewModel) {
-    item {
-        Section("Item group sales", "${r.groups.size} groups") {
+private fun LazyListScope.groupsTab(r: PosReport.Result, ui: ReportUi, actions: ReportActions) {
+    item(key = "groups") {
+        Section("Item group sales", "${r.groups.size} groups", Icons.Outlined.Category) {
             if (r.groups.isEmpty()) { Empty(); return@Section }
             val total = r.groups.sumOf { it.amount }.coerceAtLeast(0.01)
             Row(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(11.dp))) {
@@ -646,11 +1264,11 @@ private fun LazyListScope.groups(r: PosReport.Result, vm: PosReportViewModel) {
             }
         }
     }
-    items(r.groups.withIndex().toList(), key = { it.value.name }) { (i, g) -> GroupCard(i, g, r.groups.sumOf { it.amount }, vm) }
+    items(r.groups.withIndex().toList(), key = { "group-" + it.value.name }) { (i, g) -> GroupCard(i, g, r.groups.sumOf { it.amount }, ui, actions) }
 }
 
 @Composable
-private fun GroupCard(i: Int, g: PosReport.GroupRow, total: Double, vm: PosReportViewModel) {
+private fun GroupCard(i: Int, g: PosReport.GroupRow, total: Double, ui: ReportUi, actions: ReportActions) {
     var open by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -671,10 +1289,10 @@ private fun GroupCard(i: Int, g: PosReport.GroupRow, total: Double, vm: PosRepor
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(Money.bare(g.amount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = chartColor(i))
+                        Text(Money.bare(g.amount), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text("%.1f%% of sales".format(g.amount / total.coerceAtLeast(0.01) * 100), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                    Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (open) "Collapse" else "Expand", Modifier.padding(start = 4.dp))
                 }
                 if (open) {
                     Spacer(Modifier.height(10.dp))
@@ -691,7 +1309,7 @@ private fun GroupCard(i: Int, g: PosReport.GroupRow, total: Double, vm: PosRepor
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    OutlinedButton(onClick = { vm.update(vm.filter.copy(group = g.name)) }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { actions.onFilter(ui.filter.copy(group = g.name)) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Filter report to ${g.name}")
                     }
                 }
@@ -700,29 +1318,30 @@ private fun GroupCard(i: Int, g: PosReport.GroupRow, total: Double, vm: PosRepor
     }
 }
 
-private fun LazyListScope.shifts(vm: PosReportViewModel) {
-    if (vm.shifts.isEmpty()) item { Section("Shifts") { Empty("No shifts in this period") } }
-    items(vm.shifts, key = { it.session.id }) { s -> ShiftCard(s, vm) }
+private fun LazyListScope.shiftsTab(ui: ReportUi, actions: ReportActions) {
+    if (ui.shifts.isEmpty()) item(key = "no-shifts") { EmptyState("No shifts in this period", "Shifts opened on this till appear here.") }
+    items(ui.shifts, key = { "shift-" + it.session.id }) { s -> ShiftCard(s, ui, actions) }
 }
 
 @Composable
-private fun ShiftCard(s: PosReportViewModel.ShiftRow, vm: PosReportViewModel) {
-    val zone = vm.zone
+private fun ShiftCard(s: PosReportViewModel.ShiftRow, ui: ReportUi, actions: ReportActions) {
+    val zone = ui.zone
     val open = s.session.status == "open"
     val opened = Instant.ofEpochMilli(s.session.openedAt).atZone(zone)
     val closed = s.session.closedAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
     val mins = Duration.between(opened, closed ?: java.time.ZonedDateTime.now(zone)).toMinutes()
     val z = s.z
+    val accents = LocalPosAccents.current
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (open) ChartColors[0] else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, if (open) accents.success else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Sapphire), contentAlignment = Alignment.Center) {
-                    Text(initials(s.cashier), color = Champagne, fontWeight = FontWeight.Bold)
+                Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(HeaderBrush), contentAlignment = Alignment.Center) {
+                    Text(initials(s.cashier), color = Color.White, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -733,10 +1352,10 @@ private fun ShiftCard(s: PosReportViewModel.ShiftRow, vm: PosReportViewModel) {
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Surface(shape = RoundedCornerShape(999.dp), color = if (open) ChartColors[0].copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Surface(shape = RoundedCornerShape(999.dp), color = if (open) accents.successContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text(
                         if (open) "● Open" else "Closed",
-                        color = if (open) ChartColors[0] else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (open) accents.success else MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
@@ -750,10 +1369,11 @@ private fun ShiftCard(s: PosReportViewModel.ShiftRow, vm: PosReportViewModel) {
             }
             if (s.byMethod.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    s.byMethod.forEachIndexed { i, m ->
-                        Surface(shape = RoundedCornerShape(999.dp), color = chartColor(i).copy(alpha = 0.12f)) {
-                            Text("${m.label} ${Money.bare(m.amount)}", color = chartColor(i), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    s.byMethod.forEach { m ->
+                        val c = methodColor(m.key)
+                        Surface(shape = RoundedCornerShape(999.dp), color = c.copy(alpha = 0.12f)) {
+                            Text("${m.label} ${Money.bare(m.amount)}", color = c, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
                 }
@@ -778,11 +1398,29 @@ private fun ShiftCard(s: PosReportViewModel.ShiftRow, vm: PosReportViewModel) {
                                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                                 color = when {
                                     v == null -> MaterialTheme.colorScheme.onSurface
-                                    kotlin.math.abs(v) < 0.5 -> ChartColors[0]
+                                    kotlin.math.abs(v) < 0.5 -> accents.success
                                     else -> MaterialTheme.colorScheme.error
                                 },
                             )
                         }
+                    }
+                }
+                // ADR-S106: the drawers of other currencies, each in its own
+                z.others.forEach { d ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(TillCurrencyEngine.text(d.expected, d.currency), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(d.counted?.let { TillCurrencyEngine.number(it) } ?: "—", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        val diff = d.difference
+                        Text(
+                            diff?.let { (if (it.signum() > 0) "+" else "") + TillCurrencyEngine.number(it) } ?: "—",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.End,
+                            color = when {
+                                diff == null -> MaterialTheme.colorScheme.onSurface
+                                diff.signum() == 0 -> accents.success
+                                else -> MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
                 s.session.varianceReason?.takeIf { it.isNotBlank() }?.let {
@@ -790,19 +1428,20 @@ private fun ShiftCard(s: PosReportViewModel.ShiftRow, vm: PosReportViewModel) {
                     Text("Reason: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (vm.filter.sessionId != s.session.id) {
+            if (ui.filter.sessionId != s.session.id) {
                 Spacer(Modifier.height(8.dp))
-                TextButton(onClick = { vm.update(vm.filter.copy(sessionId = s.session.id)) }) { Text("Report on this shift only") }
+                TextButton(onClick = { actions.onFilter(ui.filter.copy(sessionId = s.session.id)) }) { Text("Report on this shift only") }
             }
         }
     }
 }
 
-private fun LazyListScope.cash(r: PosReport.Result, vm: PosReportViewModel) {
+private fun LazyListScope.cashTab(r: PosReport.Result, ui: ReportUi) {
     val c = r.cash
-    val shift = vm.filter.sessionId?.let { id -> vm.shifts.firstOrNull { it.session.id == id } }
-    item {
-        Section("Cash flow", if (shift != null) "Drawer for ${shift.register} · ${shift.cashier}" else "Drawer cash across all shifts in the period") {
+    val shift = ui.filter.sessionId?.let { id -> ui.shifts.firstOrNull { it.session.id == id } }
+    item(key = "cash") {
+        val accents = LocalPosAccents.current
+        Section("Cash flow", if (shift != null) "Drawer for ${shift.register} · ${shift.cashier}" else "Drawer cash across all shifts in the period", Icons.Outlined.Payments) {
             val steps = buildList {
                 if (shift != null) add(WaterStep("Float", shift.session.openingFloat, total = true))
                 add(WaterStep("Cash sales", c.cashSales))
@@ -814,54 +1453,74 @@ private fun LazyListScope.cash(r: PosReport.Result, vm: PosReportViewModel) {
             }
             Waterfall(steps)
             Spacer(Modifier.height(14.dp))
-            CashLine("Cash sales (net of change)", c.cashSales, ChartColors[0])
+            CashLine("Cash sales (net of change)", c.cashSales, accents.success)
             CashLine("Cash refunds", -c.cashRefunds, ChartColors[4])
-            CashLine("Pay-ins", c.payIns, ChartColors[0])
+            CashLine("Pay-ins", c.payIns, accents.success)
             CashLine("Pay-outs & drawer expenses", -c.payOuts, ChartColors[4])
-            if (c.adjustments != 0.0) CashLine("Adjustments", c.adjustments, ChartColors[2])
+            if (c.adjustments != 0.0) CashLine("Adjustments", c.adjustments, chartColor(2))
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
             CashLine("Net cash movement", c.net, MaterialTheme.colorScheme.onSurface, bold = true)
             shift?.z?.let { z ->
                 CashLine("Expected in drawer", z.expectedCash, MaterialTheme.colorScheme.onSurface, bold = true)
                 z.counted?.let { CashLine("Counted at close", it, MaterialTheme.colorScheme.onSurface) }
-                z.variance?.let { CashLine("Over / short", it, if (kotlin.math.abs(it) < 0.5) ChartColors[0] else MaterialTheme.colorScheme.error, bold = true) }
+                z.variance?.let { CashLine("Over / short", it, if (kotlin.math.abs(it) < 0.5) accents.success else MaterialTheme.colorScheme.error, bold = true, signed = true) }
+            }
+            // ADR-S106: other currencies stay in their own; they are never added to the shillings above
+            val drawers = shift?.z?.others.orEmpty()
+            (c.others.map { it.currency } + drawers.map { it.currency }).distinct().forEach { code ->
+                val o = c.others.firstOrNull { it.currency == code }
+                val d = drawers.firstOrNull { it.currency == code }
+                Spacer(Modifier.height(12.dp))
+                Text("Cash in $code", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                d?.let { CurrencyLine("Float", it.opening, code, MaterialTheme.colorScheme.onSurface) }
+                if (o != null) {
+                    CurrencyLine("Cash sales (net of change)", o.sales, code, accents.success, signed = true)
+                    if (o.payIns.signum() != 0) CurrencyLine("Pay-ins", o.payIns, code, accents.success, signed = true)
+                    if (o.payOuts.signum() != 0) CurrencyLine("Pay-outs", o.payOuts.negate(), code, ChartColors[4], signed = true)
+                    if (o.adjustments.signum() != 0) CurrencyLine("Adjustments", o.adjustments, code, chartColor(2), signed = true)
+                    if (d == null) CurrencyLine("Net cash movement", o.net, code, MaterialTheme.colorScheme.onSurface, bold = true)
+                }
+                d?.let {
+                    CurrencyLine("Expected in drawer", it.expected, code, MaterialTheme.colorScheme.onSurface, bold = true)
+                    it.counted?.let { n -> CurrencyLine("Counted at close", n, code, MaterialTheme.colorScheme.onSurface) }
+                    it.difference?.let { n ->
+                        CurrencyLine("Over / short", n, code, if (n.signum() == 0) accents.success else MaterialTheme.colorScheme.error, bold = true, signed = true)
+                    }
+                }
             }
             val nonCash = r.byMethod.filter { it.key != "cash" }
             if (nonCash.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text("Non-cash takings (not in the drawer)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
-                nonCash.forEachIndexed { i, m -> CashLine(m.label, m.amount, chartColor(i + 1)) }
+                nonCash.forEach { m -> CashLine(m.label, m.amount, MaterialTheme.colorScheme.onSurface, signed = false, dot = methodColor(m.key)) }
             }
         }
     }
-    item {
-        Section("Drawer movements", "${c.movements.size} pay-ins, pay-outs and adjustments") {
+    item(key = "moves") {
+        val accents = LocalPosAccents.current
+        Section("Drawer movements", "${c.movements.size} pay-ins, pay-outs and adjustments", Icons.Outlined.Savings) {
             if (c.movements.isEmpty()) Empty("No pay-ins or pay-outs")
             c.movements.forEach { m ->
                 val inflow = m.movementType == "pay_in" || (m.movementType == "adjustment" && m.amount >= 0)
+                val tint = if (inflow) accents.success else ChartColors[4]
                 Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(34.dp).clip(CircleShape).background((if (inflow) ChartColors[0] else ChartColors[4]).copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (inflow) Icons.AutoMirrored.Outlined.TrendingUp else Icons.AutoMirrored.Outlined.TrendingDown, null,
-                            tint = if (inflow) ChartColors[0] else ChartColors[4], modifier = Modifier.size(18.dp),
-                        )
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                        Icon(if (inflow) Icons.AutoMirrored.Outlined.TrendingUp else Icons.AutoMirrored.Outlined.TrendingDown, null, tint = tint, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(m.reason?.takeIf { it.isNotBlank() } ?: m.movementType.replace('_', ' ').replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${Instant.ofEpochMilli(m.occurredAt).atZone(vm.zone).format(DAY_TIME)} · ${m.movementType.replace('_', '-')}",
+                            "${Instant.ofEpochMilli(m.occurredAt).atZone(ui.zone).format(DAY_TIME)} · ${m.movementType.replace('_', '-')}",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(
-                        (if (m.movementType == "pay_out") "−" else "+") + Money.bare(m.amount),
-                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                        color = if (inflow) ChartColors[0] else ChartColors[4],
+                        (if (m.movementType == "pay_out") "−" else "+") +
+                            (m.currencyCode?.let { TillCurrencyEngine.text(java.math.BigDecimal.valueOf(m.amount), it) } ?: Money.bare(m.amount)),
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = tint,
                     )
                 }
             }
@@ -870,53 +1529,50 @@ private fun LazyListScope.cash(r: PosReport.Result, vm: PosReportViewModel) {
 }
 
 // ---------------------------------------------------------------------------
-// Small building blocks
+// Bottom bar
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun Section(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Spacer(Modifier.height(12.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun Kpi(label: String, value: String, hint: String, accent: Color, modifier: Modifier = Modifier) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier,
-    ) {
-        Row {
-            Box(Modifier.width(4.dp).height(86.dp).background(accent))
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(hint, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun BottomBar(canOpenSettings: Boolean, actions: ReportActions) {
+    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().height(66.dp)) {
+                NavItem(Icons.Outlined.Home, "Home", selected = false, onClick = actions.onHome)
+                NavItem(Icons.Filled.BarChart, "Reports", selected = true, onClick = {})
+                NavItem(Icons.Outlined.ShoppingCart, "Sales", selected = false, onClick = actions.onSales)
+                if (canOpenSettings) NavItem(Icons.Outlined.Settings, "Settings", selected = false, onClick = actions.onSettings)
             }
         }
     }
 }
 
 @Composable
-private fun MiniStat(label: String, value: String, hint: String, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(10.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun RowScope.NavItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) Royal else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.weight(1f).fillMaxHeight().selectable(selected = selected, onClick = onClick, role = Role.Tab),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = tint)
+        Spacer(Modifier.height(7.dp))
+        Box(
+            Modifier
+                .width(64.dp)
+                .height(3.dp)
+                .alpha(if (selected) 1f else 0f)
+                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                .background(Royal),
+        )
     }
 }
+
+// ---------------------------------------------------------------------------
+// Small building blocks
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun RankRow(rank: Int, name: String, sub: String, amount: String, fraction: Float, color: Color) {
@@ -939,7 +1595,7 @@ private fun RankRow(rank: Int, name: String, sub: String, amount: String, fracti
 @Composable
 private fun RankBadge(rank: Int) {
     val (bg, fg) = when (rank) {
-        1 -> Champagne to Color(0xFF3B2F0B)
+        1 -> Color(0xFFD9B872) to Color(0xFF3B2F0B)
         2 -> Color(0xFFCBD5E1) to Color(0xFF1E293B)
         3 -> Color(0xFFE7B58A) to Color(0xFF4A2A10)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
@@ -951,35 +1607,47 @@ private fun RankBadge(rank: Int) {
 
 @Composable
 private fun MarginPill(margin: Double) {
-    val c = when { margin >= 50 -> ChartColors[0]; margin >= 20 -> ChartColors[2]; else -> ChartColors[4] }
-    Surface(shape = RoundedCornerShape(999.dp), color = c.copy(alpha = 0.14f)) {
+    val accents = LocalPosAccents.current
+    val c = when { margin >= 50 -> accents.success; margin >= 20 -> accents.onWarningContainer; else -> MaterialTheme.colorScheme.error }
+    Surface(shape = RoundedCornerShape(999.dp), color = c.copy(alpha = 0.12f)) {
         Text("%.0f%% margin".format(margin), color = c, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp))
     }
 }
 
+/** A line of the cash section in another currency than the company's. */
 @Composable
-private fun CashLine(label: String, amount: Double, color: Color, bold: Boolean = false) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+private fun CurrencyLine(label: String, amount: java.math.BigDecimal, code: String, color: Color, bold: Boolean = false, signed: Boolean = false) {
+    val sign = when {
+        amount.signum() < 0 -> "−"
+        signed && amount.signum() > 0 -> "+"
+        else -> ""
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
         Text(
-            (if (amount > 0 && !bold) "+" else "") + Money.format(amount),
+            sign + TillCurrencyEngine.text(amount.abs(), code),
             style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, color = color,
         )
     }
 }
 
 @Composable
-private fun UnsyncedNote(count: Int) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+private fun CashLine(label: String, amount: Double, color: Color, bold: Boolean = false, signed: Boolean = !bold, dot: Color? = null) {
+    val sign = when {
+        amount <= -0.005 -> "−"
+        signed && amount >= 0.005 -> "+"
+        else -> ""
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (dot != null) {
+            Swatch(dot)
             Spacer(Modifier.width(8.dp))
-            Text("$count receipt${if (count == 1) "" else "s"} not synced yet — included here, not yet in the back office.", style = MaterialTheme.typography.labelMedium)
         }
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+        Text(
+            sign + Money.format(kotlin.math.abs(amount)),
+            style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, color = color,
+        )
     }
 }
 
@@ -990,19 +1658,67 @@ private fun Empty(text: String = "Nothing sold in this view") {
 
 private fun initials(name: String) = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "?" }
 
-private fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
-
 private fun qty(v: Double) = if (v % 1.0 == 0.0) "%,.0f".format(v) else "%,.2f".format(v)
 
 // ---------------------------------------------------------------------------
-// Filter sheet + custom range
+// Sheets: alerts, period, filters, custom range
 // ---------------------------------------------------------------------------
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FilterSheet(vm: PosReportViewModel, onDismiss: () -> Unit) {
-    var draft by remember { mutableStateOf(vm.filter) }
-    val o = vm.options
+private fun AttentionSheet(items: List<PosReportViewModel.Attention>, onGo: (AttentionTarget) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        AttentionList(items, onGo)
+    }
+}
+
+/** The bell's sheet: each alert leads to the receipts or shifts behind it. */
+@Composable
+internal fun AttentionList(items: List<PosReportViewModel.Attention>, onGo: (AttentionTarget) -> Unit) {
+    run {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text("Needs attention", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                if (items.isEmpty()) "All clear for this period." else "${plural(items.size, "thing")} to look at in this period.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(14.dp))
+            if (items.isEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 12.dp)) {
+                    Icon(Icons.Outlined.TaskAlt, null, tint = LocalPosAccents.current.success, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Every receipt is synced and every drawer counted up.", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            items.forEach { a ->
+                val tint = if (a.severe) MaterialTheme.colorScheme.error else LocalPosAccents.current.warning
+                Surface(
+                    onClick = { onGo(a.target) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                            Icon(if (a.severe) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber, null, tint = tint, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(a.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(a.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Show", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterSheet(ui: ReportUi, actions: ReportActions, onDismiss: () -> Unit) {
+    var draft by remember { mutableStateOf(ui.filter) }
+    val o = ui.options
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text("Filter report", style = MaterialTheme.typography.headlineSmall)
@@ -1012,62 +1728,19 @@ private fun FilterSheet(vm: PosReportViewModel, onDismiss: () -> Unit) {
             FilterGroup("Payment method", o.methods, draft.method) { draft = draft.copy(method = it) }
             FilterGroup("Order type", o.orderTypes, draft.orderType) { draft = draft.copy(orderType = it) }
             FilterGroup("Item group", o.groups, draft.group) { draft = draft.copy(group = it) }
+            if (listOf(o.shifts, o.cashiers, o.methods, o.orderTypes, o.groups).all { it.isEmpty() }) {
+                Spacer(Modifier.height(16.dp))
+                Text("Nothing to filter by in this period yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
                     onClick = { draft = draft.copy(sessionId = null, cashierId = null, method = null, orderType = null, group = null) },
                     modifier = Modifier.weight(1f),
                 ) { Text("Reset") }
-                Button(onClick = { vm.update(draft); onDismiss() }, modifier = Modifier.weight(1f)) { Text("Apply") }
+                Button(onClick = { actions.onFilter(draft); onDismiss() }, modifier = Modifier.weight(1f)) { Text("Apply") }
             }
         }
-    }
-}
-
-@Composable
-private fun FilterGroup(title: String, options: List<PosReportViewModel.Option>, selected: String?, onPick: (String?) -> Unit) {
-    if (options.isEmpty()) return
-    Spacer(Modifier.height(16.dp))
-    Text(title, style = MaterialTheme.typography.titleSmall)
-    Spacer(Modifier.height(6.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FilterChip(selected = selected == null, onClick = { onPick(null) }, label = { Text("All") }, shape = RoundedCornerShape(999.dp))
-        options.forEach { opt ->
-            FilterChip(
-                selected = selected == opt.id,
-                onClick = { onPick(if (selected == opt.id) null else opt.id) },
-                label = { Text(opt.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                shape = RoundedCornerShape(999.dp),
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RangeDialog(vm: PosReportViewModel, onDismiss: () -> Unit) {
-    fun millis(d: LocalDate) = d.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
-    fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-    val state = rememberDateRangePickerState(
-        initialSelectedStartDateMillis = millis(vm.filter.from),
-        initialSelectedEndDateMillis = millis(vm.filter.to),
-    )
-    DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(
-                enabled = state.selectedStartDateMillis != null,
-                onClick = {
-                    val start = state.selectedStartDateMillis ?: return@TextButton
-                    vm.setRange(date(start), date(state.selectedEndDateMillis ?: start))
-                    onDismiss()
-                },
-            ) { Text("Apply") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    ) {
-        DateRangePicker(state = state, modifier = Modifier.weight(1f), title = { Text("Report period", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) })
     }
 }
 

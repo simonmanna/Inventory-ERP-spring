@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (752 permissions). Constant name = GROUP__ACTION.
+ * exactly (772 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -72,6 +72,8 @@ public final class Permissions {
     public static final String FISCAL_PERIOD__SIGN_OFF = "fiscal_period:sign_off";
     public static final String FISCAL_YEAR__CLOSE = "fiscal_year:close";
     public static final String BANK_RECONCILIATION__APPROVE = "bank_reconciliation:approve";
+    public static final String BANK_RECONCILIATION__REOPEN = "bank_reconciliation:reopen";
+    public static final String BANK_RECONCILIATION__REOPEN_APPROVE = "bank_reconciliation:reopen_approve";
     public static final String SETTING__READ = "setting:read";
     public static final String SETTING__UPDATE = "setting:update";
     public static final String AUDIT_LOG__READ = "audit_log:read";
@@ -133,6 +135,9 @@ public final class Permissions {
     public static final String BUDGET__APPROVE = "budget:approve";
     public static final String OPENING_BALANCE__READ = "opening_balance:read";
     public static final String OPENING_BALANCE__POST = "opening_balance:post";
+    public static final String OPENING_BALANCE__CREATE = "opening_balance:create";
+    public static final String OPENING_BALANCE__APPROVE = "opening_balance:approve";
+    public static final String OPENING_BALANCE__CLOSE = "opening_balance:close";
     public static final String ACCOUNT__CREATE = "account:create";
     public static final String ACCOUNT__READ = "account:read";
     public static final String ACCOUNT__UPDATE = "account:update";
@@ -473,12 +478,20 @@ public final class Permissions {
     public static final String CRM__CONFIGURE = "crm:configure";
     public static final String CRM__CASE_READ = "crm:case:read";
     public static final String CRM__CASE_WRITE = "crm:case:write";
+    public static final String CRM__MARKETING_READ = "crm:marketing:read";
+    public static final String CRM__MARKETING_WRITE = "crm:marketing:write";
+    public static final String CRM__MARKETING_SEND = "crm:marketing:send";
     public static final String SALES__QUOTATION_READ = "sales:quotation:read";
     public static final String SALES__QUOTATION_WRITE = "sales:quotation:write";
     public static final String SALES__QUOTATION_APPROVE = "sales:quotation:approve";
     public static final String SALES__ORDER_APPROVE = "sales:order:approve";
     public static final String SALES__QUOTATION_SEND = "sales:quotation:send";
     public static final String SALES__QUOTATION_CONVERT = "sales:quotation:convert";
+    public static final String SALES__MEASUREMENT_READ = "sales:measurement:read";
+    public static final String SALES__MEASUREMENT_WRITE = "sales:measurement:write";
+    public static final String SALES__MEASUREMENT_ASSIGN = "sales:measurement:assign";
+    public static final String SALES__MEASUREMENT_QUOTE = "sales:measurement:quote";
+    public static final String SALES__FIELD_DEVICE_MANAGE = "sales:field_device:manage";
     public static final String SALES__ORDER_READ = "sales:order:read";
     public static final String SALES__ORDER_READ_ALL = "sales:order:read_all";
     public static final String SALES__ORDER_WRITE = "sales:order:write";
@@ -763,6 +776,13 @@ public final class Permissions {
     public static final String PERFORMANCE__APPROVE = "performance:approve";
     public static final String PERFORMANCE__APPROVE_OWN = "performance:approve_own";
     public static final String PERFORMANCE__CONFIGURE = "performance:configure";
+    public static final String DECISION__VIEW = "decision:view";
+    public static final String DECISION__FINANCE = "decision:finance";
+    public static final String DECISION__CUSTOMERS = "decision:customers";
+    public static final String DECISION__SIMULATE = "decision:simulate";
+    public static final String DECISION__APPROVE = "decision:approve";
+    public static final String DECISION__ADVISOR = "decision:advisor";
+    public static final String DECISION__CONFIGURE = "decision:configure";
 
     /** Every permission (Administrator role). */
     public static final List<String> ALL = List.of(
@@ -827,6 +847,8 @@ public final class Permissions {
             "fiscal_period:sign_off",
             "fiscal_year:close",
             "bank_reconciliation:approve",
+            "bank_reconciliation:reopen",
+            "bank_reconciliation:reopen_approve",
             "setting:read",
             "setting:update",
             "audit_log:read",
@@ -888,6 +910,9 @@ public final class Permissions {
             "budget:approve",
             "opening_balance:read",
             "opening_balance:post",
+            "opening_balance:create",
+            "opening_balance:approve",
+            "opening_balance:close",
             "account:create",
             "account:read",
             "account:update",
@@ -1228,12 +1253,20 @@ public final class Permissions {
             "crm:configure",
             "crm:case:read",
             "crm:case:write",
+            "crm:marketing:read",
+            "crm:marketing:write",
+            "crm:marketing:send",
             "sales:quotation:read",
             "sales:quotation:write",
             "sales:quotation:approve",
             "sales:order:approve",
             "sales:quotation:send",
             "sales:quotation:convert",
+            "sales:measurement:read",
+            "sales:measurement:write",
+            "sales:measurement:assign",
+            "sales:measurement:quote",
+            "sales:field_device:manage",
             "sales:order:read",
             "sales:order:read_all",
             "sales:order:write",
@@ -1517,7 +1550,14 @@ public final class Permissions {
             "performance:manage_all",
             "performance:approve",
             "performance:approve_own",
-            "performance:configure");
+            "performance:configure",
+            "decision:view",
+            "decision:finance",
+            "decision:customers",
+            "decision:simulate",
+            "decision:approve",
+            "decision:advisor",
+            "decision:configure");
 
     /** Operational manager role (cash management, no system administration). */
     public static final List<String> MANAGER = List.of(

@@ -1,5 +1,6 @@
 package com.inventoryerp.lossprevention;
 
+import com.inventoryerp.kernel.ai.AiHttp;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
@@ -9,7 +10,6 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.lossprevention.application.LpCaseService;
 import com.inventoryerp.lossprevention.application.LpOperationsService;
-import com.inventoryerp.lossprevention.application.assistant.AiHttp;
 import com.inventoryerp.lossprevention.application.assistant.LpAssistantService;
 import com.inventoryerp.lossprevention.application.assistant.LpAssistantService.SettingsInput;
 import com.inventoryerp.shared.web.ApiException;

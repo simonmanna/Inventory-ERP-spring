@@ -107,7 +107,7 @@ public class JournalEntryService {
         List<JournalEntry> rows = q.setFirstResult((p - 1) * ps).setMaxResults(ps).getResultList();
         Map<Object, Long> counts = BaseCrudService.countBy(em, "JournalLine", "journalEntryId", BaseCrudService.ids(rows));
         List<Map<String, Object>> data = rows.stream().map(e -> {
-            Map<String, Object> m = EntityJson.of(e);
+            Map<String, Object> m = PostingService.json(e);
             m.put("journal", EntityJson.of(em.find(Journal.class, e.getJournalId())));
             m.put("_count", Map.of("lines", counts.getOrDefault(e.getId(), 0L)));
             return m;
@@ -125,7 +125,7 @@ public class JournalEntryService {
         if (e == null) {
             return null;
         }
-        Map<String, Object> m = EntityJson.of(e);
+        Map<String, Object> m = PostingService.json(e);
         m.put("journal", EntityJson.of(em.find(Journal.class, e.getJournalId())));
         List<JournalLine> lines = em.createQuery("select l from JournalLine l where l.journalEntryId = :id"
                 + " order by l.lineNumber asc", JournalLine.class).setParameter("id", id).getResultList();

@@ -208,7 +208,9 @@ public class SalesDeliveryService {
         }
         if ("true".equals(q.get("failed"))) {
             where.append(" AND (t.status IN ('cancelled', 'returned') OR EXISTS (SELECT 1 FROM \"FleetLoadLine\" l WHERE"
-                    + " l.\"loadId\" = t.id AND (l.\"damagedQty\" > 0 OR l.\"rejectedQty\" > 0 OR l.\"returnedQty\" > 0)))");
+                    + " l.\"loadId\" = t.id AND (l.\"damagedQty\" > 0 OR l.\"rejectedQty\" > 0 OR l.\"returnedQty\" > 0"
+                    // short: less arrived than was sent, with nothing recorded as returned or damaged
+                    + " OR (l.\"deliveredQty\" IS NOT NULL AND l.\"deliveredQty\" < l.\"dispatchedQty\"))))");
         }
         if (!blank(q.get("from"))) {
             where.append(" AND t.\"createdAt\" >= company_day_start(?)");
@@ -516,6 +518,7 @@ public class SalesDeliveryService {
                 throw ApiException.badRequest("Only a failed, returned or cancelled delivery can be rescheduled");
             }
         }
+        assertFrom(o, str(in.get("locationId")));
         String deliveryOrder = openDeliveryOrder(orderId, in);
         Map<String, String> bySource = new LinkedHashMap<>();
         Map<String, BigDecimal> remaining = new LinkedHashMap<>();
@@ -746,6 +749,9 @@ public class SalesDeliveryService {
             String location = blank(str(in.get("locationId"))) ? null : str(in.get("locationId"));
             boolean newDate = date != null && !date.toString().equals(str(t.get("plannedDate")));
             boolean newLocation = location != null && !location.equals(t.get("locationId"));
+            if (newLocation) {
+                access.assertWarehouse(location);
+            }
             boolean newNotes = in.containsKey("notes") && !Objects.equals(normal(in.get("notes")), normal(t.get("notes")));
             if (newDate || newLocation || newNotes) {
                 dispatch.update(id, new TripPatch(newDate ? date : null, newLocation ? location : null, null, null,
@@ -813,6 +819,16 @@ public class SalesDeliveryService {
         return str(deliveryOrders.fromSalesOrder(new FromSourceInput(orderId, blank(str(in.get("siteId"))) ? null
                 : str(in.get("siteId")), blank(str(in.get("locationId"))) ? null : str(in.get("locationId")), null, null, null,
                 null, null, null, null, blank(str(in.get("notes"))) ? null : str(in.get("notes")))).get("id"));
+    }
+
+    /** A delivery leaves a warehouse the order already uses, or one inside the caller's data access. */
+    private void assertFrom(Map<String, Object> order, String locationId) {
+        if (blank(locationId) || locationId.equals(str(order.get("locationId"))) || db.row("SELECT 1 AS used FROM"
+                + " \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND \"sourceLocationId\" = ? LIMIT 1",
+                order.get("id"), org(), locationId) != null) {
+            return;
+        }
+        access.assertWarehouse(locationId);
     }
 
     private com.inventoryerp.qualitycontrol.application.QcGate qcGate;

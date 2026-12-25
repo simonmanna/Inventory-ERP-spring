@@ -284,6 +284,50 @@ class SyncSalesIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("the reconciliation adds up company money: a payment in another currency at the rate it was booked at, a"
+            + " refused one in another currency is counted, not added")
+    void foreignPaymentsInTheReconciliation() {
+        String ccy = "XOP";
+        String own = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg).query(String.class)
+                .single();
+        jdbc.sql("INSERT INTO \"Currency\" (id, code, symbol, name, \"updatedAt\") VALUES (?, ?, ?, 'Offline test currency',"
+                + " now()) ON CONFLICT DO NOTHING").params(UUID.randomUUID().toString(), ccy, ccy).update();
+        ok(201, "POST", "/currencies/rates", Map.of("fromCode", ccy, "toCode", own, "asOf", demoToday().minusDays(2)
+                .toString(), "rate", 3700));
+        // a tablet of its own, so its day holds only these payments
+        JsonNode d = ok(201, "POST", "/sync/devices/register", Map.of("name", "Abroad " + sfx(), "platform", "web"));
+        String tablet = d.get("id").asString();
+        String c = customer();
+        String nobody = UUID.randomUUID().toString();
+        List<Map<String, Object>> ops = new java.util.ArrayList<>();
+        for (Object[] x : new Object[][] {{c, 100, ccy}, {c, 50, own}, {nobody, 10, ccy}, {nobody, 25, own}}) {
+            Map<String, Object> o = op("payment.receive", Map.of("clientId", UUID.randomUUID().toString(), "partnerId", x[0],
+                    "amount", x[1], "currencyCode", x[2], "paymentMethod", "bank"));
+            o.put("deviceSeq", ops.size() + 1);
+            ops.add(o);
+        }
+        Res r = call("POST", "/sync/push", Map.of("deviceId", tablet, "ops", ops), Map.of("X-Device-Token", d.get(
+                "deviceToken").asString()));
+        assertThat(r.body().get("results").valueStream().map(x -> x.get("status").asString()).toList()).as(r.raw().body())
+                .containsExactly("applied", "applied", "failed", "failed");
+        try {
+            JsonNode report = ok(200, "GET", "/sync/payment-reconciliation?userId=" + adminId + "&deviceId=" + tablet, null);
+            assertThat(report.size()).as(report.toString()).isEqualTo(1);
+            JsonNode day = report.get(0);
+            assertThat(day.get("payments").asInt()).isEqualTo(2);
+            assertThat(day.get("received").asDouble()).as("100 × 3700 + 50").isEqualTo(370_050.0);
+            assertThat(day.get("onAccount").asDouble()).isEqualTo(370_050.0);
+            assertThat(day.get("allocated").asDouble()).isZero();
+            assertThat(day.get("refused").asInt()).isEqualTo(2);
+            assertThat(day.get("refusedOpen").asInt()).isEqualTo(2);
+            assertThat(day.get("refusedAmount").asDouble()).as("only the one in company money").isEqualTo(25.0);
+            assertThat(day.get("refusedForeign").asInt()).isEqualTo(1);
+        } finally {
+            jdbc.sql("UPDATE \"SyncOpDeadLetter\" SET status = 'discarded' WHERE \"deviceId\" = ?").param(tablet).update();
+        }
+    }
+
+    @Test
     @DisplayName("a payment in full against open invoices is simply posted (no review)")
     void paymentPosted() {
         String c = customer();
