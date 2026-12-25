@@ -1988,3 +1988,27 @@ An answer gets a new field, column or row only when old balances were posted in 
 - Tests: `OldBalancesInReportsIT` (every report, three companies with the same business), `OldBalancesAreOpeningIT` (the
   example of the ADR in every ledger report), `OldBalancesElsewhereIT` (documents, views, consolidation, petty cash, bank,
   withholding), `StatementPdfTest`.
+
+## Report Center page (`/reports`, 2026-12-25; web, no new routes)
+
+One page with till sales, sold items, expenses, purchases and cash, for one period that all tabs share.
+
+1. The cards, the count, the total and the CSV / PDF files come from the rows listed, in the company's currency. The PDF ends
+   with the line of totals, also in the POS reports, which use the same table; the CSV holds rows only. A list is read to its
+   end, page by page. With more than 10,000 rows the tab asks for a shorter period, and a list that cannot be
+   read to its end is an error; the tab never shows the total of a part.
+2. A refused or failed request is shown as that, never as an empty report; without a connection the tab says that nothing is
+   saved for it on this device. A tab names the permission its figures need.
+
+| Tab | Source and permission | What counts |
+|---|---|---|
+| Sales Report, Item Sales | `GET /pos/reports/sales-report`, `/pos/reports/sold-items`; `pos:reports` | till sales, in the views of the POS reports: subtotal + tax = total, refunds in a column of their own. All sales are in Sales Reports, to which the tab links |
+| Expenses | `GET /expenses`; `expense:read` | approved and posted expenses, as in the expense reports (EXP-R5). Total = paid + outstanding |
+| Purchases | `GET /procurement/purchase-orders`; `purchase_order:read` | every order but drafts and cancelled ones, as on the purchase dashboards. An order in another currency counts at its own rate, rounded per order; the payment status is the one of the order list |
+| Cash Flow Summary | `GET /reports/accounting/cash-flow`; `report:accounting` | opening + net cash flow + effect of exchange rate changes = closing, with the part of the opening that is an old balance (ADR-S108) |
+| Cash Flow Detailed | `GET /accounts/cash-flow/report`; `account:read` | every movement in the books on the cash, bank and mobile-money accounts. Money in − money out = net cash flow + exchange rate effect of the Summary. A transfer between own accounts is in both columns and named beside them |
+
+The server sorts `GET /expenses` and `GET /procurement/purchase-orders` by time and then by id. Rows that were brought in
+together can have the same time: without the id, a page could repeat a row of the one before and leave out another.
+
+Tests: `PagedListOrderIT`, `web/src/pages/reports/report-rows.test.ts`.

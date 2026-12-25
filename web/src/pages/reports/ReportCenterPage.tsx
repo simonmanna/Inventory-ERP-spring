@@ -1,121 +1,152 @@
 /**
- * Report Center — unified report hub.
+ * Report Center: one page with the reports a manager looks at first.
  * Tabs: Sales · Item Sales · Expenses · Purchases · Cash Flow Summary · Cash Flow Detailed
  *
- * Permission-gated via `report:accounting` (all accounting reports share this).
+ * In every tab the cards, the count, the total and the files come from the rows listed, in the company's currency. A period with
+ * more rows than a page can show is refused instead of half counted. See docs/spec/accounting.md, "Report Center page".
+ *
+ * Gated by `report:accounting`; a tab whose figures need another permission says so when it is missing.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { PERMISSIONS } from '@erp/shared';
 import {
-  BarChart3, ArrowLeft, Download, FileText,
-  TrendingUp, TrendingDown, Wallet, Receipt, ShoppingCart, DollarSign,
+  BarChart3, ArrowLeft, TrendingUp, TrendingDown, Wallet, Receipt, ShoppingCart, DollarSign,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ofWhichOld } from '@/components/accounting/old-balances';
+import type { CashMovementRow } from '@/features/accounting/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCanViewReport } from '@/features/reports/access-api';
+import { usePosSettings } from '@/features/pos/api';
+import { counterShop } from '@/features/pos/capabilities';
+import { expenseCategoriesApi } from '@/lib/api/expenseCategories';
+import { apiErrorMessage } from '@/lib/api-error';
+import { currencyDecimals, useOrgCurrency } from '@/lib/format';
+import { dayFromToday, localDay, localDayOf } from '@/lib/dates';
+import { formatCurrency as fmt } from '@/lib/utils';
+import { tx } from '@/lib/i18n/tx';
 import { useSalesReport, useSoldItems, useCategories } from '../pos/api';
 import type { SoldItem, SalesReportRow } from '../pos/types';
+import { ItemsReportView, SalesReportView } from '../pos/ReportsPage';
+import ReportTable, { ShopReports, type ReportColumn } from '../pos/ReportTable';
+import { sumMoney, weekStartFromDay } from '../pos/report-utils';
+import { PO_PAYMENT_STATUS_LABELS, PO_STATUS_LABELS } from '../procurement/po-ui';
 import {
-  usePurchasesReport, useExpensesReport, useExpenseStats,
-  useCashFlowSummary, usePaymentsInbound, usePaymentsOutbound,
+  useCashFlowSummary, useCashMovements, useExpensesReport, usePurchasesReport, type ExpenseRow, type ReportRange,
 } from './api';
+import { isOrdered, isSpent, orderValue } from './report-rows';
 import '../pos/pos-pro.css';
-import { exportCSV } from '@/lib/export-csv';
-import { exportPDF } from '@/lib/export-pdf';
-import { tx } from '@/lib/i18n/tx';
-import { formatCurrency } from '@/lib/utils';
-import { dayFromToday, localDay, localDayOf } from '@/lib/dates';
-import { date, dateAs } from '@/lib/format';
 
-// Wave C (C8): the organisation's currency, not a hard-coded UGX
-const fmt = (n: number | string | null | undefined) => formatCurrency(n);
+const selectCls = 'flex h-9 rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm';
 
-const todayIso = () => localDay();
+const period = (r: ReportRange) => `${r.fromDate} → ${r.toDate}`;
+const fileName = (name: string, r: ReportRange) => `${name}-${r.fromDate}-${r.toDate}`;
 
-function weekStartFromDay(isoDate: string): string {
-  const d = new Date(isoDate + 'T12:00:00');
-  if (Number.isNaN(d.getTime())) return isoDate;
-  const dow = d.getDay();
-  const diff = d.getDate() - dow + (dow === 0 ? -6 : 1);
-  d.setDate(diff);
-  return localDay(d);
-}
+/* ───── Filters ───── */
 
-function monthStart(ym: string): string {
-  return ym + '-01';
-}
+/** The period, one for all tabs, with the filters of the tab beside it. */
+const PeriodBar: React.FC<{ range: ReportRange; onRange: (r: ReportRange) => void; children?: React.ReactNode }> = ({ range, onRange, children }) => {
+  const today = localDay();
+  const presets = [
+    { label: tx('Today'), fromDate: today, toDate: today },
+    { label: tx('Yesterday'), fromDate: dayFromToday(-1), toDate: dayFromToday(-1) },
+    { label: tx('This Week'), fromDate: weekStartFromDay(today), toDate: today },
+    { label: tx('This Month'), fromDate: `${today.slice(0, 7)}-01`, toDate: today },
+    { label: tx('Last 7 Days'), fromDate: dayFromToday(-6), toDate: today },
+    { label: tx('Last 30 Days'), fromDate: dayFromToday(-29), toDate: today },
+    { label: tx('This Year'), fromDate: `${today.slice(0, 4)}-01-01`, toDate: today },
+  ];
+  return (
+    <>
+      <div className="flex items-end gap-2 flex-wrap">
+        <div>
+          <Label htmlFor="report-from">{tx('From')}</Label>
+          <Input id="report-from" type="date" value={range.fromDate} onChange={(e) => onRange({ ...range, fromDate: e.target.value })} />
+        </div>
+        <div>
+          <Label htmlFor="report-to">{tx('To')}</Label>
+          <Input id="report-to" type="date" value={range.toDate} onChange={(e) => onRange({ ...range, toDate: e.target.value })} />
+        </div>
+        {children}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {presets.map(({ label, ...r }) => (
+          <button
+            key={label}
+            className={'pos-reports-tab ' + (range.fromDate === r.fromDate && range.toDate === r.toDate ? 'active' : '')}
+            style={{ fontSize: 12, padding: '2px 8px' }}
+            onClick={() => onRange(r)}
+          >{label}</button>
+        ))}
+      </div>
+      {!(range.fromDate && range.fromDate <= range.toDate) && (
+        <p className="text-sm text-rose-700">{tx('Choose a period whose start is on or before its end.')}</p>
+      )}
+    </>
+  );
+};
 
-const ORDER_TYPES = [
-  { value: '', label: tx('All Types') },
-  { value: 'dine_in', label: tx('Dine In') },
-  { value: 'takeaway', label: tx('Takeaway') },
-  { value: 'delivery', label: tx('Delivery') },
-];
-
-const OrderTypeSelect: React.FC<{
-  value: string | undefined;
-  onChange: (v: string | undefined) => void;
-}> = ({ value, onChange }) => (
+const Choice: React.FC<{
+  id: string; label: string; all: string; value: string; onChange: (v: string) => void; options: Array<{ id: string; name: string }>;
+}> = ({ id, label, all, value, onChange, options }) => (
   <div>
-    <Label>{tx('Order Type')}</Label>
-    <select
-      className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm"
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value || undefined)}
-    >
-    {ORDER_TYPES.map((ot) => (
-      <option key={ot.value} value={ot.value}>{ot.label}</option>
-    ))}
+    <Label htmlFor={id}>{label}</Label>
+    <select id={id} className={selectCls} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{all}</option>
+      {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
     </select>
   </div>
 );
 
-const QuickPresets: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate }) => {
-  const presets = [
-    { label: tx('Today'), get: () => { const t = todayIso(); return { f: t, t }; } },
-    { label: tx('Yesterday'), get: () => { const s = dayFromToday(-1); return { f: s, t: s }; } },
-    { label: tx('This Week'), get: () => { const s = weekStartFromDay(todayIso()); return { f: s, t: todayIso() }; } },
-    { label: tx('This Month'), get: () => { const s = monthStart(todayIso().slice(0, 7)); return { f: s, t: todayIso() }; } },
-    { label: tx('Last 7 Days'), get: () => ({ f: dayFromToday(-6), t: todayIso() }) },
-    { label: tx('Last 30 Days'), get: () => ({ f: dayFromToday(-29), t: todayIso() }) },
-    { label: tx('This Year'), get: () => { const y = todayIso().slice(0, 4); return { f: `${y}-01-01`, t: todayIso() }; } },
-  ];
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {presets.map((p) => {
-        const { f, t } = p.get();
-        const active = fromDate === f && toDate === t;
-        return (
-          <button
-            key={p.label}
-            className={'pos-reports-tab ' + (active ? 'active' : '')}
-            style={{ fontSize: 12, padding: '2px 8px' }}
-            onClick={() => { setFromDate(f); setToDate(t); }}
-          >{p.label}</button>
-        );
-      })}
-    </div>
-  );
-};
+const ORDER_TYPES = [
+  { id: 'dine_in', name: tx('Dine In') },
+  { id: 'takeaway', name: tx('Takeaway') },
+  { id: 'delivery', name: tx('Delivery') },
+];
 
-const DateRange: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate }) => (
-  <div className="flex items-end gap-2 flex-wrap">
-    <div>
-      <Label>{tx('From')}</Label>
-      <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-    </div>
-    <div>
-      <Label>{tx('To')}</Label>
-      <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-    </div>
+/** A shop has no order types, as in the POS reports. */
+const OrderTypeChoice: React.FC<{ value: string; onChange: (v: string) => void }> = ({ value, onChange }) => (
+  React.useContext(ShopReports) ? null
+    : <Choice id="report-order-type" label={tx('Order Type')} all={tx('All Types')} value={value} onChange={onChange} options={ORDER_TYPES} />
+);
+
+/* ───── Shared pieces ───── */
+
+const Refusal: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-700">{children}</div>
+);
+
+const NoPermission: React.FC<{ permission: string }> = ({ permission }) => (
+  <Refusal>{tx('You don\'t have')} <code>{permission}</code> {tx('permission.')}</Refusal>
+);
+
+interface Asked<T> {
+  data: T | undefined;
+  error: unknown;
+  /** Without an answer: `idle` = nothing was asked, because the period is not complete; `paused` = the server cannot be reached. */
+  fetchStatus: 'fetching' | 'paused' | 'idle';
+}
+
+/** The report once it has come; until then that it is being read, or why it cannot be shown. Never an empty report instead. */
+function Answer<T>({ query, children }: { query: Asked<T>; children: (data: T) => React.ReactNode }) {
+  const waiting = { fetching: tx('Loading the report…'), paused: tx('Offline: no saved data for this screen.'), idle: null }[query.fetchStatus];
+  return (
+    <>
+      {query.error ? <Refusal>{apiErrorMessage(query.error, tx('Could not load this report.'))}</Refusal> : null}
+      {query.data !== undefined ? children(query.data)
+        : query.error || !waiting ? null
+          : <div className="pos-report-card text-slate-500" role="status">{waiting}</div>}
+    </>
+  );
+}
+
+const TooMany: React.FC<{ rows: number }> = ({ rows }) => (
+  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-700 text-sm">
+    {tx('This period has {{n}} entries, too many for one list. Choose a shorter period.', { n: rows.toLocaleString() })}
   </div>
 );
 
@@ -134,467 +165,278 @@ const StatCard: React.FC<{
   </div>
 );
 
-/* ───── Sales Report Tab ───── */
+/** A column of text, the same on the screen and in the files. */
+function words<T>(key: string, header: string, pick: (row: T) => string | null | undefined, className = ''): ReportColumn<T> {
+  return {
+    key, header, sort: (r) => pick(r) ?? '', text: (r) => pick(r) || '—',
+    cell: (r) => <span className={`text-sm ${className}`}>{pick(r) || '—'}</span>,
+  };
+}
 
-const SalesReportTab: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-  orderType: string | undefined; setOrderType: (v: string | undefined) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate, orderType, setOrderType }) => {
-  const { data: _raw, isLoading } = useSalesReport(fromDate, toDate, { orderType });
-  const rows: SalesReportRow[] = (_raw ?? []) as SalesReportRow[];
-  const totals = rows.reduce(
-    (s: { subtotal: number; discount: number; totalAmount: number }, r: SalesReportRow) => ({
-      subtotal: s.subtotal + Number(r.subtotal),
-      discount: s.discount + Number(r.discount),
-      totalAmount: s.totalAmount + Number(r.totalAmount),
-    }),
-    { subtotal: 0, discount: 0, totalAmount: 0 },
+/** The first column, which counts the rows in the line of totals. */
+function numbered<T>(key: string, header: string, pick: (row: T) => string): ReportColumn<T> {
+  return { ...words(key, header, pick, 'font-mono whitespace-nowrap'), footer: (rows) => `${tx('Total')} (${rows.length})` };
+}
+
+/** A column of amounts with its total below. */
+function amounts<T>(key: string, header: string, pick: (row: T) => string | number, className = ''): ReportColumn<T> {
+  const shown = (v: string | number) => <span className={`font-mono whitespace-nowrap ${className}`}>{fmt(v)}</span>;
+  return {
+    key, header, align: 'right', sort: (r) => Number(pick(r)),
+    cell: (r) => (Number(pick(r)) ? shown(pick(r)) : <span className="text-slate-400">—</span>),
+    text: (r) => Number(pick(r)).toFixed(2), pdf: (r) => fmt(pick(r)),
+    footer: (rows) => shown(sumMoney(rows, pick)),
+  };
+}
+
+/* ───── Sales Report and Item Sales: the views of the POS reports ───── */
+
+interface TabProps {
+  range: ReportRange;
+  onRange: (r: ReportRange) => void;
+}
+
+const TillSalesOnly: React.FC = () => {
+  const allSales = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.reportRead));
+  return (
+    <p className="text-sm text-slate-500">
+      {tx('Sales at the tills only.')}
+      {allSales && <> {tx('All sales, with orders and invoices:')} <Link to="/sales/reports" className="font-medium text-blue-700 hover:underline">{tx('Sales Reports')}</Link></>}
+    </p>
   );
-  const hdr = ['Order #', 'Invoice #', 'Sale Date', 'Time', 'Subtotal', 'Discount', 'Total Amount', 'Waiter'];
+};
+
+const SalesReportTab: React.FC<TabProps & { orderType: string; onOrderType: (v: string) => void }> = ({ range, onRange, orderType, onOrderType }) => {
+  const query = useSalesReport(range.fromDate, range.toDate, { orderType });
   return (
     <div className="space-y-4">
-      <div className="flex items-end gap-2 flex-wrap">
-        <DateRange fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-        <OrderTypeSelect value={orderType} onChange={setOrderType} />
-      </div>
-      <QuickPresets fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <div className="pos-report-card">
-        <div className="flex items-center justify-between mb-2">
-          <h3>{tx('Sales Report —')} {fromDate} → {toDate}</h3>
-          {rows.length > 0 && (
-            <div className="flex gap-1">
-              <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: SalesReportRow) => [r.orderNumber, r.invoiceNumber, date(r.saleDate), r.time || dateAs(r.saleDate, { timeStyle: 'medium' }), String(Number(r.subtotal).toFixed(2)), String(Number(r.discount).toFixed(2)), String(Number(r.totalAmount).toFixed(2)), r.waiterName ?? '—']);
-                exportCSV(`sales-report-${fromDate}-${toDate}.csv`, hdr, d);
-              }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-              <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: SalesReportRow) => [r.orderNumber, r.invoiceNumber, date(r.saleDate), r.time || dateAs(r.saleDate, { timeStyle: 'medium' }), fmt(r.subtotal), fmt(r.discount), fmt(r.totalAmount), r.waiterName ?? '—']);
-                exportPDF(`sales-report-${fromDate}-${toDate}.pdf`, `Sales Report — ${fromDate} → ${toDate}`, hdr, d);
-              }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
-            </div>
-          )}
-        </div>
-        {isLoading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-        {rows.length === 0 && !isLoading ? <p className="text-sm text-slate-500">{tx('No sales in this date range.')}</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                <th className="py-2 pr-3">{tx('Order #')}</th><th className="py-2 pr-3">{tx('Invoice #')}</th><th className="py-2 pr-3">{tx('Sale Date')}</th>
-                <th className="py-2 pr-3">{tx('Time')}</th>
-                <th className="py-2 pr-3 text-right">{tx('Subtotal')}</th><th className="py-2 pr-3 text-right">{tx('Discount')}</th><th className="py-2 pr-3 text-right">{tx('Total Amount')}</th>
-                <th className="py-2 pr-3">{tx('Waiter')}</th>
-              </tr></thead>
-              <tbody>{rows.map((r: SalesReportRow, i: number) => (
-                <tr key={i} className="border-b border-slate-100">
-                  <td className="py-2 pr-3 font-mono text-sm">{r.orderNumber}</td>
-                  <td className="py-2 pr-3 font-mono text-sm">{r.invoiceNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{date(r.saleDate)}</td>
-                  <td className="py-2 pr-3 text-sm">{r.time || dateAs(r.saleDate, { timeStyle: 'medium' })}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{fmt(r.subtotal)}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{fmt(r.discount)}</td>
-                  <td className="py-2 pr-3 text-right font-mono font-bold">{fmt(r.totalAmount)}</td>
-                  <td className="py-2 pr-3 text-sm">{r.waiterName ?? '—'}</td>
-                </tr>
-              ))}</tbody>
-              <tfoot><tr className="border-t-2 border-slate-300 font-bold text-slate-800">
-                <td className="py-2 pr-3" colSpan={4}>{tx('Total')}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(totals.subtotal)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(totals.discount)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(totals.totalAmount)}</td>
-                <td className="py-2 pr-3" />
-              </tr></tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+      <PeriodBar range={range} onRange={onRange}><OrderTypeChoice value={orderType} onChange={onOrderType} /></PeriodBar>
+      <TillSalesOnly />
+      <Answer query={query}>{(rows: SalesReportRow[]) => <SalesReportView rows={rows} loading={false} range={range} />}</Answer>
     </div>
   );
 };
 
-/* ───── Item Sales Report Tab ───── */
-
-const ItemsReportTab: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-  categoryId: string | undefined; setCategoryId: (id: string | undefined) => void;
-  orderType: string | undefined; setOrderType: (v: string | undefined) => void;
-  categories: Array<{ id: string; name: string }>;
-}> = ({ fromDate, setFromDate, toDate, setToDate, categoryId, setCategoryId, orderType, setOrderType, categories }) => {
-  const { data: _raw, isLoading } = useSoldItems(fromDate, toDate, { categoryId, orderType });
-  const items: SoldItem[] = (_raw ?? []) as SoldItem[];
-  const grandTotal = items.reduce((s: number, i: SoldItem) => s + Number(i.totalAmount), 0);
-  const hdr = ['Order #', 'Invoice #', 'Sale Date', 'Time', 'Item', 'Category', 'Unit Price', 'Discount %', 'Qty', 'Total Amount', 'Waiter'];
+const ItemsReportTab: React.FC<TabProps & {
+  orderType: string; onOrderType: (v: string) => void; categoryId: string; onCategory: (v: string) => void;
+}> = ({ range, onRange, orderType, onOrderType, categoryId, onCategory }) => {
+  const query = useSoldItems(range.fromDate, range.toDate, { categoryId, orderType });
+  const { data: categories } = useCategories();
   return (
     <div className="space-y-4">
-      <div className="flex items-end gap-2 flex-wrap">
-        <DateRange fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-        <div>
-          <Label>{tx('Category')}</Label>
-          <select className="flex h-9 rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm"
-            value={categoryId ?? ''} onChange={(e) => setCategoryId(e.target.value || undefined)}>
-            <option value="">{tx('All Categories')}</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </div>
-        <OrderTypeSelect value={orderType} onChange={setOrderType} />
-      </div>
-      <QuickPresets fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <div className="pos-report-card">
-        <div className="flex items-center justify-between mb-2">
-          <h3>{tx('Item Sales Report —')} {fromDate} → {toDate}</h3>
-          {items.length > 0 && (
-            <div className="flex gap-1">
-              <Button variant="outline" size="sm" onClick={() => {
-                const d = items.map((it: SoldItem) => [it.orderNumber, it.invoiceNumber, date(it.saleDate), it.time || dateAs(it.saleDate, { timeStyle: 'medium' }), it.item, it.categoryName ?? '—', String(Number(it.unitPrice).toFixed(2)), it.discountPercent, String(Number(it.quantity).toFixed(2)), String(Number(it.totalAmount).toFixed(2)), it.waiterName ?? '—']);
-                exportCSV(`items-report-${fromDate}-${toDate}.csv`, hdr, d);
-              }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-              <Button variant="outline" size="sm" onClick={() => {
-                const d = items.map((it: SoldItem) => [it.orderNumber, it.invoiceNumber, date(it.saleDate), it.time || dateAs(it.saleDate, { timeStyle: 'medium' }), it.item, it.categoryName ?? '—', fmt(it.unitPrice), `${it.discountPercent}%`, String(Number(it.quantity).toFixed(2)), fmt(it.totalAmount), it.waiterName ?? '—']);
-                exportPDF(`items-report-${fromDate}-${toDate}.pdf`, `Item Sales Report — ${fromDate} → ${toDate}`, hdr, d);
-              }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
-            </div>
-          )}
-        </div>
-        {isLoading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-        {items.length === 0 && !isLoading ? <p className="text-sm text-slate-500">{tx('No items sold in this date range.')}</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                <th className="py-2 pr-3">{tx('Order #')}</th><th className="py-2 pr-3">{tx('Invoice #')}</th><th className="py-2 pr-3">{tx('Sale Date')}</th>
-                <th className="py-2 pr-3">{tx('Time')}</th>
-                <th className="py-2 pr-3">{tx('Item')}</th><th className="py-2 pr-3">{tx('Category')}</th><th className="py-2 pr-3 text-right">{tx('Unit Price')}</th>
-                <th className="py-2 pr-3 text-right">{tx('Disc %')}</th><th className="py-2 pr-3 text-right">{tx('Qty')}</th><th className="py-2 pr-3 text-right">{tx('Total')}</th>
-                <th className="py-2 pr-3">{tx('Waiter')}</th>
-              </tr></thead>
-              <tbody>{items.map((it: SoldItem, i: number) => (
-                <tr key={i} className="border-b border-slate-100">
-                  <td className="py-2 pr-3 font-mono text-sm">{it.orderNumber}</td>
-                  <td className="py-2 pr-3 font-mono text-sm">{it.invoiceNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{date(it.saleDate)}</td>
-                  <td className="py-2 pr-3 text-sm">{it.time || dateAs(it.saleDate, { timeStyle: 'medium' })}</td>
-                  <td className="py-2 pr-3 font-semibold">{it.item}</td>
-                  <td className="py-2 pr-3 text-sm">{it.categoryName ?? '—'}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{fmt(it.unitPrice)}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{it.discountPercent}%</td>
-                  <td className="py-2 pr-3 text-right font-mono">{Number(it.quantity).toFixed(2)}</td>
-                  <td className="py-2 pr-3 text-right font-mono font-bold">{fmt(it.totalAmount)}</td>
-                  <td className="py-2 pr-3 text-sm">{it.waiterName ?? '—'}</td>
-                </tr>
-              ))}</tbody>
-              <tfoot><tr className="border-t-2 border-slate-300 font-bold text-slate-800">
-                <td className="py-2 pr-3" colSpan={8}>{tx('Total (')}{items.length} {tx('items)')}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(grandTotal)}</td>
-                <td className="py-2 pr-3" />
-              </tr></tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+      <PeriodBar range={range} onRange={onRange}>
+        <Choice id="report-item-category" label={tx('Category')} all={tx('All Categories')} value={categoryId} onChange={onCategory} options={categories ?? []} />
+        <OrderTypeChoice value={orderType} onChange={onOrderType} />
+      </PeriodBar>
+      <TillSalesOnly />
+      <Answer query={query}>{(items: SoldItem[]) => <ItemsReportView items={items} loading={false} range={range} />}</Answer>
     </div>
   );
 };
 
-/* ───── Expenses Report Tab ───── */
+/* ───── Expenses ───── */
 
-const ExpensesReportTab: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-  categoryId: string; setCategoryId: (id: string) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate, categoryId, setCategoryId }) => {
-  const { data: stats } = useExpenseStats(fromDate, toDate);
-  const { data: pageData, isLoading } = useExpensesReport(fromDate, toDate, categoryId || undefined);
-  const rows: any[] = pageData?.data ?? [];
-  const total = pageData?.meta?.total ?? 0;
-  const amountSum = rows.reduce((s: number, r: any) => s + Number(r.amount), 0);
+const EXPENSE_COLUMNS: Array<ReportColumn<ExpenseRow>> = [
+  numbered('code', tx('Code'), (r) => r.expenseCode),
+  words('date', tx('Date'), (r) => localDayOf(r.expenseDate), 'whitespace-nowrap'),
+  words('title', tx('Title'), (r) => r.title, 'font-semibold'),
+  words('category', tx('Category'), (r) => r.categoryName ?? r.category?.name),
+  words('status', tx('Status'), (r) => (r.status === 'POSTED' ? tx('Posted') : tx('Approved'))),
+  amounts('amount', tx('Amount'), (r) => r.amount, 'font-bold'),
+  amounts('paid', tx('Paid'), (r) => r.amountPaid),
+  amounts('outstanding', tx('Outstanding'), (r) => r.amount - r.amountPaid),
+  words('paidAt', tx('Paid At'), (r) => localDayOf(r.paidAt), 'whitespace-nowrap'),
+  words('createdBy', tx('Created By'), (r) => (r.createdBy?.staff ? `${r.createdBy.staff.firstName} ${r.createdBy.staff.lastName}` : null)),
+  words('notes', tx('Notes'), (r) => r.notes),
+];
 
+const ExpensesReportTab: React.FC<TabProps & { categoryId: string; onCategory: (v: string) => void }> = ({ range, onRange, categoryId, onCategory }) => {
+  const query = useExpensesReport(range, categoryId);
+  const { data: categories } = useQuery({ queryKey: ['reports', 'expense-categories'], queryFn: expenseCategoriesApi.list });
   return (
     <div className="space-y-4">
-      <div className="flex items-end gap-2 flex-wrap">
-        <DateRange fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-        <div>
-          <Label>{tx('Category')}</Label>
-          <select className="flex h-9 rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm"
-            value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-            <option value="">{tx('All categories')}</option>
-          </select>
-        </div>
-      </div>
-      <QuickPresets fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      {stats && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard title={tx('Total Expenses')} value={fmt(stats.grandTotal)} sub={`${stats.count ?? 0} entries`} icon={Receipt} />
-          <StatCard title={tx('Total Paid')} value={fmt(stats.totalPaid)} sub={`${stats.totalPaidCount ?? 0} paid`} icon={DollarSign} accent />
-          <StatCard title={tx('Total Unpaid')} value={fmt(stats.totalUnpaid)} sub={`${stats.totalUnpaidCount ?? 0} unpaid`} icon={Wallet} />
-          <StatCard title={tx('Partially Paid')} value={fmt(stats.totalPartiallyPaid)} sub={`${stats.totalPartiallyPaidCount ?? 0} partial`} icon={TrendingUp} />
-        </div>
-      )}
-      <div className="pos-report-card">
-        <div className="flex items-center justify-between mb-2">
-          <h3>{tx('Expenses Report —')} {fromDate} → {toDate}</h3>
-          {rows.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => {
-              const hdr = ['Code', 'Date', 'Title', 'Category', 'Amount', 'Status', 'Created By', 'Paid At', 'Notes'];
-              const data = rows.map((r: any) => [r.expenseCode, r.expenseDate?.slice(0, 10) ?? '', r.title, r.categoryName ?? r.category?.name ?? '—', String(r.amount), r.status, r.createdBy?.staff ? `${r.createdBy.staff.firstName} ${r.createdBy.staff.lastName}` : '—', localDayOf(r.paidAt), r.notes ?? '']);
-              exportCSV(`expenses-report-${fromDate}-${toDate}.csv`, hdr, data);
-            }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-          )}
-        </div>
-        {isLoading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-        {rows.length === 0 && !isLoading ? <p className="text-sm text-slate-500">{tx('No expenses in this date range.')}</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                <th className="py-2 pr-3">{tx('Code')}</th><th className="py-2 pr-3">{tx('Date')}</th><th className="py-2 pr-3">{tx('Title')}</th>
-                <th className="py-2 pr-3">{tx('Category')}</th><th className="py-2 pr-3 text-right">{tx('Amount')}</th><th className="py-2 pr-3">{tx('Status')}</th>
-              </tr></thead>
-              <tbody>{rows.map((r: any, i: number) => (
-                <tr key={r.id ?? i} className="border-b border-slate-100">
-                  <td className="py-2 pr-3 font-mono text-sm">{r.expenseCode}</td>
-                  <td className="py-2 pr-3 text-sm">{r.expenseDate?.slice(0, 10) ?? '—'}</td>
-                  <td className="py-2 pr-3 font-semibold">{r.title}</td>
-                  <td className="py-2 pr-3 text-sm">{r.categoryName ?? r.category?.name ?? '—'}</td>
-                  <td className="py-2 pr-3 text-right font-mono font-bold">{fmt(r.amount)}</td>
-                  <td className="py-2 pr-3"><span className="inline-block px-2 py-0.5 rounded-full text-sm font-semibold bg-slate-100 text-slate-600">{r.status}</span></td>
-                </tr>
-              ))}</tbody>
-              <tfoot><tr className="border-t-2 border-slate-300 font-bold text-slate-800">
-                <td className="py-2 pr-3" colSpan={4}>{tx('Total (')}{total} {tx('expenses)')}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(amountSum)}</td>
-                <td className="py-2 pr-3" />
-              </tr></tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+      <PeriodBar range={range} onRange={onRange}>
+        <Choice id="report-expense-category" label={tx('Category')} all={tx('All categories')} value={categoryId} onChange={onCategory} options={categories ?? []} />
+      </PeriodBar>
+      <Answer query={query}>{(all) => {
+        if (all.tooMany) return <TooMany rows={all.tooMany} />;
+        const rows = all.rows.filter(isSpent);
+        const leftOut = all.rows.length - rows.length;
+        const total = sumMoney(rows, (r) => r.amount);
+        const paid = sumMoney(rows, (r) => r.amountPaid);
+        const open = rows.filter((r) => r.amount > r.amountPaid).length;
+        return (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard title={tx('Total Expenses')} value={fmt(total)} sub={tx('{{n}} expenses', { n: rows.length })} icon={Receipt} />
+              <StatCard title={tx('Total Paid')} value={fmt(paid)} icon={DollarSign} accent />
+              <StatCard title={tx('Outstanding')} value={fmt(total - paid)} sub={tx('{{n}} not paid in full', { n: open })} icon={Wallet} />
+            </div>
+            <ReportTable<ExpenseRow>
+              title={`${tx('Expenses Report —')} ${period(range)}`}
+              note={leftOut > 0 ? tx('{{n}} not counted: drafts, and expenses that were returned, rejected, cancelled or voided.', { n: leftOut }) : undefined}
+              rows={rows} columns={EXPENSE_COLUMNS} rowKey={(r) => r.id} initialSortKey="date"
+              exportName={fileName('expenses-report', range)} emptyMessage={tx('No expenses in this date range.')}
+            />
+          </>
+        );
+      }}</Answer>
     </div>
   );
 };
 
-/* ───── Purchases Report Tab ───── */
+/* ───── Purchases ───── */
 
-const PurchasesReportTab: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate }) => {
-  const { data, isLoading } = usePurchasesReport(fromDate, toDate);
-  const rows = data?.data ?? [];
-  const totalCount = data?.meta?.total ?? 0;
-  const totals = rows.reduce((s: { subtotal: number; tax: number; total: number }, r: any) => ({
-    subtotal: s.subtotal + Number(r.subtotal),
-    tax: s.tax + Number(r.taxAmount),
-    total: s.total + Number(r.totalAmount),
-  }), { subtotal: 0, tax: 0, total: 0 });
-  const hdr = ['PO #', 'Date', 'Supplier', 'Status', 'Payment Type', 'Payment Status', 'Subtotal', 'Tax', 'Total'];
-
+const PurchasesReportTab: React.FC<TabProps> = ({ range, onRange }) => {
+  const query = usePurchasesReport(range);
+  const currency = useOrgCurrency();
   return (
     <div className="space-y-4">
-      <DateRange fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <QuickPresets fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard title={tx('PO Subtotal')} value={fmt(totals.subtotal)} sub={`${totalCount} orders`} icon={ShoppingCart} />
-        <StatCard title={tx('Tax')} value={fmt(totals.tax)} sub={tx('Total tax')} icon={Receipt} />
-        <StatCard title={tx('Grand Total')} value={fmt(totals.total)} sub={tx('Total purchase value')} icon={DollarSign} accent />
-      </div>
-      <div className="pos-report-card">
-        <div className="flex items-center justify-between mb-2">
-          <h3>{tx('Purchases Report —')} {fromDate} → {toDate}</h3>
-          {rows.length > 0 && (
-            <div className="flex gap-1">
-              <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: any) => [r.orderNumber, localDayOf(r.orderDate) || '—', r.partner?.name ?? '—', r.status, r.paymentType ?? '—', r.paymentStatus ?? '—', String(Number(r.subtotal).toFixed(2)), String(Number(r.taxAmount).toFixed(2)), String(Number(r.totalAmount).toFixed(2))]);
-                exportCSV(`purchases-report-${fromDate}-${toDate}.csv`, hdr, d);
-              }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-              <Button variant="outline" size="sm" onClick={() => {
-                const d = rows.map((r: any) => [r.orderNumber, localDayOf(r.orderDate) || '—', r.partner?.name ?? '—', r.status, r.paymentType ?? '—', r.paymentStatus ?? '—', fmt(r.subtotal), fmt(r.taxAmount), fmt(r.totalAmount)]);
-                exportPDF(`purchases-report-${fromDate}-${toDate}.pdf`, `Purchases Report — ${fromDate} → ${toDate}`, hdr, d);
-              }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
+      <PeriodBar range={range} onRange={onRange} />
+      <Answer query={query}>{(all) => {
+        if (all.tooMany) return <TooMany rows={all.tooMany} />;
+        const rows = all.rows.filter(isOrdered).map((o) => ({ ...o, ...orderValue(o, currency, currencyDecimals(currency)) }));
+        const leftOut = all.rows.length - rows.length;
+        const foreign = rows.some((r) => r.currencyCode !== currency);
+        const columns: Array<ReportColumn<typeof rows[number]>> = [
+          numbered('order', tx('PO #'), (r) => r.orderNumber),
+          words('date', tx('Date'), (r) => localDayOf(r.orderDate), 'whitespace-nowrap'),
+          words('supplier', tx('Supplier'), (r) => r.partner?.name),
+          words('status', tx('Status'), (r) => PO_STATUS_LABELS[r.status] ?? r.status),
+          words('paymentType', tx('Payment Type'), (r) => (r.paymentType === 'cash' ? tx('Cash') : tx('Credit'))),
+          words('payment', tx('Payment Status'), (r) => PO_PAYMENT_STATUS_LABELS[r.paymentState] ?? r.paymentState),
+          ...(foreign ? [words<typeof rows[number]>('ordered', tx('Order value'), (r) => (r.currencyCode === currency ? null : `${r.currencyCode} ${Number(r.totalAmount).toLocaleString('en', { minimumFractionDigits: 2 })}`), 'whitespace-nowrap')] : []),
+          amounts('subtotal', tx('Subtotal'), (r) => r.subtotal),
+          amounts('tax', tx('Tax'), (r) => r.tax),
+          amounts('total', tx('Total'), (r) => r.total, 'font-bold'),
+        ];
+        return (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <StatCard title={tx('PO Subtotal')} value={fmt(sumMoney(rows, (r) => r.subtotal))} sub={tx('{{n}} orders', { n: rows.length })} icon={ShoppingCart} />
+              <StatCard title={tx('Tax')} value={fmt(sumMoney(rows, (r) => r.tax))} sub={tx('Total tax')} icon={Receipt} />
+              <StatCard title={tx('Grand Total')} value={fmt(sumMoney(rows, (r) => r.total))} sub={tx('Total purchase value')} icon={DollarSign} accent />
             </div>
-          )}
-        </div>
-        {isLoading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-        {rows.length === 0 && !isLoading ? <p className="text-sm text-slate-500">{tx('No purchases in this date range.')}</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                <th className="py-2 pr-3">{tx('PO #')}</th><th className="py-2 pr-3">{tx('Date')}</th><th className="py-2 pr-3">{tx('Supplier')}</th>
-                <th className="py-2 pr-3">{tx('Status')}</th><th className="py-2 pr-3">{tx('Payment Type')}</th><th className="py-2 pr-3 text-right">{tx('Subtotal')}</th>
-                <th className="py-2 pr-3 text-right">{tx('Tax')}</th><th className="py-2 pr-3 text-right">{tx('Total')}</th>
-              </tr></thead>
-              <tbody>{rows.map((r: any) => (
-                <tr key={r.id} className="border-b border-slate-100">
-                  <td className="py-2 pr-3 font-mono text-sm">{r.orderNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{localDayOf(r.orderDate) || '—'}</td>
-                  <td className="py-2 pr-3">{r.partner?.name ?? '—'}</td>
-                  <td className="py-2 pr-3"><span className="inline-block px-2 py-0.5 rounded-full text-sm font-semibold bg-slate-100 text-slate-600">{r.status}</span></td>
-                  <td className="py-2 pr-3 text-sm capitalize">{r.paymentType ?? '—'}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{fmt(r.subtotal)}</td>
-                  <td className="py-2 pr-3 text-right font-mono">{fmt(r.taxAmount)}</td>
-                  <td className="py-2 pr-3 text-right font-mono font-bold">{fmt(r.totalAmount)}</td>
-                </tr>
-              ))}</tbody>
-              <tfoot><tr className="border-t-2 border-slate-300 font-bold text-slate-800">
-                <td className="py-2 pr-3" colSpan={5}>{tx('Total (')}{totalCount} {tx('orders)')}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(totals.subtotal)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(totals.tax)}</td>
-                <td className="py-2 pr-3 text-right font-mono">{fmt(totals.total)}</td>
-              </tr></tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+            <ReportTable
+              title={`${tx('Purchases Report —')} ${period(range)}`}
+              note={[
+                foreign && tx('Orders in another currency are counted at the rate on the order.'),
+                leftOut > 0 && tx('{{n}} not counted: drafts and cancelled orders.', { n: leftOut }),
+              ].filter(Boolean).join(' ')}
+              rows={rows} columns={columns} rowKey={(r) => r.id} initialSortKey="date"
+              exportName={fileName('purchases-report', range)} emptyMessage={tx('No purchases in this date range.')}
+            />
+          </>
+        );
+      }}</Answer>
     </div>
   );
 };
 
-/* ───── Cash Flow Summary Tab ───── */
+/* ───── Cash Flow Summary ───── */
 
-const CashFlowSummaryTab: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate }) => {
-  const { data: cf, isLoading } = useCashFlowSummary(fromDate, toDate);
-  const sections = [
-    { label: tx('Opening Cash'), value: cf?.openingCash, color: 'text-slate-700' },
-    { label: tx('Operating'), value: cf?.operating, color: 'text-blue-600' },
-    { label: tx('Investing'), value: cf?.investing, color: 'text-amber-600' },
-    { label: tx('Financing'), value: cf?.financing, color: 'text-violet-600' },
-    { label: tx('Net Cash Flow'), value: cf?.netCashFlow, color: 'text-indigo-600', accent: true },
-    { label: tx('Closing Cash'), value: cf?.closingCash, color: 'text-emerald-600', accent: true },
-  ];
+interface CashLine { label: string; value: string; sub?: string; accent?: boolean }
 
+const CashFlowSummaryTab: React.FC<TabProps> = ({ range, onRange }) => {
+  const query = useCashFlowSummary(range);
   return (
     <div className="space-y-4">
-      <DateRange fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <QuickPresets fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      {isLoading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-      {!isLoading && !cf ? <p className="text-sm text-slate-500">{tx('No cash flow data available.')}</p> : cf && (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {sections.map((s) => (
-              <StatCard key={s.label} title={s.label} value={fmt(s.value)} icon={Wallet} accent={s.accent} />
-            ))}
-          </div>
-          {!cf.reconciled && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-700 text-sm">
-              {tx('Reconciliation check failed. The closing balance may not match the ledger.')}
+      <PeriodBar range={range} onRange={onRange} />
+      <Answer query={query}>{(cf) => {
+        const lines: CashLine[] = [
+          { label: tx('Opening Cash'), value: cf.openingCash, sub: ofWhichOld(cf.oldBalances, fmt) },
+          { label: tx('Operating'), value: cf.operating },
+          { label: tx('Investing'), value: cf.investing },
+          { label: tx('Financing'), value: cf.financing },
+          { label: tx('Net Cash Flow'), value: cf.netCashFlow, accent: true },
+          ...(Number(cf.effectOfExchangeRateChanges ?? 0) ? [{ label: tx('Effect of exchange rate changes'), value: cf.effectOfExchangeRateChanges! }] : []),
+          { label: tx('Closing Cash'), value: cf.closingCash, accent: true },
+        ];
+        return (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {lines.map((l) => <StatCard key={l.label} title={l.label} value={fmt(l.value)} sub={l.sub} icon={Wallet} accent={l.accent} />)}
             </div>
-          )}
-          <div className="pos-report-card">
-            <div className="flex items-center justify-between mb-2">
-              <h3>{tx('Cash Flow Statement (Direct Method) —')} {fromDate} → {toDate}</h3>
-              <div className="flex gap-1">
-                <Button variant="outline" size="sm" onClick={() => {
-                  const hdr = ['Metric', 'Amount'];
-                  const data = sections.map((s) => [s.label, String(Number(s.value || 0).toFixed(2))]);
-                  exportCSV(`cash-flow-summary-${fromDate}-${toDate}.csv`, hdr, data);
-                }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-                <Button variant="outline" size="sm" onClick={() => {
-                  const hdr = ['Metric', 'Amount'];
-                  const data = sections.map((s) => [s.label, fmt(s.value)]);
-                  exportPDF(`cash-flow-summary-${fromDate}-${toDate}.pdf`, `Cash Flow Summary — ${fromDate} → ${toDate}`, hdr, data);
-                }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
+            {!cf.reconciled && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-700 text-sm">
+                {tx('Reconciliation check failed. The closing balance may not match the ledger.')}
               </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                  <th className="py-2 pr-3">{tx('Metric')}</th><th className="py-2 pr-3 text-right">{tx('Amount ({{c}})', { c: useAuthStore.getState().organization?.currencyCode ?? '' })}</th>
-                </tr></thead>
-                <tbody>{sections.map((s) => (
-                  <tr key={s.label} className={`border-b border-slate-100 ${s.accent ? 'font-semibold text-slate-800' : ''}`}>
-                    <td className={`py-2 pr-3 ${s.color}`}>{s.label}</td>
-                    <td className={`py-2 pr-3 text-right font-mono ${s.color}`}>{fmt(s.value)}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-            <p className="text-sm text-slate-400 mt-2">
-              {tx('Source: Accounting GL · reconciled =')} {cf.reconciled ? tx('Yes') : tx('No')}
-            </p>
-          </div>
-        </>
-      )}
+            )}
+            <ReportTable<CashLine>
+              title={`${tx('Cash Flow Statement (Direct Method) —')} ${period(range)}`}
+              note={`${tx('Source: Accounting GL · reconciled =')} ${cf.reconciled ? tx('Yes') : tx('No')}`}
+              rows={lines} rowKey={(l) => l.label} exportName={fileName('cash-flow-summary', range)}
+              columns={[
+                { key: 'metric', header: tx('Metric'), cell: (l) => <span className={l.accent ? 'font-semibold' : ''}>{l.label}</span>, text: (l) => l.label },
+                {
+                  key: 'amount', header: tx('Amount'), align: 'right',
+                  cell: (l) => <span className={`font-mono ${l.accent ? 'font-semibold' : ''}`}>{fmt(l.value)}</span>,
+                  text: (l) => Number(l.value).toFixed(2), pdf: (l) => fmt(l.value),
+                },
+              ]}
+            />
+          </>
+        );
+      }}</Answer>
     </div>
   );
 };
 
-/* ───── Cash Flow Detailed Tab ───── */
+/* ───── Cash Flow Detailed ───── */
 
-const CashFlowDetailedTab: React.FC<{
-  fromDate: string; setFromDate: (d: string) => void;
-  toDate: string; setToDate: (d: string) => void;
-}> = ({ fromDate, setFromDate, toDate, setToDate }) => {
-  const [direction, setDirection] = useState<'inbound' | 'outbound'>('inbound');
-  const { data: inboundData, isLoading: inboundLoading } = usePaymentsInbound(fromDate, toDate);
-  const { data: outboundData, isLoading: outboundLoading } = usePaymentsOutbound(fromDate, toDate);
-  const inboundRows = (inboundData?.data ?? []).map((p: any) => ({ id: p.id, paymentNumber: p.paymentNumber, partnerName: p.partner?.name ?? '—', paymentDate: localDayOf(p.paymentDate) || '—', paymentMethod: p.paymentMethod ?? '—', amount: p.amount, reference: p.reference, direction: 'inbound' as const }));
-  const outboundRows = (outboundData?.data ?? []).map((p: any) => ({ id: p.id, paymentNumber: p.paymentNumber, partnerName: p.partner?.name ?? '—', paymentDate: localDayOf(p.paymentDate) || '—', paymentMethod: p.paymentMethod ?? '—', amount: p.amount, reference: p.reference, direction: 'outbound' as const }));
-  const visibleRows = direction === 'inbound' ? inboundRows : outboundRows;
-  const isLoading = direction === 'inbound' ? inboundLoading : outboundLoading;
-  const grandInbound = inboundRows.reduce((s: number, r: any) => s + Number(r.amount), 0);
-  const grandOutbound = outboundRows.reduce((s: number, r: any) => s + Number(r.amount), 0);
-  const net = grandInbound - grandOutbound;
-  const hdr = ['Direction', 'Payment #', 'Date', 'Partner', 'Method', 'Amount', 'Reference'];
+const MOVEMENT_COLUMNS: Array<ReportColumn<CashMovementRow>> = [
+  numbered('entry', tx('Entry #'), (r) => r.entryNumber),
+  words('date', tx('Date'), (r) => localDayOf(r.date), 'whitespace-nowrap'),
+  words('description', tx('Description'), (r) => r.description),
+  words('counterparty', tx('Counterparty'), (r) => r.counterparties.map((c) => c.name).join(', ')),
+  words('account', tx('Account'), (r) => `${r.accountCode} ${r.accountName}`),
+  words('category', tx('Category'), (r) => r.categoryLabel),
+  amounts('in', tx('Money in'), (r) => r.inflow, 'text-emerald-600'),
+  amounts('out', tx('Money out'), (r) => r.outflow, 'text-rose-600'),
+];
 
+const CashFlowDetailedTab: React.FC<TabProps> = ({ range, onRange }) => {
+  const query = useCashMovements(range);
+  const [side, setSide] = useState<'all' | 'in' | 'out'>('all');
   return (
     <div className="space-y-4">
-      <DateRange fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <QuickPresets fromDate={fromDate} setFromDate={setFromDate} toDate={toDate} setToDate={setToDate} />
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard title={tx('Inbound (Receipts)')} value={fmt(grandInbound)} sub={`${inboundRows.length} payments`} icon={TrendingUp} />
-        <StatCard title={tx('Outbound (Payments)')} value={fmt(grandOutbound)} sub={`${outboundRows.length} payments`} icon={TrendingDown} />
-        <StatCard title={tx('Net Cash Flow')} value={fmt(net)} sub="Inbound − Outbound" icon={Wallet} accent={net >= 0} />
-      </div>
-      <div className="flex items-center gap-2 flex-wrap">
-        <button className={'pos-reports-tab ' + (direction === 'inbound' ? 'active' : '')} onClick={() => setDirection('inbound')}>
-          <TrendingUp className="h-3.5 w-3.5 inline mr-1" /> {tx('Inbound (')}{inboundRows.length})
-        </button>
-        <button className={'pos-reports-tab ' + (direction === 'outbound' ? 'active' : '')} onClick={() => setDirection('outbound')}>
-          <TrendingDown className="h-3.5 w-3.5 inline mr-1" /> {tx('Outbound (')}{outboundRows.length})
-        </button>
-        {visibleRows.length > 0 && (
-          <div className="ml-auto flex gap-1">
-            <Button variant="outline" size="sm" onClick={() => {
-              const data = visibleRows.map((r: any) => [r.direction, r.paymentNumber, r.paymentDate, r.partnerName, r.paymentMethod, String(Number(r.amount).toFixed(2)), r.reference ?? '']);
-              exportCSV(`cash-flow-${direction}-${fromDate}-${toDate}.csv`, hdr, data);
-            }}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-            <Button variant="outline" size="sm" onClick={() => {
-              const data = visibleRows.map((r: any) => [r.direction, r.paymentNumber, r.paymentDate, r.partnerName, r.paymentMethod, fmt(r.amount), r.reference ?? '']);
-              exportPDF(`cash-flow-${direction}-${fromDate}-${toDate}.pdf`, `Cash Flow ${direction === 'inbound' ? 'Inbound' : 'Outbound'} — ${fromDate} → ${toDate}`, hdr, data);
-            }}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
-          </div>
-        )}
-      </div>
-      <div className="pos-report-card">
-        <h3>{direction === 'inbound' ? tx('Inbound Payments') : tx('Outbound Payments')} — {fromDate} → {toDate}</h3>
-        {isLoading ? <p className="text-sm text-slate-500">{tx('Loading…')}</p> : null}
-        {visibleRows.length === 0 && !isLoading ? <p className="text-sm text-slate-500">{tx('No payments in this date range.')}</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left border-b border-slate-200 text-slate-600">
-                <th className="py-2 pr-3">{tx('Payment #')}</th><th className="py-2 pr-3">{tx('Date')}</th><th className="py-2 pr-3">{tx('Partner')}</th>
-                <th className="py-2 pr-3">{tx('Method')}</th><th className="py-2 pr-3 text-right">{tx('Amount')}</th><th className="py-2 pr-3">{tx('Reference')}</th>
-              </tr></thead>
-              <tbody>{visibleRows.map((r: any) => (
-                <tr key={r.id} className="border-b border-slate-100">
-                  <td className="py-2 pr-3 font-mono text-sm">{r.paymentNumber}</td>
-                  <td className="py-2 pr-3 text-sm">{r.paymentDate}</td>
-                  <td className="py-2 pr-3">{r.partnerName}</td>
-                  <td className="py-2 pr-3 text-sm capitalize">{r.paymentMethod}</td>
-                  <td className={'py-2 pr-3 text-right font-mono font-bold ' + (r.direction === 'inbound' ? 'text-emerald-600' : 'text-rose-600')}>{fmt(r.amount)}</td>
-                  <td className="py-2 pr-3 text-sm text-slate-500">{r.reference ?? '—'}</td>
-                </tr>
-              ))}</tbody>
-              <tfoot><tr className="border-t-2 border-slate-300 font-bold text-slate-800">
-                <td className="py-2 pr-3" colSpan={4}>{direction === 'inbound' ? tx('Total Inbound') : tx('Total Outbound')} ({visibleRows.length} {tx('payments)')}</td>
-                <td className={'py-2 pr-3 text-right font-mono ' + (direction === 'inbound' ? 'text-emerald-600' : 'text-rose-600')}>{fmt(direction === 'inbound' ? grandInbound : grandOutbound)}</td>
-                <td className="py-2 pr-3" />
-              </tr></tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+      <PeriodBar range={range} onRange={onRange} />
+      <Answer query={query}>{({ rows, summary, tooMany }) => {
+        const moved = Number(summary.internalMoved ?? 0) ? `${tx('Moved between your accounts:')} ${fmt(summary.internalMoved)}` : undefined;
+        const sides = [
+          { id: 'all' as const, label: tx('All'), count: summary.movementCount },
+          { id: 'in' as const, label: tx('Money in'), count: summary.inflowCount },
+          { id: 'out' as const, label: tx('Money out'), count: summary.outflowCount },
+        ];
+        return (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard title={tx('Opening Cash')} value={fmt(summary.openingBalance)} sub={ofWhichOld(summary.oldBalances, fmt)} icon={Wallet} />
+              <StatCard title={tx('Money in')} value={fmt(summary.cashIn)} sub={moved} icon={TrendingUp} />
+              <StatCard title={tx('Money out')} value={fmt(summary.cashOut)} sub={moved} icon={TrendingDown} />
+              <StatCard title={tx('Closing Cash')} value={fmt(summary.closingBalance)} sub={`${tx('Net Change')}: ${fmt(summary.netChange)}`} icon={Wallet} accent />
+            </div>
+            {tooMany ? <TooMany rows={tooMany} /> : (
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {sides.map((s) => (
+                    <button key={s.id} className={'pos-reports-tab ' + (side === s.id ? 'active' : '')} onClick={() => setSide(s.id)}>
+                      {s.label} ({s.count})
+                    </button>
+                  ))}
+                </div>
+                <ReportTable<CashMovementRow>
+                  title={`${tx('Cash Movements')} — ${period(range)}`}
+                  note={tx('Every movement of money in your cash, bank and mobile-money accounts — what it was, where it went and why.')}
+                  rows={side === 'all' ? rows : rows.filter((r) => r.direction === side)}
+                  columns={MOVEMENT_COLUMNS} rowKey={(r) => r.id} initialSortKey="date"
+                  exportName={fileName('cash-movements', range)} emptyMessage={tx('No cash movements match these filters')}
+                />
+              </>
+            )}
+          </>
+        );
+      }}</Answer>
     </div>
   );
 };
@@ -603,14 +445,14 @@ const CashFlowDetailedTab: React.FC<{
 
 type ReportTab = 'sales' | 'items' | 'expenses' | 'purchases' | 'cf-summary' | 'cf-detailed';
 
-/** Tab order, with the catalog id each one is configured under. */
-const CENTER_TABS: Array<{ id: ReportTab; label: string }> = [
-  { id: 'sales', label: tx('Sales Report') },
-  { id: 'items', label: tx('Item Sales') },
-  { id: 'expenses', label: tx('Expenses') },
-  { id: 'purchases', label: tx('Purchases') },
-  { id: 'cf-summary', label: tx('Cash Flow Summary') },
-  { id: 'cf-detailed', label: tx('Cash Flow Detailed') },
+/** Tab order, with the catalog id each one is configured under and the permission its figures need. */
+const CENTER_TABS: Array<{ id: ReportTab; label: string; permission: string }> = [
+  { id: 'sales', label: tx('Sales Report'), permission: 'pos:reports' },
+  { id: 'items', label: tx('Item Sales'), permission: 'pos:reports' },
+  { id: 'expenses', label: tx('Expenses'), permission: 'expense:read' },
+  { id: 'purchases', label: tx('Purchases'), permission: 'purchase_order:read' },
+  { id: 'cf-summary', label: tx('Cash Flow Summary'), permission: 'report:accounting' },
+  { id: 'cf-detailed', label: tx('Cash Flow Detailed'), permission: 'account:read' },
 ];
 
 const ReportCenterPage: React.FC = () => {
@@ -633,21 +475,14 @@ const ReportCenterPage: React.FC = () => {
     }
   }, [visibleTabs, tab]);
 
-  const [salesFrom, setSalesFrom] = useState(todayIso());
-  const [salesTo, setSalesTo] = useState(todayIso());
-  const [salesOrderType, setSalesOrderType] = useState<string | undefined>();
-  const [itemsFrom, setItemsFrom] = useState(todayIso());
-  const [itemsTo, setItemsTo] = useState(todayIso());
-  const [itemsCategoryId, setItemsCategoryId] = useState<string | undefined>();
-  const [itemsOrderType, setItemsOrderType] = useState<string | undefined>();
-  const { data: categories } = useCategories();
-  const [expFrom, setExpFrom] = useState(todayIso());
-  const [expTo, setExpTo] = useState(todayIso());
-  const [expCategoryId, setExpCategoryId] = useState('');
-  const [poFrom, setPoFrom] = useState(todayIso());
-  const [poTo, setPoTo] = useState(todayIso());
-  const [cfFrom, setCfFrom] = useState(todayIso());
-  const [cfTo, setCfTo] = useState(todayIso());
+  // One period for all tabs: figures side by side are of the same days.
+  const [range, setRange] = useState<ReportRange>({ fromDate: localDay(), toDate: localDay() });
+  const [orderType, setOrderType] = useState('');
+  const [itemCategory, setItemCategory] = useState('');
+  const [expenseCategory, setExpenseCategory] = useState('');
+  const shop = counterShop(usePosSettings().data?.posMode);
+  const chosen = { range, onRange: setRange };
+  const needed = CENTER_TABS.find((t) => t.id === tab)!.permission;
 
   return (
     <div className="pos-reports-shell">
@@ -663,15 +498,13 @@ const ReportCenterPage: React.FC = () => {
         </div>
       </div>
       {denied ? (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-700">
-          {tx('You don\'t have')} <code>report:accounting</code> {tx('permission.')}
-        </div>
+        <NoPermission permission="report:accounting" />
       ) : noneVisible ? (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-slate-700">
           {tx('No reports are enabled for your role. An administrator can enable them under Settings → Report Permissions.')}
         </div>
       ) : (
-        <>
+        <ShopReports.Provider value={shop}>
           <div className="pos-reports-tabs pos-reports-tabs-wide">
             {visibleTabs.map((t) => (
               <button
@@ -683,13 +516,14 @@ const ReportCenterPage: React.FC = () => {
               </button>
             ))}
           </div>
-          {tab === 'sales' && <SalesReportTab fromDate={salesFrom} setFromDate={setSalesFrom} toDate={salesTo} setToDate={setSalesTo} orderType={salesOrderType} setOrderType={setSalesOrderType} />}
-          {tab === 'items' && <ItemsReportTab fromDate={itemsFrom} setFromDate={setItemsFrom} toDate={itemsTo} setToDate={setItemsTo} categoryId={itemsCategoryId} setCategoryId={setItemsCategoryId} orderType={itemsOrderType} setOrderType={setItemsOrderType} categories={categories ?? []} />}
-          {tab === 'expenses' && <ExpensesReportTab fromDate={expFrom} setFromDate={setExpFrom} toDate={expTo} setToDate={setExpTo} categoryId={expCategoryId} setCategoryId={setExpCategoryId} />}
-          {tab === 'purchases' && <PurchasesReportTab fromDate={poFrom} setFromDate={setPoFrom} toDate={poTo} setToDate={setPoTo} />}
-          {tab === 'cf-summary' && <CashFlowSummaryTab fromDate={cfFrom} setFromDate={setCfFrom} toDate={cfTo} setToDate={setCfTo} />}
-          {tab === 'cf-detailed' && <CashFlowDetailedTab fromDate={cfFrom} setFromDate={setCfFrom} toDate={cfTo} setToDate={setCfTo} />}
-        </>
+          {!permissions.includes(needed) ? <NoPermission permission={needed} />
+            : tab === 'sales' ? <SalesReportTab {...chosen} orderType={orderType} onOrderType={setOrderType} />
+            : tab === 'items' ? <ItemsReportTab {...chosen} orderType={orderType} onOrderType={setOrderType} categoryId={itemCategory} onCategory={setItemCategory} />
+            : tab === 'expenses' ? <ExpensesReportTab {...chosen} categoryId={expenseCategory} onCategory={setExpenseCategory} />
+            : tab === 'purchases' ? <PurchasesReportTab {...chosen} />
+            : tab === 'cf-summary' ? <CashFlowSummaryTab {...chosen} />
+            : <CashFlowDetailedTab {...chosen} />}
+        </ShopReports.Provider>
       )}
     </div>
   );

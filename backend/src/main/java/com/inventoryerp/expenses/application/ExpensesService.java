@@ -247,7 +247,7 @@ public class ExpensesService {
 
     // ------------------------------------------------------------------ reads
 
-    /** {@code {data, total, page, limit}} (limit default 15, max 200). */
+    /** {@code {data, total, page, limit}} (limit default 15, max 200); the id settles the order of equal times. */
     @Transactional(readOnly = true)
     public Map<String, Object> list(Map<String, String> q) {
         int page = Math.max(1, JsNumbers.orDefault(q.get("page"), 1));
@@ -287,7 +287,7 @@ public class ExpensesService {
             params.addAll(List.of(like, like, like, like));
         }
         List<Map<String, Object>> rows = SqlRows.list(Expense.class, jdbc.sql("SELECT * FROM \"Expense\" WHERE" + where
-                + " ORDER BY \"createdAt\" DESC LIMIT " + limit + " OFFSET " + (page - 1) * limit).params(params));
+                + " ORDER BY \"createdAt\" DESC, id LIMIT " + limit + " OFFSET " + (page - 1) * limit).params(params));
         for (Map<String, Object> r : rows) {
             r.put("category", category(r.get("categoryId")));
         }

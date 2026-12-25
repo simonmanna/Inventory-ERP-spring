@@ -47,5 +47,15 @@ class CashFlowAllocationIT extends AccountingFixtures {
         assertMoney(flow, "closingCash", "35");
         assertMoney(flow, "actualClosingCash", "35");
         assertThat(flow.get("reconciled").asBoolean()).isTrue();
+
+        // The Report Center shows the movements beside the statement: the same change, net cash flow and rate effect.
+        JsonNode moved = okAs(b, 200, "GET", "/accounts/cash-flow/report?from=" + day + "&to=" + day, null)
+                .get("summary");
+        assertMoney(moved, "openingBalance", "0");
+        assertMoney(moved, "cashIn", "235");
+        assertMoney(moved, "cashOut", "200");
+        assertMoney(moved, "internalMoved", "95");
+        assertMoney(moved, "netChange", "35");
+        assertMoney(moved, "closingBalance", "35");
     }
 }

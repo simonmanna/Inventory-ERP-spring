@@ -439,7 +439,10 @@ public class PurchaseOrdersService {
                 + name + " ON true" : " LEFT JOIN (" + facts + ") " + name + " ON " + on;
     }
 
-    /** Paged orders (latest order date first) with the supplier's id and name and where the payment stands. */
+    /**
+     * Paged orders (latest order date first, the id settles equal times) with the supplier's id and name and where the
+     * payment stands.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> list(ListQuery q) {
         int page = Math.max(1, q.page() == 0 ? 1 : q.page());
@@ -493,8 +496,8 @@ public class PurchaseOrdersService {
         rowParams.addAll(List.of(org(), org()));
         List<Map<String, Object>> data = new ArrayList<>();
         for (Map<String, Object> row : jdbc.sql(withPayment("SELECT * FROM \"PurchaseOrder\" WHERE" + where
-                + " ORDER BY \"orderDate\" DESC LIMIT " + pageSize + " OFFSET " + (page - 1) * pageSize, true)
-                + " ORDER BY \"orderDate\" DESC").params(rowParams).query().listOfRows()) {
+                + " ORDER BY \"orderDate\" DESC, id LIMIT " + pageSize + " OFFSET " + (page - 1) * pageSize, true)
+                + " ORDER BY \"orderDate\" DESC, id").params(rowParams).query().listOfRows()) {
             Map<String, Object> po = SqlRows.as(PurchaseOrder.class, row);
             po.put("toPay", row.get("toPay"));
             po.put("paymentState", row.get("paymentState"));

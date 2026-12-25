@@ -2728,3 +2728,15 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
 - [x] The list of orders follows the supplier bill (2026-12-25): additive `paymentState` and `toPay` on its rows and the
   filter `paymentState`; "On the supplier bill" without a Pay button instead of "Unpaid"
 - Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
+
+## Report Center page (2026-12-25; web, no new routes or migrations)
+
+See `docs/spec/accounting.md`, "Report Center page".
+
+- [x] In every tab the cards, the count, the total and the files come from the same rows, read to the end of the list
+- [x] The PDF files end with the line of totals, also those of the POS reports (same table)
+- [x] Expenses leave out what was voided or never approved; purchases leave out drafts and cancelled orders and take other
+  currencies at the rate on the order; the cash flow in detail comes from the books and agrees with its summary
+- [x] A refused or failed report says so instead of looking empty
+- [x] `GET /expenses` and `GET /procurement/purchase-orders`: rows of the same time keep one order over the pages
+- Tests: `PagedListOrderIT`, `report-rows.test.ts`
