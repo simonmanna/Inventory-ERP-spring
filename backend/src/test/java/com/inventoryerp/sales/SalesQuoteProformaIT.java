@@ -341,6 +341,19 @@ class SalesQuoteProformaIT extends ApiTestSupport {
             // A partial update keeps the other choices; a blank name returns to the company settings name.
             ok(200, "PUT", "/sales/settings", Map.of("quoteLayout", Map.of("companyName", "")));
             assertThat(pdfText(quotationPdf(id, ""))).contains(orgName, "PRICE OFFER");
+
+            // Letterhead style: customer block, delivery place, prices before tax (an 18 % inclusive price prints net).
+            String tax = UUID.randomUUID().toString();
+            jdbc.sql("INSERT INTO \"Tax\" (id, \"organizationId\", name, type, rate, \"updatedAt\") VALUES (?, ?, ?,"
+                    + " 'vat', 18, now())").params(tax, demoOrg, "LH VAT " + sfx).update();
+            ok(200, "PUT", "/sales/settings", Map.of("quoteLayout", Map.of("template", "letterhead")));
+            String taxed = quote(Map.of("deliveryAddress", "Site 12", "lines", List.of(Map.of("productId", product,
+                    "quantity", 2, "unitPrice", 118, "taxId", tax, "taxInclusive", true)))).get("id").asString();
+            String form = pdfText(quotationPdf(taxed, ""));
+            assertThat(form).contains("BILL TO:", "SG3 cust " + sfx, "g3@example.test", "Site 12", "SUBTOTAL:", "200",
+                    "VAT 18%", "36", "236").doesNotContain("118");
+            assertThat(pdfText(layoutPreview(Map.of("layout", Map.of("title", "LH DRAFT"))))).contains("LH DRAFT",
+                    "BILL TO:");
         } finally {
             jdbc.sql("UPDATE \"SalesSettings\" SET \"quoteLayout\" = '{}'::jsonb WHERE \"organizationId\" = ?")
                     .param(demoOrg).update();
