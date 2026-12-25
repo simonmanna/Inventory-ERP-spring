@@ -13,7 +13,7 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { money, date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
-import { PaymentTypeTag, PoStatusPill, PO_PAYMENT_STATUS_LABELS } from './po-ui';
+import { isPoPayable, PaymentTypeTag, PoStatusPill, PO_PAYMENT_STATUS_LABELS, PO_PAYMENT_TYPE_LABELS } from './po-ui';
 
 interface PurchaseOrder {
   id: string;
@@ -31,12 +31,12 @@ interface PurchaseOrder {
   currencyCode: string;
 }
 
-/** Status tabs; each maps to the list route's own filters (status, paymentType, paymentStatus). */
+/** Status tabs; each maps to the list route's own filters. To pay = goods received, not billed and not fully paid. */
 const TABS: Array<{ key: string; label: string; filter: Record<string, string> }> = [
   { key: '', label: tx('All'), filter: {} },
   { key: 'active', label: tx('To receive'), filter: { status: 'active' } },
   { key: 'partially_received', label: tx('Partially received'), filter: { status: 'partially_received' } },
-  { key: 'to_pay', label: tx('To pay'), filter: { status: 'received', paymentType: 'credit', paymentStatus: 'not_paid' } },
+  { key: 'to_pay', label: tx('To pay'), filter: { toPay: 'true' } },
   { key: 'received', label: tx('Received'), filter: { status: 'received' } },
   { key: 'cancelled', label: tx('Cancelled'), filter: { status: 'cancelled' } },
 ];
@@ -116,14 +116,11 @@ export function PurchaseOrdersPage() {
           ))}
         </div>
         <SearchInput value={searchInput} onChange={setSearchInput} placeholder={tx('Number, supplier, description…')} />
-        <select aria-label={tx('Payment type')} className={selectCls} value={paymentType} onChange={(e) => set('type', e.target.value)}
-          disabled={def.key === 'to_pay'}>
+        <select aria-label={tx('Payment type')} className={selectCls} value={paymentType} onChange={(e) => set('type', e.target.value)}>
           <option value="">{tx('All types')}</option>
-          <option value="cash">{tx('Cash')}</option>
-          <option value="credit">{tx('Credit')}</option>
+          {Object.entries(PO_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <select aria-label={tx('Payment status')} className={selectCls} value={paymentStatus} onChange={(e) => set('pay', e.target.value)}
-          disabled={def.key === 'to_pay'}>
+        <select aria-label={tx('Payment status')} className={selectCls} value={paymentStatus} onChange={(e) => set('pay', e.target.value)}>
           <option value="">{tx('All payments')}</option>
           <option value="not_paid">{tx('Unpaid')}</option>
           <option value="partial">{tx('Partial')}</option>
@@ -151,7 +148,8 @@ export function PurchaseOrdersPage() {
             {isLoading && <tr><td colSpan={8} className="p-3"><Skeleton className="h-32 w-full" /></td></tr>}
             {rows.map((po) => {
               const canReceive = (po.status === 'active' || po.status === 'partially_received') && has(P.receive);
-              const canPay = po.status === 'received' && po.paymentType === 'credit' && po.paymentStatus !== 'paid' && has(P.pay);
+              // A partly received order may be paid up to date: the To pay tab lists exactly those with something due.
+              const canPay = (def.key === 'to_pay' || (isPoPayable(po) && po.status !== 'partially_received')) && has(P.pay);
               return (
                 <tr key={po.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`/procurement/purchase-orders/${po.id}`)}>
                   <td className="px-3 py-2 font-medium">{po.orderNumber}</td>
@@ -165,13 +163,11 @@ export function PurchaseOrdersPage() {
                   <td className="px-3 py-2 text-xs">
                     <span className="inline-flex items-center gap-1.5">
                       <PaymentTypeTag type={po.paymentType} />
-                      {po.paymentType === 'credit'
-                        ? <span>{PO_PAYMENT_STATUS_LABELS[po.paymentStatus ?? 'not_paid'] ?? po.paymentStatus}</span>
-                        : po.status === 'received' && <span className="text-muted-foreground">{tx('Auto-paid')}</span>}
+                      <span>{PO_PAYMENT_STATUS_LABELS[po.paymentStatus ?? 'not_paid'] ?? po.paymentStatus}</span>
                     </span>
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{money(po.totalAmount, po.currencyCode ?? orgCurrency)}</td>
-                  <td className="px-3 py-1.5 text-right">
+                  <td className="space-x-1.5 whitespace-nowrap px-3 py-1.5 text-right">
                     {canReceive && (
                       <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); navigate(`/procurement/purchase-orders/${po.id}/receive`); }}>
                         <Truck className="mr-1 h-3.5 w-3.5" />{tx('Receive')}

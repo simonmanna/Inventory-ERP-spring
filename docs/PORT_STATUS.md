@@ -2714,3 +2714,13 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   balance without a due date is never overdue (`cashflow-3`); sales facts follow main's report filter and a return lowers a
   customer's sales. Spec DC-RULE-8 and section "Main merged in". Tests `DecisionInsightIT.supplierPriceRise`,
   `DecisionIntelligenceIT.customerScore`, `CustomerScoringTest`, `PlanningEnginesTest`.
+
+## Purchases: payment timing and method (2026-12-24, V887_1; deviation, pending owner review)
+
+Additive: `GET /api/v1/procurement/purchase-orders/payment-accounts`, the list filter `toPay`, the pay field `accountId`
+and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`, "Payment timing and method".
+
+- [x] Receiving never pays: a payment is recorded when it is made, on orders of either payment type
+- [x] A payment keeps its method and the account the money left
+- [x] Web: the two payment types by name, the payment step after a receipt, "To pay" for every open order
+- Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
