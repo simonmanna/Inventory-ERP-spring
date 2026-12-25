@@ -950,3 +950,77 @@ export const useUpdateDecision = (id: string) => {
     onSettled: () => invalidateDecisions(qc, id),
   });
 };
+
+// ------------------------------------------------------------------ DC-7 advisor and executive brief
+
+export type AdvisorIntent = 'health' | 'cash' | 'profit' | 'actions' | 'forecast' | 'stock' | 'customers' | 'decisions' | 'help';
+export type NarrativeStatus = 'off' | 'ok' | 'rejected' | 'refused' | 'error' | 'limit';
+export interface AdvisorFact { label: string; value: Decimal | null; unit: string | null; category: 'aggregates' | 'products' | 'customers'; ref: string | null }
+export interface AdvisorCard {
+  intent: AdvisorIntent; answer: string; data: AdvisorFact[]; impact: string | null; assumptions: string[];
+  recommendation: string | null; confidence: 'none' | 'low' | 'medium' | 'high'; links: { label: string; to: string }[];
+  asOf: string | null; narrative: string | null; narrativeStatus: NarrativeStatus; narrativeNote: string | null; engineVersion: string;
+}
+export type AdvisorCategory = 'aggregates' | 'products' | 'customers';
+export interface AdvisorSettings {
+  enabled: boolean; provider: 'anthropic' | 'openai_compatible'; baseUrl: string | null; model: string | null; keyConfigured: boolean;
+  categories: AdvisorCategory[]; retentionNote: string | null; acknowledgedAt: string | null; acknowledgedBy: string | null;
+  dailyLimit: number; defaultModel: string;
+}
+export interface AdvisorSettingsInput {
+  enabled?: boolean; provider?: string; baseUrl?: string; model?: string; apiKey?: string; categories?: AdvisorCategory[];
+  retentionNote?: string; acknowledge?: boolean; dailyLimit?: number;
+}
+export interface OutboundRecord {
+  id: string; provider: string; host: string; model: string | null; categories: AdvisorCategory[]; payloadSha256: string;
+  bytes: number; intent: AdvisorIntent; status: NarrativeStatus; createdAt: string;
+}
+
+/** Never cached: every answer is asked fresh (offline cache policy "never"). */
+export const useAskAdvisor = () =>
+  useMutation({
+    mutationFn: async (question: string) => (await api.post<AdvisorCard>('/decision/advisor/ask', { question })).data,
+  });
+
+export const useAdvisorSettings = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['decision-advisor-settings'],
+    queryFn: async () => (await api.get<AdvisorSettings>('/decision/advisor/settings')).data,
+    enabled,
+  });
+
+export const useSaveAdvisorSettings = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: AdvisorSettingsInput) => (await api.put<AdvisorSettings>('/decision/advisor/settings', body)).data,
+    onSuccess: (s) => qc.setQueryData(['decision-advisor-settings'], s),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['decision-advisor-settings'] }),
+  });
+};
+
+export const useAdvisorOutbound = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['decision-advisor-outbound'],
+    queryFn: async () => (await api.get<OutboundRecord[]>('/decision/advisor/outbound')).data,
+    enabled,
+  });
+
+export const useBrief = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['decision-brief'],
+    queryFn: async () => (await api.get<AdvisorCard[]>('/decision/brief')).data,
+    enabled,
+  });
+
+/** Downloads the executive brief PDF. */
+export async function downloadBrief() {
+  const r = await api.get('/decision/brief/pdf', { responseType: 'blob' });
+  const url = URL.createObjectURL(r.data as Blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'executive-brief.pdf';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

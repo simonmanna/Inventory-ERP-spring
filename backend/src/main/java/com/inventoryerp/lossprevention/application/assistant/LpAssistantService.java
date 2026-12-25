@@ -1,5 +1,10 @@
 package com.inventoryerp.lossprevention.application.assistant;
 
+import com.inventoryerp.kernel.ai.AiHttp;
+import com.inventoryerp.kernel.ai.AiProvider;
+import com.inventoryerp.kernel.ai.AiProviderException;
+import com.inventoryerp.kernel.ai.AnthropicAiProvider;
+import com.inventoryerp.kernel.ai.OpenAiCompatibleProvider;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.auth.EncryptionService;

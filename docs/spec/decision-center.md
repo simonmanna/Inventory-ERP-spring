@@ -658,6 +658,101 @@ figures when its scenario is archived and purged (the run link becomes empty).
   the inbox approves with its comment. A `decision:view` reader sees no figures and cannot analyse; another company
   sees nothing; nothing posted (journal, stock ledger, payments, budgets); authorization matrices.
 
+## DC-7 AI Business Advisor and executive brief
+
+A question is routed by fixed rules to one of the read-only tools the pages use; the **answer card** (answer, figures,
+effect, assumptions, recommendation, confidence, links) comes from those tools alone and is complete without any
+model. A company may switch on an **AI narrative**: an external model then also writes a short text about the card's
+figures. The model never sees the question, record ids, or names the company did not allow, and any narrative with a
+figure that is not in what it was sent is refused. The advisor writes, posts and approves nothing; the books stay the
+only source of financial truth. Off by default; nothing is switched on anywhere by this phase. V887.
+
+The provider layer (`AiProvider`, `AiHttp`, `AiProviderException`, `AnthropicAiProvider`, `OpenAiCompatibleProvider`)
+moved from `lossprevention.application.assistant` to `kernel.ai` (named interface `ai`), unchanged; the loss-prevention
+assistant keeps its own settings, key, checks and logs and uses it from there.
+
+### Routes
+
+| Verb | Path | Permission | Status | Answer |
+|---|---|---|---|---|
+| POST | `/decision/advisor/ask` `{question}` | view + advisor | 200 | the answer card; `narrativeStatus` off / ok / rejected / refused / error / limit |
+| GET | `/decision/advisor/settings` | configure | 200 | the settings, never the key (only `keyConfigured`) |
+| PUT | `/decision/advisor/settings` `{enabled, provider, baseUrl, model, apiKey, categories, retentionNote, acknowledge, dailyLimit}` | configure | 200 | the settings after the change (blank `apiKey` removes the key and switches off) |
+| GET | `/decision/advisor/outbound` | configure | 200 | the latest 200 outbound records: provider, host, model, categories, payload SHA-256 and size, intent, result |
+| GET | `/decision/brief` | view + finance | 200 | the six cards of the executive brief |
+| GET | `/decision/brief/pdf` | view + finance | 200 | the executive brief as a PDF (audited) |
+
+Errors (verbatim): `question is required (at most 500 characters)` · `provider must be one of: anthropic,
+openai_compatible` · `model is not a valid model name` · `An OpenAI-compatible provider needs an https base URL` · `An
+OpenAI-compatible provider needs a model` · `categories must include aggregates and may add products and customers` ·
+`retentionNote is at most 1000 characters` · `dailyLimit must be between 1 and 1000` · `apiKey is too long` · `Store an
+API key before switching the advisor on` · `Record the provider's data retention and privacy terms before switching the
+advisor on` · `Confirm that the listed data may be sent to the provider to switch the advisor on` · `The stored API key
+can no longer be read; store the key again` · `The stored API key does not belong to this company; store the key again`.
+
+### Advisor (DC-ADV)
+
+- **DC-ADV-1 Routing.** Keyword rules, first match wins: actions ("what should", "today", "recommend", "priorit…",
+  "action", "next step") → cash ("cash", "runway", "liquidity", "bank") → forecast ("forecast", "predict", "next month",
+  "expect") → stock ("stock", "inventory", "reorder", "run out", "product") → customers ("customer", "credit", "debtor",
+  "churn", "pay late") → decisions ("decision", "register") → profit ("profit", "margin", "revenue", "sales", "expense",
+  "cost") → health ("health", "how are we", "doing", "score", "overall"); anything else → the help card. No model routes.
+- **DC-ADV-2 Tools.** health = DC-5 scorecard; cash = DC-0 overview balances + stored cash forecast (lowest point in 3
+  months) against the minimum cash; profit = last complete month's KPIs and change; actions = top 5 of the Action Board;
+  forecast = stored revenue forecast, 3 months with the 80 % range (withheld forecasts are not shown); stock = DC-4
+  demand counts and the 5 most urgent items; customers = DC-4 risk bands and the 5 riskiest; decisions = counts per
+  status and review due. Each tool keeps its page's permission (cash, profit, forecast: `decision:finance`; customers:
+  `decision:customers`); without it the card says so and carries no figures.
+- **DC-ADV-3 What may leave.** The payload holds the topic, the as-of date and the facts (label, value, unit). Facts are
+  tagged aggregates / products / customers; names of a category the company did not allow become aliases (product-1,
+  customer-1) and the deterministic sentences are then not sent either. Record ids, the question, the company's name and
+  staff names are never sent. Aggregates are always allowed.
+- **DC-ADV-4 Figure check.** Every number in the narrative must be a number of the payload as sent, or that number
+  rounded to 0, 1 or 2 decimals (thousands separators and a sign ignored). Anything else, including a figure the model
+  worked out itself, refuses the narrative (`rejected`, the first unsupported number in the log). Empty answers are
+  refused; a provider refusal is final; a transient failure (timeout, 408, 429, 5xx, 529) is tried once more; the card
+  is shown in every case.
+- **DC-ADV-5 Switching on.** By `decision:configure` only. Needs a stored key, the provider's data retention and privacy
+  terms written down, and `acknowledge: true` in the call that switches it on (who and when are recorded). The key is
+  encrypted together with the company id and refused in any other company. Removing the key switches it off. Every
+  change is audited (`DcAuditEvent`, without the key).
+- **DC-ADV-6 Outbound log.** Before a call, a `DcOutboundDataLog` row records provider, host, model, categories, the
+  SHA-256 and byte size of the exact payload; the payload itself is not stored.
+- **DC-ADV-7 Log and limits.** Every question is logged in `DcAdvisorLog` (intent, status, reason, SHA-256 of the card,
+  tokens, duration). At most `dailyLimit` narratives a company a day (default 50, company day); past it the card alone
+  (`limit`), no call.
+- **DC-ADV-8 Executive brief.** The cards health, profit, cash, forecast, actions and decisions, as JSON or one A4 PDF
+  (OpenPDF), from the tools only, never from a model; each PDF export is audited.
+- **DC-ADV-9 Tenancy.** All three tables under row security; another company sees no settings, logs or outbound
+  records, and a key copied from another company is refused before any call.
+
+### Screens
+
+- `/decision/advisor` — Business Advisor (`decision:view`; asking needs `decision:advisor`): question box with suggested
+  questions, the answer card (figures table, effect, recommendation, assumptions, confidence, links), the narrative box
+  with its check result; "Executive brief (PDF)" for `decision:finance`. For `decision:configure`: the AI narrative
+  settings (provider, model, base URL, key, data categories, provider terms, daily limit, acknowledgement, switch on /
+  off) and the outbound-data log. The settings and log query keys are `never` in the offline cache policy.
+
+### Gate evidence (DC-7)
+
+- Unit: routing of 9 questions; payload with only aggregates allowed contains no customer or product name, no id and no
+  deterministic sentence, with aliases customer-1 / product-1; products allowed → product names only; the figure check
+  accepts 74,000 / 12.35 / 2,500 from 74000.00 / 12.3456 / −2500 and refuses a computed margin (20) and an invented 2 400;
+  the brief PDF renders (`%PDF-`).
+- API (`DecisionAdvisorIT`, 6 months: revenue 10 000, cost of sales 6 000, salaries 2 000; cash 62 000): with the advisor
+  off, "How is cash?" → card "Cash and bank are 30000…" from the books, no outbound record, no provider call, both
+  questions logged; switching on refused without key, without terms, without acknowledgement, with a non-aggregate-only
+  category list or an http base URL, nothing stored; after switching on, the key is not in the row or the audit trail;
+  removing the key switches off. A narrative quoting 10,000 and 2,000 is shown; the provider received no question, id or
+  company name; the outbound record's SHA-256 and size equal the facts block the provider received. "will reach 2,400" →
+  rejected ("states 2400, which is not in the data"), card unchanged. 503 then an answer → shown after 2 calls; a
+  refusal → refused; 401 → error after 1 call; the 6th narrative of the day → limit without a call. A key copied into
+  another company → refused before any call, nothing logged there. Advisor permission alone → cash and customer cards
+  without figures; `decision:view` alone → 403 on ask and brief; authorization matrix. Brief: 6 cards (profit 10 000,
+  cash 62 000) and a PDF, export audited. Nothing posted (journal, stock ledger, payments, budgets).
+- Loss prevention unchanged: `LpAssistantIT` and `LpAssistantProvidersTest` green after the move to `kernel.ai`.
+
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 
 Checked with read-only queries on the live database, company DEMO:
@@ -690,6 +785,9 @@ Checked with read-only queries on the live database, company DEMO:
 | DEV-15 | Capital allocation uses exact dynamic programming on a step grid for every curve shape instead of greedy marginal allocation for concave curves plus a bounded search otherwise. | One method is simpler to test and is exact on the grid in both cases (equal to greedy for concave curves); 12 options × 400 steps stay well under a second. | open |
 | DEV-16 | Monte Carlo draws levers of the business scenario engine; sales → receivables / stock links through DSO / DIO are not drawn (cash = today's cash plus monthly net profit). | The cash-flow engine is a separate model (DC-CF); drawing it per iteration is a later step if the owner wants it. | open |
 | DEV-17 | Optimization of discounts or prices per product under margin limits is not a separate DC-6 optimizer; DC-1's pricing simulator already finds the best discount and the price for a target margin (DC-PRC-5/6). | No duplicate engine. | open |
+| DEV-18 | The advisor's answer cards, assumptions and recommendations are English sentences built on the server; the screen around them is translated (am/ar). | One wording that the figure check and the PDF share; translated cards are a later step if the owner wants them. | open |
+| DEV-19 | Questions are routed by fixed keyword rules to 8 tools, not by a model choosing tools. | A model choosing tools would make the deterministic answer depend on the model; the plan requires the card to work without one. | open |
+| DEV-20 | The executive brief is a download (JSON and PDF); it is not e-mailed on a monthly schedule. | A scheduled send is a small later step on the existing mail service once the owner wants it. | open |
 | DEV-2 | `ReportEngine.readContext` builds a report context without the report permission check. | The Decision Center has its own permissions; a user with `decision:finance` but no report-centre permission must still see the overview. Read-only. | open |
 
 ## Owner sign-off table
@@ -733,6 +831,9 @@ Developers propose; the owner decides.
 | Monte Carlo limits (DC-MC-1) | 100–10 000 draws, 10 variables, default seed 1 | open |
 | Action Board rules, effect and rank (DC-ACT-2/3/4) | as DC-ACT-2..4 | open |
 | Who receives "decisions due for review" (DC-DEC-7) | `decision:approve` | open |
-| Data categories allowed to an external LLM (DC-7) | aggregates only | open |
+| Data categories allowed to an external LLM (DC-ADV-3) | aggregates only by default; products and customers only when the company ticks them | open |
+| AI narrative provider and activation (DC-ADV-5) | none chosen; off for every company until the owner picks a provider | open |
+| Advisor daily limit (DC-ADV-7) | 50 narratives a company a day | open |
+| Executive brief sections (DC-ADV-8) | health, profit, cash, forecast, actions, decisions; `decision:finance` | open |
 | Forecasts visible outside finance? | no | open |
 | Demo history for the DC-3 gate | see DEMO data assessment | open |

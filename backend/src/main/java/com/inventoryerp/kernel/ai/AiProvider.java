@@ -1,4 +1,4 @@
-package com.inventoryerp.lossprevention.application.assistant;
+package com.inventoryerp.kernel.ai;
 
 /**
  * AI-6 (ADR-S102): one text completion from an external model. Implementations hold no state; the organization's

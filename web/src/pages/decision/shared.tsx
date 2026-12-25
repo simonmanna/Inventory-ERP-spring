@@ -138,6 +138,7 @@ export function useDecisionRights() {
     requisition: has(PERMISSIONS.decision.approve) && has(PERMISSIONS.procurement.purchaseRequest.create),
     act: has(PERMISSIONS.decision.view) && has(PERMISSIONS.decision.simulate),
     decide: has(PERMISSIONS.decision.approve),
+    advisor: has(PERMISSIONS.decision.view) && has(PERMISSIONS.decision.advisor),
   };
 }
 

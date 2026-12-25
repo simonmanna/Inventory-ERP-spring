@@ -1,4 +1,4 @@
-package com.inventoryerp.lossprevention.application.assistant;
+package com.inventoryerp.kernel.ai;
 
 import java.net.URI;
 import java.net.http.HttpClient;
