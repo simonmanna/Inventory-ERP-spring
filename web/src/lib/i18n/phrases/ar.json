@@ -10347,7 +10347,7 @@
   "Manager PIN (4–8 digits)": "PIN المدير (4–8 أرقام)",
   "Manager sign-off": "اعتماد المدير",
   "Manager: {{firstName}}{{v2}}": "المدير: {{firstName}}{{v2}}",
-  "Manager's brief": "",
+  "Manager's brief": "موجز المدير",
   "manager@bar.com": "",
   "manager@cafe.com": "manager@cafe.com",
   "Mandatory for this organization or ECO type: the first order made on the new version is inspected.": "",
@@ -20718,7 +20718,7 @@
   "What the numbers say": "",
   "What the provider says": "",
   "What the video shows": "",
-  "What these numbers are saying, most urgent first.": "",
+  "What these numbers are saying, most urgent first.": "ما تقوله هذه الأرقام، الأكثر إلحاحًا أولًا.",
   "What they bought": "ماذا اشتروا",
   "What this account is used for…": "",
   "What this installation is licensed to do, and how to renew or move it.": "",
@@ -21505,7 +21505,6 @@
   "Customers pay late": "العملاء يدفعون متأخرين",
   "Days to collect a sale": "أيام تحصيل البيع",
   "Days to pay a purchase": "أيام سداد الشراء",
-  "Depreciation (no cash)": "الإهلاك (بلا نقد)",
   "Discount rate a year (%)": "معدل الخصم السنوي (%)",
   "Does an investment pay?": "هل يجدي الاستثمار؟",
   "Doubtful receivables left out": "الذمم المشكوك فيها المستبعدة",
@@ -22017,5 +22016,10 @@
   "Why did profit change?": "لماذا تغيّر الربح؟",
   "Working it out…": "جارٍ الحساب…",
   "Written by the AI from the figures above; every figure was checked against them.": "كتبه الذكاء الاصطناعي من الأرقام أعلاه؛ وتم التحقق من كل رقم مقابلها.",
-  "You do not have access to the advisor.": "ليست لديك صلاحية الوصول إلى المستشار."
+  "You do not have access to the advisor.": "ليست لديك صلاحية الوصول إلى المستشار.",
+  "costs": "التكاليف",
+  "For scenario": "للسيناريو",
+  "income": "الإيرادات",
+  "Left out as book entries without cash": "مستبعدة كقيود دفترية لا تحرّك النقد",
+  "Waiting for approval. Someone else with the right to approve decisions approves or rejects it; the person who submitted cannot.": "بانتظار الموافقة. يوافق عليه أو يرفضه شخص آخر لديه صلاحية اعتماد القرارات؛ ولا يستطيع ذلك من قدّمه."
 }

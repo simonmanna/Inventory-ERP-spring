@@ -56,12 +56,22 @@ class DcAdvisorRulesTest {
 
     @Test
     void briefRendersEveryCard() {
-        byte[] pdf = DcBriefService.render("Test Co", LocalDate.of(2026, 12, 1), List.of(card()));
+        byte[] pdf = DcBriefService.render("Test Co", LocalDate.of(2026, 12, 1), "UGX", List.of(card()));
         assertThat(new String(pdf, 0, 5, StandardCharsets.ISO_8859_1)).isEqualTo("%PDF-");
         assertThat(DcBriefService.value(new DcAdvisorService.Fact("x", new BigDecimal("74000"), "money",
                 "aggregates", null))).isEqualTo("74,000.00");
         assertThat(DcBriefService.value(new DcAdvisorService.Fact("x", new BigDecimal("12.34"), "percent",
                 "aggregates", null))).isEqualTo("12.3 %");
         assertThat(Map.of()).isEmpty();
+    }
+
+    @Test
+    void answerAmountsReadLikeThePages() {
+        assertThat(DcAdvisorService.money(new BigDecimal("31312068.01"))).isEqualTo("31,312,068");
+        assertThat(DcAdvisorService.money(new BigDecimal("-1764000.50"))).isEqualTo("-1,764,001");
+        assertThat(DcAdvisorService.money(null)).isEqualTo("—");
+        // the claim check reads such amounts back as the same number
+        assertThat(com.inventoryerp.kernel.ai.FigureCheck.numbers("Cash and bank are 31,312,068.")).contains(
+                "31312068");
     }
 }

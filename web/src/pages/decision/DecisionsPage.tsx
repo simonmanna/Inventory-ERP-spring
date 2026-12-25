@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, Plus } from 'lucide-react';
 import { tx } from '@/lib/i18n/tx';
+import { useAuthStore } from '@/stores/auth.store';
 import { date, dateTime } from '@/lib/format';
 import { apiMessage, notify } from '@/lib/notify';
 import {
@@ -206,6 +207,7 @@ export function DecisionPage() {
   const { id } = useParams();
   const q = useDecision(id);
   const d = q.data;
+  const me = useAuthStore((st) => st.user?.id);
   return (
     <div className="space-y-5 p-4 md:p-6">
       <header className="flex items-center gap-3">
@@ -230,6 +232,7 @@ export function DecisionPage() {
           {d.decision.scenarioRunId && <p className="text-sm text-muted-foreground">{tx('Expected figures come from a stored simulation run.')}</p>}
           {d.decision.recommendationId && <Link to="/decision/actions?status=registered" className="text-sm text-primary hover:underline">{tx('From the Action Board')}</Link>}
           {d.approvalPending && <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-500/40 dark:bg-amber-500/10">{tx('Waiting for approval in the approvals inbox. It is approved or rejected there.')} <Link to="/approvals" className="text-primary hover:underline">{tx('Open the approvals inbox')}</Link></p>}
+          {d.decision.status === 'submitted' && !d.approvalPending && d.submittedBy && d.submittedBy === me && <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-500/40 dark:bg-amber-500/10">{tx('Waiting for approval. Someone else with the right to approve decisions approves or rejects it; the person who submitted cannot.')}</p>}
           <Actions d={d} />
           {d.outcome && (
             <section className="space-y-1 rounded-xl border p-3 text-sm">

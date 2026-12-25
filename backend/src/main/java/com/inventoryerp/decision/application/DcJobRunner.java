@@ -59,8 +59,17 @@ public class DcJobRunner {
         } catch (DcJobs.LeaseLost lost) {
             log.warn("decision job {} lost its lease; its result was not written", job.id());
         } catch (RuntimeException err) {
-            log.error("decision job {} failed: {}", job.id(), err.toString());
-            jobs.fail(job.id(), job.token(), err.getMessage());
+            log.error("decision job {} failed", job.id(), err);
+            jobs.fail(job.id(), job.token(), userMessage(job.id(), err));
         }
+    }
+
+    /** What the pages show: a rule's own message, otherwise a plain sentence; the details stay in the server log. */
+    static String userMessage(String jobId, RuntimeException err) {
+        if ((err instanceof com.inventoryerp.shared.web.ApiException || err instanceof IllegalArgumentException)
+                && err.getMessage() != null) {
+            return err.getMessage();
+        }
+        return "The run stopped on an unexpected error. It is recorded in the server log under job " + jobId + ".";
     }
 }

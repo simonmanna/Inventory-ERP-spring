@@ -276,6 +276,49 @@ class DecisionInsightIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("DC-INS-2: a supplier's price rise on posted vendor bills is found (walkthrough: the job failed on dates)")
+    void supplierPriceRise() {
+        Company buyer = bootstrap("Buyer Co");
+        Map<String, String> a = accounts(buyer.org());
+        YearMonth s = YearMonth.from(today).minusMonths(8);
+        post(buyer.org(), a, s.atDay(1), "cash", "eq", 50_000);
+        for (int i = 0; i < 8; i++) {
+            post(buyer.org(), a, s.plusMonths(i).atDay(5), "cash", "rev", 10_000);
+        }
+        String supplier = UUID.randomUUID().toString();
+        String product = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isSupplier\", \"updatedAt\") VALUES"
+                + " (?, ?, 'S1', 'Diesel Supplier', true, now())").params(supplier, buyer.org()).update();
+        jdbc.sql("INSERT INTO \"Product\" (id, \"organizationId\", code, name, \"productType\", \"salesPrice\","
+                + " \"updatedAt\") VALUES (?, ?, 'DSL', 'Diesel', 'consumable', 0, now())").params(product, buyer.org())
+                .update();
+        YearMonth last = YearMonth.from(today).minusMonths(1);
+        int[] prices = {100, 102, 98, 100, 130};
+        for (int i = 0; i < prices.length; i++) {
+            LocalDate day = last.minusMonths(prices.length - 1 - i).atDay(10);
+            String doc = UUID.randomUUID().toString();
+            int total = prices[i] * 10;
+            jdbc.sql("INSERT INTO \"Document\" (id, \"organizationId\", \"documentNumber\", \"documentType\","
+                    + " \"partnerId\", \"issueDate\", \"dueDate\", status, subtotal, \"taxAmount\", \"totalAmount\","
+                    + " \"amountResidual\", \"updatedAt\", \"documentTypeId\", \"sourceKind\") VALUES (?, ?, ?,"
+                    + " 'vendor_bill', ?, ?, ?, 'posted', ?, 0, ?, ?, now(), (SELECT id FROM \"DocumentTypeDef\" ORDER"
+                    + " BY (code = 'vendor_bill') DESC LIMIT 1), 'manual')").params(doc, buyer.org(), "BILL-" + i,
+                    supplier, java.sql.Timestamp.valueOf(day.atTime(12, 0)), java.sql.Timestamp.valueOf(day.atTime(
+                            12, 0)), total, total, total).update();
+            jdbc.sql("INSERT INTO \"DocumentLine\" (id, \"organizationId\", \"documentId\", \"productId\","
+                    + " description, quantity, \"unitPrice\", subtotal, total) VALUES (?, ?, ?, ?, 'Diesel', 10, ?, ?,"
+                    + " ?)").params(UUID.randomUUID().toString(), buyer.org(), doc, product, prices[i], total, total)
+                    .update();
+        }
+        score(buyer.token());
+        JsonNode rise = find(call("GET", "/decision/insights", null, buyer.token()).body().get("insights"),
+                "SUPPLIER_PRICE_RISE");
+        assertThat(rise).as("price 130 against a median of 100").isNotNull();
+        assertThat(new BigDecimal(rise.get("evidence").get("risePct").asString())).isEqualByComparingTo("30");
+        assertThat(rise.get("evidence").get("day").asString()).isEqualTo(last.atDay(10).toString());
+    }
+
+    @Test
     @DisplayName("Authorization matrix: every insight and health route refuses a user without the permission")
     void authorization() {
         assertThat(assertAuthorizationMatrix(DecisionInsightController.class)).isGreaterThanOrEqualTo(1);

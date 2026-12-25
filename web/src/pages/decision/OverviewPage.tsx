@@ -185,7 +185,7 @@ export function DecisionOverviewPage() {
           </section>
           <section>
             <h2 className="mb-2 text-sm font-medium text-muted-foreground">{tx('Today')}</h2>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
               {data.balances.map((k) => (
                 <KpiCard key={k.key} label={kpiLabel(k)} value={figure(k, cur)}
                   sub={k.key === 'runwayMonths' && k.value == null ? tx('No average loss') : undefined} />

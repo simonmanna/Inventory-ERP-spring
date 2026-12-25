@@ -113,6 +113,31 @@ class PlanningEnginesTest {
         assertThat(s.doubtfulReceivables()).isEqualByComparingTo("100");
         assertThat(s.nonCashCosts()).isEqualByComparingTo("200");
         assertThat(r.warnings()).contains("DOUBTFUL_EXCLUDED");
+        assertThat(s.nonCashIncome()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("DC-CF-5: stock count gains, absorbed overhead and exchange results are book entries without cash")
+    void bookEntriesWithoutCash() {
+        BusinessState base = company();
+        List<AccountLine> lines = new java.util.ArrayList<>(base.accounts());
+        lines.add(line("SA", "Stock Adjustment Income", "other_income", "income", "5000"));
+        lines.add(line("FX", "Foreign Exchange Gain", "other_income", "income", "70"));
+        lines.add(line("SX", "Stock Adjustment Expense", "operating_expense", "fixed", "40"));
+        lines.add(line("MA", "Manufacturing Overhead Absorbed", "operating_expense", "fixed", "-30"));
+        BusinessState s = new BusinessState(1, base.asOf(), "UTC", "UGX", List.of(), base.months(), Map.of(),
+                Map.of(), List.of(), lines, base.cash(), base.receivables(), base.payables(), base.stock());
+        CashFlowEngine.Result with = CashFlowEngine.run(s, cash(null, ITEMS), null);
+        CashFlowEngine.Result without = CashFlowEngine.run(company(), cash(null, ITEMS), null);
+        // the four lines move no cash: every month is the same as without them
+        for (int i = 0; i < 4; i++) {
+            assertThat(with.months().get(i).closing()).isEqualByComparingTo(without.months().get(i).closing());
+            assertThat(with.months().get(i).otherIncome()).isEqualByComparingTo("10");
+            assertThat(with.months().get(i).operating()).isEqualByComparingTo("300");
+        }
+        // reported apart over the four months: income 4 × 5,070; costs 4 × (50 + 40 − 30)
+        assertThat(with.summary().nonCashIncome()).isEqualByComparingTo("20280");
+        assertThat(with.summary().nonCashCosts()).isEqualByComparingTo("240");
     }
 
     @Test

@@ -10347,7 +10347,7 @@
   "Manager PIN (4–8 digits)": "የሥራ አስኪያጅ PIN (4–8 አሃዞች)",
   "Manager sign-off": "የሥራ አስኪያጅ ፊርማ",
   "Manager: {{firstName}}{{v2}}": "ሥራ አስኪያጅ፦ {{firstName}}{{v2}}",
-  "Manager's brief": "",
+  "Manager's brief": "የሥራ አስኪያጁ ማጠቃለያ",
   "manager@bar.com": "",
   "manager@cafe.com": "manager@cafe.com",
   "Mandatory for this organization or ECO type: the first order made on the new version is inspected.": "",
@@ -20718,7 +20718,7 @@
   "What the numbers say": "",
   "What the provider says": "",
   "What the video shows": "",
-  "What these numbers are saying, most urgent first.": "",
+  "What these numbers are saying, most urgent first.": "እነዚህ ቁጥሮች የሚያሳዩት፣ በጣም አስቸኳዩ መጀመሪያ።",
   "What they bought": "ምን እንደገዙ",
   "What this account is used for…": "",
   "What this installation is licensed to do, and how to renew or move it.": "",
@@ -21505,7 +21505,6 @@
   "Customers pay late": "ደንበኞች ዘግይተው ይከፍላሉ",
   "Days to collect a sale": "ሽያጭ ለመሰብሰብ የሚወስዱ ቀናት",
   "Days to pay a purchase": "ግዢ ለመክፈል የሚወስዱ ቀናት",
-  "Depreciation (no cash)": "የእርጅና ቅናሽ (ጥሬ ገንዘብ የለም)",
   "Discount rate a year (%)": "ዓመታዊ የቅናሽ ተመን (%)",
   "Does an investment pay?": "ኢንቨስትመንቱ ያዋጣል?",
   "Doubtful receivables left out": "የተተዉ አጠራጣሪ ተሰብሳቢዎች",
@@ -22017,5 +22016,10 @@
   "Why did profit change?": "ትርፉ ለምን ተቀየረ?",
   "Working it out…": "እየተሰላ ነው…",
   "Written by the AI from the figures above; every figure was checked against them.": "ከላይ ካሉት አሃዞች በAI የተጻፈ፤ እያንዳንዱ አሃዝ ከነሱ ጋር ተረጋግጧል።",
-  "You do not have access to the advisor.": "ወደ አማካሪው የመግባት ፈቃድ የለዎትም።"
+  "You do not have access to the advisor.": "ወደ አማካሪው የመግባት ፈቃድ የለዎትም።",
+  "costs": "ወጪዎች",
+  "For scenario": "ለሁኔታ",
+  "income": "ገቢ",
+  "Left out as book entries without cash": "ጥሬ ገንዘብ የማያንቀሳቅሱ የሂሳብ ግቤቶች ተትተዋል",
+  "Waiting for approval. Someone else with the right to approve decisions approves or rejects it; the person who submitted cannot.": "ማጽደቅ በመጠበቅ ላይ። ውሳኔዎችን የማጽደቅ መብት ያለው ሌላ ሰው ያጸድቀዋል ወይም ውድቅ ያደርገዋል፤ ያቀረበው ሰው አይችልም።"
 }
