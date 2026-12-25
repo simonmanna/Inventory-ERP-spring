@@ -147,6 +147,11 @@ class LedgerFacts {
     }
 
     /** Open items of one side ({@code AR} / {@code AP}) at {@code asOf}, aged by due date (DC-BASE-5). */
+    /** Open items of a side ({@code AR}, {@code AP}) at {@code asOf}, as the open-items report has them. */
+    List<OpenItems.Item> openItems(ReportContext ctx, String side, LocalDate asOf) {
+        return openItems.at(ctx, side, asOf);
+    }
+
     OpenSide openSide(ReportContext ctx, String side, LocalDate asOf) {
         List<OpenItems.Item> items = openItems.at(ctx, side, asOf);
         BigDecimal total = BigDecimal.ZERO;

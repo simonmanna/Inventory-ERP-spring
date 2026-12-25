@@ -19,11 +19,13 @@ public class DcJobRunner {
 
     private final DcJobs jobs;
     private final DcForecastService forecasts;
+    private final DcIntelligenceService intelligence;
     private final ModuleAccess modules;
 
-    DcJobRunner(DcJobs jobs, DcForecastService forecasts, ModuleAccess modules) {
+    DcJobRunner(DcJobs jobs, DcForecastService forecasts, DcIntelligenceService intelligence, ModuleAccess modules) {
         this.jobs = jobs;
         this.forecasts = forecasts;
+        this.intelligence = intelligence;
         this.modules = modules;
     }
 
@@ -46,6 +48,7 @@ public class DcJobRunner {
                 }
                 switch (job.kind()) {
                     case DcForecastService.KIND -> forecasts.execute(job);
+                    case DcIntelligenceService.KIND -> intelligence.execute(job);
                     default -> throw new IllegalStateException("Unknown job kind " + job.kind());
                 }
             });

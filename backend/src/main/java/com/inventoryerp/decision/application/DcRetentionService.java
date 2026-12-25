@@ -11,7 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
  * with them), then baselines older than the retention period that are not pinned and that no scenario or run refers
  * to. Final scenarios, their runs and their baselines are kept. DC-RET-2: forecast runs superseded by a newer run of the
  * same series and first month are removed after {@link #SUPERSEDED_DAYS} days (one run per series and month stays, for
- * the forecast-against-actual record), and finished jobs after the retention period.
+ * the forecast-against-actual record), and finished jobs after the retention period. DC-RET-3: scoring jobs (with
+ * their demand and customer rows) after {@link #SUPERSEDED_DAYS} days, except the newest finished one.
  */
 @Service
 public class DcRetentionService {
@@ -45,8 +46,15 @@ public class DcRetentionService {
                 + " CURRENT_TIMESTAMP - make_interval(days => ?) AND EXISTS (SELECT 1 FROM \"DcForecastRun\" n WHERE"
                 + " n.\"organizationId\" = r.\"organizationId\" AND n.\"seriesKey\" = r.\"seriesKey\" AND n.\"firstMonth\" ="
                 + " r.\"firstMonth\" AND (n.\"createdAt\", n.id) > (r.\"createdAt\", r.id))", org, SUPERSEDED_DAYS);
-        int jobs = db.update("DELETE FROM \"DcJob\" WHERE \"organizationId\" = ? AND status IN ('done', 'failed') AND"
-                + " \"createdAt\" < CURRENT_TIMESTAMP - make_interval(days => ?)", org, days);
+        // the newest finished scoring job is what the demand and customer screens show: never removed
+        String keep = "(SELECT id FROM \"DcJob\" WHERE \"organizationId\" = ? AND kind = 'scores' AND status = 'done'"
+                + " ORDER BY \"finishedAt\" DESC, id DESC LIMIT 1)";
+        int scores = db.update("DELETE FROM \"DcJob\" WHERE \"organizationId\" = ? AND kind = 'scores' AND status IN"
+                + " ('done', 'failed') AND \"createdAt\" < CURRENT_TIMESTAMP - make_interval(days => ?) AND id IS DISTINCT"
+                + " FROM " + keep, org, SUPERSEDED_DAYS, org);
+        int jobs = scores + db.update("DELETE FROM \"DcJob\" WHERE \"organizationId\" = ? AND status IN ('done',"
+                + " 'failed') AND \"createdAt\" < CURRENT_TIMESTAMP - make_interval(days => ?) AND id IS DISTINCT FROM "
+                + keep, org, days, org);
         Map<String, Integer> out = new LinkedHashMap<>();
         out.put("scenarios", scenarios);
         out.put("baselines", baselines);

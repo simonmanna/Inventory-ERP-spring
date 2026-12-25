@@ -60,4 +60,16 @@ class DecisionIsolationTest {
         noClasses().that().resideInAPackage("com.inventoryerp.decision..").should().callMethodWhere(change)
                 .check(CLASSES);
     }
+
+    @Test
+    @DisplayName("DC-DEM-6: decision only creates draft purchase requests: never submits, approves or converts one")
+    void draftRequisitionsOnly() {
+        com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaMethodCall> change =
+                com.tngtech.archunit.base.DescribedPredicate.describe("a PurchaseRequestsService call other than"
+                        + " create", c -> c.getTargetOwner().getFullName().equals(
+                                "com.inventoryerp.procurement.application.PurchaseRequestsService")
+                                && !c.getName().equals("create"));
+        noClasses().that().resideInAPackage("com.inventoryerp.decision..").should().callMethodWhere(change)
+                .check(CLASSES);
+    }
 }

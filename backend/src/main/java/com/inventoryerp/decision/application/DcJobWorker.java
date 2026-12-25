@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 /**
  * The scheduled side of the Decision Center jobs: polls the queue (several instances may poll; each job goes to one,
  * SKIP LOCKED), recovers expired leases (DC-JOB-3) and queues the nightly forecast of every company that uses the
- * module (DC-FC-9).
+ * module (DC-FC-9) and the nightly scoring of demand and customers (DC-DEM, DC-CUS).
  */
 @Component
 @ConditionalOnExpression("${app.jobs.enabled:true} and ${app.modules.decision:false}")
@@ -28,15 +28,17 @@ public class DcJobWorker {
     private final DcJobRunner runner;
     private final DcJobs jobs;
     private final DcForecastService forecasts;
+    private final DcIntelligenceService intelligence;
     private final JdbcClient jdbc;
     private final ModuleAccess modules;
     private final JobMetrics metrics;
 
-    public DcJobWorker(DcJobRunner runner, DcJobs jobs, DcForecastService forecasts, JdbcClient jdbc,
-            ModuleAccess modules, JobMetrics metrics) {
+    public DcJobWorker(DcJobRunner runner, DcJobs jobs, DcForecastService forecasts,
+            DcIntelligenceService intelligence, JdbcClient jdbc, ModuleAccess modules, JobMetrics metrics) {
         this.runner = runner;
         this.jobs = jobs;
         this.forecasts = forecasts;
+        this.intelligence = intelligence;
         this.jdbc = jdbc;
         this.modules = modules;
         this.metrics = metrics;
@@ -71,6 +73,9 @@ public class DcJobWorker {
                 TenantContext.run(TenantStore.organization(org), () -> {
                     if (modules.allowed("decision") && !jobs.active(DcForecastService.KIND)) {
                         forecasts.request(null);
+                    }
+                    if (modules.allowed("decision") && !jobs.active(DcIntelligenceService.KIND)) {
+                        intelligence.request();
                     }
                 });
             } catch (RuntimeException err) {
