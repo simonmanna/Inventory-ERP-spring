@@ -17,7 +17,7 @@ export const PO_PAYMENT_METHOD_LABELS: Record<string, string> = {
 };
 
 export const PO_PAYMENT_STATUS_LABELS: Record<string, string> = {
-  not_paid: tx('Unpaid'), paid: tx('Paid'), partial: tx('Partial'), on_bill: tx('On the supplier bill'),
+  not_paid: tx('Unpaid'), partial: tx('Partial'), paid: tx('Paid'), on_bill: tx('On the supplier bill'),
 };
 
 /** Goods were received and the order is not fully paid; what exactly is due is the server's answer (usePoPayable). */

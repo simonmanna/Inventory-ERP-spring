@@ -64,8 +64,9 @@ public final class ApOpenItemsSql {
      * {@code STOCKED_SQL} predicate of the PO pay route and of {@code GoodsReceiptsService.post}); a received service
      * line raises no AP until its bill. {@code amountResidual} is in the PO currency; {@code rate} is the receipts'
      * value-weighted rate (the PO rate before any receipt rate was recorded, 1 for a functional-currency PO), so
-     * {@code amountResidual × rate} is what AP carries. Columns: po, orderNumber, partnerId, partnerName, dueDate,
-     * issueDate, currency, branchId, amountResidual, rate. Two organisation parameters.
+     * {@code amountResidual × rate} is what AP carries. The receipt lines are joined by organisation as well, because
+     * their index starts with it: the list of orders looks up one order at a time. Columns: po, orderNumber, partnerId,
+     * partnerName, dueDate, issueDate, currency, branchId, amountResidual, rate. Two organisation parameters.
      */
     public static final String RECEIPT_VOUCHER_PAYABLES = "SELECT po.id AS po, po.\"orderNumber\", po.\"partnerId\","
             + " p.name AS \"partnerName\", v.at AS \"dueDate\", v.at AS \"issueDate\", nullif(upper(po.\"currencyCode\"),"
@@ -79,9 +80,10 @@ public final class ApOpenItemsSql {
             + " AS billed, SUM(CASE WHEN g.\"exchangeRate\" IS NOT NULL THEN l.quantity * l.\"unitCost\" *"
             + " g.\"exchangeRate\" END) / nullif(SUM(CASE WHEN g.\"exchangeRate\" IS NOT NULL THEN l.quantity *"
             + " l.\"unitCost\" END), 0) AS rate FROM \"GoodsReceiptLine\" l JOIN \"GoodsReceiptNote\" g ON g.id ="
-            + " l.\"goodsReceiptId\" JOIN \"Product\" pr ON pr.id = l.\"productId\" AND pr.\"organizationId\" ="
-            + " g.\"organizationId\" LEFT JOIN \"PurchaseOrderLine\" pl ON pl.id = l.\"purchaseOrderLineId\" WHERE"
-            + " g.\"organizationId\" = ? AND g.status::text = 'posted' AND g.\"deletedAt\" IS NULL AND"
+            + " l.\"goodsReceiptId\" AND g.\"organizationId\" = l.\"organizationId\" JOIN \"Product\" pr ON pr.id ="
+            + " l.\"productId\" AND pr.\"organizationId\" = g.\"organizationId\" LEFT JOIN \"PurchaseOrderLine\" pl ON"
+            + " pl.id = l.\"purchaseOrderLineId\" WHERE"
+            + " g.\"organizationId\" = ? AND g.status = 'posted' AND g.\"deletedAt\" IS NULL AND"
             + " g.\"purchaseOrderId\" IS NOT NULL AND pr.\"trackInventory\" AND COALESCE(pr.\"productType\"::text, '') <>"
             + " 'service' GROUP BY g.\"purchaseOrderId\") v JOIN \"PurchaseOrder\" po ON po.id = v.po JOIN"
             + " \"Organization\" org ON org.id = po.\"organizationId\" LEFT JOIN \"Partner\" p ON p.id = po.\"partnerId\""

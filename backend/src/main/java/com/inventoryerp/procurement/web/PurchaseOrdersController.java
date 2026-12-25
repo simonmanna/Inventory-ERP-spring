@@ -140,11 +140,11 @@ public class PurchaseOrdersController {
             @RequestParam(required = false) String status, @RequestParam(required = false) String paymentType,
             @RequestParam(required = false) String paymentStatus, @RequestParam(required = false) String partnerId,
             @RequestParam(required = false) String dateFrom, @RequestParam(required = false) String dateTo,
-            @RequestParam(required = false) String toPay) {
+            @RequestParam(required = false) String toPay, @RequestParam(required = false) String paymentState) {
         int p = ProcurementDtos.parseInt(page, 1);
         int ps = ProcurementDtos.parseInt(pageSize, 25);
         return svc.list(new ListQuery(status, paymentType, paymentStatus, partnerId, search, p, ps, dateFrom, dateTo,
-                "true".equals(toPay)));
+                "true".equals(toPay), paymentState));
     }
 
     /** Additive: the bank accounts and mobile-money wallets a payment can leave, for the Pay screen. */

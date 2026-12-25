@@ -488,6 +488,12 @@ export function usePayment(id: string | undefined) {
   });
 }
 
+/** An order whose goods a supplier bill took over shows whether that bill is open or paid, in the list and on its page. */
+function refreshOrders(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ['purchase-orders'] });
+  qc.invalidateQueries({ queryKey: ['purchase-order'] });
+}
+
 export function useVoidPayment() {
   const qc = useQueryClient();
   return useMutation({
@@ -501,6 +507,7 @@ export function useVoidPayment() {
       qc.invalidateQueries({ queryKey: ['invoice'] });
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['expense'] });
+      refreshOrders(qc);
     },
   });
 }
@@ -519,6 +526,7 @@ export function useAllocatePayment() {
       qc.invalidateQueries({ queryKey: ['invoice'] });
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['expense'] });
+      refreshOrders(qc);
     },
   });
 }
@@ -592,6 +600,7 @@ export function usePostExpense() {
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['expense', id] });
       qc.invalidateQueries({ queryKey: ['ap-aging'] });
+      refreshOrders(qc);
     },
   });
 }
@@ -606,6 +615,7 @@ export function useVoidExpense() {
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['expense', id] });
       qc.invalidateQueries({ queryKey: ['ap-aging'] });
+      refreshOrders(qc);
     },
   });
 }
@@ -630,6 +640,7 @@ export function useWriteOffBill() {
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['expense', id] });
       qc.invalidateQueries({ queryKey: ['ap-aging'] });
+      refreshOrders(qc);
     },
   });
 }
@@ -652,6 +663,7 @@ export function useCreateSupplierPayment() {
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['expense'] });
       qc.invalidateQueries({ queryKey: ['ap-aging'] });
+      refreshOrders(qc);
     },
   });
 }

@@ -2725,4 +2725,6 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
 - [x] Receiving never pays: a payment is recorded when it is made, on orders of either payment type
 - [x] A payment keeps its method and the account the money left
 - [x] Web: the two payment types by name, the payment step after a receipt, "To pay" for every open order
+- [x] The list of orders follows the supplier bill (2026-12-25): additive `paymentState` and `toPay` on its rows and the
+  filter `paymentState`; "On the supplier bill" without a Pay button instead of "Unpaid"
 - Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`

@@ -120,13 +120,51 @@ class PurchasePaymentTimingIT extends AccountingFixtures {
     }
 
     private boolean listedToPay(Order o) {
-        for (JsonNode po : ok(200, "GET", "/procurement/purchase-orders?toPay=true&pageSize=200&partnerId="
-                + o.supplier(), null).get("data")) {
+        return row(o, "&toPay=true") != null;
+    }
+
+    /** The order in the list of orders, or null when the filter leaves it out. */
+    private JsonNode row(Order o, String filter) {
+        for (JsonNode po : ok(200, "GET", "/procurement/purchase-orders?pageSize=200&partnerId=" + o.supplier()
+                + filter, null).get("data")) {
             if (o.id().equals(po.get("id").asString())) {
-                return true;
+                return po;
             }
         }
-        return false;
+        return null;
+    }
+
+    /** A posted supplier bill for the goods of an order; it does not name the order. */
+    private String billed(Order o, int qty, int price) {
+        String bill = ok(200, "POST", "/vendor-bills", Map.of("partnerId", o.supplier(), "issueDate",
+                demoToday().toString(), "lines", List.of(Map.of("productId", o.product(), "description", "Cement",
+                        "quantity", qty, "unitPrice", price)))).get("id").asString();
+        ok(200, "POST", "/vendor-bills/" + bill + "/post", Map.of("override3WM", true, "overrideApproval", true));
+        return bill;
+    }
+
+    private void payBill(Order o, String bill, int amount) {
+        demoMoney("POST", "/supplier-payments", Map.of("partnerId", o.supplier(), "paymentDate", demoToday().toString(),
+                "amount", amount, "paymentMethod", "cheque", "allocations", List.of(Map.of("documentId", bill, "amount",
+                        amount))));
+    }
+
+    /**
+     * What the list shows for an order: where its payment stands, and "+ Pay" with the Pay button. The filter, the tab
+     * To pay and the order's own figures must say the same.
+     */
+    private String shown(Order o) {
+        JsonNode row = row(o, "");
+        String state = row.get("paymentState").asString();
+        boolean toPay = row.get("toPay").asBoolean();
+        for (String s : List.of("not_paid", "partial", "paid", "on_bill")) {
+            assertThat(row(o, "&paymentState=" + s) != null).as("filter " + s + " on " + state)
+                    .isEqualTo(s.equals(state));
+        }
+        assertThat(listedToPay(o)).as("tab To pay").isEqualTo(toPay);
+        JsonNode figures = ok(200, "GET", "/procurement/purchase-orders/" + o.id() + "/payable", null);
+        assertThat(figures.get("canPay").asBoolean()).as("Pay on the order page").isEqualTo(toPay);
+        return state + (toPay ? " + Pay" : "");
     }
 
     private static List<String> texts(JsonNode rows, String field) {
@@ -331,6 +369,77 @@ class PurchasePaymentTimingIT extends AccountingFixtures {
         assertThat(new BigDecimal(mixed.get("payableNow").asString())).isEqualByComparingTo("70");
         assertThat(new BigDecimal(mixed.get("billOnly").asString())).isEqualByComparingTo("50");
         assertThat(mixed.get("canPay").asBoolean()).isTrue();
+    }
+
+    // ------------------------------------------------------------------ the list of orders
+
+    @Test
+    @DisplayName("the list: an order a supplier bill took over is on the bill and offers no payment, and is paid once"
+            + " the bill is; the recorded payment status stays as it is")
+    void listFollowsTheBill() {
+        Order o = order("credit", 4, 100);
+        assertThat(shown(o)).isEqualTo("not_paid");
+        receive(o, 4);
+        assertThat(shown(o)).isEqualTo("not_paid + Pay");
+
+        String bill = billed(o, 4, 100);
+        assertThat(shown(o)).isEqualTo("on_bill");
+        payBill(o, bill, 150);
+        assertThat(shown(o)).as("part of the bill is paid").isEqualTo("on_bill");
+        payBill(o, bill, 250);
+        assertThat(shown(o)).isEqualTo("paid");
+        assertThat(detail(o).get("paymentStatus").asString()).isEqualTo("not_paid");
+        assertThat(row(o, "&paymentStatus=not_paid")).as("the filter on the recorded status is unchanged").isNotNull();
+    }
+
+    @Test
+    @DisplayName("the list: what no bill took over stays payable on the order, and a voided bill gives its part back")
+    void listKeepsTheUnbilledRest() {
+        Order o = order("cash", 4, 100);
+        receive(o, 4);
+        billed(o, 1, 100);
+        assertThat(shown(o)).as("three of four are not billed").isEqualTo("not_paid + Pay");
+        paid(o, "amount", 100, "method", "mobile_money", "accountId", wallet("MTN wallet"));
+        assertThat(shown(o)).isEqualTo("partial + Pay");
+
+        String rest = billed(o, 3, 100);
+        assertThat(shown(o)).as("the bills took over what was paid too").isEqualTo("on_bill");
+        ok(200, "POST", "/vendor-bills/" + rest + "/cancel", Map.of("reason", "Raised in error"));
+        assertThat(shown(o)).isEqualTo("partial + Pay");
+    }
+
+    @Test
+    @DisplayName("the list: a partly delivered order is not settled by the bill of its first delivery; a short-closed"
+            + " one is paid when its delivery is")
+    void listOfPartDeliveries() {
+        Order o = order("cash", 4, 100);
+        receive(o, 2);
+        assertThat(shown(o)).isEqualTo("not_paid + Pay");
+        billed(o, 2, 100);
+        assertThat(shown(o)).as("the rest is still to come").isEqualTo("not_paid");
+        receive(o, 2);
+        assertThat(shown(o)).isEqualTo("not_paid + Pay");
+
+        Order closed = order("credit", 4, 100);
+        receive(closed, 2);
+        paid(closed, "method", "mobile_money", "accountId", wallet("MTN wallet"));
+        assertThat(shown(closed)).isEqualTo("partial");
+        demoMoney("POST", "/procurement/purchase-orders/" + closed.id() + "/short-close", Map.of("reason", "Sold out"));
+        assertThat(shown(closed)).isEqualTo("paid");
+    }
+
+    @Test
+    @DisplayName("the list: received services are on the supplier bill, also when the goods of the order are paid")
+    void listOfServices() {
+        String supplier = demoPartner("PPT supplier", true);
+        String goods = demoProduct("PPT item " + sfx(), true, 0, 0);
+        String haulage = demoProduct("PPT haulage " + sfx(), false, 0, 0);
+        assertThat(shown(new Order(mixedOrder(supplier, Map.of(haulage, 50)), supplier, haulage))).isEqualTo("on_bill");
+
+        Order both = new Order(mixedOrder(supplier, Map.of(goods, 70, haulage, 50)), supplier, goods);
+        assertThat(shown(both)).isEqualTo("not_paid + Pay");
+        paid(both, "method", "mobile_money", "accountId", wallet("MTN wallet"));
+        assertThat(shown(both)).isEqualTo("on_bill");
     }
 
     /** A cash order of one unit of each product at its price, received in full. */

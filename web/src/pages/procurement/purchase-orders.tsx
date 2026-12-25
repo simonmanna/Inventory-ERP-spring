@@ -13,7 +13,8 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { money, date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
-import { isPoPayable, PaymentTypeTag, PoStatusPill, PO_PAYMENT_STATUS_LABELS, PO_PAYMENT_TYPE_LABELS } from './po-ui';
+import type { PoPaymentState } from '@/features/procurement/api';
+import { PaymentTypeTag, PoStatusPill, PO_PAYMENT_STATUS_LABELS, PO_PAYMENT_TYPE_LABELS } from './po-ui';
 
 interface PurchaseOrder {
   id: string;
@@ -23,6 +24,10 @@ interface PurchaseOrder {
   status: string;
   paymentType: string;
   paymentStatus: string | null;
+  /** Goods received, not billed and not fully paid. Missing, like paymentState, on rows an older version cached. */
+  toPay?: boolean;
+  /** Where the payment stands, as the order page says it; paymentStatus knows only the payments made on the order. */
+  paymentState?: PoPaymentState;
   description: string | null;
   totalAmount: number | string;
   totalPaid: number | string;
@@ -62,7 +67,7 @@ export function PurchaseOrdersPage() {
   const tab = params.get('tab') ?? '';
   const def = TABS.find((x) => x.key === tab) ?? TABS[0];
   const paymentType = params.get('type') ?? '';
-  const paymentStatus = params.get('pay') ?? '';
+  const paymentState = params.get('pay') ?? '';
   const page = Number(params.get('page') ?? 1);
 
   // Search typed here, debounced into the URL.
@@ -75,7 +80,7 @@ export function PurchaseOrdersPage() {
 
   const queryParams: Record<string, string | number> = { page, pageSize: PAGE_SIZE };
   if (paymentType) queryParams.paymentType = paymentType;
-  if (paymentStatus) queryParams.paymentStatus = paymentStatus;
+  if (paymentState) queryParams.paymentState = paymentState;
   Object.assign(queryParams, def.filter);
   if (params.get('q')) queryParams.search = params.get('q')!;
   if (params.get('from')) queryParams.dateFrom = params.get('from')!;
@@ -120,11 +125,9 @@ export function PurchaseOrdersPage() {
           <option value="">{tx('All types')}</option>
           {Object.entries(PO_PAYMENT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <select aria-label={tx('Payment status')} className={selectCls} value={paymentStatus} onChange={(e) => set('pay', e.target.value)}>
+        <select aria-label={tx('Payment status')} className={selectCls} value={paymentState} onChange={(e) => set('pay', e.target.value)}>
           <option value="">{tx('All payments')}</option>
-          <option value="not_paid">{tx('Unpaid')}</option>
-          <option value="partial">{tx('Partial')}</option>
-          <option value="paid">{tx('Paid')}</option>
+          {Object.entries(PO_PAYMENT_STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
         <input type="date" aria-label={tx('From')} className={selectCls} value={params.get('from') ?? ''} onChange={(e) => set('from', e.target.value)} />
         <input type="date" aria-label={tx('To')} className={selectCls} value={params.get('to') ?? ''} onChange={(e) => set('to', e.target.value)} />
@@ -148,11 +151,12 @@ export function PurchaseOrdersPage() {
             {isLoading && <tr><td colSpan={8} className="p-3"><Skeleton className="h-32 w-full" /></td></tr>}
             {rows.map((po) => {
               const canReceive = (po.status === 'active' || po.status === 'partially_received') && has(P.receive);
-              // A partly received order may be paid up to date: the To pay tab lists exactly those with something due.
-              const canPay = (def.key === 'to_pay' || (isPoPayable(po) && po.status !== 'partially_received')) && has(P.pay);
+              // The next step of a partly received order is the rest of the goods: it offers Pay under To pay only.
+              const canPay = po.toPay && (def.key === 'to_pay' || po.status !== 'partially_received') && has(P.pay);
+              const payment = po.paymentState ?? po.paymentStatus ?? 'not_paid';
               return (
                 <tr key={po.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`/procurement/purchase-orders/${po.id}`)}>
-                  <td className="px-3 py-2 font-medium">{po.orderNumber}</td>
+                  <td className="whitespace-nowrap px-3 py-2 font-medium">{po.orderNumber}</td>
                   <td className="px-3 py-2">
                     {po.partner?.name ?? '—'}
                     {po.description && <span className="block max-w-xs truncate text-xs text-muted-foreground">{po.description}</span>}
@@ -160,10 +164,10 @@ export function PurchaseOrdersPage() {
                   <td className="px-3 py-2">{date(po.orderDate)}</td>
                   <td className="px-3 py-2">{po.expectedDeliveryDate ? date(po.expectedDeliveryDate) : '—'}</td>
                   <td className="px-3 py-2"><PoStatusPill status={po.status} /></td>
-                  <td className="px-3 py-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5">
+                  <td className="whitespace-nowrap px-3 py-2 text-xs">
+                    <span className="inline-flex flex-col items-start gap-0.5">
                       <PaymentTypeTag type={po.paymentType} />
-                      <span>{PO_PAYMENT_STATUS_LABELS[po.paymentStatus ?? 'not_paid'] ?? po.paymentStatus}</span>
+                      <span>{PO_PAYMENT_STATUS_LABELS[payment] ?? payment}</span>
                     </span>
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{money(po.totalAmount, po.currencyCode ?? orgCurrency)}</td>
