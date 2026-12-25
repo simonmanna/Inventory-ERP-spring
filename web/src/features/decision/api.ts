@@ -569,7 +569,7 @@ export type Reliability = 'ok' | 'low' | 'withheld';
 
 export interface DcJob {
   id: string;
-  kind: 'forecast';
+  kind: 'forecast' | 'scores' | 'montecarlo';
   status: 'queued' | 'running' | 'done' | 'failed';
   params: Record<string, unknown>;
   attempts: number;
@@ -794,5 +794,159 @@ export const useSetHealthWeights = () => {
       qc.invalidateQueries({ queryKey: ['decision-health-weights'] });
       qc.invalidateQueries({ queryKey: ['decision-health'] });
     },
+  });
+};
+
+// ── DC-6 goal seek, sensitivity, Monte Carlo, allocation, Action Board, Decision Register ─────────────────────
+
+export type Lever = 'volume_pct' | 'price_pct' | 'deductions_pts' | 'unit_cost_pct' | 'fixed_cost_pct';
+export type AnalysisMetric = 'net_profit' | 'gross_profit' | 'net_revenue';
+export interface LeverInput { type: Lever; min?: number; max?: number; delta?: number; elasticity?: number }
+
+export interface LeverSolution { type: Lever; min: number; max: number; status: 'reached' | 'closest'; value: number; metric: number; roots: number[]; binding: 'lower' | 'upper' | 'interior' | null }
+export interface GoalPath { key: 'all' | 'revenue' | 'cost'; levers: Lever[]; status: 'reached' | 'closest'; share: number; values: Record<string, number>; metric: number; binding: string | null }
+export interface GoalSeekResult { metric: AnalysisMetric; target: number; baseline: number; horizonMonths: number; asOf: string; levers: LeverSolution[]; paths: GoalPath[]; engineVersion: string }
+export interface TornadoRow { type: Lever; delta: number; low: number; high: number; swing: number }
+export interface SensitivityResult { metric: AnalysisMetric; baseline: number; horizonMonths: number; asOf: string; rows: TornadoRow[] }
+
+export type DistKind = 'triangular' | 'normal' | 'uniform' | 'lognormal' | 'discrete';
+export interface McVariable { key: Lever | 'inflation_pct'; dist: DistKind; min?: number; mode?: number; max?: number; mean?: number; sd?: number; values?: number[]; probs?: number[]; elasticity?: number }
+export interface McResult {
+  metric: AnalysisMetric; horizonMonths: number; asOf: string; baseline: number; startingCash: number; minimumCash: Decimal;
+  iterations: number; seed: number; mean: number; p10: number; p50: number; p90: number; min: number; max: number;
+  chanceOfLoss: number; chanceCashBelowMinimum: number; histogram: number[]; histogramFrom: number; histogramStep: number; engineVersion: string;
+}
+
+export interface AllocationOption { key: string; label?: string; curve: Array<[number, number]>; min?: number; max?: number; downside?: number }
+export interface AllocationResult {
+  result: { status: 'optimal' | 'infeasible'; allocation: Record<string, number>; expected: number; p10: number; unallocated: number; concave: boolean; lambda: number; binding: 'capital' | 'curves' | 'risk_floor'; step: number };
+  capital: number; available: number; labels: Record<string, string>; engineVersion: string;
+}
+
+export const useGoalSeek = () =>
+  useMutation({
+    mutationFn: async (body: { metric: AnalysisMetric; target: number; horizonMonths: number; levers: LeverInput[] }) =>
+      (await api.post<GoalSeekResult>('/decision/analysis/goal-seek', body)).data,
+  });
+
+export const useSensitivity = () =>
+  useMutation({
+    mutationFn: async (body: { metric: AnalysisMetric; horizonMonths: number; levers: LeverInput[] }) =>
+      (await api.post<SensitivityResult>('/decision/analysis/sensitivity', body)).data,
+  });
+
+export const useMonteCarlo = (enabled = true) =>
+  useQuery({
+    queryKey: ['decision-montecarlo'],
+    queryFn: async () => (await api.get<DcJob | null>('/decision/analysis/monte-carlo')).data ?? null,
+    enabled,
+    refetchInterval: (q) => (jobBusy(q.state.data) ? 2000 : false),
+  });
+
+export const useRunMonteCarlo = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { metric: AnalysisMetric; horizonMonths: number; iterations: number; seed: number; variables: McVariable[]; correlations?: number[][] }) =>
+      (await api.post<DcJob>('/decision/analysis/monte-carlo', body)).data,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['decision-montecarlo'] }),
+  });
+};
+
+export const useAllocate = () =>
+  useMutation({
+    mutationFn: async (body: { capital: number; step?: number; useCash: boolean; p10Floor?: number; options: AllocationOption[] }) =>
+      (await api.post<AllocationResult>('/decision/analysis/allocation', body)).data,
+  });
+
+export type RecommendationStatus = 'proposed' | 'accepted' | 'dismissed' | 'registered';
+export interface Recommendation {
+  id: string; sourceKey: string; source: 'insight' | 'health'; action: string; audience: string;
+  subjectType: string | null; subjectId: string | null; subjectName: string | null; horizonMonths: 3 | 6 | 12;
+  impact: Decimal | null; confidence: 'low' | 'medium' | 'high'; urgency: 'info' | 'warning' | 'critical'; rank: Decimal;
+  evidence: Record<string, unknown>; status: RecommendationStatus; active: boolean; note: string | null; decisionId: string | null;
+  statusAt: string | null; updatedAt: string;
+}
+export interface ActionBoard { lastJob: DcJob | null; counts: Record<RecommendationStatus, number>; items: Recommendation[] }
+
+export const useActionBoard = (status: RecommendationStatus | '', horizon: number | '') =>
+  useQuery({
+    queryKey: ['decision-actions', status, horizon],
+    queryFn: async () => (await api.get<ActionBoard>('/decision/actions', {
+      params: { ...(status ? { status } : {}), ...(horizon ? { horizon } : {}) },
+    })).data,
+    refetchInterval: (q) => (scoresBusy(q.state.data?.lastJob) ? 5000 : false),
+  });
+
+export const useSetRecommendationStatus = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, status, note }: { id: string; status: 'proposed' | 'accepted' | 'dismissed'; note?: string }) =>
+      (await api.put<Recommendation>(`/decision/actions/${id}/status`, { status, note })).data,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['decision-actions'] }),
+  });
+};
+
+export type DecisionStatus = 'draft' | 'submitted' | 'approved' | 'rejected' | 'implemented' | 'reviewed' | 'cancelled';
+export type DecisionMetricKey = 'net_revenue' | 'gross_profit' | 'net_profit' | 'operating_expense';
+export interface DecisionSummary {
+  id: string; title: string; status: DecisionStatus; ownerId: string | null; scenarioRunId: string | null; recommendationId: string | null;
+  implementationDate: string | null; reviewDate: string | null; reviewDue: boolean; createdAt: string; createdBy: string | null; updatedAt: string;
+}
+export interface DecisionMetric { metric: DecisionMetricKey; month: string; expected: Decimal; baseline: Decimal | null; baselineSource: string | null; actual: Decimal | null; actualFrozen: boolean; variance: Decimal | null; lift: Decimal | null }
+export interface DecisionTotals { metric: DecisionMetricKey; expected: Decimal | null; baseline: Decimal | null; actual: Decimal | null; monthsWithActual: number; expectedLift: Decimal | null; actualLift: Decimal | null }
+export type DecisionAction = 'update' | 'submit' | 'cancel' | 'approve' | 'reject' | 'implement' | 'review';
+export interface DecisionDetail {
+  decision: DecisionSummary; justification: string | null; submittedBy: string | null; submittedAt: string | null;
+  decidedBy: string | null; decidedAt: string | null; decisionNote: string | null; implementedBy: string | null; implementedAt: string | null;
+  reviewedBy: string | null; reviewedAt: string | null; outcome: string | null; lessons: string | null;
+  approvalRequestId: string | null; approvalPending: boolean; valuesVisible: boolean;
+  metrics: DecisionMetric[]; totals: DecisionTotals[]; allowed: DecisionAction[];
+}
+export interface DecisionInput {
+  title: string; justification?: string; ownerId?: string; scenarioRunId?: string; recommendationId?: string;
+  implementationDate?: string; reviewDate?: string; metrics?: Array<{ metric: DecisionMetricKey; month: string; expected: number }>;
+}
+
+export const useDecisions = (status: DecisionStatus | '') =>
+  useQuery({
+    queryKey: ['decision-decisions', status],
+    queryFn: async () => (await api.get<DecisionSummary[]>('/decision/decisions', { params: status ? { status } : {} })).data,
+  });
+
+export const useDecision = (id: string | undefined) =>
+  useQuery({
+    queryKey: ['decision-decision', id],
+    queryFn: async () => (await api.get<DecisionDetail>(`/decision/decisions/${id}`)).data,
+    enabled: !!id,
+  });
+
+const invalidateDecisions = (qc: ReturnType<typeof useQueryClient>, id?: string) => {
+  qc.invalidateQueries({ queryKey: ['decision-decisions'] });
+  qc.invalidateQueries({ queryKey: ['decision-actions'] });
+  if (id) qc.invalidateQueries({ queryKey: ['decision-decision', id] });
+};
+
+export const useCreateDecision = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DecisionInput) => (await api.post<DecisionDetail>('/decision/decisions', body)).data,
+    onSettled: () => invalidateDecisions(qc),
+  });
+};
+
+export const useDecisionAction = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ action, body }: { action: Exclude<DecisionAction, 'update'>; body?: Record<string, unknown> }) =>
+      (await api.post<DecisionDetail>(`/decision/decisions/${id}/${action}`, body ?? {})).data,
+    onSettled: () => invalidateDecisions(qc, id),
+  });
+};
+
+export const useUpdateDecision = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DecisionInput) => (await api.put<DecisionDetail>(`/decision/decisions/${id}`, body)).data,
+    onSettled: () => invalidateDecisions(qc, id),
   });
 };

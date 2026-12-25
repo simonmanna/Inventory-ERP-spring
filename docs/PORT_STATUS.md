@@ -2681,5 +2681,18 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   `HealthEngineTest`, `DecisionInsightIT`, `AlertsIT`. Awaiting gate review
 - [x] GET /api/v1/decision/insights, GET /api/v1/decision/health, GET|PUT /api/v1/decision/health/weights —
   DecisionInsightController
-- [ ] DC-6 goal-seek, Monte Carlo, optimization, Decision Register, Action Board
+- [x] DC-6 goals, optimization, Action Board and Decision Register (V886): goal seek over scenario levers (grid +
+  bisection, all roots, closest result and its bound, combined paths); tornado; seeded Monte Carlo with Gaussian-copula
+  correlations (background job); capital allocation by dynamic programming with minimums, P10 floor and cash floor;
+  Action Board from each scoring run (effect, confidence, rank, accept / dismiss / register, kept across runs);
+  Decision Register (draft → submitted → approved → implemented → reviewed; approvals inbox when a `decision` workflow
+  exists; baseline frozen at approval; actuals from the books; review-due alert `decision_review_due`);
+  `/decision/actions`, `/decision/analysis`, `/decision/decisions`. Tests `GoalSeekEngineTest`,
+  `MonteCarloEngineTest`, `CapitalSplitEngineTest`, `DcActionRulesTest`, `DecisionRegisterIT`, `AlertsIT`. Awaiting gate
+  review
+- [x] POST /api/v1/decision/analysis/goal-seek, POST /api/v1/decision/analysis/sensitivity, GET|POST
+  /api/v1/decision/analysis/monte-carlo, POST /api/v1/decision/analysis/allocation — DecisionAnalysisController
+- [x] GET /api/v1/decision/actions, PUT /api/v1/decision/actions/:id/status, GET|POST /api/v1/decision/decisions,
+  GET|PUT /api/v1/decision/decisions/:id, POST /api/v1/decision/decisions/:id/{submit,approve,reject,implement,review,
+  cancel} — DecisionRegisterController
 - [ ] DC-7 AI advisor (off by default), executive brief

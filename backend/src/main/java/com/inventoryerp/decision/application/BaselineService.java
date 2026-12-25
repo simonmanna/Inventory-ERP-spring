@@ -69,6 +69,11 @@ public class BaselineService {
         this.audit = audit;
     }
 
+    /** Today in the company's zone. */
+    LocalDate today() {
+        return facts.context(BusinessZone.today(), BusinessZone.today(), List.of()).today();
+    }
+
     /** The business state now (asOf null = today in the company's zone), scoped to the caller's branches. */
     @Transactional(readOnly = true)
     public BusinessState current() {
