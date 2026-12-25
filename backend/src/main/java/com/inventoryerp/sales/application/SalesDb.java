@@ -344,6 +344,12 @@ public class SalesDb {
         return MAPPER.writeValueAsString(v);
     }
 
+    /** The object in a {@code jsonb} column as a row holds it. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> fromJson(Object v) {
+        return v instanceof Map<?, ?> m ? (Map<String, Object>) m : MAPPER.readValue(String.valueOf(v), Map.class);
+    }
+
     /** A {@code jsonb} parameter of a value (insert / patch maps). */
     static Object jsonb(Object v) {
         try {

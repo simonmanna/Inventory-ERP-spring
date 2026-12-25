@@ -117,7 +117,7 @@ export const RULES: readonly Rule[] = [
   ]],
   ['cache-permissioned', [
     // people
-    'partners', 'partner', 'measurements', /^crm-/, 'quote-editor', 'pos-customers', 'customer-deposits', /^procurement-suppliers/, 'supplier-portal',
+    'partners', 'partner', 'measurements', 'field-phones', /^crm-/, 'quote-editor', 'pos-customers', 'customer-deposits', /^procurement-suppliers/, 'supplier-portal',
     /^hr/,
     // stock
     /^inventory/, 'stock-adjustments', 'replenishment', 'mfg-availability', 'shipments', 'returns', 'return',

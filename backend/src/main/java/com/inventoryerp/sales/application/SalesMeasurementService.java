@@ -243,6 +243,11 @@ public class SalesMeasurementService {
                 + " r.id = ur.\"A\" WHERE ur.\"B\" = u.id AND ? = ANY(r.permissions)) ORDER BY 2, 1", org(), permission);
     }
 
+    /** True while this user is active and may record measurements. */
+    boolean canMeasure(String userId) {
+        return holders(Permissions.SALES__MEASUREMENT_WRITE).stream().anyMatch(u -> u.get("id").equals(userId));
+    }
+
     private String person(Object raw, String permission, String refusal) {
         String id = str(raw);
         if (blank(id)) {
@@ -700,13 +705,7 @@ public class SalesMeasurementService {
         db.row("SELECT id FROM \"SalesMeasurementSheet\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE", id, org());
         Map<String, Object> s = require(id);
         draftOnly(s);
-        String type = imageType(bytes);
-        if (type == null) {
-            throw ApiException.badRequest("A photo must be a JPEG, PNG or WebP picture");
-        }
-        if (bytes.length > MAX_PHOTO_BYTES) {
-            throw ApiException.badRequest("A photo can be 10 MB");
-        }
+        String type = pictureType(bytes);
         String hash = sha256(bytes);
         List<Map<String, Object>> there = db.rows("SELECT sha256 FROM \"SalesMeasurementPhoto\" WHERE \"sheetId\" = ? AND"
                 + " \"organizationId\" = ?", id, org());
@@ -742,6 +741,18 @@ public class SalesMeasurementService {
         files.remove(str(p.get("fileId")));
         record(id, "update", Obj.of("photoRemoved", p.get("fileId"), "sha256", p.get("sha256")), null);
         return get(id);
+    }
+
+    /** The type of a picture that may be stored; anything else is refused. */
+    static String pictureType(byte[] bytes) {
+        String type = imageType(bytes);
+        if (type == null) {
+            throw ApiException.badRequest("A photo must be a JPEG, PNG or WebP picture");
+        }
+        if (bytes.length > MAX_PHOTO_BYTES) {
+            throw ApiException.badRequest("A photo can be 10 MB");
+        }
+        return type;
     }
 
     private static String imageType(byte[] b) {
@@ -788,7 +799,7 @@ public class SalesMeasurementService {
                 ArrayList::new)) : v;
     }
 
-    private static String sha256(byte[] bytes) {
+    static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {

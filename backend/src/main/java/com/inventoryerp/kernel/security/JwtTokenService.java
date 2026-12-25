@@ -29,7 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class JwtTokenService {
 
     /** Decoded claims of a verified token. */
-    public record TokenClaims(String sub, String organizationId, String email, String type, long iat, long exp) {}
+    public record TokenClaims(String sub, String organizationId, String email, String type, long iat, long exp,
+            String fieldDevice) {}
 
     private static final String HEADER = b64("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -67,11 +68,19 @@ public class JwtTokenService {
     }
 
     public String signAccess(String sub, String organizationId, String email) {
+        return signAccess(sub, organizationId, email, null);
+    }
+
+    /** {@code fieldDevice} ties the token to a field operator's phone (ADR-S111): it stops with the phone. */
+    public String signAccess(String sub, String organizationId, String email, String fieldDevice) {
         Map<String, Object> claims = new LinkedHashMap<>();
         claims.put("sub", sub);
         claims.put("organizationId", organizationId);
         claims.put("email", email);
         claims.put("type", "access");
+        if (fieldDevice != null) {
+            claims.put("fieldDevice", fieldDevice);
+        }
         return sign(claims, accessSecret, accessTtlSec);
     }
 
@@ -191,7 +200,7 @@ public class JwtTokenService {
         }
         return new TokenClaims(
                 text(p, "sub"), text(p, "organizationId"), text(p, "email"), text(p, "type"),
-                p.path("iat").asLong(0), p.path("exp").asLong(0));
+                p.path("iat").asLong(0), p.path("exp").asLong(0), text(p, "fieldDevice"));
     }
 
     private static String text(JsonNode node, String field) {
