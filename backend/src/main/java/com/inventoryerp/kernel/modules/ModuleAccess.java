@@ -43,7 +43,8 @@ public class ModuleAccess {
             Map.entry("quarry", "app.modules.quarry"),
             Map.entry("portal", "app.modules.portal"),
             Map.entry("alerts", "app.modules.alerts"),
-            Map.entry("loss-prevention", "app.modules.lossprevention"));
+            Map.entry("loss-prevention", "app.modules.lossprevention"),
+            Map.entry("decision", "app.modules.decision"));
 
     private final FeatureFlagsService flags;
     private final Environment env;

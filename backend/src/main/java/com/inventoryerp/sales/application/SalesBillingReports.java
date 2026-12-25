@@ -690,7 +690,7 @@ class SalesBillingReports implements SalesReportSet {
         rep.kpi("invoiced", "Total invoiced", t.get("invoiced"), "money").kpi("paid", "Paid", t.get("paid"), "money")
                 .kpi("outstanding", "Outstanding", t.get("outstanding"), "money")
                 .kpi("collected", "Collected", t.get("collected"), "percent");
-        rep.chart("combo", "label", bar("invoiced", "Invoiced"), bar("paid", "Paid"), line("outstanding",
+        rep.per(b).chart("combo", "label", bar("invoiced", "Invoiced"), bar("paid", "Paid"), line("outstanding",
                 "Outstanding"));
         return whole(f, rep);
     }
@@ -761,7 +761,12 @@ class SalesBillingReports implements SalesReportSet {
                 Stream.of("total|COALESCE(sum(x.amount), 0)")).toArray(String[]::new);
         List<Map<String, Object>> rows = all.by(b, "x.date", f, sums);
         Map<String, Object> t = all.totals(sums);
-        rows.forEach(r -> r.put("receipts", r.get("count")));
+        List<String> periods = b.keys(f.from(), f.to());
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> r = rows.get(i);
+            r.put("receipts", r.get("count"));
+            SalesReportKit.drill(r, "customer-payments", b, periods.get(i), f);
+        }
         Report rep = new Report().col("label", "Period", "text").col("receipts", "Receipts", "count");
         List<SalesReportKit.Series> series = new ArrayList<>();
         columns.forEach((key, method) -> {
@@ -774,7 +779,7 @@ class SalesBillingReports implements SalesReportSet {
                 .kpi("avg", "Average per " + b.id(), money(dec(t.get("total")).divide(BigDecimal.valueOf(Math.max(1,
                         rows.size())), 2, RoundingMode.HALF_UP)), "money");
         rep.chart = new SalesReportKit.Chart("bar", "label", series, true);
-        return earlierMoney(rep, columns.values());
+        return earlierMoney(rep.per(b), columns.values());
     }
 
     private Report methods(Filter f) {
@@ -958,7 +963,7 @@ class SalesBillingReports implements SalesReportSet {
         rep.kpi("due", "Falling due", t.get("due"), "money").kpi("paid", "Paid of that", t.get("settled"), "money")
                 .kpi("rate", "Collection rate", t.get("rate"), "percent")
                 .kpi("collected", "Paid in period", t.get("collected"), "money");
-        return rep.chart("combo", "label", bar("due", "Falling due"), bar("collected", "Collected"), line("rate",
+        return rep.per(b).chart("combo", "label", bar("due", "Falling due"), bar("collected", "Collected"), line("rate",
                 "Collection rate %")).note("What was credited is no longer due. An amount written off is, and counts as not"
                         + " paid.");
     }
@@ -1315,6 +1320,6 @@ class SalesBillingReports implements SalesReportSet {
                 .totals(t, "returns", "credited", "invoiced", "rate");
         rep.kpi("credited", "Credited", t.get("credited"), "money").kpi("rate", "Returns % of sales", t.get("rate"),
                 "percent").kpi("returns", "Returns logged", t.get("returns"), "count");
-        return whole(f, rep.chart("combo", "label", bar("credited", "Credited"), line("rate", "% of sales")));
+        return whole(f, rep.per(b).chart("combo", "label", bar("credited", "Credited"), line("rate", "% of sales")));
     }
 }

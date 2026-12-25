@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import {
   LayoutDashboard,
+  Compass,
   Workflow,
   FolderOpen,
   LifeBuoy,
@@ -65,6 +66,9 @@ import {
   Ruler,
   ArrowUpDown,
   TrendingUp,
+  UserSearch,
+  Lightbulb,
+  Gavel,
   TrendingDown,
   History,
   CalendarDays,
@@ -95,6 +99,7 @@ import {
   Undo2,
   ListRestart,
   Target,
+  Sparkles,
   FileInput,
   ReceiptText,
   BellRing,
@@ -400,6 +405,8 @@ const NAV_SECTIONS: NavSection[] = [
     icon: ShoppingCart,
     items: [
       { to: '/sales', label: tx('Sales Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.sales.reportRead },
+      // ADR-S111: sizes measured on site, turned into quotations
+      { to: '/sales/measurements', label: tx('Site Measurements'), icon: Ruler, permission: PERMISSIONS.sales.measurementRead, group: SALES_GROUPS.selling },
       { to: '/sales/quotations', label: tx('Quotations'), icon: FileText, permission: PERMISSIONS.sales.quotationRead, group: SALES_GROUPS.selling },
       { to: '/sales/proformas', label: tx('Proforma Invoices'), icon: Receipt, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
       { to: '/sales/orders', label: tx('Sales Orders'), icon: ShoppingCart, permission: PERMISSIONS.sales.orderRead, group: SALES_GROUPS.selling },
@@ -1066,6 +1073,26 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   // ── Insights ──
+  {
+    // Decision Center (ADR-S107): business intelligence, simulation and predictive planning. Later phases add pages here.
+    zone: 'BI Intelligence and Reporting',
+    title: 'Decision Center',
+    icon: Compass,
+    items: [
+      { to: '/decision', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.decision.view },
+      { to: '/decision/actions', label: tx('Action Board'), icon: ListChecks, permission: PERMISSIONS.decision.view },
+      { to: '/decision/insights', label: tx('Insights'), icon: Lightbulb, permission: PERMISSIONS.decision.view },
+      { to: '/decision/scenarios', label: tx('Simulations'), icon: FlaskConical, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/planning', label: tx('Financial planning'), icon: Banknote, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/forecasts', label: tx('Forecasts'), icon: TrendingUp, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/analysis', label: tx('Goals and optimization'), icon: Target, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/decisions', label: tx('Decision Register'), icon: Gavel, permission: PERMISSIONS.decision.view },
+      { to: '/decision/advisor', label: tx('Business Advisor'), icon: Sparkles, permission: PERMISSIONS.decision.advisor },
+      { to: '/decision/demand', label: tx('Demand planning'), icon: PackageSearch, permission: PERMISSIONS.decision.view },
+      { to: '/decision/customers', label: tx('Customer intelligence'), icon: UserSearch, permission: PERMISSIONS.decision.customers },
+      { to: '/decision/setup', label: tx('Decision Center Setup'), icon: SettingsIcon, permission: [PERMISSIONS.decision.configure, PERMISSIONS.decision.finance], group: 'Configuration' },
+    ],
+  },
   {
     // Management dashboards (ADR-S020, Track C Phase 5): each dashboard has its own permission.
     zone: 'BI Intelligence and Reporting',

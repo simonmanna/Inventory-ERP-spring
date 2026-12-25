@@ -115,7 +115,8 @@ transactional `EventOutboxService` path, not `EventBus.publish`, until the kerne
 OD-1 to OD-7 in `docs/DECISIONS_FOR_OWNER.md`:
 - The approval matrix values.
 - VAT and WHT treatment for Uganda.
-- Deprecating PO `pay` and cash auto-settlement.
+- Deprecating PO `pay`. (Cash auto-settlement ended on 2026-12-24: a payment is recorded when it is made, see
+  `docs/spec/procurement.md`, "Payment timing and method".)
 - The default match mode.
 - AP at receipt versus at bill.
 - Approval of ADR-S003 line units.

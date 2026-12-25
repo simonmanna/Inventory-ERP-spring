@@ -23,6 +23,7 @@ import { qualityRoutes } from '@/pages/quality/routes';
 import { qualityControlRoutes } from '@/pages/quality-control/routes';
 import { quarryRoutes } from '@/pages/quarry/routes';
 import { analyticsRoutes } from '@/pages/analytics/routes';
+import { decisionRoutes } from '@/pages/decision/routes';
 import { crushingRoutes } from '@/pages/crushing/routes';
 import { processingRoutes } from '@/pages/processing/routes';
 import { driverRoutes } from '@/pages/driver/routes';
@@ -632,6 +633,7 @@ const appRoutes = (
             {quarryRoutes}
             {/* Management dashboards (ADR-S020) — screens in pages/analytics/routes.tsx */}
             {analyticsRoutes}
+            {decisionRoutes}
             {/* Repair & Maintenance — static segments before /repair/orders/:id */}
             <Route path="/repair" element={<RepairDashboardPage />} />
             <Route path="/repair/orders" element={<RepairOrdersPage />} />

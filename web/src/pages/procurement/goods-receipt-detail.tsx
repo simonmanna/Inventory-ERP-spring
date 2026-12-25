@@ -8,6 +8,7 @@ import { notify } from '@/lib/notify';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { useAuthStore } from '@/stores/auth.store';
 import { ReasonDialog } from '@/features/inventory/reason-dialog';
+import { payPageAfterReceipt } from '@/features/procurement/api';
 import { LandedCostPanel } from '@/features/procurement/landed-cost-panel';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -90,13 +91,19 @@ export default function GoodsReceiptDetailPage() {
   });
 
   const refresh = () => {
-    for (const key of ['goods-receipt', 'goods-receipts', 'inventory-product-stock-levels', 'inventory-ledger', 'purchase-orders']) {
+    for (const key of ['goods-receipt', 'goods-receipts', 'inventory-product-stock-levels', 'inventory-ledger', 'purchase-order', 'purchase-orders']) {
       qc.invalidateQueries({ queryKey: [key] });
     }
   };
   const post = useMutation({
     mutationFn: async () => await idempotentPatch<GRNDetail>(`/procurement/goods-receipts/${id}/post`),
-    onSuccess: () => { notify.success(tx('Goods receipt posted — stock received')); setConfirmPost(false); refresh(); },
+    onSuccess: async () => {
+      notify.success(tx('Goods receipt posted — stock received'));
+      setConfirmPost(false);
+      refresh();
+      const payPage = await payPageAfterReceipt(grn?.purchaseOrderId);
+      if (payPage) navigate(payPage);
+    },
     onError: (e: unknown) => notifyApiError(e, tx('Posting failed')),
   });
 

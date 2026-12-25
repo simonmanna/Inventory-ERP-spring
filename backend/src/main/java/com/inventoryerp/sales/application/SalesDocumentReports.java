@@ -1076,7 +1076,9 @@ class SalesDocumentReports implements SalesReportSet {
                 "count").kpi("rate", "Conversion rate", t.get("rate"), "percent", "Converted ÷ eligible × 100")
                 .kpi("valueRate", "Value conversion", t.get("valueRate"), "percent");
         rep.stacked("bar", "label", bar("converted", "Converted"), bar("open", "Open"), bar("lost", "Rejected / expired"));
-        if (dim != Dim.MONTH) {
+        if (dim == Dim.MONTH) {
+            rep.per(Bucket.MONTH);
+        } else {
             rep.chartTop(rows, "count", 15);
         }
         return rep.note("Eligible quotations exclude drafts and cancelled quotations.");
@@ -1318,7 +1320,8 @@ class SalesDocumentReports implements SalesReportSet {
         rep.kpi("delivered", "Delivered loads", t.get("count"), "count").kpi("onTime", "On-time rate", t.get("onTimeRate"),
                 "percent").kpi("late", "Late loads", t.get("late"), "count")
                 .kpi("avgLate", "Avg days late", t.get("avgLate"), "days");
-        return rep.stacked("bar", "label", bar("onTime", "On time"), bar("late", "Late"), bar("noDue", "No due date"));
+        return rep.per(f.bucket()).stacked("bar", "label", bar("onTime", "On time"), bar("late", "Late"), bar("noDue",
+                "No due date"));
     }
 
     /** Trips made per vehicle, driver, customer or site. */

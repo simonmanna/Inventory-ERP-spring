@@ -698,6 +698,11 @@
     "orderApprove": "sales:order:approve",
     "quotationSend": "sales:quotation:send",
     "quotationConvert": "sales:quotation:convert",
+    "measurementRead": "sales:measurement:read",
+    "measurementWrite": "sales:measurement:write",
+    "measurementAssign": "sales:measurement:assign",
+    "measurementQuote": "sales:measurement:quote",
+    "fieldDeviceManage": "sales:field_device:manage",
     "orderRead": "sales:order:read",
     "orderReadAll": "sales:order:read_all",
     "orderWrite": "sales:order:write",
@@ -1085,5 +1090,14 @@
     "manageAll": "performance:manage_all",
     "approve": "performance:approve",
     "configure": "performance:configure"
+  },
+  "decision": {
+    "view": "decision:view",
+    "finance": "decision:finance",
+    "customers": "decision:customers",
+    "simulate": "decision:simulate",
+    "approve": "decision:approve",
+    "advisor": "decision:advisor",
+    "configure": "decision:configure"
   }
 }

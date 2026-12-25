@@ -839,6 +839,90 @@ public class SalesReportFacts {
         return r.isEmpty() ? enrich(new LinkedHashMap<>()) : r.getFirst();
     }
 
+    /**
+     * One product in one month of the sales fact, for read-only consumers (Decision Center pricing, ADR-S107 DC-1).
+     * Sales are the invoice lines, returns the credit-note lines (both positive here); quantities in the product's
+     * base unit; money in the functional currency; revenue is after line discounts and without tax.
+     */
+    public record ProductMonth(String productId, String month, BigDecimal soldQty, BigDecimal revenue,
+            BigDecimal discount, BigDecimal tax, BigDecimal cost, BigDecimal returnQty, BigDecimal returns,
+            BigDecimal returnCost, long lines, long actualCostLines) {}
+
+    /**
+     * The sales fact per product and month in {@code [from, to]} for the given branches (empty = all the caller may
+     * see) and, optionally, one category. The same rows the sales reports show.
+     */
+    public List<ProductMonth> productMonths(LocalDate from, LocalDate to, List<String> branchIds, String categoryId) {
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        if (categoryId != null) {
+            f = f.with(SalesReportKit.CATEGORY, List.of(categoryId));
+        }
+        db.forReports();
+        Map<String, ProductMonth> out = new LinkedHashMap<>();
+        Sql s = base(f, "SELECT f.\"productId\" AS p, " + Dim.MONTH.sql() + " AS m, f.type AS t, sum(f.\"baseQty\") AS q,"
+                + " sum(f.revenue) AS r, sum(f.discount) AS d, sum(f.tax) AS x, sum(f.cost) AS c, count(*) AS n,"
+                + " count(*) FILTER (WHERE f.\"actualCost\") AS a");
+        // the fact also holds lines without a product (menu items, service charge): they have no product month
+        s.add(" AND f.\"productId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
+            String key = r.get("p") + "|" + r.get("m");
+            ProductMonth prev = out.getOrDefault(key, new ProductMonth(str(r.get("p")), str(r.get("m")),
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0, 0));
+            long n = dec(r.get("n")).longValue();
+            long a = dec(r.get("a")).longValue();
+            if ("credit_note".equals(r.get("t"))) {
+                out.put(key, new ProductMonth(prev.productId(), prev.month(), prev.soldQty(), prev.revenue(),
+                        prev.discount(), prev.tax(), prev.cost(), prev.returnQty().subtract(dec(r.get("q"))),
+                        prev.returns().subtract(dec(r.get("r"))), prev.returnCost().subtract(dec(r.get("c"))),
+                        prev.lines() + n, prev.actualCostLines() + a));
+            } else {
+                out.put(key, new ProductMonth(prev.productId(), prev.month(), prev.soldQty().add(dec(r.get("q"))),
+                        prev.revenue().add(dec(r.get("r"))), prev.discount().add(dec(r.get("d"))),
+                        prev.tax().add(dec(r.get("x"))), prev.cost().add(dec(r.get("c"))), prev.returnQty(),
+                        prev.returns(), prev.returnCost(), prev.lines() + n, prev.actualCostLines() + a));
+            }
+        }
+        return List.copyOf(out.values());
+    }
+
+    /**
+     * Net sales of one customer on one day (credit notes subtracted) and the number of sales documents behind them
+     * (ADR-S107 DC-4).
+     */
+    public record CustomerDay(String partnerId, LocalDate date, BigDecimal revenue, BigDecimal cost, long documents) {}
+
+    /**
+     * The sales fact per customer and day in {@code [from, to]} for the given branches (empty = all the caller may
+     * see); rows without a customer are left out. The same rows the sales reports show.
+     */
+    public List<CustomerDay> customerDays(LocalDate from, LocalDate to, List<String> branchIds) {
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        db.forReports();
+        Map<String, CustomerDay> out = new LinkedHashMap<>();
+        Sql s = base(f, "SELECT f.\"partnerId\" AS p, " + Dim.DAY.sql() + " AS d, f.type AS t, sum(f.revenue) AS r,"
+                + " sum(f.cost) AS c, count(DISTINCT f.\"documentId\") AS n");
+        s.add(" AND f.\"partnerId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
+            String key = r.get("p") + "|" + r.get("d");
+            CustomerDay prev = out.getOrDefault(key, new CustomerDay(str(r.get("p")), LocalDate.parse(str(r.get("d"))),
+                    BigDecimal.ZERO, BigDecimal.ZERO, 0));
+            boolean credit = "credit_note".equals(r.get("t"));
+            // the fact already holds a credit note's revenue and cost as negative amounts: added as they are
+            BigDecimal rev = dec(r.get("r"));
+            BigDecimal cost = dec(r.get("c"));
+            out.put(key, new CustomerDay(prev.partnerId(), prev.date(), prev.revenue().add(rev), prev.cost().add(cost),
+                    prev.documents() + (credit ? 0 : dec(r.get("n")).longValue())));
+        }
+        return List.copyOf(out.values());
+    }
+
     /** Adds gross, margin, margin %, average order value and cost coverage to a measures row. */
     static Map<String, Object> enrich(Map<String, Object> r) {
         BigDecimal rev = dec(r.get("revenue"));
@@ -936,7 +1020,7 @@ public class SalesReportFacts {
 
     /**
      * Revenue by one dimension: label, invoices, quantity, gross, discount, net revenue, share and (with
-     * {@code profit}) cost and margin. Time dimensions are filled bucket by bucket and keep date order; others are
+     * {@code profit}) cost and margin. Time dimensions keep date order, and each period opens its sales; others are
      * ranked by revenue, the top {@code limit} of the filter when the report has one. Totals and shares cover every row.
      */
     Report breakdown(Filter f, Dim dim, boolean profit) {
@@ -950,7 +1034,7 @@ public class SalesReportFacts {
         Bucket b = dim.bucket();
         int all = rows.size();
         if (b != null) {
-            rows = fill(rows, b, f.from(), f.to());
+            rows = periods(rows, b, f);
         } else {
             rows.sort(SalesReportKit.byDesc("revenue"));
             rows = SalesReportKit.top(rows, f.rows());
@@ -974,7 +1058,7 @@ public class SalesReportFacts {
             rep.top(rows.size(), all);
         }
         if (b != null) {
-            rep.chart("combo", "label", bar("revenue", "Net sales"), profit ? line("margin", "Gross profit")
+            rep.per(b).chart("combo", "label", bar("revenue", "Net sales"), profit ? line("margin", "Gross profit")
                     : line("discount", "Discounts"));
         } else if (rows.size() <= 8 && (dim == Dim.CHANNEL || dim == Dim.BRANCH || dim == Dim.CUSTOMER_CATEGORY)) {
             rep.chart("pie", "label", bar("revenue", "Net sales"));
@@ -988,7 +1072,7 @@ public class SalesReportFacts {
     /**
      * Pivot of {@code measure} with {@code rowDim} down and {@code colDim} across (time buckets in order, other
      * dimensions top {@code maxCols} by the measure plus "Other"); rows ranked by their total, top {@code limit}. The
-     * totals cover every row, shown or not.
+     * totals cover every row, shown or not. A period in which nothing was sold gets no column; the chart has them all.
      */
     Report matrix(Filter f, Dim rowDim, Dim colDim, String measure, int maxCols, Integer limit) {
         // an invoice with several products counts once in a total, so the totals are read as well
@@ -1052,8 +1136,12 @@ public class SalesReportFacts {
                 : "documents".equals(measure) ? "count" : "qty";
         Report rep = new Report().col("label", rowDim.title(), "text");
         List<SalesReportKit.Series> series = new ArrayList<>();
-        for (String c : cols) {
+        List<String> listed = colDim.bucket() == null ? cols : cols.stream().filter(colTotals::containsKey).toList();
+        for (String c : listed) {
             rep.col("c_" + c, colLabels.get(c), type).total("c_" + c, num(totals.getOrDefault("c_" + c, BigDecimal.ZERO)));
+        }
+        if (listed.size() < cols.size()) {
+            rep.note(SalesReportKit.unlisted(colDim.bucket()));
         }
         rep.col("total", "Total", type).rows(out).total("total", num(totals.getOrDefault("total", BigDecimal.ZERO)))
                 .total("label", "Total").top(out.size(), all);
@@ -1104,6 +1192,13 @@ public class SalesReportFacts {
     /** The line under a tile with a percentage in it; none when there is nothing to take a percentage of. */
     static String hint(String before, Object percent, String after) {
         return percent == null ? null : before + percent + "%" + after;
+    }
+
+    /** The rows of a list by period: every bucket of the filter in date order, each opening the sales in it. */
+    static List<Map<String, Object>> periods(List<Map<String, Object>> rows, Bucket b, Filter f) {
+        List<Map<String, Object>> out = fill(rows, b, f.from(), f.to());
+        out.forEach(r -> SalesReportKit.drill(r, "invoice-lines", b, str(r.get("k0")), f));
+        return out;
     }
 
     /** Zero rows for missing time buckets, in date order. */

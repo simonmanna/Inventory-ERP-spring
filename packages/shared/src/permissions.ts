@@ -827,6 +827,15 @@ export const PERMISSIONS = {
     orderApprove: 'sales:order:approve',
     quotationSend: 'sales:quotation:send',
     quotationConvert: 'sales:quotation:convert',
+    /// Site measurements (ADR-S111). Read and write: the jobs assigned to the user, or created by them and still unassigned.
+    measurementRead: 'sales:measurement:read',
+    measurementWrite: 'sales:measurement:write',
+    /// Create jobs for technicians and choose who measures and who quotes; sees every job of the user's branches.
+    measurementAssign: 'sales:measurement:assign',
+    /// Link the customer and make quotations from submitted measurements.
+    measurementQuote: 'sales:measurement:quote',
+    /// The phones of field operators: block one, and recover or wipe what it still holds.
+    fieldDeviceManage: 'sales:field_device:manage',
     orderRead: 'sales:order:read',
     /// See every salesperson's quotations / orders (without it: own, unassigned and led team).
     orderReadAll: 'sales:order:read_all',
@@ -1438,6 +1447,23 @@ export const PERMISSIONS = {
     approve: 'performance:approve',
     /// KPI library, rating bands, reasons and settings.
     configure: 'performance:configure',
+  },
+  // ---- Decision Center (business intelligence, simulation, predictive planning, ADR-S107) ----
+  decision: {
+    /// Open the Decision Center: overview, data quality, forecasts and insights without financial detail.
+    view: 'decision:view',
+    /// Financial figures: profit and loss, cash, baselines, financial scenarios and cost classes.
+    finance: 'decision:finance',
+    /// Customer intelligence: payment behaviour, risk scores, churn and segments.
+    customers: 'decision:customers',
+    /// Create, edit and run scenarios and baselines.
+    simulate: 'decision:simulate',
+    /// Finalize scenarios, approve decisions, adopt a scenario as a draft budget, prepare draft requisitions.
+    approve: 'decision:approve',
+    /// Ask the business advisor.
+    advisor: 'decision:advisor',
+    /// Settings, cost classes, health weights, thresholds and activation of an external AI provider.
+    configure: 'decision:configure',
   },
 } as const;
 

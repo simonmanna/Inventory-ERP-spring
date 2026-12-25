@@ -210,6 +210,8 @@ public final class SalesReportKit {
         Map<String, Object> chartCut;
         /** The period the figures are compared with. */
         Map<String, Object> compared;
+        /** What a row of a list by period stands for; null in any other report. */
+        Bucket per;
 
         Report col(String key, String label, String type) {
             columns.add(new Column(key, label, type));
@@ -279,6 +281,38 @@ public final class SalesReportKit {
             rows.clear();
             rows.addAll(kept);
             return top(kept.size(), all);
+        }
+
+        /** Says that each row is one {@code bucket} of the period; {@link #finish} then leaves out the empty ones. */
+        Report per(Bucket bucket) {
+            per = bucket;
+            return this;
+        }
+
+        /**
+         * The last step, when the figures are complete and only what the caller may see is left. The rows have to add
+         * up to the total under them for everybody who reads them:
+         *
+         * <p>A list by period keeps the periods in which something happened. A company's first year of days began with
+         * hundreds of zeros, and the few that made up the total were not to be found among them. The chart keeps all.
+         *
+         * <p>Where a customer of two days, or an invoice with two products, is in two rows and once in the total, it
+         * says so.
+         */
+        Report finish() {
+            if (per != null) {
+                List<Map<String, Object>> all = List.copyOf(rows);
+                if (rows.removeIf(r -> columns.stream().noneMatch(c -> AMOUNTS.contains(c.type())
+                        && dec(r.get(c.key())).signum() != 0))) {
+                    chartData = chartData == null ? all : chartData;
+                    note(unlisted(per));
+                }
+            }
+            if (cut == null && columns.stream().anyMatch(c -> "count".equals(c.type())
+                    && totals.get(c.key()) instanceof Number n && sum(rows, c.key()).compareTo(dec(n)) > 0)) {
+                note("A customer, invoice or return that is in several rows counts once in the total.");
+            }
+            return this;
         }
 
         /** Names the period the figures are compared with. */
@@ -358,6 +392,14 @@ public final class SalesReportKit {
             m.put("generatedAt", java.time.Instant.now());
             return m;
         }
+    }
+
+    /** Column types that hold an amount; a percentage of nothing is no figure. */
+    private static final Set<String> AMOUNTS = Set.of("money", "number", "qty", "count");
+
+    /** What a list by {@code per} says when it leaves out the ones in which nothing happened. */
+    static String unlisted(Bucket per) {
+        return label(per.id()) + "s without activity are not listed.";
     }
 
     /** Report with {@code rows} and columns given as {@code "key|Label|type"}. */
@@ -452,6 +494,17 @@ public final class SalesReportKit {
                 case MONTH -> d.toString().substring(0, 7);
                 case QUARTER -> d.getYear() + "-Q" + d.get(IsoFields.QUARTER_OF_YEAR);
                 case YEAR -> String.valueOf(d.getYear());
+            };
+        }
+
+        /** The first day of the bucket with this {@link #key}. */
+        LocalDate first(String key) {
+            return switch (this) {
+                case DAY, WEEK -> LocalDate.parse(key);
+                case MONTH -> LocalDate.parse(key + "-01");
+                case QUARTER -> LocalDate.of(Integer.parseInt(key.substring(0, 4)),
+                        Integer.parseInt(key.substring(6)) * 3 - 2, 1);
+                case YEAR -> LocalDate.of(Integer.parseInt(key), 1, 1);
             };
         }
 
@@ -1144,6 +1197,14 @@ public final class SalesReportKit {
     static Map<String, Object> drill(Map<String, Object> row, String report, Object... params) {
         row.put("_drill", Obj.of("report", report, "params", Obj.of(params)));
         return row;
+    }
+
+    /** {@link #drill} into {@code report} for the days of the {@code bucket} with this key, those of {@code f} only. */
+    static Map<String, Object> drill(Map<String, Object> row, String report, Bucket bucket, String key, Filter f) {
+        LocalDate first = bucket.first(key);
+        LocalDate last = bucket.plus(first, 1).minusDays(1);
+        return drill(row, report, "from", first.isBefore(f.from()) ? f.from() : first, "to",
+                last.isAfter(f.to()) ? f.to() : last);
     }
 
     /** A stored code in words: {@code not_paid} reads "Not paid", as in the table. */
