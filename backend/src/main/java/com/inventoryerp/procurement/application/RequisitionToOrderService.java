@@ -435,10 +435,15 @@ public class RequisitionToOrderService {
         po.put("receipts", SqlRows.list(jdbc.sql("SELECT id, \"receiptNumber\", status::text AS status, \"receivedAt\" FROM"
                 + " \"GoodsReceiptNote\" WHERE \"purchaseOrderId\" = ? AND \"organizationId\" = ? ORDER BY \"receivedAt\"")
                 .params(poId, org())));
+        // Bills that name the order, and bills matched to its receipts at posting without naming it.
         po.put("bills", SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentNumber\", d.status::text AS status,"
-                + " d.\"totalAmount\", d.\"amountResidual\" FROM \"VendorBillLink\" l JOIN \"Document\" d ON d.id ="
-                + " l.\"vendorBillId\" WHERE l.\"organizationId\" = ? AND l.\"purchaseOrderId\" = ? ORDER BY d.\"issueDate\"")
-                .params(org(), poId)));
+                + " d.\"totalAmount\", d.\"amountResidual\" FROM \"Document\" d WHERE d.\"organizationId\" = ? AND d.id IN"
+                + " (SELECT l.\"vendorBillId\" FROM \"VendorBillLink\" l WHERE l.\"organizationId\" = ? AND"
+                + " l.\"purchaseOrderId\" = ? UNION SELECT m.\"vendorBillId\" FROM \"GoodsReceiptNote\" n JOIN"
+                + " \"GoodsReceiptLine\" g ON g.\"goodsReceiptId\" = n.id AND g.\"organizationId\" = n.\"organizationId\" JOIN"
+                + " \"VendorBillReceiptMatch\" m ON m.\"goodsReceiptLineId\" = g.id AND m.\"organizationId\" ="
+                + " g.\"organizationId\" WHERE n.\"organizationId\" = ? AND n.\"purchaseOrderId\" = ?)"
+                + " ORDER BY d.\"issueDate\", d.\"documentNumber\"").params(org(), org(), poId, org(), poId)));
         po.put("approvals", SqlRows.list(jdbc.sql("SELECT id, status::text AS status, \"createdAt\", \"decidedAt\" FROM"
                 + " \"ApprovalRequest\" WHERE \"organizationId\" = ? AND \"entityType\" = 'purchase_order' AND \"entityId\" = ?"
                 + " ORDER BY \"createdAt\"").params(org(), poId)));

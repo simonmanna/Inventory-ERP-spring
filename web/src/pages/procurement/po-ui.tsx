@@ -3,12 +3,26 @@ import { cn } from '@/lib/utils';
 
 export const PO_STATUS_LABELS: Record<string, string> = {
   active: tx('Active'), partially_received: tx('Partially Received'),
-  received: tx('Received'), cancelled: tx('Cancelled'),
+  received: tx('Received'), cancelled: tx('Cancelled'), closed: tx('Closed'),
+};
+
+/** When an order is paid (its paymentType). How a payment was made is the payment's own method, below. */
+export const PO_PAYMENT_TYPE_LABELS: Record<string, string> = {
+  cash: tx('Cash – Immediate Payment'), credit: tx('Credit – Pay Later'),
+};
+
+/** How a supplier was paid (the method of one payment). */
+export const PO_PAYMENT_METHOD_LABELS: Record<string, string> = {
+  cash: tx('Cash'), bank: tx('Bank transfer'), mobile_money: tx('Mobile money'), cheque: tx('Cheque'),
 };
 
 export const PO_PAYMENT_STATUS_LABELS: Record<string, string> = {
-  not_paid: tx('Unpaid'), paid: tx('Paid'), partial: tx('Partial'),
+  not_paid: tx('Unpaid'), paid: tx('Paid'), partial: tx('Partial'), on_bill: tx('On the supplier bill'),
 };
+
+/** Goods were received and the order is not fully paid; what exactly is due is the server's answer (usePoPayable). */
+export const isPoPayable = (po: { status: string; paymentStatus: string | null }) =>
+  ['partially_received', 'received', 'closed'].includes(po.status) && po.paymentStatus !== 'paid';
 
 const STATUS_TONE: Record<string, string> = {
   active: 'bg-sky-100 text-sky-800', partially_received: 'bg-indigo-100 text-indigo-800',
@@ -24,11 +38,11 @@ export function PoStatusPill({ status }: { status: string }) {
   );
 }
 
-/** Cash / Credit tag. */
+/** Cash / Credit tag: when the order is paid, never whether it is. */
 export function PaymentTypeTag({ type }: { type: string }) {
   const cash = type === 'cash';
   return (
-    <span className={cn('rounded-full border px-2 py-0.5 text-xs font-medium', cash ? 'border-yellow-400 text-yellow-700' : 'border-blue-400 text-blue-700')}>
+    <span title={PO_PAYMENT_TYPE_LABELS[type]} className={cn('rounded-full border px-2 py-0.5 text-xs font-medium', cash ? 'border-yellow-400 text-yellow-700' : 'border-blue-400 text-blue-700')}>
       {cash ? tx('Cash') : tx('Credit')}
     </span>
   );

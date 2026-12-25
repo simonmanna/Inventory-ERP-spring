@@ -25,11 +25,14 @@ import { formatMoney, date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { useUomCode } from '@/features/uom/api';
-import { usePoLifecycle } from '@/features/procurement/api';
+import { orderPayment, usePoLifecycle, usePoPayable } from '@/features/procurement/api';
 import { useBranchChoices } from '@/features/approval-controls/api';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { InlineField, SmartButton, StatusRibbon } from '@/pages/sales/sales-ui';
-import { PaymentTypeTag, PoStatusPill, PO_PAYMENT_STATUS_LABELS as PAYMENT_STATUS_LABELS } from './po-ui';
+import {
+  isPoPayable, PaymentTypeTag, PoStatusPill, PO_PAYMENT_METHOD_LABELS, PO_PAYMENT_STATUS_LABELS as PAYMENT_STATUS_LABELS,
+  PO_PAYMENT_TYPE_LABELS,
+} from './po-ui';
 
 interface POLine {
   id: string; productId: string | null; description: string;
@@ -39,6 +42,12 @@ interface POLine {
   /** Unit ordered in (ADR-S003); quantities and price are per this unit. */
   unitOfMeasureId?: string | null;
   variant?: { id: string; name: string; sku: string | null } | null;
+}
+
+interface POPayment {
+  id: string; amount: number | string; paidAt: string; reference: string | null;
+  /** Null on payments recorded before the method and the account were kept. */
+  method: string | null; accountName: string | null;
 }
 
 interface PO {
@@ -51,7 +60,7 @@ interface PO {
   branchId?: string | null;
   lines: POLine[];
   receipts?: any[];
-  payments?: any[];
+  payments?: POPayment[];
   request?: any;
 }
 
@@ -75,6 +84,7 @@ export function PurchaseOrderDetailPage() {
     queryFn: async () => (await api.get<PO>(`/procurement/purchase-orders/${id}`)).data,
     enabled: !!id,
   });
+  const payable = usePoPayable(id, !!po.data && isPoPayable(po.data));
 
   const cancelMut = useMutation({
     mutationFn: async () =>
@@ -100,16 +110,15 @@ export function PurchaseOrderDetailPage() {
   const receipts = data.receipts ?? [];
   const payments = data.payments ?? [];
   const bills = lc?.bills ?? [];
-  const isCash = data.paymentType === 'cash';
-  const paid = data.paymentStatus === 'paid' || (isCash && data.status === 'received');
+  const payment = orderPayment(data, payable.data, lc?.bills);
+  const paid = payment.state === 'paid';
 
   const canReceive = (data.status === 'active' || data.status === 'partially_received') && has(PERMISSIONS.procurement.purchaseOrder.receive);
-  const canPay = data.status === 'received' && data.paymentType === 'credit' && data.paymentStatus !== 'paid'
-    && has(PERMISSIONS.procurement.purchaseOrder.pay);
+  const canPay = isPoPayable(data) && (payable.data?.canPay ?? payable.isError) && has(PERMISSIONS.procurement.purchaseOrder.pay);
   const canCancel = !['received', 'cancelled'].includes(data.status) && has(PERMISSIONS.procurement.purchaseOrder.cancel);
 
   const ribbon = [tx('Purchase order'), tx('Sent'), tx('Received'), tx('Paid')];
-  const step = paid ? 3 : data.status === 'received' ? 2 : lc?.sentAt ? 1 : 0;
+  const step = paid ? 3 : ['received', 'closed'].includes(data.status) ? 2 : lc?.sentAt ? 1 : 0;
   const branchName = data.branchId ? branches.data?.find((b) => b.id === data.branchId)?.name ?? '—' : null;
   const dash = <span className="text-muted-foreground">-</span>;
 
@@ -169,6 +178,18 @@ export function PurchaseOrderDetailPage() {
         </div>
       </div>
 
+      {data.paymentType === 'cash' && payable.data?.canPay && (
+        <p className="rounded-xl border border-amber-500 p-3 text-sm text-amber-700">
+          {tx('Goods worth {{amount}} are received and not paid yet.', { amount: formatMoney(payable.data.payableNow, currency) })}
+        </p>
+      )}
+
+      {Number(payable.data?.billOnly ?? 0) > 0 && (
+        <p className="rounded-xl border p-3 text-sm text-muted-foreground">
+          {tx('Services and items not kept in stock are paid on the supplier bill: enter it under Vendor Bills.')}
+        </p>
+      )}
+
       <section className="rounded-xl border bg-card shadow-sm">
         <div className="px-5 pt-5">
           <h1 className="flex items-baseline gap-1.5 text-2xl font-bold">
@@ -184,8 +205,10 @@ export function PurchaseOrderDetailPage() {
                 : dash}
             </InlineField>
             <InlineField label={tx('Supplier ref.')}>{lc?.supplierReference ?? dash}</InlineField>
-            <InlineField label={tx('Payment')}>{isCash ? tx('Cash (auto-paid)') : tx('Credit')}</InlineField>
-            {!isCash && <InlineField label={tx('Payment Status')}>{PAYMENT_STATUS_LABELS[data.paymentStatus ?? 'not_paid'] ?? data.paymentStatus}</InlineField>}
+            <InlineField label={tx('Payment type')}>{PO_PAYMENT_TYPE_LABELS[data.paymentType] ?? data.paymentType}</InlineField>
+            <InlineField label={tx('Payment Status')}>
+              {payable.isLoading || life.isLoading ? dash : PAYMENT_STATUS_LABELS[payment.state] ?? payment.state}
+            </InlineField>
             <InlineField label={tx('Source Doc')}>
               {data.request
                 ? <Link to={`/procurement/purchase-requests?highlight=${encodeURIComponent(data.request.id)}`} className="text-primary hover:underline">{data.request.requestNumber}</Link>
@@ -257,10 +280,11 @@ export function PurchaseOrderDetailPage() {
                 {Number(data.taxAmount) > 0 && <Row label={tx('Taxes')} value={formatMoney(data.taxAmount, currency)} />}
                 <div className="mt-2 border-t pt-2"><Row label={tx('Total')} value={<strong className="text-lg">{formatMoney(data.totalAmount, currency)}</strong>} /></div>
                 <Row label={tx('Received')} value={<span className={totalReceived >= totalOrdered ? 'text-emerald-600' : 'text-amber-600'}>{totalReceived} / {totalOrdered}</span>} />
-                {isCash
-                  ? <Row label={tx('Payment')} value={<span className="text-emerald-600">{tx('Auto-paid')}</span>} />
-                  : <Row label={tx('Paid')} value={<span className={totalPaid >= Number(data.totalAmount) ? 'text-emerald-600' : 'text-amber-600'}>{formatMoney(totalPaid, currency)}</span>} />}
-                {!isCash && totalPaid < Number(data.totalAmount) && <Row label={tx('Amount due')} value={<strong>{formatMoney(Number(data.totalAmount) - totalPaid, currency)}</strong>} />}
+                {payment.onBill > 0 && <Row label={tx('On the supplier bill')} value={formatMoney(payment.onBill, currency)} />}
+                {(totalPaid > 0 || !payment.onBill) && (
+                  <Row label={payment.onBill ? tx('Paid on the order') : tx('Paid')} value={<span className={paid ? 'text-emerald-600' : 'text-amber-600'}>{formatMoney(totalPaid, currency)}</span>} />
+                )}
+                {data.status !== 'cancelled' && payment.due > 0 && <Row label={tx('Amount due')} value={<strong>{formatMoney(payment.due, currency)}</strong>} />}
               </div>
             </div>
           </TabsContent>
@@ -290,10 +314,13 @@ export function PurchaseOrderDetailPage() {
             <div className="grid items-start gap-4 lg:grid-cols-2">
               <Panel title={tx('Payments')}>
                 {payments.length === 0
-                  ? <p className="text-muted-foreground">{isCash ? tx('Paid automatically when the goods are received.') : tx('No payments yet.')}</p>
-                  : payments.map((p: any) => (
-                    <div key={p.id} className="flex items-center justify-between rounded-lg border p-2">
-                      <span className="font-mono text-xs">{p.reference ?? p.id.slice(0, 8)}</span>
+                  ? <p className="text-muted-foreground">{tx('No payments yet.')}</p>
+                  : payments.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between gap-3 rounded-lg border p-2">
+                      <span className="min-w-0">
+                        <span className="block font-medium">{[p.method && (PO_PAYMENT_METHOD_LABELS[p.method] ?? p.method), p.accountName].filter(Boolean).join(' · ') || tx('Payment')}</span>
+                        <span className="block text-xs text-muted-foreground">{[date(p.paidAt), p.reference].filter(Boolean).join(' · ')}</span>
+                      </span>
                       <span className="font-semibold tabular-nums">{formatMoney(p.amount, currency)}</span>
                     </div>
                   ))}

@@ -2624,3 +2624,13 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Hub, notifications and the rule Test dialog follow the engine; department heads are now notified
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
+
+## Purchases: payment timing and method (2026-12-24, V879_2_1; deviation, pending owner review)
+
+Additive: `GET /api/v1/procurement/purchase-orders/payment-accounts`, the list filter `toPay`, the pay field `accountId`
+and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`, "Payment timing and method".
+
+- [x] Receiving never pays: a payment is recorded when it is made, on orders of either payment type
+- [x] A payment keeps its method and the account the money left
+- [x] Web: the two payment types by name, the payment step after a receipt, "To pay" for every open order
+- Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
