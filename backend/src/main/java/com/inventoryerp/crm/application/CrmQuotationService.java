@@ -117,8 +117,8 @@ public class CrmQuotationService {
         return sales.decline(id, reason, lostReasonId);
     }
 
-    public Map<String, Object> duplicate(String id) {
-        return sales.duplicate(id);
+    public Map<String, Object> duplicate(String id, String measurementName) {
+        return sales.duplicate(id, measurementName);
     }
 
     public Map<String, Object> previewPrices(Map<String, Object> in) {

@@ -1482,3 +1482,39 @@ Tests: `SalesCommissionTargetIT` (`targetReportByMeasure`, `employeeAsSalesperso
   recorded on their page. Pages that fail to load say so and offer a retry.
 - **Confirmation time.** The dialog's times are whole minutes. A default left unchanged is not sent and the server uses
   its own clock; a delivery confirmed in the minute it was dispatched was refused ("before the dispatch time").
+
+## Site measurements (ADR-S111; no Nest counterpart, V887_2)
+
+[ADR](../adr/ADR-S111-field-measurements.md). Permissions `sales:measurement:read`, `:write`, `:assign`, `:quote`. Without
+`assign` or `quote` a user sees only the jobs assigned to them and their own unassigned ones, without quotations, and cannot
+set the customer, site or opportunity (403).
+
+| Route under `/sales/measurements` | Permission | Notes |
+|---|---|---|
+| GET list, `/{id}`, `/{id}/versions` | read | filters `status`, `technicianId`, `salespersonId`, `partnerId`, `unassigned`, `quoted`, `q` |
+| GET `/people` | write | technicians and salespeople to choose from |
+| POST `/parse` | write | `{text, unit?}`: groups, rows and `unread` lines; stores nothing |
+| POST, PUT `/{id}` | write | the client may send the `id`; PUT sends `revision` |
+| POST `/{id}/skirting-preview` | write | `{rowIds, width}`; stores nothing |
+| POST `/{id}/submit`, `/correct`, `/discard-correction`, `/cancel` | write | `correct` and `cancel` need a `reason` |
+| POST `/{id}/photos`, DELETE `/{id}/photos/{photoId}` | write | multipart `file` |
+| POST `/{id}/assign` | assign | `technicianId`, `salespersonId` |
+| POST `/{id}/customer`, GET `/{id}/customer-matches` | quote | possible matches by phone and name; nothing is linked by itself |
+| POST `/{id}/quotation` | quote | `Idempotency-Key`; every group has a product and `billBy` (`area`, `length`), or `skip` |
+
+- **Text.** `1.87 * 0.44 5pcs` with `*`, `x`, `×` or `by`, decimal point or comma; a line without a size starts a group. No
+  number of pieces is `inferred` 1 and must be confirmed.
+- **Checks.** `unusual_width` (1.5 times off the middle width of its group, rows with a note left out), `very_long` (over
+  3.5 m), `very_narrow` (under 5 cm), `repeated`. Each is accepted by a person before submitting.
+- **409 answers.** An old `revision`; `code: ALREADY_QUOTED` with `quotations` when a live quotation exists and
+  `alternative` and `alternativeName` are missing; `code: MEASUREMENTS_REMOVED` when a quotation is saved with another
+  customer or site and without `removeMeasurements`.
+- **Quotation.** `measurement` is on the JSON only when it was made from a sheet: sheet and version, a newer version,
+  differences between measured and quoted, other offers for the same sheet. It warns and does not block. PUT also takes
+  `measurementName` and `measurementPrintSizes`; `duplicate` takes `measurementName` and answers `measurementLink`.
+- **Quantity.** The line has the full group total. The quotation PDF (both styles, every quotation) and the size list print up
+  to four decimals, so quantity times price is the amount beside it; it was three.
+- **Saved lines without a size.** A saved quotation or order line of a product sold by size that has a plain quantity keeps it.
+  The editors used to fill in the product's default size on opening, which replaced the quantity.
+
+Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`.

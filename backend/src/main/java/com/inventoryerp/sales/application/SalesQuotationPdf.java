@@ -376,8 +376,9 @@ public final class SalesQuotationPdf {
         return v == null ? "" : String.format(Locale.ROOT, "%,.2f", new BigDecimal(v.toString()).setScale(2, RoundingMode.HALF_UP));
     }
 
+    /** Up to four decimals (m² of sizes in centimetres), so that quantity times price is the amount beside it. */
     static String qty(Object v) {
-        return v == null ? "" : new BigDecimal(v.toString()).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros()
+        return v == null ? "" : new BigDecimal(v.toString()).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros()
                 .toPlainString();
     }
 

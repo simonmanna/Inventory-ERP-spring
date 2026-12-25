@@ -93,6 +93,14 @@ public class SalesQuotationService {
         this.sizing = sizing;
     }
     private SalesAccess access;
+    private SalesQuotationMeasurements measurements;
+
+    /** Quotations made from site measurements (ADR-S111). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setMeasurements(SalesQuotationMeasurements measurements) {
+        this.measurements = measurements;
+    }
+
     private SalesAlerts alerts;
     private com.inventoryerp.kernel.notifications.NotificationsService mail;
     private SalesLostReasonService lostReasons;
@@ -268,6 +276,11 @@ public class SalesQuotationService {
         q.put("canApprove", canApprove());
         // Audit fix 9 / expiry follow-up: days of validity left on the business calendar (negative = past its date).
         q.put("validityDaysLeft", daysLeft(q.get("validUntil")));
+        // ADR-S111: only on a quotation made from site measurements
+        Map<String, Object> measured = measurements.describe(id, lines);
+        if (measured != null) {
+            q.put("measurement", measured);
+        }
         return q;
     }
 
@@ -421,6 +434,7 @@ public class SalesQuotationService {
         if (d.containsKey("branchId")) {
             d.put("branchId", access.documentBranch(str(d.get("branchId"))));
         }
+        measurements.onUpdate(q, d, in);
         d.put("status", "draft");
         d.put("approvalReasons", List.of());
         d.put("rejectionReason", null);
@@ -1305,7 +1319,8 @@ public class SalesQuotationService {
         }
         SalesLetterhead.Head head = letterhead.company(layout.companyName());
         if (layout.letterhead()) {
-            return renderForm(q, layout, head, lines, showImages);
+            return SalesMeasurementPdf.append(renderForm(q, layout, head, lines, showImages), measurements.sizeList(q),
+                    layout);
         }
         List<SalesQuotationPdf.Fact> facts = new ArrayList<>();
         facts.add(new SalesQuotationPdf.Fact("Customer", str(q.get("partnerName"))));
@@ -1314,11 +1329,11 @@ public class SalesQuotationService {
         if (layout.showSalesperson()) {
             facts.add(new SalesQuotationPdf.Fact("Salesperson", str(q.get("ownerName"))));
         }
-        return SalesQuotationPdf.render(new SalesQuotationPdf.Quote(new SalesQuotationPdf.Company(head.name(),
+        return SalesMeasurementPdf.append(SalesQuotationPdf.render(new SalesQuotationPdf.Quote(new SalesQuotationPdf.Company(head.name(),
                 head.lines(), head.logo()), str(q.get("number")), facts, lines, str(q.get("currencyCode")), List.of(
                         new SalesDocumentPdf.Total("Untaxed", dec(q.get("subtotal"))), new SalesDocumentPdf.Total("Tax",
                                 dec(q.get("taxAmount"))), new SalesDocumentPdf.Total("Total", dec(q.get("total")))),
-                str(q.get("notes")), str(q.get("terms")), showImages), layout);
+                str(q.get("notes")), str(q.get("terms")), showImages), layout), measurements.sizeList(q), layout);
     }
 
     /** The letterhead style: customer details, project and delivery place, and prices before tax. */
@@ -1506,7 +1521,18 @@ public class SalesQuotationService {
      */
     @Transactional
     public Map<String, Object> duplicate(String id) {
+        return duplicate(id, null);
+    }
+
+    /**
+     * {@link #duplicate(String)} of a quotation made from site measurements (ADR-S111): the copy keeps them for the same
+     * customer, site and opportunity under {@code measurementName}. {@code measurementLink} in the answer says
+     * {@code kept}, or why not; the lines are copied either way.
+     */
+    @Transactional
+    public Map<String, Object> duplicate(String id, String measurementName) {
         Map<String, Object> q = require(id);
+        String copyName = measurements.nameOfCopy(q, measurementName);
         Map<String, Object> in = new LinkedHashMap<>();
         for (String k : List.of("partnerId", "contactId", "notes", "terms", "internalNotes", "branchId", "paymentTermId",
                 "siteId", "deliveryAddress", "agreementId", "currencyCode", "exchangeRate", "orderDiscountPercent",
@@ -1527,6 +1553,11 @@ public class SalesQuotationService {
         Map<String, Object> copy = create(in);
         audit.recordWithCommand(AuditInput.of("SalesQuotation", str(copy.get("id")), "update", null, Obj.of("duplicateOf",
                 q.get("number"))));
+        String link = measurements.onCopy(q, copy, copyName);
+        if (link != null) {
+            copy = get(str(copy.get("id")));
+            copy.put("measurementLink", link);
+        }
         return copy;
     }
 
