@@ -2658,7 +2658,14 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   Awaiting the owner's gate review
 - [x] GET /api/v1/decision/planning/position — FinancialPlanningController;
   POST /api/v1/decision/scenarios/:id/adopt-budget — ScenarioController
-- [ ] DC-3 forecast engine and monitoring (needs the owner's decision on demo history)
+- [x] DC-3 forecast engine and monitoring (V883 jobs + forecasts): DcJob queue with lease/fencing/recovery; naive,
+  seasonal naive, Holt, Holt-Winters chosen by rolling-origin backtest; ranges from backtest errors; MAE/WAPE/MASE/
+  coverage stored; withheld/low-reliability labels; nightly run; actuals of ended months; drift alert
+  `forecast_drift`; screen `/decision/forecasts`. Tests: `ForecastEngineTest`, `DecisionForecastIT`, `AlertsIT`.
+  Gate open: backtest on real DEMO history needs the owner's decision (DEMO has 2 months). Awaiting gate review
+- [x] GET /api/v1/decision/forecasts, POST /api/v1/decision/forecasts/runs, GET /api/v1/decision/forecasts/runs/:id,
+  POST /api/v1/decision/forecasts/runs/:id/verify, GET /api/v1/decision/forecasts/monitoring,
+  GET /api/v1/decision/jobs/:id — DecisionForecastController
 - [ ] DC-4 demand and customer intelligence
 - [ ] DC-5 insights and Business Health Scorecard
 - [ ] DC-6 goal-seek, Monte Carlo, optimization, Decision Register, Action Board
