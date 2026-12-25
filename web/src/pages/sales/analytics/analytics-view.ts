@@ -18,7 +18,7 @@ export const GROUPS: Lookup[] = [
   { id: 'paymentMode', name: 'Payment mode' }, { id: 'day', name: 'Day' }, { id: 'week', name: 'Week' }, { id: 'month', name: 'Month' },
   { id: 'quarter', name: 'Quarter' }, { id: 'year', name: 'Year' },
 ];
-const TIME = ['day', 'week', 'month', 'quarter', 'year'];
+const TIME: Record<string, string> = { day: 'Days', week: 'Weeks', month: 'Months', quarter: 'Quarters', year: 'Years' };
 
 const def = (key: string, title: string, filters: string[], params: Record<string, ReportParam> = {}): ReportDef =>
   ({ key, category: 'analytics', title, description: '', permission: '', filters, params });
@@ -44,20 +44,26 @@ function result(of: ReportDef, r: Partial<ReportResult> & Pick<ReportResult, 'fr
 const BARS = 15;
 
 export function analysisReport(a: Analysis): ReportResult {
-  const time = TIME.includes(a.groupBy);
+  const time = a.groupBy in TIME;
   const cost = a.totals.margin !== undefined;
   const rows = a.rows.map(({ key, label, ...r }) => ({ label: key === null ? '(none)' : label, ...r }));
+  // as in the lists by period of the server: the table has those in which something was sold, the chart the whole time line
+  const listed = time ? rows.filter((r) => [r.documents, r.quantity, r.revenue, r.cost].some(Number)) : rows;
+  const once = !a.cut && rows.reduce((sum, r) => sum + r.documents, 0) > a.totals.documents;
   return result(ANALYSIS, {
-    from: a.from, to: a.to, applied: a.applied, rows, totals: { label: 'Total', ...a.totals }, cut: a.cut,
+    from: a.from, to: a.to, applied: a.applied, rows: listed, totals: { label: 'Total', ...a.totals }, cut: a.cut,
     columns: [
       col('label', GROUPS.find((g) => g.id === a.groupBy)?.name ?? 'Name', 'text'), col('documents', 'Invoices', 'count'), col('quantity', 'Quantity', 'qty'),
       col('revenue', 'Net sales', 'money'), col('share', 'Share %', 'percent'),
       ...(cost ? [col('cost', 'Cost of sales', 'money'), col('margin', 'Gross profit', 'money'), col('marginPercent', 'Margin %', 'percent')] : []),
     ],
     chart: { kind: time ? 'combo' : 'hbar', x: 'label', stacked: false, series: [bar('revenue', 'Net sales'), ...(cost ? [time ? line('margin', 'Gross profit') : bar('margin', 'Gross profit')] : [])] },
-    chartData: time ? null : rows.slice(0, BARS),
+    chartData: time ? (listed.length < rows.length ? rows : null) : rows.slice(0, BARS),
     chartCut: !time && (a.cut?.of ?? rows.length) > BARS ? { shown: BARS, of: a.cut?.of ?? rows.length } : null,
-    notes: ['Net sales are posted invoices and till sales less credit notes and refunds, without tax.', ...(cost ? ['Cost is what the stock ledger booked for the goods.'] : [])],
+    notes: [
+      'Net sales are posted invoices and till sales less credit notes and refunds, without tax.', ...(cost ? ['Cost is what the stock ledger booked for the goods.'] : []),
+      ...(listed.length < rows.length ? [`${TIME[a.groupBy]} without activity are not listed.`] : []), ...(once ? ['A customer, invoice or return that is in several rows counts once in the total.'] : []),
+    ],
   });
 }
 

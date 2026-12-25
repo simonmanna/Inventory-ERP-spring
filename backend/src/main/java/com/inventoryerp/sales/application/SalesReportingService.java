@@ -164,7 +164,7 @@ public class SalesReportingService {
     }
 
     private Report guarded(Report r) {
-        return access.canSeeCost() ? r : r.stripCost();
+        return (access.canSeeCost() ? r : r.stripCost()).finish();
     }
 
     Def def(String key) {

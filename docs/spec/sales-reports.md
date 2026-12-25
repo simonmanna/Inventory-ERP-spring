@@ -61,7 +61,8 @@ or whole months; anything else is days. Without `from` it is the year to date. T
 ### Lists that are cut
 
 A list sends 2,000 rows to the screen and 20,000 to a file. Its totals always cover every match, and `cut` says what was
-left out (`{kind: top | latest | first, shown, of}`). "Top N" reports show N rows and total all of them.
+left out (`{kind: top | latest | first, shown, of}`). "Top N" reports show N rows and total all of them, and so does
+Slow-Moving Products.
 
 Excel and CSV come from the server and hold every row. PDF, print and the CSV of tables that the web builds itself follow
 the screen: the rows found with the search of the table, in the order shown, with the sum of these rows and a line that says
@@ -70,6 +71,25 @@ what was searched for. Names in letters that the PDF fonts lack (Amharic, Arabic
 A file names its period, its filters and what it was compared with above the table. Amounts are plain digits and days are
 real days (in Excel: date cells), so that a spreadsheet can add and sort them; "not set" reads "Not assigned", as on the
 screen; a name that starts like a formula is written as text.
+
+### Rows and their total
+
+The rows of a report add up to the total under them. Where they cannot, the page says why:
+
+- **By day, week, month, quarter or year**, down the page or across it: only the periods in which something happened are
+  listed, with the line "Days without activity are not listed." The chart keeps the whole time line. Before, a company in
+  its first year got hundreds of zeros, and the days that made up the total came after them. Such a list calls
+  `SalesReportKit.Report.per`; `finish` shortens it last, when the figures are complete. Growth still compares with the
+  period before, listed or not, and an average per day still counts every day.
+- **Counted once**: a customer who bought on two days, or an invoice with two products, is in two rows and once in the total.
+  The report says so in a line of its own.
+- **Targets**: a target about the same sales as another (a month and its quarter, a branch and the company), and one on
+  another measure than revenue, is in the table and not in the total; "In total" or a line says so. In the total of what
+  remains, sales above one target make up for what is missing on another.
+- **On the screen** the total is always in view, so it must not stand under a list that goes on. Rows are drawn in steps of
+  200 as the reader scrolls to them, inside the list; until then a line with their number stands in their place.
+- **What a figure is made of**: a period opens its sales (or its receipts, in the collection reports), and every figure of
+  Sales Summary but the average opens a list with the same total, whatever the filters.
 
 ## Web pages
 
@@ -187,12 +207,14 @@ takes longer. Before these rules many of them took 30 seconds to several minutes
 
 - `SalesReportFilterIT`: every filter of every report. A value that matches nothing returns nothing, the parts of a report
   per customer and per branch add up to the whole, a search finds, an export holds the same rows, a branch-limited user
-  sees their branch only.
+  sees their branch only. The rows of every report add up to its total, or it says why not; what a figure or a period opens
+  has the same total.
 - `SalesReportFiguresIT`: figures worked out by hand: money paid back, write-offs, deposits, what was owed on a past day,
   who counts as a customer, a month that is not over, list price with tax, cost of what came back, orders to invoice.
 - `SalesTillReportingIT`: cost of a till refund, returns without a receipt, balances on a past day.
 - `SalesReportQueriesIT`: a query reads only what it uses, filters are not taken for a single row, the fact is the same with
   and without cost, a report that runs too long is stopped. `CompanyDayFunctionsIT`: `company_between` keeps whole company
   days and can be estimated.
-- `SalesReportPeriodTest`: the comparison rule, with and without a `span`. `SalesReportFileTest`: what the files say. `SalesCentralReportingIT` and
+- `SalesReportPeriodTest`: the comparison rule, with and without a `span`. `SalesReportRowsTest`: empty periods, what counts
+  once, the days a period opens. `SalesReportFileTest`: what the files say. `SalesCentralReportingIT` and
   `SalesKpiSourceIT`: figures against the ledger and the performance module. Web: `web/src/pages/sales/**/*.test.ts`.

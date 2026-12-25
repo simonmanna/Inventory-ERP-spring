@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -36,6 +36,31 @@ export function useReading(report: ReportResult | undefined): Reading {
   return { report, shown, view, setView };
 }
 
+/** How many rows are drawn at first, and with each more. */
+const STEP = 200;
+
+/**
+ * The line in place of the rows not drawn yet. It draws them itself as it comes near, and it stands inside the list: the total is
+ * always in view, and right under row 200 it read as the sum of the rows above it, all zeros when a year began with days without sales.
+ */
+function MoreRows({ count, span, box, draw }: { count: number; span: number; box: RefObject<HTMLDivElement | null>; draw: () => void }) {
+  const line = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (!line.current) return;
+    // a new one looks at once, so it goes on for as long as the line stays near
+    const near = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) draw(); }, { root: box.current, rootMargin: '0px 0px 1000px 0px' });
+    near.observe(line.current);
+    return () => near.disconnect();
+  }, [count, box, draw]);
+  return (
+    <tr ref={line} className="border-t">
+      <td colSpan={span} className="p-2 text-center">
+        <Button variant="ghost" size="sm" onClick={draw}>{tx('Show more')} ({count.toLocaleString()})</Button>
+      </td>
+    </tr>
+  );
+}
+
 /**
  * The rows of a report. A report that is searched on the server has its search among the filters; the others get a search box
  * here, and their totals line then adds up the rows it leaves.
@@ -48,7 +73,9 @@ export function ReportTable({ reading, onDrill, opens = drills, actions }: {
   actions?: (row: ReportRow) => ReactNode;
 }) {
   const { report, shown, view: { q, sort }, setView } = reading;
-  const [limit, setLimit] = useState(200);
+  const [limit, setLimit] = useState(STEP);
+  const draw = useCallback(() => setLimit((l) => l + STEP), []);
+  const box = useRef<HTMLDivElement>(null);
   if (!report || !shown) return null;
   const { rows, totals } = shown;
   const right = (c: ReportColumn) => NUMERIC.includes(c.type) || c.type === 'auto';
@@ -81,7 +108,7 @@ export function ReportTable({ reading, onDrill, opens = drills, actions }: {
           </span>
         )}
       </div>
-      <div className="max-h-[70vh] overflow-auto print:max-h-none">
+      <div ref={box} className="max-h-[70vh] overflow-auto print:max-h-none">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-10 bg-muted text-start text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <tr>
@@ -125,6 +152,7 @@ export function ReportTable({ reading, onDrill, opens = drills, actions }: {
                 </tr>
               );
             })}
+            {rows.length > limit && <MoreRows count={rows.length - limit} span={report.columns.length + 1} box={box} draw={draw} />}
           </tbody>
           {Object.keys(totals).length > 0 && rows.length > 0 && (
             <tfoot className="sticky bottom-0 z-10 bg-muted font-semibold">
@@ -140,11 +168,6 @@ export function ReportTable({ reading, onDrill, opens = drills, actions }: {
           )}
         </table>
       </div>
-      {rows.length > limit && (
-        <div className="border-t p-2 text-center print:hidden">
-          <Button variant="ghost" size="sm" onClick={() => setLimit((l) => l + 500)}>{tx('Show more')} ({(rows.length - limit).toLocaleString()})</Button>
-        </div>
-      )}
     </div>
   );
 }

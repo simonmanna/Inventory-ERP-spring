@@ -44,11 +44,13 @@ const WORDS = new Set([
   'Paid', 'Not paid', 'Partial', 'Overpaid', 'Draft', 'Confirmed', 'Approved', 'Rejected', 'Sent', 'Expired', 'Converted', 'Cancelled', 'Pending approval', 'Delivered', 'Closed',
 ]);
 
-/** Those of them and the tiles of the first page that no other screen says, for the translators. */
+/** Those of them, the tiles of the first page and the lines under a list that no other screen says, for the translators. */
 export const SERVER_WORDS = [
   tx('Overdue invoices'), tx('Sales orders'), tx('Pending quotations'), tx('Awaiting delivery'), tx('Pending orders'), tx('Target achievement'), tx('Sales order'), tx('Direct sale'), tx('Point of sale'),
   tx('Fleet delivery'), tx('Project billing'), tx('Collection fee'), tx('Recurring invoice'), tx('Intercompany'), tx('Reversal or reissue'), tx('Opening balance'), tx('Manual invoice'), tx('Direct invoice'),
-  tx('On credit'), tx('Menu items'), tx('Charges'), tx('Deposit refund'), tx('Rows with'),
+  tx('On credit'), tx('Menu items'), tx('Charges'), tx('Deposit refund'), tx('Rows with'), tx('Days without activity are not listed.'), tx('Weeks without activity are not listed.'),
+  tx('Months without activity are not listed.'), tx('Quarters without activity are not listed.'), tx('Years without activity are not listed.'),
+  tx('A customer, invoice or return that is in several rows counts once in the total.'), tx('In the total, sales above one target make up for what is missing on another.'),
 ];
 
 /** Words the server writes itself, not names somebody gave: totals, "(none)" and the lines of a one-figure-per-row report. */
