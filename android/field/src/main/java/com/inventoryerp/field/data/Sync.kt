@@ -12,6 +12,11 @@ import java.time.Instant
 /** How a run ended. [WIPE]: the office wants this phone emptied; the caller closes everything and does it. */
 enum class SyncResult { DONE, RETRY, SIGN_IN, WAITING, WIPE }
 
+/** Something the office did to a job, worth telling an operator who is not looking at the app. */
+data class News(val jobId: String, val number: String, val what: What) {
+    enum class What { NEW, QUESTION, QUOTED, CANCELLED }
+}
+
 /**
  * Sends what the operator asked to send and brings the jobs of the office. One run at a time.
  *
@@ -22,7 +27,7 @@ enum class SyncResult { DONE, RETRY, SIGN_IN, WAITING, WIPE }
  * [Jobs.lock] is held only while the phone's own data changes, never while waiting for the server: the operator goes on
  * measuring other jobs on a slow line. Every answer is therefore checked against the job as it is by then.
  */
-class Sync(private val dao: FieldDao, private val vault: Vault, private val phone: Phone, private val jobs: Jobs) {
+class Sync(private val dao: FieldDao, private val vault: Vault, private val phone: Phone, private val jobs: Jobs, private val tell: (News) -> Unit = {}) {
 
     private val running = Mutex()
     private var closed = false
@@ -74,6 +79,16 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
         return phone.self("POST", "/check-in", buildJsonObject { put("unsentJobs", unsent) }).also { told = unsent }
     }
 
+    /**
+     * The operator found a mistake in a job the office already has: a new version opens, the sent one stays. Needs the server
+     * at once. When its answer is lost, the next run brings the new version like any change of the office.
+     */
+    suspend fun correct(id: String, reason: String): Unit = running.withLock {
+        if (closed || !phone.mayMeasure()) throw PhoneLocked()
+        val r = dao.job(id)?.takeIf { it.status == "submitted" && !it.conflict && it.pending == null } ?: throw JobClosed()
+        save(id, sheet("POST", "/$id/correct", buildJsonObject { put("revision", r.revision); put("reason", reason.trim()) }))
+    }
+
     // ---- sending
 
     private suspend fun row(id: String) = dao.job(id)!!
@@ -114,7 +129,10 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
             vault.deletePhoto(p.id)
         }
         val r = goingOut(id, SUBMIT) ?: return
-        save(id, sheet("POST", "/$id/submit", buildJsonObject { put("revision", r.revision) }))
+        save(id, sheet("POST", "/$id/submit", buildJsonObject {
+            put("revision", r.revision)
+            if (r.job.question != null) put("answer", r.job.answer.trim().ifEmpty { null })
+        }))
     }
 
     /** The id is ours, so the same request again gives the first job. */
@@ -169,7 +187,9 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
 
     private suspend fun store(id: String, r: JobRow?, s: JsonObject) {
         val status = s.text("status")
-        val next = (r ?: JobRow(id = id, content = "{}", createdAt = phone.clocks.wall(), updatedAt = phone.clocks.wall())).with(Job.of(s)).copy(
+        // The server gets the answer only with the submit: until then the phone's own is the only one
+        val job = Job.of(s).let { if (status == "draft" && it.question != null && r?.job?.versionNo == it.versionNo) it.copy(answer = r.job.answer) else it }
+        val next = (r ?: JobRow(id = id, content = "{}", createdAt = phone.clocks.wall(), updatedAt = phone.clocks.wall())).with(job).copy(
             number = s.text("number"), revision = s.int("revision"), status = status, quoted = s.flag("quoted"), edited = false, pending = null,
             problem = null, conflict = false, send = r?.send == true && status == "draft", updatedAt = phone.clocks.wall(),
         )
@@ -195,6 +215,7 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
             page++
         }
         if (!complete) return
+        if (dao.setting(LISTED) == null) dao.put(Setting(LISTED, "1"))
         jobs.lock.withLock {
             val unsent = dao.unsent().mapTo(HashSet()) { it.id }
             for (r in dao.allJobs()) {
@@ -212,6 +233,7 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
     private suspend fun receive(s: JsonObject) {
         val id = s.text("id")!!
         val r = dao.job(id)
+        news(r, s)?.let { tell(News(id, s.text("number").orEmpty(), it)) }
         if (r != null && (r.conflict || r.pending != null || r.revision == s.int("revision") && r.quoted == s.flag("quoted"))) return
         if (r != null && r.revision == s.int("revision")) {
             change(id) { it.copy(quoted = s.flag("quoted")) }
@@ -226,6 +248,29 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
                 )
                 full != null -> store(id, now, full)
             }
+        }
+    }
+
+    /** What is new about a job of the list, against what the phone knew. Nothing on the first list after signing in. */
+    private suspend fun news(r: JobRow?, s: JsonObject): News.What? {
+        val id = s.text("id")!!
+        if (dao.setting(LISTED) == null) return null
+        if (r == null) {
+            val dropped = dao.setting(QUIET + id) != null // the operator just chose the office's version
+            dao.drop(QUIET + id)
+            return when {
+                dropped || s.text("status") != "draft" -> null
+                s.flag("sentBack") -> News.What.QUESTION
+                s.text("createdById") == phone.state.value.person?.id -> null
+                else -> News.What.NEW
+            }
+        }
+        if (r.conflict || r.pending != null) return null
+        return when {
+            s.flag("quoted") && !r.quoted -> News.What.QUOTED
+            s.text("status") == "cancelled" && r.status != "cancelled" -> News.What.CANCELLED
+            s.flag("sentBack") && s.int("versionNo") != r.job.versionNo -> News.What.QUESTION
+            else -> null
         }
     }
 
@@ -244,6 +289,7 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
                             r.job.request().forEach { (k, v) -> put(k, v) }
                             put("prospectName", r.job.title.ifBlank { null })
                             put("siteText", r.job.place.ifBlank { null })
+                            put("notes", r.job.notesWithAnswer.trim().ifEmpty { null })
                         })
                     })
                     for (p in dao.photosOf(r.id).filter { !it.sent }) phone.self("POST", "/recovery/${r.id}/photos", file = vault.readPhoto(p.id))
@@ -260,6 +306,10 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
         private const val UPDATE = "update"
         private const val SUBMIT = "submit"
         private const val MAX_PAGES = 20
+        private const val LISTED = "listed"
+
+        /** Before the id of a job whose next arrival is no news. */
+        const val QUIET = "quiet:"
 
         /** Tells the office that the phone is empty. The secrets are gone, so this is the only chance: try a few times. */
         suspend fun report(farewell: suspend () -> Unit) {

@@ -120,6 +120,13 @@ public class SalesMeasurementController {
         return svc.correct(id, b);
     }
 
+    /** {@code question}, {@code rowIds?}: back to the technician, as a new version. */
+    @PostMapping("/{id}/send-back")
+    @RequirePermissions(Permissions.SALES__MEASUREMENT_QUOTE)
+    public Map<String, Object> sendBack(@PathVariable String id, @RequestBody Map<String, Object> b) {
+        return svc.sendBack(id, b);
+    }
+
     @PostMapping("/{id}/discard-correction")
     @RequirePermissions(Permissions.SALES__MEASUREMENT_WRITE)
     public Map<String, Object> discard(@PathVariable String id, @RequestBody Map<String, Object> b) {

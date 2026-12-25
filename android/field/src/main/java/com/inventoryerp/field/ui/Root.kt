@@ -31,7 +31,9 @@ import com.inventoryerp.field.R
 import com.inventoryerp.field.Workshop
 import com.inventoryerp.field.data.ApiException
 import com.inventoryerp.field.data.JobClosed
+import com.inventoryerp.field.data.PhoneBlocked
 import com.inventoryerp.field.data.PhoneLocked
+import com.inventoryerp.field.data.SignInNeeded
 import com.inventoryerp.field.work.Work
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +57,8 @@ class Actions(
             } catch (e: Exception) {
                 when (e) {
                     is PhoneLocked -> say(R.string.offline_locked)
+                    is SignInNeeded -> say(R.string.session_ended)
+                    is PhoneBlocked -> { shop.phone.blocked(); send() }
                     is JobClosed -> say(R.string.job_closed)
                     is IOException -> say(R.string.no_connection)
                     is ApiException -> sayText(e.message.orEmpty())

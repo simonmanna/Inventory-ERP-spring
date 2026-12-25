@@ -2738,5 +2738,5 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
 - [x] Step 2: 12 routes under `/api/v1/sales/field-devices` (SalesFieldDeviceController), sign-in of a phone in
   `/auth/login`, web page `/sales/measurements/phones`, Android app `android/field`. Tests `SalesFieldDeviceIT`,
   `:field:testDebugUnitTest`, and `EncryptionTest` on an emulator in CI
-- [ ] Step 2: Android app for field operators
-- [ ] Step 3: notifications, questions back to the operator, time from measured to quoted
+- [x] Step 3 (V887_4): `POST /{id}/send-back`, answers, in-app notifications, time to quote; in the app the question, "Correct the
+  measurements" on a sent job, and notices. Tests `SalesMeasurementIT`, `quote-time.test.ts`, `:field:testDebugUnitTest`

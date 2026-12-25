@@ -12,6 +12,7 @@ import com.inventoryerp.field.data.Job
 import com.inventoryerp.field.data.JobClosed
 import com.inventoryerp.field.data.JobRow
 import com.inventoryerp.field.data.KeyLostException
+import com.inventoryerp.field.data.News
 import com.inventoryerp.field.data.PhoneLocked
 import com.inventoryerp.field.data.Problem
 import com.inventoryerp.field.data.Row
@@ -46,13 +47,14 @@ class SyncTest {
     private val clocks = TestClocks()
     private lateinit var db: FieldDatabase
     private lateinit var shop: Workshop
+    private val told = mutableListOf<News>()
 
     @Before
     fun open() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FieldDatabase::class.java).allowMainThreadQueries().build()
         val vault = Vault(File(folder.root, "key"), File(folder.root, "photos"), TestWrap()).also { it.open(false) }
         // No second try by the client itself: the app's own rules are tested
-        shop = Workshop(db, vault, Api(OkHttpClient.Builder().retryOnConnectionFailure(false).build()), clocks, "Test")
+        shop = Workshop(db, vault, Api(OkHttpClient.Builder().retryOnConnectionFailure(false).build()), clocks, "Test") { told += it }
         shop.phone.load()
         shop.phone.signIn(erp.url, "DEMO", "a@demo.test", "x")
         assertEquals(SyncResult.DONE, shop.sync.run())
@@ -182,6 +184,91 @@ class SyncTest {
         erp.sheets[untouched]!!.technician = "u2"
         shop.sync.run()
         assertNull("nothing measured here, so it just goes", shop.dao.job(untouched))
+    }
+
+    @Test
+    fun `a question of sales opens the job again, and the answer survives saving and goes out with the submit`() = runBlocking {
+        val id = job()
+        send(id)
+        shop.sync.run()
+        assertTrue("nothing the operator did is news", told.isEmpty())
+        erp.officeAsks(id, "Row 1 looks short")
+        shop.sync.run()
+        shop.sync.run()
+        assertEquals("told once", listOf(News(id, "MS-1", News.What.QUESTION)), told)
+        assertTrue(at(id).open)
+        assertEquals("Row 1 looks short", at(id).job.question)
+        assertEquals("Seller", at(id).job.askedBy)
+        assertTrue(at(id).job.askedRows.single().startsWith("Steps 1: "))
+        assertTrue("not unsent work", shop.dao.unsent().isEmpty())
+        shop.jobs.edit(id) { it.copy(answer = "Measured twice", notes = "new note") }
+        shop.jobs.addPhoto(id, byteArrayOf(1, 2, 3))
+        send(id)
+        erp.lose += "POST /$id/submit"
+        assertEquals(SyncResult.RETRY, shop.sync.run())
+        assertEquals(SyncResult.DONE, shop.sync.run())
+        assertEquals("Measured twice", erp.sheets[id]!!.answer)
+        assertEquals("submitted", at(id).status)
+        assertEquals("Measured twice", at(id).job.answer)
+        erp.officeAsks(id, "And the riser?")
+        erp.sheets[id]!!.answer = null
+        shop.sync.run()
+        assertEquals("a new question starts without the old answer", "", at(id).job.answer)
+        assertEquals(2, told.size)
+    }
+
+    @Test
+    fun `the operator corrects a job already sent, and a lost answer does not matter`() = runBlocking {
+        val id = job()
+        assertThrows(JobClosed::class.java) { runBlocking { shop.sync.correct(id, "too early") } }
+        send(id)
+        shop.sync.run()
+        shop.sync.correct(id, " Wrong width ")
+        assertEquals("Wrong width", erp.sheets[id]!!.reason)
+        assertTrue(at(id).open)
+        assertNull("their own reason is no question", at(id).job.question)
+        shop.jobs.edit(id) { it.copy(stone = "Blue") }
+        send(id)
+        shop.sync.run()
+        assertEquals("Blue", erp.sheets[id]!!.body.text("stone"))
+        assertEquals("submitted", at(id).status)
+        erp.lose += "POST /$id/correct"
+        assertThrows(java.io.IOException::class.java) { runBlocking { shop.sync.correct(id, "Again") } }
+        assertEquals("submitted", at(id).status)
+        shop.sync.run()
+        assertTrue(at(id).open)
+        assertEquals(3, erp.sheets[id]!!.version)
+        assertTrue(told.isEmpty())
+    }
+
+    @Test
+    fun `the operator hears of new, quoted and cancelled jobs once, not of what they chose themselves`() = runBlocking {
+        val own = job()
+        send(own)
+        shop.sync.run()
+        erp.sheets[own]!!.quoted = true
+        shop.sync.run()
+        shop.sync.run()
+        assertEquals(listOf(News(own, "MS-1", News.What.QUOTED)), told)
+        assertTrue(at(own).quoted)
+
+        val office = newId()
+        erp.sheets[office] = FakeErp.Sheet("MS-7", 1, "draft", erp.sheets[own]!!.body, erp.sheets[own]!!.created, "u1").also { it.creator = "boss" }
+        told.clear()
+        shop.sync.run()
+        assertEquals(listOf(News(office, "MS-7", News.What.NEW)), told)
+        told.clear()
+        shop.jobs.edit(office) { it.copy(notes = "mine") }
+        erp.officeChanges(office, "Blue")
+        shop.sync.run()
+        shop.jobs.useOffice(office)
+        shop.sync.run()
+        assertEquals("Blue", at(office).job.stone)
+        assertTrue("they just chose this version", told.isEmpty())
+        erp.sheets[office]!!.run { status = "cancelled"; revision++ }
+        shop.sync.run()
+        shop.sync.run()
+        assertEquals(listOf(News(office, "MS-7", News.What.CANCELLED)), told)
     }
 
     @Test

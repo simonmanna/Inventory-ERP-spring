@@ -20,9 +20,11 @@ export interface MeasureRow {
   measuredByName?: string | null;
 }
 export interface MeasureGroup { id?: string; name: string; rows: MeasureRow[]; totals: SheetTotals }
+/** A row sales asked about, as it was then. */
+export interface AskedRow { group: string; row: number; sideA: number; sideB: number; pieces: number; label: string | null }
 export interface MeasureVersion {
   id: string; versionNo: number; status: 'draft' | 'submitted'; unit: SheetUnit; originalText: string | null;
-  correctionReason: string | null; submittedAt: string | null; createdAt: string; groups: MeasureGroup[]; totals: SheetTotals;
+  correctionReason: string | null; askedById: string | null; askedByName: string | null; askedRows: AskedRow[]; answer: string | null; submittedAt: string | null; createdAt: string; groups: MeasureGroup[]; totals: SheetTotals;
 }
 export interface MeasureQuotation { id: string; number: string; status: string; alternativeName: string | null; versionNo: number; live?: boolean }
 export interface MeasureSheet {
@@ -33,6 +35,8 @@ export interface MeasureSheet {
   createdById: string; createdByName: string | null; technicianId: string | null; technicianName: string | null;
   salespersonId: string | null; salespersonName: string | null; versionNo: number; rowCount: number; pieces: number;
   quoted: boolean; createdAt: string; submittedAt: string | null;
+  /** Sales asked something and the technician has not answered yet. */
+  sentBack: boolean; firstSubmittedAt: string | null; firstQuotedAt: string | null;
   version?: MeasureVersion;
   photos?: Array<{ id: string; versionId: string; caption: string | null; url: string }>;
   /** Only for sales. */
@@ -53,9 +57,18 @@ export const WARNING_LABEL: Record<RowWarning, string> = {
 export function sheetStage(s: MeasureSheet): { label: string; tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger' } {
   if (s.status === 'cancelled') return { label: tx('Cancelled'), tone: 'neutral' };
   if (s.status === 'submitted') return s.quoted ? { label: tx('Quoted'), tone: 'success' } : { label: tx('To quote'), tone: 'info' };
+  if (s.sentBack) return { label: tx('Sent back'), tone: 'warning' };
   if (s.versionNo > 1) return { label: tx('Being corrected'), tone: 'warning' };
   if (!s.technicianId) return { label: tx('Unassigned'), tone: 'danger' };
   return s.rowCount > 0 ? { label: tx('Measuring'), tone: 'warning' } : { label: tx('To measure'), tone: 'warning' };
+}
+
+/** From the first time it was submitted to its first quotation; still counting while there is none. */
+export function quoteTime(s: MeasureSheet, now = Date.now()): { text: string; waiting: boolean } | null {
+  if (!s.firstSubmittedAt || (s.status === 'cancelled' && !s.firstQuotedAt)) return null;
+  const minutes = Math.max(0, Math.floor(((s.firstQuotedAt ? Date.parse(s.firstQuotedAt) : now) - Date.parse(s.firstSubmittedAt)) / 60_000));
+  const text = minutes < 60 ? tx('{{n}} min', { n: minutes }) : minutes < 48 * 60 ? tx('{{n}} h', { n: Math.floor(minutes / 60) }) : tx('{{n}} days', { n: Math.floor(minutes / 1440) });
+  return { text, waiting: !s.firstQuotedAt };
 }
 
 let next = 0;
@@ -80,7 +93,7 @@ export const measurementApi = {
   create: (body: Record<string, unknown>) => post<MeasureSheet>('', body),
   update: (id: string, body: Record<string, unknown>) => api.put<MeasureSheet>(`/sales/measurements/${id}`, body).then((r) => r.data),
   parse: (text: string, unit?: SheetUnit) => post<ParsedText>('/parse', { text, ...(unit ? { unit } : {}) }),
-  act: (id: string, action: 'assign' | 'customer' | 'submit' | 'correct' | 'discard-correction' | 'cancel', body: Record<string, unknown>) =>
+  act: (id: string, action: 'assign' | 'customer' | 'submit' | 'correct' | 'send-back' | 'discard-correction' | 'cancel', body: Record<string, unknown>) =>
     post<MeasureSheet>(`/${id}/${action}`, body),
   skirting: (id: string, rowIds: string[], width: number) => post<{ unit: SheetUnit; groups: MeasureGroup[] }>(`/${id}/skirting-preview`, { rowIds, width }),
   quote: (id: string, body: Record<string, unknown>, key: string) => post<Quotation>(`/${id}/quotation`, body, { 'Idempotency-Key': key }),

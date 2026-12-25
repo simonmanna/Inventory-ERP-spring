@@ -1,11 +1,11 @@
 # ADR-S111 — Site measurements that become quotations
 
-- Status: **accepted** (owner, 2026-12-25, with ten refinements and four clarifications). Steps 1 and 2 of 3 are built:
-  sheets, the paste box and the quotation; then a separate Android app for field operators. Step 3 is notifications and
-  reports
+- Status: **accepted** (owner, 2026-12-25, with ten refinements and four clarifications). All three steps are built:
+  sheets, the paste box and the quotation; a separate Android app for field operators; questions, corrections and
+  notifications
 - Extension: no NestJS counterpart. New routes, new tables and additive fields only
 - Builds on: [ADR-S066](ADR-S066-sell-by-size.md) (selling by size)
-- Migrations: **V887_2**, **V887_3** ([registry](migration-registry.md))
+- Migrations: **V887_2**, **V887_3**, **V887_4** ([registry](migration-registry.md))
 - Contract: [`docs/spec/sales.md`](../spec/sales.md), section "Site measurements"
 
 ## Context
@@ -61,7 +61,25 @@ A sheet and a quotation make no stock movement and no ledger entry.
     them. Both keys come from a random secret wrapped by the Android Keystore. If that key is lost the app says so and
     offers to start again; it never opens an unencrypted store. HTTPS only, no backup, no photo in the gallery, no location.
 
+### Step 3: questions, corrections, notifications
+
+18. **A question opens a new version.** Sales sends a submitted sheet back with a question and, if it likes, the rows it is
+    about, stored as they were. It is a correction like any other: the submitted version stays. The technician changes sizes,
+    adds a photo or writes an answer; submitting with none of these is refused. Only sales can take a question back.
+19. **The operator can correct a job already sent**, from the phone too, with a reason and a connection. The salesperson hears
+    of it at once, because a quotation may be under way.
+20. **Everyone hears of what others did, never of their own.** New job: the technician. Submitted, corrected or answered: the
+    salesperson; if none is named, everyone who may quote, without the customer's name. Question and quotation: the
+    technician, without price or number.
+21. **The phone works its notices out itself** from the list it fetches (hourly, and whenever the app sends or is refreshed).
+    They show the sheet number only. There is no push service, so a notice can be an hour late, more when Android saves power.
+22. **Time to quote** runs from the first submission to the first quotation, whatever is corrected in between.
+
 ## Consequences
+
+- An app of before step 3 shows a sheet that was sent back as an ordinary draft, without the question. Phones need the new app
+  first.
+- Taking the measurements off the only quotation of a sheet makes its time to quote run again.
 
 - A phone that never connects again cannot be emptied from the office; the offline limit locks it.
 - A session lasts seven days without a connection. After that the operator signs in again to send; measuring goes on.

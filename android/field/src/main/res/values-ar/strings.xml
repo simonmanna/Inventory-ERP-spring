@@ -5,6 +5,8 @@
     <string name="add_group">إضافة مجموعة</string>
     <string name="add_skirting">إضافة الوزرة</string>
     <string name="all_right">كل الأعداد صحيحة</string>
+    <string name="answer">الإجابة</string>
+    <string name="answer_hint">صحّح المقاسات أو أضف صورة أو اكتب إجابة، ثم أرسل.</string>
     <string name="back">رجوع</string>
     <string name="blocked">حظر المكتب هذا الهاتف. تبقى القياسات الموجودة عليه مقفلة حتى يقرر المكتب ما سيحدث لها. أبقِ الهاتف متصلًا بالإنترنت.</string>
     <string name="blocked_title">الهاتف محظور</string>
@@ -23,6 +25,9 @@
     <string name="confirm_counts">لم يعدّ أحد القطع هنا. هل هي قطعة واحدة؟</string>
     <string name="conflict_changed">غيّر المكتب هذا العمل أثناء قياسك. لا تزال قياساتك هنا ولم تُرسل.</string>
     <string name="conflict_gone">لم يعد هذا العمل لك. لا تزال قياساتك هنا ولم تُرسل.</string>
+    <string name="correct">تصحيح المقاسات</string>
+    <string name="correct_ask">تُفتح نسخة جديدة لتعديلها. يحتفظ المكتب بالنسخة التي أرسلتها ويُبلَّغ بأنك تصحّحها.</string>
+    <string name="correct_why">ما الخطأ؟</string>
     <string name="count_missing">لم تُعدّ القطع</string>
     <string name="customer_name">اسم العميل</string>
     <string name="customer_phone">هاتف العميل</string>
@@ -56,6 +61,10 @@
     <string name="missing_rows">قِس شيئًا أولًا</string>
     <string name="my_jobs">أعمالي</string>
     <string name="new_job">عمل جديد</string>
+    <string name="news_cancelled">ألغى المكتب هذه المهمة</string>
+    <string name="news_new">مهمة قياس جديدة</string>
+    <string name="news_question">لدى المكتب سؤال</string>
+    <string name="news_quoted">تم إعداد عرض سعر لهذه المهمة</string>
     <string name="next">التالي</string>
     <string name="no_connection">لا يوجد اتصال بنظام ERP. يبقى كل شيء على الهاتف.</string>
     <string name="no_jobs">لا توجد أعمال بعد. ابدأ عملًا بالزر أدناه.</string>
@@ -64,6 +73,7 @@
     <string name="not_allowed">حسابك غير مصرح له بإرسال القياسات. اسأل المكتب.</string>
     <string name="notes">ملاحظات</string>
     <string name="notice_channel">المدة بدون إنترنت</string>
+    <string name="notice_jobs">مهامك</string>
     <string name="offline_days">سيُقفل هذا الهاتف خلال %d أيام. اتصل بالإنترنت قبل ذلك.</string>
     <string name="offline_last_day">سيُقفل هذا الهاتف خلال يوم. اتصل بالإنترنت اليوم.</string>
     <string name="offline_locked">بقي هذا الهاتف مدة طويلة بلا إنترنت فأُقفل. لم يُحذف شيء. اتصل بالإنترنت للمتابعة.</string>
@@ -72,6 +82,7 @@
     <string name="password">كلمة المرور</string>
     <string name="photos">الصور: %d</string>
     <string name="pieces">القطع</string>
+    <string name="question_from">سؤال من %s</string>
     <string name="refresh">تحديث</string>
     <string name="replaces">قيس لأجل %s، وقد غيّره المكتب في هذه الأثناء.</string>
     <string name="running_metres">%s متر طولي</string>
@@ -97,6 +108,7 @@
     <string name="state_decide">بانتظار قرارك</string>
     <string name="state_draft">مسودة</string>
     <string name="state_problem">لم يُرسل</string>
+    <string name="state_question">سؤال</string>
     <string name="state_quoted">تم التسعير</string>
     <string name="state_sent">أُرسل</string>
     <string name="state_to_measure">بانتظار القياس</string>
