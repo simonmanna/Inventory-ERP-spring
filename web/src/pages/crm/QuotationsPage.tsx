@@ -1,5 +1,5 @@
 import { useNavigate, useSearchParams } from 'react-router';
-import { ChevronDown, FileStack, FileText, Trash2 } from 'lucide-react';
+import { ChevronDown, FileStack, FileText, Ruler, Trash2 } from 'lucide-react';
 import { AddIcon } from '@/components/ui/add-icon';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -33,6 +33,7 @@ export function QuotationsPage() {
   const navigate = useNavigate();
   const { data: lk } = useCrmLookups();
   const canWrite = useAuthStore((s) => s.hasPermission(PERMISSIONS.crm.quotationWrite) || s.hasPermission(PERMISSIONS.sales.quotationWrite));
+  const canMeasure = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.measurementQuote));
   const base = window.location.pathname.startsWith('/sales') ? '/sales/quotations' : '/crm/quotations';
   usePreloadPages(`${base}/new`);
   const status = params.get('status') ?? '';
@@ -56,6 +57,10 @@ export function QuotationsPage() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button className="rounded-l-none border-l border-primary-foreground/30 px-2" aria-label={tx('New from a template')}><ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[240px]">
+                {canMeasure && <>
+                  <DropdownMenuItem onSelect={() => navigate('/sales/measurements?status=submitted&quoted=false')} className="flex items-center gap-2"><Ruler className="h-4 w-4" />{tx('From site measurements')}</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>}
                 <DropdownMenuLabel>{tx('New from a template')}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {(templates.data ?? []).length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{tx('No templates yet. Open a quotation and use Actions → Save as template.')}</p>}

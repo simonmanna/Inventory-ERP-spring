@@ -48,6 +48,14 @@ public class PurchasePayment {
     @Column(name = "reference")
     private String reference;
 
+    /** How it was paid (V887.1): cash, bank, mobile_money or cheque; null on older rows (not recorded). */
+    @Column(name = "method")
+    private String method;
+
+    /** The account the money left (V887.1): the register's drawer, a bank account or a mobile-money wallet. */
+    @Column(name = "accountId")
+    private String accountId;
+
     /** Purchase readiness H7 (V690): the verified supplier bank account a bank transfer went to. */
     @Column(name = "supplierBankAccountId")
     private String supplierBankAccountId;
@@ -159,6 +167,22 @@ public class PurchasePayment {
 
     public void setOrder(PurchaseOrder order) {
         this.order = order;
+    }
+
+    public String getMethod() {
+        return method;
+    }
+
+    public void setMethod(String method) {
+        this.method = method;
+    }
+
+    public String getAccountId() {
+        return accountId;
+    }
+
+    public void setAccountId(String accountId) {
+        this.accountId = accountId;
     }
 
     public String getSupplierBankAccountId() {

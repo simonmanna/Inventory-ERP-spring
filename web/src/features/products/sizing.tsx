@@ -30,6 +30,8 @@ export interface LineSize {
   length: number | '';
   width: number | '';
   height: number | '';
+  /** A saved line that was entered as a plain quantity: it stays one, no size is asked for or filled in. */
+  plain?: boolean;
 }
 
 export const EMPTY_SIZE: LineSize = { pieces: '', length: '', width: '', height: '' };
@@ -99,9 +101,11 @@ export function sizePayload(s: LineSize, mode: SizingMode | null | undefined): R
 }
 
 /** Size of a saved line, from the API row. */
-export function sizeOf(row: { pieces?: unknown; length?: unknown; width?: unknown; height?: unknown } | null | undefined): LineSize {
+export function sizeOf(row: { productId?: unknown; pieces?: unknown; length?: unknown; width?: unknown; height?: unknown } | null | undefined): LineSize {
   const f = (v: unknown): number | '' => (v === null || v === undefined || v === '' ? '' : Number(v));
-  return row ? { pieces: f(row.pieces), length: f(row.length), width: f(row.width), height: f(row.height) } : EMPTY_SIZE;
+  if (!row) return EMPTY_SIZE;
+  const size: LineSize = { pieces: f(row.pieces), length: f(row.length), width: f(row.width), height: f(row.height) };
+  return row.productId && !hasSize(size) ? { ...size, plain: true } : size;
 }
 
 /** Printable size: "4 pcs × 3 m", "2 pcs × 240 × 120 cm"; null for a plain line. */
@@ -137,7 +141,7 @@ export function LineSizeFields({ productId, variantId, value, onChange, disabled
   const lastVariant = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
-    if (!mode || disabled || !cfg) return;
+    if (!mode || disabled || !cfg || value.plain) return;
     if (variantId && !isFetched) return; // wait for the variant's standard size
     const variant = variantId ? variants.find((v) => v.id === variantId) : undefined;
     const productChanged = lastProduct.current !== productId;
@@ -163,7 +167,7 @@ export function LineSizeFields({ productId, variantId, value, onChange, disabled
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, cfg, productId, variantId, variants, isFetched, disabled]);
 
-  if (!mode || !cfg) return null;
+  if (!mode || !cfg || value.plain) return null;
   const unit = cfg.sizingUnit;
   const qty = sizedQuantity(mode, unit, value);
   if (disabled) {
@@ -174,7 +178,7 @@ export function LineSizeFields({ productId, variantId, value, onChange, disabled
     const next = { ...value, [k]: raw === '' ? '' : Number(raw) } as LineSize;
     onChange(next, sizedQuantity(mode, unit, next));
   };
-  const box = (k: keyof LineSize, label: string) => (
+  const box = (k: 'pieces' | 'length' | 'width' | 'height', label: string) => (
     <label className="flex items-center gap-1">
       <span className="text-[10px] uppercase text-muted-foreground">{label}</span>
       <Input type="number" min={0} step="any" value={value[k]} onChange={(e) => set(k, e.target.value)}

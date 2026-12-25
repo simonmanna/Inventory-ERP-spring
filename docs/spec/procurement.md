@@ -31,9 +31,9 @@ Purchase requests, purchase orders, goods receipt notes (incl. ad-hoc), landed c
    values (`submitted`, `approved`, `sent`, ...) exist in the schema but no Nest code path sets them.
 2. Over-receipt is a hard block (no tolerance): `applyReceiptToPO` is the single writer of PO receipt status, shared
    by `POST /purchase-orders/:id/receive` and `PATCH /goods-receipts/:id/post`. Posting a GRN stocks the warehouse
-   (Dr Stock Valuation / Cr GRNI); a PO-linked receipt is also vouchered (Dr GRNI + Dr Input Tax / Cr AP) and a cash
-   PO is settled from the caller's open till (Dr AP / Cr Cash + drawer pay-out). Ad-hoc receipts leave GRNI open for
-   the vendor bill.
+   (Dr Stock Valuation / Cr GRNI); a PO-linked receipt is also vouchered (Dr GRNI + Dr Input Tax / Cr AP). Ad-hoc
+   receipts leave GRNI open for the vendor bill. Nest also settled a cash PO from the caller's open till here; paying is
+   its own step now (Deviations, "Payment timing and method").
 3. Landed cost only on a posted GRN; charge total > 0; allocation by value | quantity | equal; share for units still on hand raises AVCO and debits Stock Valuation; share for units already consumed is expensed to COGS; STANDARD-cost items expense the whole share; posting period must be open; code prefix `LC-`.
 4. Three-way match: bill qty/price vs GRN vs PO within tolerances; override requires `three_way_match:override`.
 
@@ -68,6 +68,44 @@ same points as Nest. No subscribers in this module.
 
 ## Deviations
 
+- **Payment timing and method (2026-12-24, V887_1, pending owner review).** When a purchase is paid and how are two
+  things. The order's `paymentType` is the timing: `cash` = "Cash – Immediate Payment", on receipt; `credit` =
+  "Credit – Pay Later". The `method` of a payment is how.
+  - **Receiving never pays.** Nest paid a cash order out of the receiver's open till as part of the receipt. Now a
+    receipt raises the payable, on every order, and nothing more; no till is needed to receive.
+    `POST /procurement/purchase-orders/:id/pay` is the only writer of payments and of `paymentStatus`. Every order
+    starts as `not_paid` (Nest: null on a cash order). The screens go from the receipt of a cash order to its payment;
+    "Not paid yet" leaves it open, and the order waits under the tab "To pay".
+  - **The pay route takes both payment types** (Nest: `Only credit purchases can accept manual payments`) and the
+    methods `cash`, `bank`, `mobile_money` and `cheque`. The optional `accountId` names the bank account or wallet the
+    money leaves, else it is the account mapped for the method; a register's drawer is paid from only through its shift.
+    The payment keeps `method` and `accountId`; both are null on older rows (not recorded). The other rules of the route
+    hold for every order: what was received and not billed, the supplier's status, a verified bank account for `bank`,
+    the `supplier_payment` approval, the Idempotency-Key.
+  - **The database cap** (`purchase_payment_not_over_po`, V1) covers every order. It left cash orders out.
+  - **The order page never guesses.** "Paid" takes a recorded payment, or the settled supplier bill that took the goods
+    over; else it says "On the supplier bill" (`orderPayment` in `web/src/features/procurement/api.ts`). For this
+    `GET /procurement/purchase-orders/:id/lifecycle` lists in `bills` also the bills matched to the order's receipts
+    without naming the order, and `GET …/:id/payable` gives `billOnly`: received services and items not kept in stock.
+    They raise no payable at receipt, so a supplier bill settles them; the pay route answers `Services and items not
+    kept in stock are paid on the supplier bill — enter the bill and pay it there` for an order of nothing else.
+  - Additive: `GET /procurement/purchase-orders/payment-accounts` (`purchase_order:pay`), the accounts a payment can
+    name; the list filter `toPay=true`, goods received, not billed and not fully paid, the same open items as AP ageing;
+    `accountName` on the payments of `GET /procurement/purchase-orders/:id`.
+  - **The list says what the order page says (2026-12-25).** `paymentStatus` counts only the payments made on the order,
+    so an order settled on its supplier bill read "Unpaid" in the list, with a Pay button the server refuses. Each row of
+    `GET /procurement/purchase-orders` now also has `paymentState` (`not_paid`, `partial`, `paid`, or `on_bill`: "On the
+    supplier bill"), by the rule of `orderPayment`, and `toPay`, the rule of the filter of that name. The list shows
+    `paymentState`, offers Pay only with `toPay` (a partly received order under "To pay" only, as before) and filters by
+    the new parameter `paymentState`, so filter and text agree. Both are computed when the list is read, looked up for
+    the orders of the page; `paymentStatus` keeps its values and its filter. As in AP ageing, a settled supplier claim is
+    not deducted from `toPay`; the order page deducts it.
+  - Unchanged: the payable is raised at the receipt, not at the bill (OD-5), and a supplier bill takes over what was
+    paid on its order (ACR-2). `paymentStatus` counts payments made on the order, not those made on its bill.
+  - A further method needs its value in `PayPORequest`, in the CHECK of `PurchasePayment.method`, in `TenderAccount`
+    and a label in `po-ui.tsx`. The order and its payment type stay as they are.
+  - Tests: `PurchasePaymentTimingIT` (the list: `listFollowsTheBill` and the three after it),
+    `ProcurementIT.cashPurchase`, `ProcureToPayGapsIT.cashForeignSettlement`.
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Order and receipt
   periods, supplier scorecards, bill ageing and delivery dates use the company's day; a bare end date includes the
   whole day. "Overdue" and "due soon" in the supplier list count the same days as the ageing report.
@@ -198,7 +236,7 @@ IIP J4 (branch `phase/IIP-j4`; evidence [J4](../audits/iip-evidence/J4.md)):
 ## Status
 
 P4: 36/36 routes (33 procurement + 3 three-way-match). Services: `PurchaseRequestsService`,
-`PurchaseOrdersService` (create with approval gate, receive, `applyReceiptToPO`, `settleCashReceipt`, pay, update,
+`PurchaseOrdersService` (create with approval gate, receive, `applyReceiptToPO`, pay, update,
 cancel, remove, activate), `GoodsReceiptsService`, `LandedCostService` (value / quantity / equal allocation; serial,
 lot, STANDARD and AVCO layers; books lock), `DebitNotesService` (incl. RTV), `GrniReconciliationService`; the
 existing `kernel.threewaymatch.ThreeWayMatchService` got its controller.

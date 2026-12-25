@@ -47,7 +47,12 @@ public class AuthService {
     static final Duration MFA_WINDOW = Duration.ofMinutes(5);
 
     /** Transport details recorded with sessions and login attempts. */
-    public record RequestInfo(String ip, String userAgent, String deviceLabel) {}
+    public record RequestInfo(String ip, String userAgent, String deviceLabel, FieldDevices.Phone phone) {
+
+        public RequestInfo(String ip, String userAgent, String deviceLabel) {
+            this(ip, userAgent, deviceLabel, null);
+        }
+    }
 
     private final JdbcClient jdbc;
     private final UserAccounts users;
@@ -60,10 +65,11 @@ public class AuthService {
     private final PermissionService permissions;
     private final JsonMapper mapper;
     private final TransactionTemplate tx;
+    private final FieldDevices fieldDevices;
 
     public AuthService(JdbcClient jdbc, UserAccounts users, JwtTokenService jwt, PasswordService password,
             AuditService audit, EventBus events, MfaService mfa, EncryptionService encryption,
-            PermissionService permissions, JsonMapper mapper, PlatformTransactionManager txm) {
+            PermissionService permissions, JsonMapper mapper, PlatformTransactionManager txm, FieldDevices fieldDevices) {
         this.jdbc = jdbc;
         this.users = users;
         this.jwt = jwt;
@@ -75,6 +81,7 @@ public class AuthService {
         this.permissions = permissions;
         this.mapper = mapper;
         this.tx = new TransactionTemplate(txm);
+        this.fieldDevices = fieldDevices;
     }
 
     /** Step 1: password. MFA-enrolled users get {@code {mfaToken, requiresMfa: true}} instead of tokens. */
@@ -257,16 +264,20 @@ public class AuthService {
                 .orElseThrow(() -> ApiException.unauthorized("Invalid or expired refresh token"));
         return TenantContext.run(TenantStore.organization(orgId), () -> tx.execute(s -> {
             record Existing(String id, String userId, Timestamp revokedAt, Timestamp expiresAt, String deviceLabel,
-                    String ipAddress, String userAgent) {}
+                    String ipAddress, String userAgent, String fieldDeviceId) {}
             Existing existing = jdbc.sql("""
-                            SELECT id, "userId", "revokedAt", "expiresAt", "deviceLabel", "ipAddress", "userAgent"
+                            SELECT id, "userId", "revokedAt", "expiresAt", "deviceLabel", "ipAddress", "userAgent",
+                                   "fieldDeviceId"
                             FROM "RefreshToken" WHERE "tokenHash" = ? AND "organizationId" = ? LIMIT 1 FOR UPDATE""")
                     .params(presentedHash, orgId)
                     .query((rs, n) -> new Existing(rs.getString("id"), rs.getString("userId"), rs.getTimestamp("revokedAt"),
                             rs.getTimestamp("expiresAt"), rs.getString("deviceLabel"), rs.getString("ipAddress"),
-                            rs.getString("userAgent")))
+                            rs.getString("userAgent"), rs.getString("fieldDeviceId")))
                     .optional()
                     .orElse(null);
+            if (existing != null && existing.fieldDeviceId() != null) {
+                fieldDevices.requireActive(existing.fieldDeviceId(), orgId);
+            }
             if (existing == null || existing.revokedAt() != null || existing.expiresAt().toInstant().isBefore(Instant.now())) {
                 throw ApiException.unauthorized("Invalid or expired refresh token");
             }
@@ -278,17 +289,17 @@ public class AuthService {
             String newId = UUID.randomUUID().toString();
             jdbc.sql("""
                             INSERT INTO "RefreshToken" (id, "organizationId", "userId", "tokenHash", "expiresAt", "deviceLabel",
-                              "ipAddress", "userAgent", "createdAt")
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())""")
+                              "ipAddress", "userAgent", "fieldDeviceId", "createdAt")
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, now())""")
                     .params(newId, orgId, existing.userId(), replacement.hash(), Timestamp.from(replacement.expiresAt()),
                             existing.deviceLabel(), req.ip() != null ? req.ip() : existing.ipAddress(),
-                            req.userAgent() != null ? req.userAgent() : existing.userAgent())
+                            req.userAgent() != null ? req.userAgent() : existing.userAgent(), existing.fieldDeviceId())
                     .update();
             jdbc.sql("UPDATE \"RefreshToken\" SET \"revokedAt\" = now(), \"replacedById\" = ? WHERE id = ?")
                     .params(newId, existing.id())
                     .update();
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("accessToken", jwt.signAccess(user.id(), orgId, user.email()));
+            out.put("accessToken", jwt.signAccess(user.id(), orgId, user.email(), existing.fieldDeviceId()));
             out.put("refreshToken", replacement.value());
             out.put("user", user.sanitize());
             out.put("permissions", user.permissions());
@@ -367,14 +378,16 @@ public class AuthService {
     // ---- helpers ----
 
     private Map<String, Object> issueTokens(UserWithRoles user, String organizationId, RequestInfo req) {
-        String accessToken = jwt.signAccess(user.id(), organizationId, user.email());
+        String phone = req.phone() == null ? null : fieldDevices.signIn(req.phone(), organizationId, user.id(),
+                user.permissions());
+        String accessToken = jwt.signAccess(user.id(), organizationId, user.email(), phone);
         var refresh = AuthenticationHashes.newRefreshTokenValue();
         jdbc.sql("""
                         INSERT INTO "RefreshToken" (id, "organizationId", "userId", "tokenHash", "expiresAt", "deviceLabel",
-                          "ipAddress", "userAgent", "createdAt")
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())""")
+                          "ipAddress", "userAgent", "fieldDeviceId", "createdAt")
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, now())""")
                 .params(UUID.randomUUID().toString(), organizationId, user.id(), refresh.hash(),
-                        Timestamp.from(refresh.expiresAt()), req.deviceLabel(), req.ip(), req.userAgent())
+                        Timestamp.from(refresh.expiresAt()), req.deviceLabel(), req.ip(), req.userAgent(), phone)
                 .update();
         audit.record(AuditService.AuditInput.of("User", user.id(), "login"));
         events.publish("user.logged_in", event(user.id(), organizationId));

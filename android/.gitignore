@@ -4,6 +4,8 @@ local.properties
 .gradle/
 build/
 app/build/
+field/build/
+.kotlin/
 *.iml
 .idea/
 captures/

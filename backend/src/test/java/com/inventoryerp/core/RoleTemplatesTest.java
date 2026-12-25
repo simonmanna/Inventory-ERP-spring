@@ -50,11 +50,23 @@ class RoleTemplatesTest {
                         inTemplates.put(t.name(), own);
                     }
                 });
-        assertThat(inTemplates).isEqualTo(new TreeMap<>(grantedLater())).hasSize(4);
+        assertThat(inTemplates).isEqualTo(new TreeMap<>(granted("V879__opening_balance_permissions.sql"))).hasSize(4);
         // The page a company without a cut-off date uses, and posting there directly, are granted to nobody new.
         assertThat(inTemplates.values()).allSatisfy(own -> assertThat(own)
                 .doesNotContain(Permissions.OPENING_BALANCE__READ, Permissions.OPENING_BALANCE__POST));
     }
+
+    @Test
+    void theFieldTemplateMeasuresAndSeesNoPrices() throws Exception {
+        assertThat(RoleTemplates.FIELD).singleElement().satisfies(t -> {
+            assertThat(granted(MEASUREMENTS)).containsEntry(t.name(), t.permissions());
+            assertThat(sql(MEASUREMENTS)).contains("'" + t.description() + "'");
+            assertThat(t.permissions()).containsExactly(Permissions.SALES__MEASUREMENT_READ,
+                    Permissions.SALES__MEASUREMENT_WRITE);
+        });
+    }
+
+    private static final String MEASUREMENTS = "V887_2__sales_measurements.sql";
 
     private static final Pattern TEMPLATE = Pattern.compile("\\('([^']+)', '([^']+)',\\s*ARRAY\\[(.*?)\\]\\)",
             Pattern.DOTALL);
@@ -67,12 +79,21 @@ class RoleTemplatesTest {
         return List.of(array.replaceAll("[\\s']", "").split(","));
     }
 
-    /** What V879 added to the templates of companies that existed, by role name. */
-    private static Map<String, List<String>> grantedLater() throws Exception {
+    /** What a later migration added to the templates of companies that existed, by role name. */
+    private static Map<String, List<String>> granted(String migration) throws Exception {
         Map<String, List<String>> out = new HashMap<>();
-        Matcher m = TEMPLATE.matcher(sql("V879__opening_balance_permissions.sql"));
+        Matcher m = TEMPLATE.matcher(sql(migration));
         while (m.find()) {
             out.put(m.group(1), permissions(m.group(3)));
+        }
+        return out;
+    }
+
+    /** Everything added since the templates were made, in the order it was added. */
+    private static Map<String, List<String>> grantedLater() throws Exception {
+        Map<String, List<String>> out = new HashMap<>();
+        for (String migration : List.of("V879__opening_balance_permissions.sql", MEASUREMENTS)) {
+            granted(migration).forEach((role, more) -> out.computeIfAbsent(role, r -> new ArrayList<>()).addAll(more));
         }
         return out;
     }

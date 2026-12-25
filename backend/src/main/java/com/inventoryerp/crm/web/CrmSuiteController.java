@@ -949,8 +949,9 @@ public final class CrmSuiteController {
         @PostMapping("/{id}/duplicate")
         @ResponseStatus(HttpStatus.CREATED)
         @RequirePermissions(Permissions.CRM__QUOTATION_WRITE)
-        public Map<String, Object> duplicate(@PathVariable String id) {
-            return svc.duplicate(id);
+        public Map<String, Object> duplicate(@PathVariable String id, @RequestBody(required = false) Map<String, Object> b) {
+            Object name = b == null ? null : b.get("measurementName");
+            return svc.duplicate(id, name == null ? null : name.toString());
         }
 
         @PostMapping("/resolve-prices")

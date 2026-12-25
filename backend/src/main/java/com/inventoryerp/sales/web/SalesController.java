@@ -133,8 +133,8 @@ public final class SalesController {
         @PostMapping("/{id}/duplicate")
         @ResponseStatus(HttpStatus.CREATED)
         @RequirePermissions(Permissions.SALES__QUOTATION_WRITE)
-        public Map<String, Object> duplicate(@PathVariable String id) {
-            return svc.duplicate(id);
+        public Map<String, Object> duplicate(@PathVariable String id, @RequestBody(required = false) Map<String, Object> b) {
+            return svc.duplicate(id, text(b, "measurementName"));
         }
 
         /** Price lines in the editor as saving will price them (header context + variant / unit / quantity). */
