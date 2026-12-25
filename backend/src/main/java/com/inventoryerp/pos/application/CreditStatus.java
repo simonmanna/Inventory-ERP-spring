@@ -16,14 +16,21 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * @param creditLimit the limit that applies, a grant included; 0 = none set
  * @param outstanding everything the customer owes or has on order, not only what was sold at the till
  * @param available what is left of the limit, null without a limit
+ * @param oldDebts owed from before the company moved to this ERP; not in {@code outstanding} until that move is finished
  */
-public record CreditStatus(BigDecimal creditLimit, BigDecimal outstanding, BigDecimal available, boolean creditHold) {
+public record CreditStatus(BigDecimal creditLimit, BigDecimal outstanding, BigDecimal available, boolean creditHold,
+        BigDecimal oldDebts) {
 
     private static final BigDecimal TOLERANCE = new BigDecimal("0.01");
 
     public Map<String, Object> toMap() {
-        return Obj.of("creditLimit", JsNumbers.js(creditLimit), "outstanding", JsNumbers.js(outstanding),
-                "available", available == null ? null : JsNumbers.js(available), "creditHold", creditHold);
+        Map<String, Object> out = Obj.of("creditLimit", JsNumbers.js(creditLimit), "outstanding",
+                JsNumbers.js(outstanding), "available", available == null ? null : JsNumbers.js(available), "creditHold",
+                creditHold);
+        if (oldDebts.signum() > 0) {
+            out.put("oldDebts", JsNumbers.js(oldDebts));
+        }
+        return out;
     }
 
     /** False: no limit is set for this customer. */
@@ -66,7 +73,7 @@ public record CreditStatus(BigDecimal creditLimit, BigDecimal outstanding, BigDe
         boolean known = db.sql("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?"
                 + " AND \"deletedAt\" IS NULL").params(partnerId, orgId).query(Long.class).single() > 0;
         if (!known) {
-            return new CreditStatus(BigDecimal.ZERO, BigDecimal.ZERO, null, false);
+            return new CreditStatus(BigDecimal.ZERO, BigDecimal.ZERO, null, false, BigDecimal.ZERO);
         }
         CreditService.Standing s = credit.standing(partnerId, branchId, saleOrderId);
         BigDecimal limit = s.effectiveLimit();
@@ -78,6 +85,6 @@ public record CreditStatus(BigDecimal creditLimit, BigDecimal outstanding, BigDe
         // More credits than debts: nothing is owed, and the whole limit is free.
         BigDecimal owed = s.exposure().max(BigDecimal.ZERO);
         return new CreditStatus(limit, owed, limit.signum() > 0 ? limit.subtract(owed).max(BigDecimal.ZERO) : null,
-                s.blocked());
+                s.blocked(), s.oldDebts());
     }
 }

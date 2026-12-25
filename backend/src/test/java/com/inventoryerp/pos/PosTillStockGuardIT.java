@@ -127,6 +127,8 @@ class PosTillStockGuardIT extends ApiTestSupport {
         assertThat(invoicesOf(tooMany)).as("no bill was written").isZero();
         assertThat(jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE \"orderId\" = ?").param(tooMany)
                 .query(Long.class).single()).as("and no stock job was left to fail").isZero();
+        // the payment had passed its own checks by then; they write nothing, so the till is told that nothing was booked
+        assertThat(refused.body().path("safeToRetry").asBoolean(false)).as(refused.raw().body()).isTrue();
 
         String one = order(sessionId, blocked, 1);
         Res sold = settle(sessionId, one, 100);

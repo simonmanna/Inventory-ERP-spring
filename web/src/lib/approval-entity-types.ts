@@ -51,6 +51,8 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   // Customer deposits (owner request 2026-11-29): giving an advance back can be held for approval.
   deposit_refund: tx('Customer Deposit Refund'),
   deposit_void: tx('Customer Deposit Void'),
+  // ADR-S108: a balance brought over from the old books, before it is posted.
+  opening_balance: tx('Opening Balances'),
   // Owner decision 2026-12-22: reopening a locked bank reconciliation.
   bank_reconciliation_reopen: tx('Bank Reconciliation Reopening'),
   sales_credit_refund: tx('Customer Credit Refund'),
@@ -58,6 +60,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   performance_targets: tx('Performance Targets'),
   performance_target_change: tx('Target Changes'),
   performance_evaluation: tx('Performance Evaluations'),
+  decision: tx('Decision Center decisions'),
 };
 
 export function entityTypeLabel(entityType: string): string {

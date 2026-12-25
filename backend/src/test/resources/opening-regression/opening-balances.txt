@@ -1,0 +1,507 @@
+# Journal entries
+
+GEN/{Y-1}/00001  journal GEN  {Y-1}-12-01 12:00:00.000  reversed
+    description: Opening balance — Old books
+    sourceType: opening_balance
+    sourceId: <id 1>
+    postingType: primary
+    postingKey: opening_balance:<id 1>:rev:<id 2>
+    reversedEntryId: <id 2>
+    postedBy: <owner>
+    controlAdjustment: false
+  1100 Cash  Dr 5000000  Cr 0  description=Opening balance — Old books  exchangeRate=1  baseDebit=5000000  baseCredit=0  lineNumber=1
+  2500 Bank loan  Dr 0  Cr 2000000  description=Loan of the old bank  exchangeRate=1  baseDebit=0  baseCredit=2000000  lineNumber=2
+  1210 Dollar bank  Dr 500  Cr 0  description=Opening balance — Old books  currencyId=USD  exchangeRate=3700  baseDebit=1850000  baseCredit=0  lineNumber=3
+  3100 Retained Earnings  Dr 0  Cr 4850000  description=Opening balance equity  exchangeRate=1  baseDebit=0  baseCredit=4850000  lineNumber=4
+
+GEN/{Y-1}/00002  journal GEN  {Y-1}-12-01 12:00:00.000  posted
+    description: Reversal of opening balance — Wrong file
+    sourceType: reversal
+    sourceId: <id 3>
+    postingType: reversal
+    reversalOfId: <id 3>
+    postedBy: <owner>
+    controlAdjustment: false
+  1100 Cash  Dr 0  Cr 5000000  description=Reversal: Opening balance — Old books  exchangeRate=1  baseDebit=0  baseCredit=5000000  lineNumber=1
+  2500 Bank loan  Dr 2000000  Cr 0  description=Reversal: Loan of the old bank  exchangeRate=1  baseDebit=2000000  baseCredit=0  lineNumber=2
+  1210 Dollar bank  Dr 0  Cr 500  description=Reversal: Opening balance — Old books  currencyId=USD  exchangeRate=3700  baseDebit=0  baseCredit=1850000  lineNumber=3
+  3100 Retained Earnings  Dr 4850000  Cr 0  description=Reversal: Opening balance equity  exchangeRate=1  baseDebit=4850000  baseCredit=0  lineNumber=4
+
+GEN/{Y-1}/00003  journal GEN  {Y-1}-12-01 12:00:00.000  reversed
+    description: Opening balance
+    sourceType: opening_balance
+    sourceId: <id 4>
+    postingType: primary
+    postingKey: opening_balance:<id 4>:rev:<id 5>
+    reversedEntryId: <id 5>
+    postedBy: <owner>
+    controlAdjustment: false
+  2500 Bank loan  Dr 0  Cr 300000  description=Opening balance  exchangeRate=1  baseDebit=0  baseCredit=300000  lineNumber=1
+  3100 Retained Earnings  Dr 300000  Cr 0  description=Opening balance equity  exchangeRate=1  baseDebit=300000  baseCredit=0  lineNumber=2
+
+GEN/{Y-1}/00004  journal GEN  {Y-1}-12-20 12:00:00.000  posted
+    description: Reversal of opening balance — Entered twice
+    sourceType: reversal
+    sourceId: <id 6>
+    postingType: reversal
+    reversalOfId: <id 6>
+    postedBy: <owner>
+    controlAdjustment: false
+  2500 Bank loan  Dr 300000  Cr 0  description=Reversal: Opening balance  exchangeRate=1  baseDebit=300000  baseCredit=0  lineNumber=1
+  3100 Retained Earnings  Dr 0  Cr 300000  description=Reversal: Opening balance equity  exchangeRate=1  baseDebit=0  baseCredit=300000  lineNumber=2
+
+GEN/{Y-1}/00005  journal GEN  {Y-1}-12-01 12:00:00.000  posted
+    description: Opening balance
+    sourceType: opening_balance
+    sourceId: <id 7>
+    postingType: primary
+    postingKey: opening_balance:<id 7>
+    postedBy: <owner>
+    controlAdjustment: false
+  2200 Tax Payable  Dr 0  Cr 10  description=Opening balance  exchangeRate=1  baseDebit=0  baseCredit=10  lineNumber=1
+  3100 Retained Earnings  Dr 10  Cr 0  description=Opening balance equity  exchangeRate=1  baseDebit=10  baseCredit=0  lineNumber=2
+
+PURCH/{Y-1}/00001  journal PURCH  {Y-1}-12-01 12:00:00.000  reversed
+    description: Bill BILL-{Y-1}-000001
+    sourceType: vendor_bill
+    sourceId: <id 8>
+    postingType: primary
+    postingKey: vendor_bill:<id 8>:rev:<id 9>
+    reversedEntryId: <id 9>
+    postedBy: <owner>
+    controlAdjustment: false
+  3100 Retained Earnings  Dr 900000  Cr 0  partnerId=<Supplier S>  description=Expense  exchangeRate=1  baseDebit=900000  baseCredit=0  lineNumber=1
+  2100 Accounts Payable  Dr 0  Cr 900000  partnerId=<Supplier S>  description=Bill BILL-{Y-1}-000001  exchangeRate=1  baseDebit=0  baseCredit=900000  lineNumber=2
+
+PURCH/{Y-1}/00002  journal PURCH  {Y-1}-12-01 12:00:00.000  reversed
+    description: Bill BILL-{Y-1}-000002
+    currencyId: USD
+    sourceType: vendor_bill
+    sourceId: <id 10>
+    postingType: primary
+    postingKey: vendor_bill:<id 10>:rev:<id 11>
+    reversedEntryId: <id 11>
+    postedBy: <owner>
+    controlAdjustment: false
+  3100 Retained Earnings  Dr 300  Cr 0  partnerId=<Supplier S>  description=Expense  currencyId=USD  exchangeRate=3750  baseDebit=1125000  baseCredit=0  lineNumber=1
+  2100 Accounts Payable  Dr 0  Cr 300  partnerId=<Supplier S>  description=Bill BILL-{Y-1}-000002  currencyId=USD  exchangeRate=3750  baseDebit=0  baseCredit=1125000  lineNumber=2
+
+PURCH/{Y-1}/00003  journal PURCH  {Y-1}-12-01 12:00:00.000  posted
+    description: Void of BILL-{Y-1}-000001
+    sourceType: reversal
+    sourceId: <id 12>
+    postingType: reversal
+    reversalOfId: <id 12>
+    postedBy: <owner>
+    controlAdjustment: false
+  3100 Retained Earnings  Dr 0  Cr 900000  partnerId=<Supplier S>  description=Reversal: Expense  exchangeRate=1  baseDebit=0  baseCredit=900000  lineNumber=1
+  2100 Accounts Payable  Dr 900000  Cr 0  partnerId=<Supplier S>  description=Reversal: Bill BILL-{Y-1}-000001  exchangeRate=1  baseDebit=900000  baseCredit=0  lineNumber=2
+
+PURCH/{Y-1}/00004  journal PURCH  {Y-1}-12-01 12:00:00.000  posted
+    description: Void of BILL-{Y-1}-000002
+    currencyId: USD
+    sourceType: reversal
+    sourceId: <id 13>
+    postingType: reversal
+    reversalOfId: <id 13>
+    postedBy: <owner>
+    controlAdjustment: false
+  3100 Retained Earnings  Dr 0  Cr 300  partnerId=<Supplier S>  description=Reversal: Expense  currencyId=USD  exchangeRate=3750  baseDebit=0  baseCredit=1125000  lineNumber=1
+  2100 Accounts Payable  Dr 300  Cr 0  partnerId=<Supplier S>  description=Reversal: Bill BILL-{Y-1}-000002  currencyId=USD  exchangeRate=3750  baseDebit=1125000  baseCredit=0  lineNumber=2
+
+SALES/{Y-1}/00001  journal SALES  {Y-1}-12-01 12:00:00.000  reversed
+    description: Invoice INV-{Y-1}-000001
+    sourceType: invoice
+    sourceId: <id 14>
+    postingType: primary
+    postingKey: invoice:<id 14>:rev:<id 15>
+    reversedEntryId: <id 15>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 1000000  Cr 0  partnerId=<Customer A>  description=Invoice INV-{Y-1}-000001  exchangeRate=1  baseDebit=1000000  baseCredit=0  lineNumber=1
+  3100 Retained Earnings  Dr 0  Cr 1000000  partnerId=<Customer A>  description=Revenue  exchangeRate=1  baseDebit=0  baseCredit=1000000  lineNumber=2
+
+SALES/{Y-1}/00002  journal SALES  {Y-1}-12-01 12:00:00.000  reversed
+    description: Invoice INV-{Y-1}-000002
+    sourceType: invoice
+    sourceId: <id 16>
+    postingType: primary
+    postingKey: invoice:<id 16>:rev:<id 17>
+    reversedEntryId: <id 17>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 750000  Cr 0  partnerId=<Customer A>  description=Invoice INV-{Y-1}-000002  exchangeRate=1  baseDebit=750000  baseCredit=0  lineNumber=1
+  3100 Retained Earnings  Dr 0  Cr 750000  partnerId=<Customer A>  description=Revenue  exchangeRate=1  baseDebit=0  baseCredit=750000  lineNumber=2
+
+SALES/{Y-1}/00003  journal SALES  {Y-1}-12-01 12:00:00.000  reversed
+    description: Invoice INV-{Y-1}-000003
+    currencyId: USD
+    sourceType: invoice
+    sourceId: <id 18>
+    postingType: primary
+    postingKey: invoice:<id 18>:rev:<id 19>
+    reversedEntryId: <id 19>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 200  Cr 0  partnerId=<Customer B>  description=Invoice INV-{Y-1}-000003  currencyId=USD  exchangeRate=3700  baseDebit=740000  baseCredit=0  lineNumber=1
+  3100 Retained Earnings  Dr 0  Cr 200  partnerId=<Customer B>  description=Revenue  currencyId=USD  exchangeRate=3700  baseDebit=0  baseCredit=740000  lineNumber=2
+
+SALES/{Y-1}/00004  journal SALES  {Y-1}-12-01 12:00:00.000  posted
+    description: Cancellation of INV-{Y-1}-000001
+    sourceType: reversal
+    sourceId: <id 20>
+    postingType: reversal
+    reversalOfId: <id 20>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 0  Cr 1000000  partnerId=<Customer A>  description=Reversal: Invoice INV-{Y-1}-000001  exchangeRate=1  baseDebit=0  baseCredit=1000000  lineNumber=1
+  3100 Retained Earnings  Dr 1000000  Cr 0  partnerId=<Customer A>  description=Reversal: Revenue  exchangeRate=1  baseDebit=1000000  baseCredit=0  lineNumber=2
+
+SALES/{Y-1}/00005  journal SALES  {Y-1}-12-01 12:00:00.000  posted
+    description: Cancellation of INV-{Y-1}-000002
+    sourceType: reversal
+    sourceId: <id 21>
+    postingType: reversal
+    reversalOfId: <id 21>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 0  Cr 750000  partnerId=<Customer A>  description=Reversal: Invoice INV-{Y-1}-000002  exchangeRate=1  baseDebit=0  baseCredit=750000  lineNumber=1
+  3100 Retained Earnings  Dr 750000  Cr 0  partnerId=<Customer A>  description=Reversal: Revenue  exchangeRate=1  baseDebit=750000  baseCredit=0  lineNumber=2
+
+SALES/{Y-1}/00006  journal SALES  {Y-1}-12-01 12:00:00.000  posted
+    description: Cancellation of INV-{Y-1}-000003
+    currencyId: USD
+    sourceType: reversal
+    sourceId: <id 22>
+    postingType: reversal
+    reversalOfId: <id 22>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 0  Cr 200  partnerId=<Customer B>  description=Reversal: Invoice INV-{Y-1}-000003  currencyId=USD  exchangeRate=3700  baseDebit=0  baseCredit=740000  lineNumber=1
+  3100 Retained Earnings  Dr 200  Cr 0  partnerId=<Customer B>  description=Reversal: Revenue  currencyId=USD  exchangeRate=3700  baseDebit=740000  baseCredit=0  lineNumber=2
+
+SALES/{Y-1}/00007  journal SALES  {Y-1}-12-01 12:00:00.000  reversed
+    description: Invoice INV-{Y-1}-000004
+    sourceType: invoice
+    sourceId: <id 23>
+    postingType: primary
+    postingKey: invoice:<id 23>:rev:<id 24>
+    reversedEntryId: <id 24>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 250000  Cr 0  partnerId=<Customer B>  description=Invoice INV-{Y-1}-000004  exchangeRate=1  baseDebit=250000  baseCredit=0  lineNumber=1
+  3100 Retained Earnings  Dr 0  Cr 250000  partnerId=<Customer B>  description=Revenue  exchangeRate=1  baseDebit=0  baseCredit=250000  lineNumber=2
+
+SALES/{Y-1}/00008  journal SALES  {Y-1}-12-01 12:00:00.000  posted
+    description: Cancellation of INV-{Y-1}-000004
+    sourceType: reversal
+    sourceId: <id 25>
+    postingType: reversal
+    reversalOfId: <id 25>
+    postedBy: <owner>
+    controlAdjustment: false
+  1300 Accounts Receivable  Dr 0  Cr 250000  partnerId=<Customer B>  description=Reversal: Invoice INV-{Y-1}-000004  exchangeRate=1  baseDebit=0  baseCredit=250000  lineNumber=1
+  3100 Retained Earnings  Dr 250000  Cr 0  partnerId=<Customer B>  description=Reversal: Revenue  exchangeRate=1  baseDebit=250000  baseCredit=0  lineNumber=2
+
+# Documents
+number=INV-{Y-1}-000001  type=sales_invoice  status=cancelled  partnerId=<Customer A>  issueDate={Y-1}-12-01 03:00:00.000  dueDate={Y-1}-12-31 03:00:00.000  exchangeRate=1  totalAmount=1000000  amountResidual=0  sourceType=opening_balance  sourceKind=opening_balance  reference=OLD-001  notes=Opening balance — Old books
+number=INV-{Y-1}-000002  type=sales_invoice  status=cancelled  partnerId=<Customer A>  issueDate={Y-1}-12-01 03:00:00.000  exchangeRate=1  totalAmount=750000  amountResidual=0  sourceType=opening_balance  sourceKind=opening_balance  reference=OLD-002  notes=Opening balance — Old books
+number=INV-{Y-1}-000003  type=sales_invoice  status=cancelled  partnerId=<Customer B>  issueDate={Y-1}-12-01 03:00:00.000  currencyId=USD  exchangeRate=3700  totalAmount=200  amountResidual=0  sourceType=opening_balance  sourceKind=opening_balance  reference=Opening balance — Old books  notes=Opening balance — Old books
+number=INV-{Y-1}-000004  type=sales_invoice  status=cancelled  partnerId=<Customer B>  issueDate={Y-1}-12-01 03:00:00.000  exchangeRate=1  totalAmount=250000  amountResidual=0  sourceType=opening_balance  sourceKind=opening_balance  reference=Opening balance  notes=Opening balance
+number=BILL-{Y-1}-000001  type=vendor_bill  status=cancelled  partnerId=<Supplier S>  issueDate={Y-1}-12-01 03:00:00.000  dueDate={Y-1}-12-31 03:00:00.000  exchangeRate=1  totalAmount=900000  amountResidual=0  sourceType=opening_balance  reference=BILL-7  notes=Opening balance — Old books
+number=BILL-{Y-1}-000002  type=vendor_bill  status=cancelled  partnerId=<Supplier S>  issueDate={Y-1}-12-01 03:00:00.000  currencyId=USD  exchangeRate=3750  totalAmount=300  amountResidual=0  sourceType=opening_balance  reference=Opening balance — Old books  notes=Opening balance — Old books
+
+# Payments
+
+# Customer deposits
+
+# Stock ledger
+
+# Asset ledger
+
+# Events
+event=bill.cancelled  times=2
+event=bill.posted  times=2
+event=invoice.cancel  times=4
+event=invoice.cancelled  times=4
+event=invoice.created  times=4
+event=invoice.post  times=4
+event=invoice.posted  times=4
+event=journal.posted  times=9
+event=journal.reversed  times=8
+event=partner.created  times=3
+event=user.logged_in  times=2
+event=vendor_bill.cancel  times=2
+event=vendor_bill.post  times=2
+
+# Audit
+entity=Account  action=create  times=1
+entity=Document  action=cancel  times=6
+entity=OpeningBalanceBatch  action=cancel  times=2
+entity=Partner  action=create  times=3
+entity=User  action=login  times=2
+entity=invoice  action=cancel  times=4
+entity=invoice  action=post  times=4
+entity=vendor_bill  action=cancel  times=2
+entity=vendor_bill  action=post  times=2
+
+# Added to the set-up
+
+# Removed from the set-up
+
+# Answers
+
+## Post accounts, customers and suppliers
+status 200
+{
+  "batchId" : "<id 1>",
+  "date" : "{Y-1}-12-01",
+  "equityAccountId" : "<id 26>",
+  "journalEntry" : {
+    "id" : "<id 3>",
+    "entryNumber" : "GEN/{Y-1}/00001"
+  },
+  "invoices" : [ {
+    "id" : "<id 14>",
+    "documentNumber" : "INV-{Y-1}-000001",
+    "partnerId" : "<Customer A>",
+    "amount" : "1000000"
+  }, {
+    "id" : "<id 16>",
+    "documentNumber" : "INV-{Y-1}-000002",
+    "partnerId" : "<Customer A>",
+    "amount" : "750000"
+  }, {
+    "id" : "<id 18>",
+    "documentNumber" : "INV-{Y-1}-000003",
+    "partnerId" : "<Customer B>",
+    "amount" : "200"
+  } ],
+  "bills" : [ {
+    "id" : "<id 8>",
+    "documentNumber" : "BILL-{Y-1}-000001",
+    "partnerId" : "<Supplier S>",
+    "amount" : "900000"
+  }, {
+    "id" : "<id 10>",
+    "documentNumber" : "BILL-{Y-1}-000002",
+    "partnerId" : "<Supplier S>",
+    "amount" : "300"
+  } ]
+}
+
+## List
+status 200
+{
+  "entries" : [ {
+    "id" : "<id 3>",
+    "entryNumber" : "GEN/{Y-1}/00001",
+    "postingDate" : "{Y-1}-12-01T09:00:00.000Z",
+    "description" : "Opening balance — Old books",
+    "batchId" : "<id 1>",
+    "status" : "posted",
+    "total" : "6850000"
+  } ],
+  "documents" : [ {
+    "id" : "<id 8>",
+    "documentNumber" : "BILL-{Y-1}-000001",
+    "documentType" : "vendor_bill",
+    "partnerId" : "<Supplier S>",
+    "partnerName" : "Supplier S",
+    "issueDate" : "{Y-1}-12-01T00:00:00.000Z",
+    "dueDate" : "{Y-1}-12-31T00:00:00.000Z",
+    "totalAmount" : "900000",
+    "amountResidual" : "900000",
+    "status" : "posted",
+    "batchId" : "<id 1>"
+  }, {
+    "id" : "<id 10>",
+    "documentNumber" : "BILL-{Y-1}-000002",
+    "documentType" : "vendor_bill",
+    "partnerId" : "<Supplier S>",
+    "partnerName" : "Supplier S",
+    "issueDate" : "{Y-1}-12-01T00:00:00.000Z",
+    "dueDate" : null,
+    "totalAmount" : "300",
+    "amountResidual" : "300",
+    "status" : "posted",
+    "batchId" : "<id 1>"
+  }, {
+    "id" : "<id 14>",
+    "documentNumber" : "INV-{Y-1}-000001",
+    "documentType" : "sales_invoice",
+    "partnerId" : "<Customer A>",
+    "partnerName" : "Customer A",
+    "issueDate" : "{Y-1}-12-01T00:00:00.000Z",
+    "dueDate" : "{Y-1}-12-31T00:00:00.000Z",
+    "totalAmount" : "1000000",
+    "amountResidual" : "1000000",
+    "status" : "posted",
+    "batchId" : "<id 1>"
+  }, {
+    "id" : "<id 16>",
+    "documentNumber" : "INV-{Y-1}-000002",
+    "documentType" : "sales_invoice",
+    "partnerId" : "<Customer A>",
+    "partnerName" : "Customer A",
+    "issueDate" : "{Y-1}-12-01T00:00:00.000Z",
+    "dueDate" : null,
+    "totalAmount" : "750000",
+    "amountResidual" : "750000",
+    "status" : "posted",
+    "batchId" : "<id 1>"
+  }, {
+    "id" : "<id 18>",
+    "documentNumber" : "INV-{Y-1}-000003",
+    "documentType" : "sales_invoice",
+    "partnerId" : "<Customer B>",
+    "partnerName" : "Customer B",
+    "issueDate" : "{Y-1}-12-01T00:00:00.000Z",
+    "dueDate" : null,
+    "totalAmount" : "200",
+    "amountResidual" : "200",
+    "status" : "posted",
+    "batchId" : "<id 1>"
+  } ]
+}
+
+## Reverse on the original date
+status 200
+{
+  "batchId" : "<id 1>",
+  "reason" : "Wrong file",
+  "reversedEntries" : [ {
+    "id" : "<id 3>",
+    "entryNumber" : "GEN/{Y-1}/00001",
+    "reversalId" : "<id 2>",
+    "reversalNumber" : "GEN/{Y-1}/00002"
+  } ],
+  "cancelledDocuments" : [ {
+    "id" : "<id 14>",
+    "documentNumber" : "INV-{Y-1}-000001",
+    "documentType" : "sales_invoice"
+  }, {
+    "id" : "<id 16>",
+    "documentNumber" : "INV-{Y-1}-000002",
+    "documentType" : "sales_invoice"
+  }, {
+    "id" : "<id 18>",
+    "documentNumber" : "INV-{Y-1}-000003",
+    "documentType" : "sales_invoice"
+  }, {
+    "id" : "<id 8>",
+    "documentNumber" : "BILL-{Y-1}-000001",
+    "documentType" : "vendor_bill"
+  }, {
+    "id" : "<id 10>",
+    "documentNumber" : "BILL-{Y-1}-000002",
+    "documentType" : "vendor_bill"
+  } ]
+}
+
+## Reverse it again
+status 400
+{
+  "message" : "Opening-balance batch <id 1> is already reversed",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Post debts and a debit difference
+status 200
+{
+  "batchId" : "<id 4>",
+  "date" : "{Y-1}-12-01",
+  "equityAccountId" : "<id 26>",
+  "journalEntry" : {
+    "id" : "<id 6>",
+    "entryNumber" : "GEN/{Y-1}/00003"
+  },
+  "invoices" : [ {
+    "id" : "<id 23>",
+    "documentNumber" : "INV-{Y-1}-000004",
+    "partnerId" : "<Customer B>",
+    "amount" : "250000"
+  } ],
+  "bills" : [ ]
+}
+
+## Reverse on a later date
+status 200
+{
+  "batchId" : "<id 4>",
+  "reason" : "Entered twice",
+  "reversedEntries" : [ {
+    "id" : "<id 6>",
+    "entryNumber" : "GEN/{Y-1}/00003",
+    "reversalId" : "<id 5>",
+    "reversalNumber" : "GEN/{Y-1}/00004"
+  } ],
+  "cancelledDocuments" : [ {
+    "id" : "<id 23>",
+    "documentNumber" : "INV-{Y-1}-000004",
+    "documentType" : "sales_invoice"
+  } ]
+}
+
+## Refused: nothing entered
+status 400
+{
+  "message" : "Provide at least one account, customer or supplier balance",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Refused: receivable account
+status 400
+{
+  "message" : "Account 1300 is a receivable / payable control account. Enter customer and supplier balances in their own sections.",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Refused: stock account
+status 400
+{
+  "message" : "Account 1400 holds inventory value. Enter opening stock with an approved opening count so the stock ledger and the GL agree.",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Accepted: tax account
+status 200
+{
+  "batchId" : "<id 7>",
+  "date" : "{Y-1}-12-01",
+  "equityAccountId" : "<id 26>",
+  "journalEntry" : {
+    "id" : "<id 27>",
+    "entryNumber" : "GEN/{Y-1}/00005"
+  },
+  "invoices" : [ ],
+  "bills" : [ ]
+}
+
+## Refused: account closed to manual posting
+status 400
+{
+  "message" : "Account 2600 does not allow manual posting (Current Liability). Enter its opening balance through its own module.",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Refused: debit and credit on one line
+status 400
+{
+  "message" : "Each account line needs exactly one positive debit or credit (account 1100)",
+  "error" : "Bad Request",
+  "statusCode" : 400
+}
+
+## Refused: a customer balance of zero
+status 400
+{
+  "message" : [ "customers.0.amount must not be less than 0.01" ],
+  "error" : "Bad Request",
+  "statusCode" : 400
+}

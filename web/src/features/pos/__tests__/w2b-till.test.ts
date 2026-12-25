@@ -52,6 +52,10 @@ describe('payment dialog rules', () => {
     expect(paymentErrorMessage({ idempotency: { message: 'This payment is still being confirmed.' }, response: { status: 409, data: { message: 'x' } } }, 'f'))
       .toBe('This payment is still being confirmed.');
     expect(paymentErrorMessage(Object.assign(new Error('timeout of 30000ms exceeded'), { keptOnDevice: true }), 'Payment failed')).toMatch(/never booked twice/);
+    // a server error after the payment was sent: it may be booked, and the next press asks for the same one
+    const broken = { response: { status: 500, data: { message: 'Internal server error' } } };
+    expect(paymentErrorMessage({ ...broken, operationKey: 'key-1' }, 'Payment failed')).toMatch(/may already be saved.*never booked twice/);
+    expect(paymentErrorMessage(broken, 'Payment failed')).toBe('Internal server error');
     expect(paymentErrorMessage(null, 'Payment failed')).toBe('Payment failed');
   });
 

@@ -407,8 +407,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const openedAt = useMemo(() => (open ? Date.now() : 0), [open]);
   const recon = checking && dataUpdatedAt < openedAt ? undefined : lastLook;
 
-  /* Device-local payments bound to this shift: unsynced sales and rejected
-   * sales not marked safeToRetry. The server cannot see these — its
+  /* Device-local payments bound to this shift: sales not sent yet, and sales
+   * the server refused. The server cannot see these — its
    * reconciliation can read "all clear" while the close gate still refuses —
    * so the check step surfaces them here and resolves them in place. */
   const [deviceOps, setDeviceOps] = useState<Array<QueuedSale | FailedSale>>([]);
@@ -761,7 +761,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   // before the close; the closing summary states it afterwards.
   const expectedCash = recon && !recon.blind ? visibleCash(recon.report?.totals?.expectedCash) : null;
   // ADR-S098: blind close is a capability (the legacy showClosingAmounts=false still turns it on).
-  const showClosingAmounts = !recon?.blind && !resolveCapabilities(posSettings as any).blindClose;
+  const caps = resolveCapabilities(posSettings as any);
+  const showClosingAmounts = !recon?.blind && !caps.blindClose;
+  const shiftSales = showClosingAmounts || !caps.blindSales ? visibleCash(recon?.report?.totals?.salesTotal) : null;
   const cashVariance = expectedCash != null && countedValid ? countedNum - expectedCash : null;
 
   return (
@@ -814,9 +816,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
               </div>
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Sales this shift')}</p>
-                {/* On a cash-only shift the takings plus the float are the expected cash: hidden on a blind close. */}
+                {/* On a cash-only shift the takings plus the float are the expected cash: hidden on a blind close,
+                    unless POS Settings show them. */}
                 <p className="font-mono text-sm font-bold text-slate-900">
-                  {!recon ? '—' : showClosingAmounts ? fmt(recon.report?.totals?.salesTotal) : tx('Hidden until the count')}
+                  {!recon ? '—' : shiftSales == null ? tx('Hidden until the count') : fmt(shiftSales)}
                 </p>
                 {recon ? (
                   <p className="text-[10px] text-slate-500">

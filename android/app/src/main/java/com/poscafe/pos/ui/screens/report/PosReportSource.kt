@@ -1,5 +1,6 @@
 package com.poscafe.pos.ui.screens.report
 
+import com.poscafe.pos.data.DeviceConfig
 import com.poscafe.pos.data.local.dao.CashSessionDao
 import com.poscafe.pos.data.local.dao.CustomerDao
 import com.poscafe.pos.data.local.dao.MenuDao
@@ -33,6 +34,7 @@ class PosReportSource @Inject constructor(
     private val staffDao: StaffDao,
     private val customerDao: CustomerDao,
     private val opQueueDao: OpQueueDao,
+    private val config: DeviceConfig,
 ) {
 
     /** The rows of one window and the window it is compared with. */
@@ -93,6 +95,7 @@ class PosReportSource @Inject constructor(
             },
             // A customer not (yet) on this till still is a customer, not a walk-in.
             customerOf = { saleId -> partnerBySale[saleId]?.let { customers[it]?.takeIf(String::isNotBlank) ?: "Account customer" } },
+            baseCurrency = config.currencyCode,
         )
     }
 

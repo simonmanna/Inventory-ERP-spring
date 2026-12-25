@@ -74,12 +74,12 @@ public final class CrmSuiteController {
         }
 
         // Stages, owners, tags and policy defaults feed every CRM screen (leads, activities, quotations — also the
-        // /sales quotation editor —, cases, reports, settings), so any of their read permissions may load them.
+        // /sales quotation editor —, cases, reports, marketing, settings), so any of their read permissions may load them.
         @GetMapping("/lookups")
         @RequirePermissions(value = {Permissions.CRM__DEAL_READ, Permissions.CRM__LEAD_READ,
             Permissions.CRM__ACTIVITY_READ, Permissions.CRM__QUOTATION_READ, Permissions.SALES__QUOTATION_READ,
             Permissions.CRM__CASE_READ, Permissions.CRM__REPORT_READ, Permissions.CRM__PRICING_READ,
-            Permissions.CRM__CONFIGURE, Permissions.CRM__DASHBOARD_READ}, anyOf = true)
+            Permissions.CRM__MARKETING_READ, Permissions.CRM__CONFIGURE, Permissions.CRM__DASHBOARD_READ}, anyOf = true)
         public Map<String, Object> lookups() {
             return svc.lookups();
         }
@@ -949,8 +949,9 @@ public final class CrmSuiteController {
         @PostMapping("/{id}/duplicate")
         @ResponseStatus(HttpStatus.CREATED)
         @RequirePermissions(Permissions.CRM__QUOTATION_WRITE)
-        public Map<String, Object> duplicate(@PathVariable String id) {
-            return svc.duplicate(id);
+        public Map<String, Object> duplicate(@PathVariable String id, @RequestBody(required = false) Map<String, Object> b) {
+            Object name = b == null ? null : b.get("measurementName");
+            return svc.duplicate(id, name == null ? null : name.toString());
         }
 
         @PostMapping("/resolve-prices")

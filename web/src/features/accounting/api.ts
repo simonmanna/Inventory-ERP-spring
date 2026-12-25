@@ -426,6 +426,8 @@ export interface TrialBalance {
   rows: TrialBalanceRow[];
   totals: { debit: string; credit: string };
   balanced: boolean;
+  /** Old balances entered in the period (ADR-S108), which `rows` leaves out; absent when there are none. */
+  oldBalances?: Pick<TrialBalance, 'rows' | 'totals'>;
   source?: string;
   view?: 'pre_closing' | 'post_closing';
 }
@@ -502,6 +504,8 @@ export interface CashFlowResult {
   from: string | null;
   to: string | null;
   openingCash: string;
+  /** The part of `openingCash` that was entered in this period as an old balance; absent when there is none. */
+  oldBalances?: string;
   operating: string;
   investing: string;
   financing: string;
@@ -538,8 +542,10 @@ export interface AccountLedgerResult {
   account: { id: string; code: string; name: string } | null;
   /** The account's normal side; balances are always debit-minus-credit. */
   normalBalance?: 'debit' | 'credit';
-  /** Debit-minus-credit before `from` (the running balance starts here). */
+  /** Debit-minus-credit before `from` (the running balance starts here), with old balances entered since. */
   openingBalance?: string;
+  /** The part of `openingBalance` that was entered in this period as an old balance; absent when there is none. */
+  oldBalances?: string;
   lines: AccountLedgerLine[];
   closingBalance: string;
   /** Wave C (C6): set when the request was paged. */
@@ -1104,8 +1110,12 @@ export interface CurrencyRate {
   rateType?: string;
   status?: 'pending' | 'approved' | 'rejected';
   createdBy?: string | null;
+  createdByName?: string | null;
   approvedBy?: string | null;
   shared?: boolean;
+  /** The rate in force when this one was entered, and why it was entered (known for the rates of the tills). */
+  previousRate?: number | string | null;
+  reason?: string | null;
 }
 
 export function useCurrencies() {
@@ -1159,10 +1169,11 @@ export interface FxRatePolicy {
 }
 
 /** FX-2 B: rates waiting for a second person's approval. */
-export function usePendingRates() {
+export function usePendingRates(options: { enabled?: boolean; refetchInterval?: number } = {}) {
   return useQuery({
     queryKey: ['currency-rates', 'pending'],
     queryFn: async () => (await api.get<CurrencyRate[]>('/currencies/rates', { params: { status: 'pending' } })).data,
+    ...options,
   });
 }
 
@@ -1171,7 +1182,13 @@ export function useDecideRate() {
   return useMutation({
     mutationFn: async ({ id, approve }: { id: string; approve: boolean }) =>
       (await api.post(`/currencies/rates/${id}/${approve ? 'approve' : 'reject'}`)).data,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['currency-rates'] }); notify.success(tx('Saved')); },
+    onSuccess: () => {
+      // A rate of the tills is decided here too: their set-up screen and the payment window read it again.
+      for (const key of ['currency-rates', 'pos-till-rates', 'pos-till-currency-setup', 'pos-till-currencies']) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+      notify.success(tx('Saved'));
+    },
     onError: (e: any) => notify.error(tx('Failed'), e?.response?.data?.message ?? e.message),
   });
 }
@@ -1693,6 +1710,8 @@ export interface CashFlowReportResult {
   filters: Required<Omit<CashFlowReportFilters, 'page' | 'pageSize'>>;
   summary: {
     openingBalance: string;
+    /** The part of `openingBalance` that was entered in this period as an old balance; absent when there is none. */
+    oldBalances?: string;
     cashIn: string;
     cashOut: string;
     netChange: string;
@@ -2183,6 +2202,8 @@ export interface DetailedReportAccount {
   categoryKey: string | null;
   normalBalance: 'debit' | 'credit';
   opening: string;
+  /** The part of `opening` that was entered in this period as an old balance; absent when there is none. */
+  oldBalances?: string;
   debit: string;
   credit: string;
   movement: string;
@@ -2196,6 +2217,7 @@ export interface DetailedReportResult {
   accounts: DetailedReportAccount[];
   totals: {
     opening: string;
+    oldBalances?: string;
     debit: string;
     credit: string;
     movement: string;

@@ -211,8 +211,8 @@ public class WorkflowService {
 
     static String auditActionFor(String action) {
         return switch (action) {
-            case "post" -> "post";
-            case "cancel", "void" -> "cancel";
+            case "post", "post_opening" -> "post";
+            case "cancel", "void", "cancel_opening" -> "cancel";
             case "approve" -> "approve";
             case "reject" -> "reject";
             default -> "update";

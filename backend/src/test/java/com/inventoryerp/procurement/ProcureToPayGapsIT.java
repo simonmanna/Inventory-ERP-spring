@@ -253,9 +253,12 @@ class ProcureToPayGapsIT extends ApiTestSupport {
                     Map.of("warehouseId", warehouse, "lines", List.of(Map.of("productId", product, "description",
                             "Cement", "quantity", 10))), key(cashier));
             assertThat(received.status()).as(received.raw().body()).isEqualTo(200);
+            assertThat(foreignAp(supplier)).as("Cr AP 20 XTS by the voucher").isEqualByComparingTo("20");
+            Res paid = call("POST", "/procurement/purchase-orders/" + po.body().get("id").asString() + "/pay",
+                    Map.of("method", "cash"), key(cashier));
+            assertThat(paid.status()).as(paid.raw().body()).isEqualTo(200);
             assertThat(supplierAp(supplier)).isEqualByComparingTo("0");
-            assertThat(foreignAp(supplier)).as("Cr AP 20 XTS by the voucher, Dr AP 20 XTS by the settlement")
-                    .isEqualByComparingTo("0");
+            assertThat(foreignAp(supplier)).as("Dr AP 20 XTS by the payment").isEqualByComparingTo("0");
         } finally {
             forceCloseSessions(List.of(registerId));
         }

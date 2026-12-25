@@ -61,6 +61,16 @@ class GlControlPermissionsIT extends ApiTestSupport {
         c.put("POST /cost-centers/allocation-runs/{id}/reverse", List.of("cost_center:allocate"));
         c.put("POST /opening-balances", List.of("opening_balance:post"));
         c.put("POST /opening-balances/{batchId}/reverse", List.of("opening_balance:post", "journal_entry:reverse"));
+        // ADR-S108: cut-off date, enter, approve and reverse are four different rights
+        c.put("PUT /opening-balances/migration", List.of("opening_balance:close"));
+        c.put("POST /opening-balances/entries", List.of("opening_balance:create"));
+        c.put("PUT /opening-balances/entries/{id}", List.of("opening_balance:create"));
+        c.put("POST /opening-balances/entries/{id}/cancel", List.of("opening_balance:create"));
+        c.put("POST /opening-balances/entries/{id}/approve", List.of("opening_balance:approve"));
+        c.put("POST /opening-balances/entries/{id}/return", List.of("opening_balance:approve"));
+        c.put("POST /opening-balances/entries/{id}/reverse", List.of("opening_balance:approve",
+                "journal_entry:reverse"));
+        c.put("POST /opening-balances/entries/{id}/lines/{lineId}/vat", List.of("opening_balance:approve"));
         return c;
     }
 

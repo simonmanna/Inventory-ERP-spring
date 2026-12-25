@@ -90,6 +90,8 @@ export interface Consolidation {
   companies: (GroupMember & { rate: string })[];
   rows: ConsolidationRow[];
   totals: Record<string, Record<string, string> | string>;
+  /** Old balances entered in the period (ADR-S108) by company, before eliminations; absent when there are none. */
+  oldBalances?: Omit<ConsolidationRow, 'type'>[];
 }
 
 const KEY = ['intercompany'];

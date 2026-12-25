@@ -419,8 +419,9 @@ Where Nest behaves the same, the change is a deliberate deviation from the refer
   in base with no currency. V499 adds `NOT VALID` CHECK constraints: non-negative amounts, never debit and credit on one
   line.
 - **G-7 / G-8.** Reverse and draft approval lock the entry row; approval re-checks the draft's accounts.
-- **G-9.** Opening balances refuse accounts that do not allow manual posting (inventory, tax and other control
-  accounts), as manual journals do.
+- **G-9.** Opening balances refuse accounts that do not allow manual posting, as manual journals do. (Corrected
+  2026-12-23: this named inventory and tax accounts, but the chart of a new company allows manual posting on them, so they
+  are accepted there. Only an account that is closed to manual posting is refused.)
 - `POST /fx-revaluations` is `@Idempotent` (answers 200, not 201).
 - **U-1.** `POST /accounts` requires `categoryId` only for a postable account (`isPostable` not `false`), with the same
   messages; a group account is created without one (Nest required it always and also forbade it on a group, so groups
@@ -1285,7 +1286,8 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - FX rate policy saves;
   - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
 - **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V827
-  for existing ones; existing roles with those names are untouched).
+  for existing ones; existing roles with those names are untouched). V879 adds the opening-balance permissions of
+  ADR-S108 to them (and to Sales Manager) where a company still has them.
 - **Evidence guards** (V826):
   - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
     `reversalJournalEntryId` set while empty);
@@ -1833,7 +1835,8 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
   person reconciling. `GET /bank-reconciliation/ledger-items?bankAccountId&asOf` lists the unreconciled ones (newest 200);
   `inTransitLineIds` on `GET` and `POST /bank-reconciliation/statement` counts them as outstanding. A line that is matched
   or dated after the day is refused (400). The ids stay in the audit record of the sign-off. They are never counted by
-  themselves, because an opening balance is also an unmatched ledger line.
+  themselves, because an opening balance is also an unmatched ledger line. (An opening entry with a balance date, ADR-S108,
+  is no longer listed: the bank shows it as its own opening balance.)
 - A sign-off dated after the company's today is refused: a lock freezes the ledger through its day.
 - A lock is refused (400) while a statement line up to its day is unmatched or partly matched, although the figures prove
   (month-end trial, 2026-12-23): it would freeze the month without the missing bank charge. `openStatementLines` on
@@ -1911,3 +1914,77 @@ Review of money accounts, statement import and bank reconciliation. Migration V8
 - The accounts screens show a foreign account's balance in its own currency beside its book value. Its ledger does too:
   `foreignAmount` and `foreignRunningBalance` on `/accounts/cash-flow/:id/transactions` (null on a company-currency account
   and on one whose foreign balance is not designated yet; a revaluation moves only the book value).
+
+## Opening entries and the two dates (ADR-S108, step 1)
+
+[ADR](../adr/ADR-S108-opening-balances-and-migration.md). No Nest counterpart; nothing changes for a company without a
+cut-off date.
+
+- **`JournalEntry.balanceDate`** (V877, nullable): the position an opening entry describes, 00:00 on the cut-off date in
+  the company's time zone. Every other entry leaves it empty. `postingDate` keeps its meaning and decides periods, locks,
+  ledger balances and the tie-outs. Reports ask for the balance date to tell an opening balance from a movement, never for
+  the type of the journal.
+- **`PostingService.postOpening(request, balanceDate)`** is the only writer of that field. It is `post` with these
+  additions: balance sheet accounts only, not before the cut-off date is reached, and the posting time is the balance date,
+  or now when that day is closed. A replay answers with the entry that exists, as always. `reverse` copies the balance date.
+- **Opening Balance Equity** (mapping `opening_balance_equity`, account 3900) is refused in every entry that is not an
+  opening entry or the reversal of one: "Account 3900 Opening Balance Equity only takes the balances brought from the old
+  books; choose another account". The migration remembers its account, so a later change of the mapping does not matter. The
+  check looks it up only when an entry uses an equity account.
+- **`OpeningEntries`** gives the four services that open balances their other side: Opening Balance Equity and the journal
+  `OPENING` while the migration is open, else the `retained_earnings` mapping and the journal they used before.
+- **`PeriodControlsService.lockThrough(day)`** moves the books lock forward to the day before the cut-off date, never back,
+  with the checks and the audit row of the period controls. While an opening entry stands, `PUT /fiscal-periods/controls`
+  answers 409 to a lock that is taken away or does not reach that day.
+- **Constraint trigger `journal_entry_opening_lock`** (V878, `check_journal_entry_opening_lock()`): in a company with a
+  cut-off date an ordinary entry dated before it is held against the books lock again when its transaction ends. It takes
+  the company's row for that (`FOR SHARE`). The first opening entry holds the same row to look for such entries and to lock
+  the books (`FOR NO KEY UPDATE`), so one waits for the other. An entry that finds its day locked fails with 40001, which
+  answers 409 "Please retry"; the second try says that the books are locked. Entries from the cut-off date on take no lock,
+  and foreign keys to the company do not wait for the first opening entry either. Without a cut-off date the check ends
+  after one look at an index.
+- **Time zone:** `TimeZoneLock` also refuses a zone that would move the balance date of a standing opening entry to another
+  day. A zone further east keeps the day and is allowed; entries posted from then on use the new midnight. A cut-off date is
+  refused (409) while the company's zone has a name that `journal_wall_clock` does not know (without `/`, except UTC), and a
+  company with a cut-off date cannot change to one: the trigger above and I30 rely on that function.
+- **I30 `opening_balances`** (nightly and live): the balance date of every opening entry that stands lies on the cut-off
+  date, a reversal has that of its original, and both touch balance sheet accounts only; no other entry touches
+  Opening Balance Equity; while an opening entry stands, no other entry lies before the cut-off date and the books are
+  locked through the day before. Skipped in a company without a migration. That an entry is never posted before its balance
+  date is a CHECK of the table.
+- Tests: `OpeningMigrationIT`, `OpeningBalanceEntryIT`, `OpeningBalanceApprovalIT`; nothing else changes:
+  `OpeningRegressionIT`, `OpeningRegressionSwitchedOnIT`, `OpeningRegressionNeighbourIT`.
+
+### Old balances in reports (ADR-S108, step 2a)
+
+The rules are in [section 11 of the ADR](../adr/ADR-S108-opening-balances-and-migration.md#11-old-balances-in-reports-step-2a).
+An answer gets a new field, column or row only when old balances were posted in its period; otherwise it is what it was.
+
+| Report | Where old balances of the period are |
+|---|---|
+| `GET /reports/accounting/trial-balance?from&to` | apart, in `oldBalances: {rows, totals, balanced}` |
+| `…/account-ledger/{id}`, `…/cash-flow` | in `openingBalance` / `openingCash`; `oldBalances` is how much of it |
+| `…/detailed` | in `opening`; `accounts[].oldBalances`, `totals.oldBalances`. With `journalId` that journal is listed as it is |
+| `…/consolidated?statement=tb`, `/intercompany/consolidation?statement=tb`, `/analytic-dimensions/reports/trial-balance` | apart, in `oldBalances` |
+| `GET /accounts/cash-flow/report` | in `summary.openingBalance`; `summary.oldBalances` |
+| `GET /petty-cash-funds/{id}/statement` | in `openingBalance`; `oldBalances` |
+| Customer and supplier statements (also PDF, portal, Sales → Statements) | in `openingBalance`; `oldBalances: {total, lines}` with the old number, date and due date of each; advances in `deposits.oldBalances` |
+| Report centre: trial balance, account activity, deferred revenue | columns "of which old balances" beside the opening columns |
+| Report centre: general ledger, cash book, customer and supplier ledger and statement, cash flow, changes in equity | a row "of which old balances" under the opening row, with a drill-down to the entries |
+| Journal lines (report centre) | listed as a figure of their own under the lines |
+| Journal register, `…/general-ledger`, audit reports | listed like every entry, as before |
+
+- **`LedgerQueries`:** `MOVEMENTS` is the condition for events of a period, `OLD_BALANCES` its opposite, and
+  `oldBalances(org, from, to)` the small second query (it uses the partial index of V877). `balances(…)` with a first day
+  leaves old balances out, without one it is the ledger balance.
+- **`LedgerAggregator`** (report centre) takes `Entries.MOVEMENTS`, `OLD_BALANCES` or `ALL`. A report on chosen journals or
+  sources lists their opening entries as lines and does not add them to its opening figure.
+- **Tax:** `TaxSettlementService.preview`, the VAT part of integrity check I11, `TaxReportService` and the withholding
+  report compare events of the period only.
+- **Bank reconciliation:** an opening entry is never offered as the ledger side of a bank line.
+- **Audit lists** keep every entry. The usual size of an entry, from which "unusual amounts" is measured, is taken without
+  old balances.
+- Not covered yet: stock turnover and the stock ledger reports (step 6b); duplicate checks of old supplier bills (step 6a).
+- Tests: `OldBalancesInReportsIT` (every report, three companies with the same business), `OldBalancesAreOpeningIT` (the
+  example of the ADR in every ledger report), `OldBalancesElsewhereIT` (documents, views, consolidation, petty cash, bank,
+  withholding), `StatementPdfTest`.

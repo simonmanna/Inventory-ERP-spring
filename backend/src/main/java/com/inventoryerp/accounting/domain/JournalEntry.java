@@ -105,6 +105,13 @@ public class JournalEntry {
     @Column(name = "controlAdjustmentReason")
     private String controlAdjustmentReason;
 
+    /**
+     * ADR-S108: the position an opening entry describes (00:00 of the cut-off date in the company's zone); {@code null}
+     * on every other entry. Only {@code PostingService} writes it.
+     */
+    @Column(name = "balanceDate")
+    private Instant balanceDate;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "journalId", insertable = false, updatable = false)
     private Journal journal;
@@ -313,5 +320,13 @@ public class JournalEntry {
 
     public void setControlAdjustmentReason(String controlAdjustmentReason) {
         this.controlAdjustmentReason = controlAdjustmentReason;
+    }
+
+    public Instant getBalanceDate() {
+        return balanceDate;
+    }
+
+    public void setBalanceDate(Instant balanceDate) {
+        this.balanceDate = balanceDate;
     }
 }

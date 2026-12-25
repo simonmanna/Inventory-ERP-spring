@@ -181,7 +181,7 @@ public class PosOrdersService {
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
         BigDecimal charged = (charge == null ? itemTotals : charge.totals()).total();
         return new Quote(resolved, itemTotals.prepared(),
-                rounding.target(charged, PosRounding.paid(input)).doubleValue(),
+                rounding.target(charged, rounding.paid(input)).doubleValue(),
                 rounding.target(charged, PosRounding.Paid.NO_CASH).doubleValue());
     }
 

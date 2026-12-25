@@ -764,6 +764,14 @@ Settings → Print templates stays separate and is not used by quotations).
   `quoteLayout.<key> must be at most <n> characters`, `quoteLayout.accentColor must be a hex colour like #1F2937`,
   `quoteLayout.paperSize must be one of: A4, A5, Letter`, `quoteLayout.orientation must be one of: landscape, portrait`,
   `quoteLayout must be an object`.
+- **Letterhead style (2026-12-25, owner request; no migration).** `template` (`classic` default, `letterhead`),
+  `bannerFileId` (an uploaded PNG / JPEG, blank = logo and company details) and `titleColor` (`#632423`). `letterhead`
+  renders `SalesQuotationFormPdf`: banner across the page, centred title, *Bill to* block (customer, company, TIN,
+  address, phone, email, agent, project = the agreement's project name, delivery location) beside number and dates, a
+  ruled table (S/N, description, type = variant, UOM, qty, unit price, total price; Disc % only when a line is
+  discounted) and subtotal / VAT / total. Prices print before tax, tax-inclusive ones converted, so the lines add up to
+  the subtotal; optional lines stay outside it. Errors: `quoteLayout.template must be one of: classic, letterhead`,
+  `quoteLayout.bannerFileId must be the id of an uploaded file`. Sales orders and proformas keep their own layout.
 - **Company name.** Quotations print the company settings name (`Organization.name`, Settings → Developer company
   settings) unless the layout's `companyName` overrides it. Before, they printed the POS receipt header's business name.
   Contact lines: organization settings `address` / `phone` / `email` / `taxNumber`, falling back to the receipt header;
@@ -1427,6 +1435,8 @@ the same rule as `ProductVariantService.resolve`.
   customer". The screen switches Payment to Cash and disables "On credit" while the walk-in is selected.
 - **Label.** The sidebar, list title and breadcrumb say "Sales Orders", and one order is a "Sales Order" (owner
   2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
+- **Menu order.** Under Sales the sub-headings are Selling, Billing & Receipts, Delivery & Returns, Reporting,
+  Configuration (owner 2026-12-24; billing used to follow delivery).
 
 **Tests:** `SalesWalkInCustomerIT`.
 
@@ -1472,3 +1482,57 @@ Tests: `SalesCommissionTargetIT` (`targetReportByMeasure`, `employeeAsSalesperso
   recorded on their page. Pages that fail to load say so and offer a retry.
 - **Confirmation time.** The dialog's times are whole minutes. A default left unchanged is not sent and the server uses
   its own clock; a delivery confirmed in the minute it was dispatched was refused ("before the dispatch time").
+
+## Site measurements (ADR-S111; no Nest counterpart, V887_2)
+
+[ADR](../adr/ADR-S111-field-measurements.md). Permissions `sales:measurement:read`, `:write`, `:assign`, `:quote`. Without
+`assign` or `quote` a user sees only the jobs assigned to them and their own unassigned ones, without quotations, and cannot
+set the customer, site or opportunity (403).
+
+| Route under `/sales/measurements` | Permission | Notes |
+|---|---|---|
+| GET list, `/{id}`, `/{id}/versions` | read | filters `status`, `technicianId`, `salespersonId`, `partnerId`, `unassigned`, `quoted`, `q` |
+| GET `/people` | write | technicians and salespeople to choose from |
+| POST `/parse` | write | `{text, unit?}`: groups, rows and `unread` lines; stores nothing |
+| POST, PUT `/{id}` | write | the client may send the `id`; PUT sends `revision` |
+| POST `/{id}/skirting-preview` | write | `{rowIds, width}`; stores nothing |
+| POST `/{id}/submit`, `/correct`, `/discard-correction`, `/cancel` | write | `correct` and `cancel` need a `reason` |
+| POST `/{id}/photos`, DELETE `/{id}/photos/{photoId}` | write | multipart `file` |
+| POST `/{id}/assign` | assign | `technicianId`, `salespersonId` |
+| POST `/{id}/customer`, GET `/{id}/customer-matches` | quote | possible matches by phone and name; nothing is linked by itself |
+| POST `/{id}/quotation` | quote | `Idempotency-Key`; every group has a product and `billBy` (`area`, `length`), or `skip` |
+
+- **Text.** `1.87 * 0.44 5pcs` with `*`, `x`, `×` or `by`, decimal point or comma; a line without a size starts a group. No
+  number of pieces is `inferred` 1 and must be confirmed.
+- **Checks.** `unusual_width` (1.5 times off the middle width of its group, rows with a note left out), `very_long` (over
+  3.5 m), `very_narrow` (under 5 cm), `repeated`. Each is accepted by a person before submitting.
+- **409 answers.** An old `revision`; `code: ALREADY_QUOTED` with `quotations` when a live quotation exists and
+  `alternative` and `alternativeName` are missing; `code: MEASUREMENTS_REMOVED` when a quotation is saved with another
+  customer or site and without `removeMeasurements`.
+- **Quotation.** `measurement` is on the JSON only when it was made from a sheet: sheet and version, a newer version,
+  differences between measured and quoted, other offers for the same sheet. It warns and does not block. PUT also takes
+  `measurementName` and `measurementPrintSizes`; `duplicate` takes `measurementName` and answers `measurementLink`.
+- **Quantity.** The line has the full group total. The quotation PDF (both styles, every quotation) and the size list print up
+  to four decimals, so quantity times price is the amount beside it; it was three.
+- **Saved lines without a size.** A saved quotation or order line of a product sold by size that has a plain quantity keeps it.
+  The editors used to fill in the product's default size on opening, which replaced the quantity.
+
+Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`.
+
+### Phones of field operators (V887_3)
+
+A phone sends `X-Field-Device` (a UUID it made) and `X-Field-Device-Secret` (32 characters or more), with `X-Device-Label` and
+`X-App-Version`, on `POST /auth/login` and `/auth/mfa-login`. The person needs `sales:measurement:write` (else 403). A phone of
+another person is a 409, a blocked one a 401 with `code: "FIELD_DEVICE_BLOCKED"`. The session only opens
+`/sales/measurements/**` and `/auth/me` (else 403).
+
+| Route under `/sales/field-devices` | Who | Notes |
+|---|---|---|
+| GET `` | `sales:field_device:manage` | Phones with person, last contact, unsent jobs, state |
+| POST `/{id}/revoke` | same | `reason`. Refused at the next call and refresh; final |
+| POST `/{id}/decide` | same | `decision` recover or wipe; wiping needs `confirm: true` |
+| GET `/recovered?all` | same | Jobs handed in by blocked phones, with photo links |
+| POST `/recovered/{id}/accept`, `/dismiss` | same | Accept makes a new draft sheet, never changes an old one |
+| POST `/self/check-in` | the phone (id and secret) | `unsentJobs` → `state`, `action` (recover, wipe or null), `offlineDays`, `serverTime` |
+| PUT `/self/recovery/{jobId}`, POST `/self/recovery/{jobId}/photos`, `/self/recovery-done` | the phone | Only after the office chose recover. Repeats are harmless; `recovery-done` names the number of jobs and is refused if some are missing |
+| POST `/self/wiped`, `/self/signed-out` | the phone | Last word after emptying; the number of lost jobs goes to the audit log |

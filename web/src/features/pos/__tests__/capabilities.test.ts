@@ -27,6 +27,14 @@ describe('POS capabilities', () => {
     }
   });
 
+  it('a blind close hides the sales totals too, unless the company switched that off', () => {
+    for (const posMode of ['cafe', 'restaurant', 'takeaway', 'bar', 'retail', 'rental']) {
+      expect(resolveCapabilities({ posMode }).blindSales).toBe(true);
+    }
+    const saved = withBlindClose({ blindSales: false }, true);
+    expect(resolveCapabilities({ posMode: 'retail', ...saved })).toMatchObject({ blindClose: true, blindSales: false });
+  });
+
   it('restaurant, takeaway and bar use the cafe shell', () => {
     expect(['restaurant', 'takeaway', 'bar', 'cafe', undefined].map(terminalShell)).toEqual(['cafe', 'cafe', 'cafe', 'cafe', 'cafe']);
     expect(terminalShell('retail')).toBe('retail');
@@ -79,6 +87,7 @@ describe('POS capabilities', () => {
     expect(refused(409, 'Order is cancelled')).toBe(true);
     expect(refused(400, 'This order is already billed; collect against its existing invoice')).toBe(true);
     expect(refused(409, 'Order is already billed and cannot be edited')).toBe(true);
+    expect(refused(400, 'No open tab to settle on this table')).toBe(true);
     expect(refused(400, 'The order is empty')).toBe(false);
     expect(refused(500, 'Order is cancelled')).toBe(false);
     expect(isClosedOrderError(new Error('network'))).toBe(false);

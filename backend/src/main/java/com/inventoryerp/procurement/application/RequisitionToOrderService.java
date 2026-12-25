@@ -436,9 +436,9 @@ public class RequisitionToOrderService {
                 + " \"GoodsReceiptNote\" WHERE \"purchaseOrderId\" = ? AND \"organizationId\" = ? ORDER BY \"receivedAt\"")
                 .params(poId, org())));
         po.put("bills", SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentNumber\", d.status::text AS status,"
-                + " d.\"totalAmount\", d.\"amountResidual\" FROM \"VendorBillLink\" l JOIN \"Document\" d ON d.id ="
-                + " l.\"vendorBillId\" WHERE l.\"organizationId\" = ? AND l.\"purchaseOrderId\" = ? ORDER BY d.\"issueDate\"")
-                .params(org(), poId)));
+                + " d.\"totalAmount\", d.\"amountResidual\" FROM \"Document\" d WHERE d.\"organizationId\" = ? AND d.id"
+                + " IN (SELECT b.bill FROM (" + ProcurementSql.ORDER_BILLS + ") b WHERE b.org = ? AND b.po = ?)"
+                + " ORDER BY d.\"issueDate\", d.\"documentNumber\"").params(org(), org(), poId)));
         po.put("approvals", SqlRows.list(jdbc.sql("SELECT id, status::text AS status, \"createdAt\", \"decidedAt\" FROM"
                 + " \"ApprovalRequest\" WHERE \"organizationId\" = ? AND \"entityType\" = 'purchase_order' AND \"entityId\" = ?"
                 + " ORDER BY \"createdAt\"").params(org(), poId)));

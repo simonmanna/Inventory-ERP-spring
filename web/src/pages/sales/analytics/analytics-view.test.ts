@@ -32,6 +32,28 @@ describe('an analysis as a report', () => {
     expect(named.chartCut).toEqual({ shown: 15, of: 90 });
   });
 
+  it('lists the periods in which something was sold, says so, and draws them all', () => {
+    const none = { documents: 0, quantity: 0, revenue: 0, cost: 0, margin: 0, marginPercent: null, share: 0 };
+    const [busy] = analysis().rows;
+    const rows = [{ ...none, key: 'a', label: '2026-12-01' }, { ...busy, key: 'b', label: '2026-12-02' }, { ...busy, ...none, documents: 1, key: 'c', label: '2026-12-03' }, { ...none, key: 'd', label: '2026-12-04' }];
+    const r = analysisReport(analysis({ rows, groupBy: 'day' }));
+    expect(r.rows.map((x) => x.label)).toEqual(['2026-12-02', '2026-12-03']);
+    expect(r.chartData?.map((x) => x.label)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+    expect(r.notes).toContain('Days without activity are not listed.');
+    // a product that sold nothing is no empty period
+    const named = analysisReport(analysis({ rows }));
+    expect(named.rows).toHaveLength(4);
+    expect(named.notes.join()).not.toContain('without activity');
+  });
+
+  it('says so when an invoice with several products is in several rows', () => {
+    const once = 'A customer, invoice or return that is in several rows counts once in the total.';
+    expect(analysisReport(analysis()).notes).not.toContain(once);
+    const twice = analysis({ totals: { ...analysis().totals, documents: 3 } });
+    expect(analysisReport(twice).notes).toContain(once);
+    expect(analysisReport({ ...twice, cut: { kind: 'top', shown: 2, of: 9 } }).notes).not.toContain(once);
+  });
+
   it('can be grouped by everything the page offers', () => {
     expect(ANALYSIS.params.groupBy.options).toBe(GROUPS);
     expect(new Set(GROUPS.map((g) => g.id)).size).toBe(GROUPS.length);

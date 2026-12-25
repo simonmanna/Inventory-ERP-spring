@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDiskIOException
 import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.poscafe.pos.data.DeviceConfig
 import com.poscafe.pos.data.local.PosDatabase
 import com.poscafe.pos.data.local.dao.ExpenseDao
 import com.poscafe.pos.data.local.entity.ExpenseEntity
@@ -39,9 +40,12 @@ class SummaryViewModelTest {
     private val today: LocalDate = LocalDate.now(zone)
     private fun at(d: LocalDate, minute: Int) = d.atStartOfDay(zone).plusMinutes(minute.toLong()).toInstant().toEpochMilli()
 
+    private lateinit var config: DeviceConfig
+
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        config = DeviceConfig(context, context.getSharedPreferences("summary-test", Context.MODE_PRIVATE))
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java).allowMainThreadQueries().build()
     }
 
@@ -51,7 +55,7 @@ class SummaryViewModelTest {
     private fun vm(expenses: ExpenseDao = db.expenseDao()) = SummaryViewModel(
         PosReportSource(
             db.saleDao(), db.refundDao(), db.cashSessionDao(), db.menuDao(), db.productDao(), db.staffDao(),
-            db.customerDao(), db.opQueueDao(),
+            db.customerDao(), db.opQueueDao(), config,
         ),
         expenses,
     )

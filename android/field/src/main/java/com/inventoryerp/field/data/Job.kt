@@ -1,0 +1,156 @@
+package com.inventoryerp.field.data
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.math.BigDecimal
+
+val json = Json { ignoreUnknownKeys = true }
+
+fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotBlank() }
+fun JsonObject.int(key: String): Int? = text(key)?.toBigDecimalOrNull()?.toInt()
+fun JsonObject.flag(key: String): Boolean = text(key) == "true"
+fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+fun JsonObject.list(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+
+/** One job as the operator sees it. */
+@Serializable
+data class Job(
+    /** The name the operator wrote. */
+    val customer: String = "",
+    val phone: String = "",
+    val site: String = "",
+    val stone: String = "",
+    val notes: String = "",
+    val unit: String = "m",
+    val groups: List<Group> = emptyList(),
+    /** Whom the operator wants to quote it; only sent with a new job. */
+    val salespersonId: String? = null,
+    // From the office, only shown
+    val linkedCustomer: String? = null,
+    val siteName: String? = null,
+    val instructions: String? = null,
+    val plannedDate: String? = null,
+) {
+    val title: String get() = linkedCustomer ?: customer
+    val place: String get() = siteName ?: site
+
+    /** The same job for the server: the header and rows, without ids or anything the server adds. */
+    fun sameAs(o: Job): Boolean = fingerprint() == o.fingerprint()
+
+    private fun fingerprint(): List<Any?> = listOf(customer.trim(), phone.trim(), site.trim(), stone.trim(), notes.trim(), unit) +
+        groups.flatMap { g ->
+            listOf(g.name.trim()) + g.rows.map { r ->
+                listOf(Measure.plain(r.a), Measure.plain(r.b), r.pieces, r.guessed, r.run, r.label?.trim())
+            }
+        }
+
+    /** Why this job cannot be sent yet; empty when it can. */
+    fun missing(): List<String> {
+        val t = Measure.totals(unit, groups)
+        return buildList {
+            if (title.isBlank()) add(NO_CUSTOMER)
+            if (t.rows == 0) add(NO_ROWS)
+            if (t.rows > 0 && groups.any { it.rows.isEmpty() }) add(EMPTY_GROUP)
+            if (t.guessed > 0) add(GUESSED)
+            if (t.toCheck > 0) add(UNCHECKED)
+        }
+    }
+
+    fun request(): Map<String, JsonElement> = buildJsonObject {
+        put("prospectName", customer.trim().ifEmpty { null })
+        put("prospectPhone", phone.trim().ifEmpty { null })
+        put("siteText", site.trim().ifEmpty { null })
+        put("stone", stone.trim().ifEmpty { null })
+        put("notes", notes.trim().ifEmpty { null })
+        put("unit", unit)
+        put("groups", buildJsonArray { groups.forEach { add(group(it)) } })
+    }
+
+    private fun group(g: Group): JsonObject {
+        val checks = Measure.warnings(unit, g.rows)
+        return buildJsonObject {
+            put("id", g.id)
+            put("name", g.name.trim())
+            put("rows", buildJsonArray {
+                g.rows.forEachIndexed { i, r ->
+                    add(buildJsonObject {
+                        put("id", r.id)
+                        put("sideA", JsonPrimitive(r.a))
+                        put("sideB", JsonPrimitive(r.b))
+                        put("pieces", r.pieces)
+                        put("piecesSource", r.source)
+                        put("runSide", r.run)
+                        put("label", r.label)
+                        put("originalText", r.originalText)
+                        put("sourceRowId", r.sourceRowId)
+                        put("acknowledged", checks[i].isNotEmpty() && r.accepted.containsAll(checks[i]))
+                    })
+                }
+            })
+        }
+    }
+
+    /** The sizes as a message sales can also paste into the ERP. */
+    fun asText(): String = buildString {
+        if (title.isNotBlank()) appendLine(title)
+        if (place.isNotBlank()) appendLine(place)
+        if (stone.isNotBlank()) appendLine(stone)
+        groups.forEach { g ->
+            appendLine()
+            appendLine(g.name)
+            g.rows.forEach { r ->
+                append(r.sideA).append(" * ").append(r.sideB)
+                if (!r.guessed) append(" ").append(r.pieces).append("pcs")
+                r.label?.let { append(" ").append(it) }
+                appendLine()
+            }
+        }
+    }.trim()
+
+    companion object {
+        const val NO_CUSTOMER = "no_customer"
+        const val NO_ROWS = "no_rows"
+        const val EMPTY_GROUP = "empty_group"
+        const val GUESSED = "guessed"
+        const val UNCHECKED = "unchecked"
+
+        /** A sheet as the server returns it. */
+        fun of(sheet: JsonObject): Job {
+            val v = sheet.obj("version") ?: JsonObject(emptyMap())
+            return Job(
+                customer = sheet.text("prospectName").orEmpty(),
+                phone = sheet.text("prospectPhone").orEmpty(),
+                site = sheet.text("siteText").orEmpty(),
+                stone = sheet.text("stone").orEmpty(),
+                notes = sheet.text("notes").orEmpty(),
+                unit = v.text("unit") ?: "m",
+                groups = v.list("groups").map { g ->
+                    Group(g.text("id")!!, g.text("name").orEmpty(), g.list("rows").map { r ->
+                        Row(
+                            id = r.text("id")!!, sideA = number(r, "sideA"), sideB = number(r, "sideB"), pieces = r.int("pieces") ?: 1,
+                            source = r.text("piecesSource") ?: Row.INFERRED, runSide = r.text("runSide"), label = r.text("label"),
+                            originalText = r.text("originalText"), sourceRowId = r.text("sourceRowId"),
+                            accepted = if (r.text("acknowledgedAt") == null) emptyList()
+                            else (r["warnings"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content },
+                        )
+                    })
+                },
+                salespersonId = sheet.text("salespersonId"),
+                linkedCustomer = sheet.text("partnerName"),
+                siteName = sheet.text("siteName"),
+                instructions = sheet.text("instructions"),
+                plannedDate = sheet.text("plannedDate")?.take(10),
+            )
+        }
+
+        private fun number(r: JsonObject, key: String) = Measure.plain(BigDecimal(r.text(key)!!))
+    }
+}

@@ -183,6 +183,11 @@ ALTER ROLE bi_reader SET app.org_id = '<organization id>';
 database belongs to the same owner. On a shared database, use the CSV route, which is filtered by the signed-in
 organization. The views are a contract: a later migration that drops or retypes a column they use must recreate them.
 
+**Balances from other books** ([ADR-S108](adr/ADR-S108-opening-balances-and-migration.md)) are no sales, so
+`reporting.sales_lines` and `reporting.sales_register` leave them out. In `reporting.journal_lines` an opening entry has a
+`balanceDate`; filter on `"balanceDate" IS NULL` for what happened in a period. Balances entered through the older Opening
+Balances page have none.
+
 **Add a dataset.** Add the view in a new migration, with the `app.org_id` filter and an `organizationId` column, then add
 a row to `DATASETS` in `BiExportService`. Columns are read from the database, so nothing else changes.
 
@@ -233,7 +238,11 @@ dashboard does not need: no pay per employee, bank, tax, pension or contact deta
 department (`BiDashboardIT` fails if such a column appears in any `bi` view). V581 appends `categoryName` to sales,
 purchase and stock views, gives `journal_lines` the account category's report section, `classification` and
 `plAmount` (credit minus debit on revenue and expense lines, so its sum is net profit), and adds `expenses` and
-`crm_deals`. Existing columns keep their names, types and order, so provisioned datasets keep working.
+`crm_deals`. V879_1 leaves balances from other books out of `sales_lines`, marks them with `isOpeningBalance` in
+`sales_invoices` and `vendor_bills` (they still count as open amounts there) and appends `balanceDate` to `journal_lines`;
+the dashboards that count documents or collected money filter on these columns, so provision them again after the
+migration. V879_2 leaves supplier advances from other books out of `payments`, because no money was paid. Existing columns
+keep their names, types and order, so provisioned datasets keep working.
 
 **Set up with compose: nothing to do.** `docker compose up -d --build` starts Superset with the rest:
 

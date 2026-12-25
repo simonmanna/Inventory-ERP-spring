@@ -63,7 +63,7 @@ export function PosSettingsPage() {
 
   const current = POS_MODE_OPTIONS.find((m) => m.value === posMode);
   // What the till will really do: the mode's default, unless the switch was set.
-  const blindClose = resolveCapabilities({ posMode, capabilities: capOverrides, showClosingAmounts }).blindClose;
+  const { blindClose, blindSales } = resolveCapabilities({ posMode, capabilities: capOverrides, showClosingAmounts });
 
   return (
     <div className="space-y-4">
@@ -218,6 +218,19 @@ export function PosSettingsPage() {
               />
               {tx('Hide the expected amounts while closing a session (blind closing)')}
             </label>
+            <label className={'flex items-center gap-2 text-sm ' + (blindClose ? 'cursor-pointer' : 'opacity-50')}>
+              <input
+                type="checkbox"
+                className="rounded"
+                checked={blindClose && blindSales}
+                disabled={!blindClose}
+                onChange={(e) => setCapOverrides({ ...capOverrides, blindSales: e.target.checked })}
+              />
+              {tx('Also hide the sales totals of the open shift')}
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {tx('On a shift that takes only cash, the opening float and the sales together tell how much the drawer should hold.')}
+            </p>
           </CardContent>
         </Card>
         <Card>

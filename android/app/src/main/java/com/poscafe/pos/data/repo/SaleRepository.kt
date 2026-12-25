@@ -15,6 +15,7 @@ import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.local.entity.OpQueueEntity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -60,8 +61,20 @@ class SaleRepository @Inject constructor(
     /**
      * One payment leg. [accountId] is the receiving account of the configured
      * payment tile (null = cash drawer / the server's default mapping).
+     *
+     * ADR-S106: taken in another currency, [currency] names it, [tenderAmount] is what was handed over in it and
+     * [rateId] / [rate] the rate it was taken at; [amount] is then what that is worth in the company's currency.
      */
-    data class Tender(val method: String, val amount: Double, val reference: String? = null, val accountId: String? = null)
+    data class Tender(
+        val method: String,
+        val amount: Double,
+        val reference: String? = null,
+        val accountId: String? = null,
+        val currency: String? = null,
+        val tenderAmount: java.math.BigDecimal? = null,
+        val rateId: String? = null,
+        val rate: java.math.BigDecimal? = null,
+    )
 
     /**
      * Review M2 (ADR-S100): a tip taken with the payment. It never changes the bill; a cash tip comes out of the cash
@@ -80,9 +93,114 @@ class SaleRepository @Inject constructor(
         val serviceCharge: ServiceChargeEngine.Charge? = null,
         /** The tip taken with the payment (not part of [totals]). */
         val tip: Tip? = null,
+        /** What the total was rounded by to be paid in cash (it is part of [totals]); 0 without rounding. */
+        val rounding: Double = 0.0,
+        /** ADR-S106: the change as it is handed back, when another currency is part of the sale; else empty. */
+        val changeLegs: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
     )
 
     private val json = Json { encodeDefaults = false }
+
+    /**
+     * How a bill is paid on this till: the company's currency and how it rounds cash. Null while the server has not said
+     * (an older server, or a till that has not synced since the app was updated): the till then goes on as before.
+     */
+    suspend fun terms(): TillPayment.Terms? =
+        TillPayment.terms(settingsDao.byKey(TillCurrencyEngine.ROUNDING_KEY)?.valueJson, config)
+
+    /**
+     * ADR-S106, the last guard before a sale is booked: money in another currency is taken and given only at the rates
+     * this till has now, and only while its last sync is recent enough.
+     */
+    private suspend fun assertRates(tenders: List<Tender>, change: List<TillCurrencyEngine.ChangeLeg>) {
+        val paid = tenders.filter { it.currency != null }
+        val given = change.filter { it.rateId != null }
+        if (paid.isEmpty() && given.isEmpty()) return
+        val till = requireNotNull(TillCurrencyEngine.parse(settingsDao.byKey(TillCurrencyEngine.CURRENCIES_KEY)?.valueJson)) {
+            "This till does not take other currencies"
+        }
+        TillCurrencyEngine.block(config.lastPullAt, System.currentTimeMillis())?.let { throw IllegalStateException(it) }
+        for (t in paid) {
+            check(till.currency(t.currency)?.buy?.rateId == t.rateId) { "The ${t.currency} rate changed. Take that payment again at the new rate." }
+        }
+        for (c in given) {
+            val now = till.currency(c.currency)
+            check(now?.allowChange == true && now.sell?.rateId == c.rateId) { "The ${c.currency} rate changed. Choose the change again." }
+        }
+    }
+
+    /** The payments of a sale as they are booked: what the bill comes to, the wire, the phone's own copy, the change. */
+    private class Paid(
+        val total: Double,
+        val tenders: JsonArray,
+        val amountTendered: JsonPrimitive?,
+        val change: JsonArray?,
+        val ownTenders: JsonArray,
+        val ownChange: JsonArray?,
+        val changeValue: Double,
+        val changeLegs: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
+        val rounding: Double? = null,
+    )
+
+    /** ADR-S106: paid by the server's rules for rounding and other currencies ([TillPayment]). */
+    private fun payByTerms(
+        total: Double,
+        billTenders: List<Tender>,
+        change: List<TillCurrencyEngine.ChangeLeg>,
+        tenders: List<Tender>,
+        tip: Tip?,
+        terms: TillPayment.Terms,
+    ): Paid {
+        val cashTip = if (tip?.method == "cash") java.math.BigDecimal.valueOf(tip.amount) else java.math.BigDecimal.ZERO
+        val settled = TillPayment.settle(java.math.BigDecimal.valueOf(total), billTenders, terms)
+        TillPayment.problem(settled, cashTip, change, terms)?.let { throw IllegalArgumentException(it) }
+        val booked = TillPayment.book(settled, cashTip, change, terms)
+        val own = if (tip == null || tip.method == "cash") booked.legs else TillPayment.withTip(booked.legs, tip, tenders)
+        return Paid(
+            total = settled.due.toDouble(),
+            tenders = TillPayment.tendersJson(booked.legs, booked.named),
+            amountTendered = booked.amountTendered?.let(TillPayment::num),
+            change = booked.change.takeIf { it.isNotEmpty() }?.let { TillPayment.changeJson(it) },
+            ownTenders = TillPayment.tendersJson(own, booked.named, own = true, cashTip = cashTip),
+            ownChange = booked.change.takeIf { it.isNotEmpty() }?.let { TillPayment.changeJson(it, own = true) },
+            changeValue = if (booked.named) {
+                booked.change.fold(java.math.BigDecimal.ZERO) { a, l -> a.add(l.value) }.toDouble()
+            } else {
+                booked.amountTendered?.let { settled.over.subtract(cashTip).toDouble() } ?: 0.0
+            },
+            changeLegs = booked.change,
+            rounding = settled.due.subtract(java.math.BigDecimal.valueOf(total)).toDouble(),
+        )
+    }
+
+    /** As before the server said how cash is rounded: the legs settle the total to its last decimal. */
+    private fun payExactly(total: Double, billTenders: List<Tender>, tenders: List<Tender>, tip: Tip?): Paid {
+        require(billTenders.none { it.currency != null }) { "Sync this till before taking other currencies." }
+        val cashTip = if (tip?.method == "cash") tip.amount else 0.0
+        // Review M1: exact sum of the legs (Double addition drifts on currencies with cents).
+        val tenderSum = billTenders.fold(java.math.BigDecimal.ZERO) { a, t -> a.add(java.math.BigDecimal.valueOf(t.amount)) }.toDouble()
+        val minor = minorUnit()
+        require(tenderSum >= total + cashTip - minor) { "Tendered $tenderSum < due ${total + cashTip}" }
+        // The server wants the legs to settle exactly the amount due; change is
+        // carried separately as `amountTendered`. Cash overpay becomes change
+        // (taken off the cash legs, last first); a difference under one minor
+        // currency unit (the exact total has 6 decimals, money is typed in whole
+        // units) is absorbed by the last leg. Anything else is refused here —
+        // never trimmed silently.
+        val applied = settleExactly(billTenders, total, minor)
+        val cashHanded = if (tenderSum > total + minor && billTenders.any { it.method == "cash" }) tenderSum else null
+        val legs = applied.map { t -> java.math.BigDecimal.valueOf(t.amount).let { TillPayment.Leg(t, it, it) } }
+        val own = if (tip == null || tip.method == "cash") legs else TillPayment.withTip(legs, tip, tenders)
+        return Paid(
+            total = total,
+            tenders = tendersJson(applied),
+            amountTendered = cashHanded?.let { JsonPrimitive(it) },
+            change = null,
+            ownTenders = TillPayment.tendersJson(own, named = false, own = true),
+            ownChange = null,
+            changeValue = cashHanded?.let { it - total - cashTip } ?: 0.0,
+        )
+    }
 
     suspend fun checkout(
         actorUserId: String,
@@ -99,6 +217,11 @@ class SaleRepository @Inject constructor(
         kitchenFired: Boolean = false,
         /** Review M2: the tip; [tenders] then include it (the cash handed over, or the tipped leg's amount). */
         tip: Tip? = null,
+        /**
+         * ADR-S106: the change as the cashier hands it back, needed when another currency is part of the sale (taken, or
+         * given as change). Empty for a sale in the company's currency.
+         */
+        change: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
     ): CompletedSale {
         require(lines.isNotEmpty()) { "Cart is empty" }
         CartEngine.taxScale = config.taxScale
@@ -112,21 +235,13 @@ class SaleRepository @Inject constructor(
         // Review M2: a card/mobile/bank tip rides on its leg; take it off so the legs settle the bill alone.
         val billTenders = withoutTip(tenders, tip)
         val cashTip = if (tip?.method == "cash") tip.amount else 0.0
-        // Review M1: exact sum of the legs (Double addition drifts on currencies with cents).
-        val tenderSum = billTenders.fold(java.math.BigDecimal.ZERO) { a, t -> a.add(java.math.BigDecimal.valueOf(t.amount)) }.toDouble()
-        val minor = minorUnit()
-        require(tenderSum >= totals.total + cashTip - minor) { "Tendered $tenderSum < due ${totals.total + cashTip}" }
         require((billTenders.none { it.method == "cash" } && cashTip == 0.0) || cashSessionLocalId != null) {
             "Open a cash session before taking cash"
         }
-        // The server wants the legs to settle exactly the amount due; change is
-        // carried separately as `amountTendered`. Cash overpay becomes change
-        // (taken off the cash legs, last first); a difference under one minor
-        // currency unit (the exact total has 6 decimals, money is typed in whole
-        // units) is absorbed by the last leg. Anything else is refused here —
-        // never trimmed silently.
-        val applied = settleExactly(billTenders, totals.total, minor)
-        val cashHanded = if (tenderSum > totals.total + minor && billTenders.any { it.method == "cash" }) tenderSum else null
+        assertRates(tenders, change)
+        val terms = terms()
+        val pay = if (terms != null) payByTerms(totals.total, billTenders, change, tenders, tip, terms)
+            else payExactly(totals.total, billTenders, tenders, tip)
 
         val localId = UUID.randomUUID().toString()
         val occurredAt = Instant.now()
@@ -134,11 +249,15 @@ class SaleRepository @Inject constructor(
 
         val payload = buildJsonObject {
             put("lines", linesToJson(lines))
-            put("tenders", tendersJson(applied))
-            cashHanded?.let { put("amountTendered", it) }
-            // Phase I6: the total the device charged. The server re-prices from its catalog; when it disagrees
-            // the sale is still kept (owner decision 1) and the difference is flagged on the invoice.
-            put("expectedTotal", totals.total)
+            put("tenders", pay.tenders)
+            pay.amountTendered?.let { put("amountTendered", it) }
+            pay.change?.let { put("change", it) }
+            // Phase I6: the total the device charged, as it was rounded for the cash. The server re-prices from its
+            // catalog; when it disagrees the sale is still kept (owner decision 1) and the difference is flagged on the
+            // invoice.
+            put("expectedTotal", pay.total)
+            // ADR-S106: the rule this till rounded the cash by, for a company that rounds otherwise when the sale arrives
+            terms?.let { put("cashRounding", TillCurrencyEngine.ruleJson(it.rule)) }
             if (transactionDiscountPercent > 0) put("transactionDiscountPercent", transactionDiscountPercent)
             // R-series (audit P0-1): without a reason the server dead-lettered a discounted offline sale.
             saleDiscountReason(lines, transactionDiscountPercent, discountReason)?.let { put("discountReason", it) }
@@ -151,7 +270,13 @@ class SaleRepository @Inject constructor(
             // Android review A1 (B2): the till priced and collected the service charge; the server re-prices with it.
             if (charge != null) put("serviceChargeApplied", true)
             if (kitchenFired) put("kitchenFired", true)
-            tip?.let { t -> put("tip", buildJsonObject { put("amount", t.amount); put("method", t.method) }) }
+            tip?.let { t ->
+                put("tip", buildJsonObject {
+                    put("amount", t.amount)
+                    put("method", t.method)
+                    tipAccount(tenders, t)?.let { put("accountId", it) }
+                })
+            }
             put("provisionalNumber", provisionalNumber)
             put("clientId", localId)
         }
@@ -170,15 +295,11 @@ class SaleRepository @Inject constructor(
                     provisionalNumber = provisionalNumber,
                     subtotal = totals.subtotal,
                     taxAmount = totals.taxTotal,
-                    total = totals.total,
-                    // A card/mobile/bank tip is kept on its leg locally, so the shift's expected takings per account
-                    // match what the server books (the tip is debited to the same tender account).
-                    tendersJson = if (tip == null || tip.method == "cash") {
-                        json.encodeToString(JsonArray.serializer(), payload["tenders"] as JsonArray)
-                    } else {
-                        json.encodeToString(JsonArray.serializer(), tendersJson(withTipOnLeg(applied, tip, tenders)))
-                    },
-                    linesJson = json.encodeToString(JsonArray.serializer(), payload["lines"] as JsonArray),
+                    total = pay.total,
+                    tendersJson = json.encodeToString(JsonArray.serializer(), pay.ownTenders),
+                    changeJson = pay.ownChange?.let { json.encodeToString(JsonArray.serializer(), it) },
+                    roundingAmount = pay.rounding,
+                    linesJson = json.encodeToString(JsonArray.serializer(), ownLines(lines, transactionDiscountPercent)),
                     syncStatus = "queued",
                     serverInvoiceId = null,
                     finalInvoiceNumber = null,
@@ -215,11 +336,11 @@ class SaleRepository @Inject constructor(
             if (cashTip > 0 && cashSessionLocalId != null) {
                 cashSessionDao.insertMovement(
                     LocalCashMovementEntity(
-                        id = UUID.randomUUID().toString(),
+                        id = localId + LocalCashMovementEntity.TIP,
                         sessionLocalId = cashSessionLocalId,
                         movementType = "pay_in",
                         amount = cashTip,
-                        reason = "Tip on $provisionalNumber",
+                        reason = tipReason(provisionalNumber),
                         occurredAt = occurredAt.toEpochMilli(),
                         syncStatus = "with_sale",
                     ),
@@ -242,10 +363,12 @@ class SaleRepository @Inject constructor(
         }
 
         return CompletedSale(
-            localId, provisionalNumber, totals, occurredAt,
-            change = cashHanded?.let { it - totals.total - cashTip } ?: 0.0,
+            localId, provisionalNumber, totals.copy(total = pay.total), occurredAt,
+            change = pay.changeValue,
             serviceCharge = charge,
             tip = tip,
+            rounding = pay.rounding ?: 0.0,
+            changeLegs = pay.changeLegs,
         )
     }
 
@@ -264,15 +387,18 @@ class SaleRepository @Inject constructor(
             }
         }
 
-        /** [applied] legs with a non-cash [tip] put back on the last leg of its method (from [original] if dropped). */
-        fun withTipOnLeg(applied: List<Tender>, tip: Tip, original: List<Tender>): List<Tender> {
-            val i = applied.indexOfLast { it.method == tip.method }
-            if (i < 0) return applied + original.last { it.method == tip.method }.copy(amount = tip.amount)
-            return applied.toMutableList().apply {
-                set(i, applied[i].copy(amount = java.math.BigDecimal.valueOf(applied[i].amount)
-                    .add(java.math.BigDecimal.valueOf(tip.amount)).toDouble()))
-            }
-        }
+        /** What the drawer row of a cash tip is called. */
+        fun tipReason(provisionalNumber: String): String = "Tip on $provisionalNumber"
+
+        /** The one of [tenders] a non-cash [tip] came in on: the last by its method, in the company's currency; -1 for none. */
+        fun tipped(tenders: List<Tender>, tip: Tip): Int = tenders.indexOfLast { it.method == tip.method && it.currency == null }
+
+        /**
+         * The account a non-cash [tip] came in on. Without it the server books the tip on the default account of its
+         * method, or refuses the sale when there is none.
+         */
+        fun tipAccount(tenders: List<Tender>, tip: Tip): String? =
+            if (tip.method == "cash") null else tenders.getOrNull(tipped(tenders, tip))?.accountId
 
         /** Tender methods a tip can be taken in (the server's `PosTipsService.METHODS`). */
         val TIP_METHODS = setOf("cash", "card", "mobile_money", "bank")
@@ -283,7 +409,7 @@ class SaleRepository @Inject constructor(
          */
         fun withoutTip(tenders: List<Tender>, tip: Tip?): List<Tender> {
             if (tip == null || tip.method == "cash") return tenders
-            val i = tenders.indexOfLast { it.method == tip.method }
+            val i = tipped(tenders, tip)
             require(i >= 0) { "The tip must be paid with a ${tip.method} payment" }
             val leg = java.math.BigDecimal.valueOf(tenders[i].amount)
             val rest = leg.subtract(java.math.BigDecimal.valueOf(tip.amount))
@@ -340,6 +466,17 @@ class SaleRepository @Inject constructor(
         }
         return kept
     }
+
+        /**
+         * The lines as they are kept with the sale: what is sent, and what each is booked at. A refund gives that back,
+         * and the prices alone do not tell it (add-ons, a tax on top, the order discount).
+         */
+        fun ownLines(lines: List<CartEngine.CartLine>, transactionDiscountPercent: Double): JsonArray = JsonArray(
+            linesToJson(lines).mapIndexed { i, sent ->
+                val booked = CartEngine.booked(lines[i], transactionDiscountPercent)
+                JsonObject((sent as JsonObject) + mapOf("subtotal" to TillPayment.num(booked.subtotal), "taxAmount" to TillPayment.num(booked.tax)))
+            },
+        )
 
         /**
          * The `lines` of a `sale.checkout` payload (the online CheckoutDto lines). Pure, so the wire shape is unit-tested:

@@ -192,7 +192,11 @@ class DashboardViewModel @Inject constructor(
     sessions: CashSessionRepository,
     opQueue: OpQueueDao,
     settingsDao: SettingsDao,
+    blindClose: com.poscafe.pos.data.repo.BlindClose,
 ) : ViewModel() {
+    /** Blind closing: the day's sales are not shown to a cashier while the shift is open. */
+    val hidden = blindClose.hidden
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.poscafe.pos.data.repo.BlindClose.Hidden(cash = true, sales = true))
     val user: AuthRepository.LoggedIn? get() = auth.appUser
     val email: String? get() = account.account.value?.email
     val organizationName: String? get() = account.account.value?.organizationName
@@ -233,6 +237,7 @@ fun DashboardScreen(
 ) {
     val isRetail by vm.isRetail.collectAsStateWithLifecycle()
     val total by vm.todayTotal.collectAsStateWithLifecycle()
+    val hidden by vm.hidden.collectAsStateWithLifecycle()
     val count by vm.todayCount.collectAsStateWithLifecycle()
     val shiftOpen by vm.shiftOpen.collectAsStateWithLifecycle()
     val toSync by vm.toSync.collectAsStateWithLifecycle()
@@ -255,7 +260,7 @@ fun DashboardScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 DashboardHeader(
                     vm,
-                    salesTotal = Money.format(total),
+                    salesTotal = if (hidden.sales) "Hidden" else Money.format(total),
                     salesCaption = "$count sale${if (count == 1) "" else "s"} on this device",
                     onOpenSync = onOpenSync,
                     onSignOut = { confirmSignOut = true },

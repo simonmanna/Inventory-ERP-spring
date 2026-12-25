@@ -309,6 +309,28 @@ class TillCurrencySetupIT extends AccountingFixtures {
     }
 
     @Test
+    @DisplayName("after how many hours a till calls a rate old: 24 until the company says else, 0 for never")
+    void rateGetsOld() {
+        Books b = freshBooks();
+        assertThat(okAs(b, 200, "GET", "/pos/settings", null).get("multiCurrency").get("rateOldAfterHours").asInt())
+                .isEqualTo(24);
+        okAs(b, 200, "PATCH", "/pos/settings", Map.of("multiCurrency", Map.of("refundPolicies",
+                List.of("base_original", "tender_original"))));
+        for (int hours : new int[] {12, 0}) {
+            okAs(b, 200, "PATCH", "/pos/settings", Map.of("multiCurrency", Map.of("rateOldAfterHours", hours)));
+            JsonNode mc = okAs(b, 200, "GET", "/pos/settings", null).get("multiCurrency");
+            assertThat(mc.get("rateOldAfterHours").asInt()).isEqualTo(hours);
+            assertThat(mc.get("refundPolicies")).as("the other settings stay").hasSize(2);
+        }
+        for (int hours : new int[] {-1, 721}) {
+            assertThat(refused(b, 400, "PATCH", "/pos/settings", Map.of("multiCurrency", Map.of("rateOldAfterHours",
+                    hours)))).contains("multiCurrency.rateOldAfterHours must not be");
+        }
+        assertThat(okAs(b, 200, "GET", "/pos/settings", null).get("multiCurrency").get("rateOldAfterHours").asInt())
+                .as("a refused patch changes nothing").isZero();
+    }
+
+    @Test
     @DisplayName("a company's till currencies, drawers and notes are its own")
     void tenantIsolation() {
         Books a = freshBooks();

@@ -21,3 +21,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "pos-cafe-android"
 include(":app")
+// The field operators' app (ADR-S111): its own application, no till code.
+include(":field")

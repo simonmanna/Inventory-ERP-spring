@@ -53,6 +53,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <li>I29 {@value #CURRENCY_DRAWERS} (ADR-S106): the drawers a till keeps in other currencies: none below zero, every
  * drawer movement of a shift is its journal entry's lines on the drawer (amount in the currency and value), and each
  * counted shift's own journals moved the drawer by the count less the float;
+ * <li>I30 {@value #OPENING_BALANCES} (ADR-S108): the balances brought from the old books keep their balance date and
+ * stay out of profit and loss, and nothing else is dated before the cut-off date;
  * <li>I10 {@value #FIXED_ASSETS} (gate G1): the fixed-asset register ties to the fixed-asset accounts
  * ({@link FixedAssetTieOut}, the measure of the fixed asset reconciliation report);
  * <li>I9 {@value #INVENTORY_GL}: inventory valuation ties to the GL (the inventory GL tie-out).
@@ -103,13 +105,14 @@ public class LedgerIntegrityService {
     public static final String LANDED_COST = "landed_cost";
     public static final String PETTY_CASH = "petty_cash";
     public static final String INTERCOMPANY = "intercompany";
+    public static final String OPENING_BALANCES = "opening_balances";
 
     /** Every check, in report order. */
     public static final List<String> CHECKS = List.of(ENTRY_BALANCED, ENTRY_CURRENCY_BALANCED, FX_LINES, TRIAL_BALANCE,
             ACCOUNT_CLASSIFICATION, PERIOD_COVERAGE, CLOSED_PERIODS, REVERSAL_LINKS, TAX_LOCK, POSTING_KEY_REUSE,
             CASH_DRAWERS, CURRENCY_DRAWERS, TIPS_PAYABLE, GIFT_CARDS, STORE_CREDIT, RENTAL_DEPOSITS, DEFERRED_REVENUE, UNBILLED_REVENUE, BANK_STATEMENTS,
             CUSTOMER_DEPOSITS, GRNI, EMPLOYEE_REIMBURSEMENTS, EXPENSE_ADVANCES, PAYROLL_NET_PAY, LANDED_COST, PETTY_CASH,
-            INTERCOMPANY, AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
+            INTERCOMPANY, OPENING_BALANCES, AR_AP_TIEOUT, FIXED_ASSETS, INVENTORY_GL);
 
     /**
      * Tolerance of the Wave D2 sub-ledger tie-outs (I21–I26): one unit of the base currency. Their sub-ledgers convert
@@ -190,7 +193,7 @@ public class LedgerIntegrityService {
                 accountClassification(), periodCoverage(zone), closedPeriods(zone), reversalLinks(), taxLock(zone),
                 postingKeyReuse(), cashDrawers(), currencyDrawers(), tipsPayable(), giftCards(), storeCredit(), rentalDeposits(), deferredRevenue(),
                 unbilledRevenue(zone), bankStatements(zone), customerDeposits(), grni(), employeeReimbursements(),
-                expenseAdvances(), payrollNetPay(), landedCost(), pettyCash(), intercompany());
+                expenseAdvances(), payrollNetPay(), landedCost(), pettyCash(), intercompany(), openingBalances(zone));
     }
 
     // ------------------------------------------------------------------ I14–I19: liability / asset sub-ledgers (Wave C)
@@ -613,6 +616,84 @@ public class LedgerIntegrityService {
                 + " reconciliation report of the parent company");
     }
 
+    // ------------------------------------------------------------------ I30: balances brought from the old books
+
+    /**
+     * I30 (ADR-S108): what the reports rely on when they tell an opening balance from a movement by its balance date.
+     * The posting service writes it so, and the books lock keeps the time before the cut-off date closed; this finds
+     * what was changed or added by other means. An entry that was reversed may describe an earlier cut-off date: the
+     * date can change while nothing stands. The day is compared, not the hour: a company may still move its time zone
+     * eastwards, which leaves the position on its day.
+     */
+    private IntegrityCheck openingBalances(ZoneId zone) {
+        String invariant = "an opening entry describes the position at the start of the cut-off date and uses balance"
+                + " sheet accounts only; a reversal keeps its original's balance date; Opening Balance Equity holds"
+                + " opening entries only; with an opening balance posted, no other entry is dated before the cut-off"
+                + " date and the books are locked through the day before; a line of an entry stands as long as its"
+                + " journal does";
+        Map<String, Object> migration = SqlRows.one(jdbc.sql("SELECT \"cutOffDate\", \"equityAccountId\" FROM"
+                + " \"OpeningBalanceMigration\" WHERE \"organizationId\" = ?").param(org()));
+        if (migration == null && !exists("SELECT 1 FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
+                + " \"balanceDate\" IS NOT NULL", org())) {
+            return skipped(OPENING_BALANCES, invariant, null, "the organisation has no cut-off date");
+        }
+        Map<String, Object> p = params(null);
+        LocalDate cutOff = migration == null ? null
+                : LocalDate.parse(String.valueOf(migration.get("cutOffDate")).substring(0, 10));
+        p.put("cutOff", cutOff);
+        p.put("zone", zone.getId());
+        p.put("start", cutOff == null ? null : FiscalPeriodControl.ts(AccountingDay.start(cutOff, zone)));
+        p.put("equity", migration == null ? null : migration.get("equityAccountId"));
+        Found f = find("""
+                SELECT x.problem, e.id AS "journalEntryId", e."entryNumber", e."sourceType", e.status::text AS status,
+                       e."postingDate", e."balanceDate", count(*) OVER () AS rows_total
+                  FROM (
+                    SELECT 'balance date is not the cut-off date' AS problem, e.id
+                      FROM "JournalEntry" e
+                     WHERE e."organizationId" = :org AND e."balanceDate" IS NOT NULL AND e.status::text = 'posted'
+                       AND e."reversalOfId" IS NULL
+                       AND journal_wall_clock(e."balanceDate", :zone)::date IS DISTINCT FROM :cutOff::date
+                    UNION ALL
+                    SELECT 'reversal has another balance date than its original', r.id
+                      FROM "JournalEntry" r JOIN "JournalEntry" o ON o.id = r."reversalOfId"
+                     WHERE r."organizationId" = :org AND r."balanceDate" IS DISTINCT FROM o."balanceDate"
+                    UNION ALL
+                    SELECT DISTINCT 'account outside the balance sheet', e.id
+                      FROM "JournalEntry" e
+                      JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                      JOIN "Account" a ON a.id = l."accountId"
+                      LEFT JOIN "AccountCategory" cat ON cat.id = a."categoryId"
+                     WHERE e."organizationId" = :org AND e."balanceDate" IS NOT NULL
+                       AND coalesce(cat.classification::text, '') NOT IN ('asset', 'liability', 'equity')
+                    UNION ALL
+                    SELECT DISTINCT 'other entry on Opening Balance Equity', e.id
+                      FROM "JournalEntry" e JOIN "JournalLine" l ON l."journalEntryId" = e.id
+                     WHERE e."organizationId" = :org AND e."balanceDate" IS NULL AND l."accountId" = :equity::text
+                       AND %1$s
+                    UNION ALL
+                    SELECT 'other entry before the cut-off date', e.id
+                      FROM "JournalEntry" e
+                     WHERE %2$s AND %1$s
+                       AND EXISTS (SELECT 1 FROM "JournalEntry" s WHERE s."organizationId" = :org
+                            AND s."balanceDate" IS NOT NULL AND s.status::text = 'posted' AND s."reversalOfId" IS NULL)
+                    UNION ALL
+                    (SELECT 'books open before the cut-off date', e.id
+                       FROM "JournalEntry" e JOIN "Organization" o ON o.id = e."organizationId"
+                      WHERE e."organizationId" = :org AND %3$s
+                        AND (o."booksLockDate" IS NULL OR o."booksLockDate"::date < :cutOff::date - 1)
+                      ORDER BY e."postingDate", e.id LIMIT 1)
+                    UNION ALL
+                    SELECT 'the line of the entry says something else', e.id
+                      FROM "OpeningBalanceLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                     WHERE l."organizationId" = :org AND l.status IN ('posted', 'reversed')
+                       AND (l.status = 'posted') <> (e.status::text = 'posted')
+                  ) x JOIN "JournalEntry" e ON e.id = x.id
+                 ORDER BY x.problem, e."postingDate", e."entryNumber\"""".formatted(POSTED,
+                OpeningEntries.ORDINARY_BEFORE_START.replace(":start", ":start::timestamp"),
+                OpeningEntries.STANDING), p);
+        return check(OPENING_BALANCES, invariant, null, f, null);
+    }
+
     // ------------------------------------------------------------------ I1–I4: entries and the trial balance
 
     private IntegrityCheck entryBalanced() {
@@ -901,6 +982,7 @@ public class LedgerIntegrityService {
                     FROM "TaxSettlement" s
                     LEFT JOIN ("JournalLine" l
                                JOIN "JournalEntry" e ON e.id = l."journalEntryId" AND e."organizationId" = :org
+                                    AND e."balanceDate" IS NULL
                                     AND %s AND coalesce(e."sourceType", '') <> 'tax_settlement'
                                     AND coalesce(e.dimensions ->> 'treasuryOperation', '') <> 'tax_payment'
                                     AND NOT EXISTS (SELECT 1 FROM "JournalEntry" o WHERE o.id = e."reversalOfId"

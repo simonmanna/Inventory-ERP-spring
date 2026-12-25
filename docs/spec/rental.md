@@ -14,6 +14,9 @@ Hire-out of serialized and pooled assets. Renting is a second fulfilment verb: p
 asset stays owned and comes back on a known date. Checkout is an internal stock transfer (RENT-STOCK → RENT-OUT,
 no COGS); fees ride the POS Order → Invoice spine; the deposit is a liability sub-ledger, never an invoice line.
 
+Side menu: parent **Rentals** in the section **Sales**, after Point of Sale (2026-12-24; before, under Manufacturing &
+Production).
+
 ## Functional areas
 
 | Area | Routes | Service |

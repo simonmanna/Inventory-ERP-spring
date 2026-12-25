@@ -49,6 +49,9 @@ export interface ClosingStatementCurrency {
   cashCollected?: number | string | null;
   changeGiven?: number | string | null;
   cashRefunds?: number | string | null;
+  /** Put in and taken out by hand, bank deposits and corrections included. */
+  cashIn?: number | string | null;
+  cashOut?: number | string | null;
   expected?: number | string | null;
   counted?: number | string | null;
   difference?: number | string | null;
@@ -66,12 +69,15 @@ export function statementCurrencies(
   if (reportBlock && reportBlock.length > 0) {
     return reportBlock.map((c) => {
       const closed = counted.get(String(c.currency));
+      const adjust = Number(c.adjustments ?? 0) || 0;
       return {
         currency: String(c.currency),
         openingFloat: c.openingFloat,
         cashCollected: c.cashCollected,
         changeGiven: c.changeGiven,
         cashRefunds: c.cashRefunds,
+        cashIn: Number(c.payInsTotal ?? 0) + Math.max(adjust, 0),
+        cashOut: Number(c.payOutsTotal ?? 0) + Math.max(-adjust, 0),
         expected: c.closingExpected ?? closed?.expected ?? c.expectedCash,
         counted: c.closingCounted ?? closed?.counted,
         difference: c.closingDifference ?? closed?.difference,
@@ -81,6 +87,19 @@ export function statementCurrencies(
   return (closeResult ?? []).map((c) => ({
     currency: String(c.currency), expected: c.expected, counted: c.counted, difference: c.difference,
   }));
+}
+
+/** The company's own drawer as a block like the others; null for a shift that took no other money. */
+function ownDrawer(p: ClosingStatementInput): ClosingStatementCurrency | null {
+  const n = (k: string) => Number(p.totals?.[k] ?? 0) || 0;
+  const mixed = n('changeForOtherCurrencies') !== 0 || (p.currencies ?? []).some((c) => Number(c.cashCollected ?? 0) !== 0);
+  if (!mixed || p.totals?.cashCollected == null) return null;
+  return {
+    currency: orgCur(), openingFloat: p.openingFloat, cashCollected: n('cashCollected'), changeGiven: n('changeForOtherCurrencies'),
+    cashRefunds: n('cashRefunds'), cashIn: n('payInsTotal') + Math.max(n('adjustments'), 0),
+    cashOut: n('payOutsTotal') + n('supplierPayouts') + Math.max(-n('adjustments'), 0),
+    expected: p.expected, counted: p.counted, difference: p.difference,
+  };
 }
 
 export function buildClosingStatementText(p: ClosingStatementInput): string {
@@ -99,7 +118,8 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
   out.push('-'.repeat(W));
   out.push(two(tx('Opening Float'), cur(p.openingFloat)));
   out.push('-'.repeat(W));
-  out.push(two('TOTAL SALES', cur(totals.salesTotal ?? 0)));
+  // null: the closed shift's figures could not be read and the last ones known were blanked (blind close)
+  if (totals.salesTotal !== null) out.push(two('TOTAL SALES', cur(totals.salesTotal ?? 0)));
   if (totals.saleCount != null) out.push(two('Transactions', String(totals.saleCount)));
   if (Number(totals.refundedTotal ?? 0) > 0) {
     out.push(two('Refunds', '-' + cur(totals.refundedTotal)));
@@ -114,15 +134,19 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
     out.push(two(methodLabel(m.method).slice(0, 30), cur(m.total)));
     if (m.count) out.push(`   ${m.count} transaction${m.count === 1 ? '' : 's'}`);
   }
-  if (Number(totals.payInsTotal ?? 0) > 0) out.push(two('Cash in', cur(totals.payInsTotal)));
-  if (Number(totals.payOutsTotal ?? 0) > 0) out.push(two('Cash out', cur(totals.payOutsTotal)));
-  out.push('-'.repeat(W));
-  out.push(two(tx('Cash Expected'), cur(p.expected)));
-  out.push(two(tx('Cash Counted'), cur(p.counted)));
-  const diff = Number(p.difference ?? 0);
-  out.push(two('Difference', (diff > 0 ? '+' : '') + cur(diff)));
-  // ADR-S106: one block per drawer of another currency. Amounts are in that currency and never added to the cash above.
-  for (const c of p.currencies ?? []) {
+  // ADR-S106: one block per drawer, each in its own currency. The company's own gets one when other money was taken: not
+  // all of the cash sales above is in it then, and its change for that money is in no other line.
+  const own = ownDrawer(p);
+  if (!own) {
+    if (Number(totals.payInsTotal ?? 0) > 0) out.push(two('Cash in', cur(totals.payInsTotal)));
+    if (Number(totals.payOutsTotal ?? 0) > 0) out.push(two('Cash out', cur(totals.payOutsTotal)));
+    out.push('-'.repeat(W));
+    out.push(two(tx('Cash Expected'), cur(p.expected)));
+    out.push(two(tx('Cash Counted'), cur(p.counted)));
+    const diff = Number(p.difference ?? 0);
+    out.push(two('Difference', (diff > 0 ? '+' : '') + cur(diff)));
+  }
+  for (const c of [...(own ? [own] : []), ...(p.currencies ?? [])]) {
     const amt = (n: number | string | null | undefined) => `${c.currency} ${money(n)}`;
     out.push('-'.repeat(W));
     out.push(center(`${c.currency} DRAWER`));
@@ -130,6 +154,8 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
     if (Number(c.cashCollected ?? 0) !== 0) out.push(two('Cash received', amt(c.cashCollected)));
     if (Number(c.changeGiven ?? 0) !== 0) out.push(two('Change given', '-' + amt(c.changeGiven)));
     if (Number(c.cashRefunds ?? 0) !== 0) out.push(two('Refunds', '-' + amt(c.cashRefunds)));
+    if (Number(c.cashIn ?? 0) !== 0) out.push(two('Cash in', amt(c.cashIn)));
+    if (Number(c.cashOut ?? 0) !== 0) out.push(two('Cash out', '-' + amt(c.cashOut)));
     if (c.expected != null) out.push(two(tx('Cash Expected'), amt(c.expected)));
     if (c.counted != null) {
       out.push(two(tx('Cash Counted'), amt(c.counted)));
@@ -202,6 +228,8 @@ export function buildHandoverSlipText(p: HandoverSlipInput): string {
   if (p.varianceReason) out.push(...wrap(`${tx('Reason')}: ${p.varianceReason}`));
   out.push('-'.repeat(W));
   out.push(two(tx('Cash handed over'), cur(p.counted)));
+  // Both cashiers sign for the money of other currencies too.
+  for (const c of p.currencies ?? []) if (Number(c.counted ?? 0) !== 0) out.push(two('', `${c.currency} ${money(c.counted)}`));
   if (p.carriedOpenOrders) out.push(two(tx('Open orders handed over'), String(p.carriedOpenOrders)));
   out.push('-'.repeat(W));
   for (const who of [tx('Outgoing cashier'), tx('Incoming cashier'), tx('Manager')]) out.push('', `${who}:`, '', '_'.repeat(W));

@@ -417,6 +417,11 @@ public class PosSettingsService {
                     merged.put(e.getKey(), e.getValue());
                 }
             }
+            List<Map<String, Object>> earlier = RetailSettings.of(config.get("retail"))
+                    .earlierThan(RetailSettings.of(merged).cashRounding());
+            if (!earlier.isEmpty()) {
+                merged.put(RetailSettings.EARLIER_CASH_ROUNDING, earlier);
+            }
             patch.put("retail", merged);
         }
         if (patch.get("multiCurrency") instanceof Map<?, ?> mc) {

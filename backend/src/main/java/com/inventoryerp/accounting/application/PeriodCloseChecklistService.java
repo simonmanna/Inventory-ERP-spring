@@ -231,7 +231,8 @@ public class PeriodCloseChecklistService {
         // Finance readiness audit B5 (P3): advisory reminders for the other sub-ledgers that feed the GL.
         long taxActivity = count("SELECT count(*) FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
                 + " l.\"journalEntryId\" WHERE e.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed')"
-                + " AND e.\"postingDate\" >= ? AND e.\"postingDate\" <= ? AND l.\"accountId\" IN (SELECT \"accountId\""
+                + " AND e.\"postingDate\" >= ? AND e.\"postingDate\" <= ?" + LedgerQueries.MOVEMENTS
+                + " AND l.\"accountId\" IN (SELECT \"accountId\""
                 + " FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key IN ('tax_payable', 'tax_receivable')"
                 + " AND \"deletedAt\" IS NULL UNION SELECT \"accountId\" FROM \"Tax\" WHERE \"organizationId\" = ? AND"
                 + " \"accountId\" IS NOT NULL)", org, startAt, endAt, org, org);

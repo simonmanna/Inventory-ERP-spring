@@ -60,7 +60,7 @@ public class SalesDb {
         jdbc.sql("SELECT set_config('jit', 'off', true), set_config('plan_cache_mode', 'force_custom_plan', true),"
                 + " set_config('work_mem', '32MB', true), set_config('enable_mergejoin', 'off', true)").query().singleRow();
         if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
-            jdbc.sql("SELECT set_config('statement_timeout', '" + REPORT_SECONDS + "s', true)").query().singleRow();
+            limit(REPORT_SECONDS + "s");
         }
     }
 
@@ -95,6 +95,23 @@ public class SalesDb {
 
     List<Map<String, Object>> rows(String sql, Object... params) {
         return rows(sql, java.util.Arrays.asList(params));
+    }
+
+    /**
+     * {@link #rows} of one report statement in a transaction that does other things as well: with the settings of
+     * {@link #forReports} and never longer than {@value #REPORT_SECONDS} seconds, the limit for this statement only.
+     */
+    List<Map<String, Object>> rowsInTime(String sql, Collection<?> params) {
+        forReports();
+        String usual = jdbc.sql("SELECT current_setting('statement_timeout')").query(String.class).single();
+        limit(REPORT_SECONDS + "s");
+        List<Map<String, Object>> out = rows(sql, params);
+        limit(usual);
+        return out;
+    }
+
+    private void limit(String time) {
+        jdbc.sql("SELECT set_config('statement_timeout', ?, true)").param(time).query().singleRow();
     }
 
     Map<String, Object> row(String sql, Object... params) {
@@ -325,6 +342,12 @@ public class SalesDb {
     /** JSON text of a value (for {@code ?::jsonb} parameters). */
     static String toJson(Object v) {
         return MAPPER.writeValueAsString(v);
+    }
+
+    /** The object in a {@code jsonb} column as a row holds it. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> fromJson(Object v) {
+        return v instanceof Map<?, ?> m ? (Map<String, Object>) m : MAPPER.readValue(String.valueOf(v), Map.class);
     }
 
     /** A {@code jsonb} parameter of a value (insert / patch maps). */

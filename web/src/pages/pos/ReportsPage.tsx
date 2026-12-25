@@ -25,12 +25,13 @@ import {
   useXReport, useZReport, useSalesByHour, useTopItems, useOpenSession, useSalesSummary,
   useSoldItems, useSalesReport, useOrderReport, useCashierReport, useCashierShiftSummary,
   useWaiterReport, useItemsByGroup, useItemsByServer, useItemSales, useReportFilterOptions, useOpenTills,
-  useBelowCostSales, useShiftHandovers,
+  useBelowCostSales, useShiftHandovers, useCurrencyTakings, useCurrencyCheck,
 } from './api';
 import type {
   XReport as XReportType, SalesSummaryReport, SoldItem, SalesReportRow, OrderReportRow,
   CashierReportRow, CashierShiftSummaryRow, WaiterReportRow, ItemsByGroupRow, ItemSalesReport,
   ItemsByServerReport, ItemsByServerRow, ReportFilterOptions, BelowCostRow, ShiftHandoverRow,
+  CurrencyTakingsReport, CurrencyTakingsRow, OldRateSale,
 } from './types';
 import { printHandoverSlip } from './HandoverSlip';
 import ReportFilterBar, { emptyFilters, scopedFilters } from './ReportFilterBar';
@@ -39,7 +40,7 @@ import ReportTable, { ShopReports } from './ReportTable';
 import type { ReportColumn } from './ReportTable';
 import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise } from './report-utils';
 import './pos-pro.css';
-import { ccyAmount } from '@/features/pos/till-currency';
+import { ccyAmount, rateText } from '@/features/pos/till-currency';
 import type { ReconCurrency } from '@/features/pos/session-reconciliation';
 import { tx } from '@/lib/i18n/tx';
 import { currencyDecimals, dateTime } from '@/lib/format';
@@ -67,7 +68,7 @@ const totalRows = (n: number) => `${tx('Total')} (${n})`;
 type TabId =
   | 'sales' | 'items' | 'item-sales' | 'items-by-group' | 'items-by-server' | 'orders' | 'cashier'
   | 'cashier-summary' | 'waiter' | 'daily' | 'weekly' | 'monthly' | 'hourly'
-  | 'top' | 'below-cost' | 'handovers' | 'x' | 'z';
+  | 'top' | 'below-cost' | 'handovers' | 'currencies' | 'x' | 'z';
 
 /**
  * Which filters each tab supports. This is the contract: a field listed here is
@@ -91,6 +92,7 @@ const TAB_FIELDS: Record<TabId, readonly ReportFilterField[]> = {
   top: ['category', 'waiter', 'payment', 'orderType'],
   'below-cost': ['cashier', 'search'],
   handovers: ['register'],
+  currencies: ['register'],
   x: [],
   z: [],
 };
@@ -138,6 +140,7 @@ const tabs = (shop: boolean): Array<{ id: TabId; label: string }> => [
   { id: 'top', label: tx('Top items') },
   { id: 'below-cost', label: tx('Sales Below Cost') },
   { id: 'handovers', label: tx('Shift Handovers') },
+  { id: 'currencies', label: tx('Other Currencies') },
   { id: 'x', label: tx('X-Report') },
   { id: 'z', label: tx('Z-Report') },
 ];
@@ -212,11 +215,13 @@ const ReportsPage: React.FC = () => {
   const monthly = useSalesSummary(fromDate, toDate, 'month', scoped, tab === 'monthly');
   const belowCost = useBelowCostSales(fromDate, toDate, scoped, tab === 'below-cost');
   const handovers = useShiftHandovers(fromDate, toDate, scoped, tab === 'handovers');
+  const currencies = useCurrencyTakings(fromDate, toDate, scoped, tab === 'currencies');
 
   const active: Record<TabId, { data?: any; isLoading: boolean; isFetching: boolean; refetch: () => void; error?: unknown }> = {
     x, z, hourly, top, sales, items, 'item-sales': itemSales, 'items-by-group': itemsByGroup,
     'items-by-server': itemsByServer,
     orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly, 'below-cost': belowCost, handovers,
+    currencies,
   } as any;
   const current = active[tab];
 
@@ -351,6 +356,8 @@ const ReportsPage: React.FC = () => {
             <BelowCostView rows={belowCost.data ?? []} loading={belowCost.isLoading} range={filters} />
           ) : tab === 'handovers' ? (
             <HandoversView rows={handovers.data ?? []} loading={handovers.isLoading} range={filters} />
+          ) : tab === 'currencies' ? (
+            <CurrencyTakingsView report={currencies.data} loading={currencies.isLoading} range={filters} registerId={scoped.registerId} />
           ) : tab === 'items' ? (
             <ItemsReportView items={(items.data as SoldItem[]) ?? []} loading={items.isLoading} range={filters} />
           ) : (
@@ -369,11 +376,11 @@ type Range = { fromDate: string; toDate: string };
 const suffix = (r: Range) => `${r.fromDate}-${r.toDate}`;
 const heading = (label: string, r: Range) => `${label} — ${r.fromDate} → ${r.toDate}`;
 
-const ReportCard: React.FC<{ title: string; value: string; sub?: string; accent?: boolean }> = ({ title, value, sub, accent }) => (
+const ReportCard: React.FC<{ title: string; value: string; sub?: React.ReactNode; accent?: boolean }> = ({ title, value, sub, accent }) => (
   <div className="pos-report-card">
     <h3>{title}</h3>
     <div className={'big ' + (accent ? 'text-emerald-600' : '')}>{value}</div>
-    {sub ? <p className="text-sm text-slate-500 mt-1">{sub}</p> : null}
+    {sub ? <div className="text-sm text-slate-500 mt-1">{sub}</div> : null}
   </div>
 );
 
@@ -382,7 +389,7 @@ const moneyBold = (v: unknown) => <span className="font-mono font-bold">{fmt(v a
 
 /** Footer cell that totals a money column in whole cents. */
 const totalOf = <T,>(pick: (r: T) => string | number | null | undefined) =>
-  (rows: T[]) => <span className="font-mono">{fmt(sumMoney(rows, pick))}</span>;
+  (rows: T[]) => <span className="whitespace-nowrap font-mono">{fmt(sumMoney(rows, pick))}</span>;
 
 /* ============== X / Z ============== */
 
@@ -407,6 +414,8 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
   }
 
   const t = report.totals;
+  /** W2b: on a blind close the server blanks these figures of an open shift. */
+  const hidden = (n: number | string | null | undefined) => (n == null ? tx('Hidden until the count') : fmt(n));
   /** What the count at the close said; only a finished shift has it. */
   const close = report as XReportType & { closingCounted?: string | null; closingDifference?: string | null; varianceReason?: string | null };
   const maxCategory = Math.max(1, ...report.byCategory.map((c) => Number(c.total)));
@@ -427,16 +436,21 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
       </div>
 
       <div className="pos-report-grid">
-        <ReportCard title={tx('Gross sales')} value={fmt(t.grossSales)} sub={`${tx('incl. tax')} · ${salesCount(t.saleCount)}`} />
+        <ReportCard title={tx('Gross sales')} value={hidden(t.grossSales)} sub={`${tx('incl. tax')} · ${salesCount(t.saleCount)}`} />
         {Number(t.refundedTotal ?? 0) > 0 ? (
           <ReportCard title={tx('Refunded')} value={fmt(t.refundedTotal)}
             sub={Number(t.noReceiptReturns ?? 0) > 0 ? tx('{{amount}} of it without a receipt', { amount: fmt(t.noReceiptReturns) }) : tx('incl. tax')} />
         ) : null}
-        <ReportCard title={tx('Net revenue')} value={fmt(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
+        <ReportCard title={tx('Net revenue')} value={hidden(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
         <ReportCard title={tx('Discounts')} value={fmt(t.discountTotal)} sub={tx('given this shift')} />
-        {/* W2b: with blind close the server hides the drawer figures of an open shift from a cashier. */}
-        <ReportCard title={tx('Cash collected')} value={t.cashCollected == null ? tx('Hidden until the count') : fmt(t.cashCollected)} sub={tx('cash taken into the drawer')} />
-        <ReportCard title={tx('Expected cash')} value={t.expectedCash == null ? tx('Hidden until the count') : fmt(t.expectedCash)} sub={tx('float + cash − refunds + cash in − cash out')} accent />
+        <ReportCard title={tx('Cash collected')} value={hidden(t.cashCollected)} sub={tx('cash taken into the drawer')} />
+        {t.changeForOtherCurrencies != null ? (
+          <ReportCard title={tx('Change for other currencies')} value={fmt(t.changeForOtherCurrencies)}
+            sub={tx('given out of this drawer for payments in other currencies')} />
+        ) : null}
+        <ReportCard title={tx('Expected cash')} value={hidden(t.expectedCash)}
+          sub={t.changeForOtherCurrencies != null ? tx('float + cash − change for other currencies − refunds + cash in − cash out')
+            : tx('float + cash − refunds + cash in − cash out')} accent />
         {kind === 'Z' && close.closingCounted != null ? (
           <>
             <ReportCard title={tx('Counted cash')} value={fmt(close.closingCounted)} sub={tx('in the drawer at the close')} />
@@ -458,7 +472,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                 <div className="pos-report-bar-track">
                   <div className="pos-report-bar-fill" style={{ width: `${(Number(m.total) / maxMethod) * 100}%` }} />
                 </div>
-                <div className="pos-report-bar-value">{fmt(m.total)} ({m.count})</div>
+                <div className="pos-report-bar-value">{m.total == null ? hidden(null) : `${fmt(m.total)} (${m.count})`}</div>
               </div>
             ))
           )}
@@ -475,7 +489,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                 <div className="pos-report-bar-track">
                   <div className="pos-report-bar-fill" style={{ width: `${(Number(c.total) / maxCategory) * 100}%` }} />
                 </div>
-                <div className="pos-report-bar-value">{fmt(c.total)} ({c.count})</div>
+                <div className="pos-report-bar-value">{hidden(c.total)} ({c.count})</div>
               </div>
             ))
           )}
@@ -899,8 +913,10 @@ const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: R
 /* ============== Shift handovers ============== */
 
 const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
-  const short = rows.filter((r) => Number(r.difference ?? 0) < 0).length;
-  const over = rows.filter((r) => Number(r.difference ?? 0) > 0).length;
+  /** Any of its drawers held less (-1) or more (1) than it should. */
+  const off = (r: ShiftHandoverRow, sign: 1 | -1) => [r, ...(r.currencies ?? [])].some((d) => Number(d.difference ?? 0) * sign > 0);
+  const short = rows.filter((r) => off(r, -1)).length;
+  const over = rows.filter((r) => off(r, 1)).length;
   const person = (key: string, header: string, pick: (r: ShiftHandoverRow) => string | null): ReportColumn<ShiftHandoverRow> => ({
     key, header, sort: (r) => pick(r) ?? '', cell: (r) => <span className="text-sm">{pick(r) ?? '—'}</span>, text: (r) => pick(r) ?? '—',
   });
@@ -908,8 +924,12 @@ const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; rang
     key, header, align: 'right', sort: (r) => Number(pick(r) ?? 0), cell: (r) => (pick(r) == null ? '—' : money(pick(r))),
     text: (r) => (pick(r) == null ? '—' : num(pick(r))), pdf: (r) => (pick(r) == null ? '—' : fmt(pick(r))),
   });
-  /** A drawer of another currency has its count next to the cash, in its own currency. */
-  const others = (r: ShiftHandoverRow) => (r.currencies ?? []).filter((c) => c.counted != null).map((c) => ccyAmount(Number(c.counted), c.currency)).join(', ');
+  /** The drawers of other currencies, each in its own: what was counted and handed over, and by how much it was off. */
+  const others = (r: ShiftHandoverRow) => (r.currencies ?? []).filter((c) => c.counted != null).map((c) => {
+    const by = Number(c.difference ?? 0);
+    return { currency: c.currency, counted: ccyAmount(Number(c.counted), c.currency), by, byText: by ? `${by > 0 ? '+' : ''}${ccyAmount(by, '')}` : '' };
+  });
+  const colour = (by: number) => (by < 0 ? 'text-rose-600' : by > 0 ? 'text-emerald-600' : '');
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
@@ -932,11 +952,20 @@ const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; rang
           person('approvedBy', tx('Approved by'), (r) => r.approvedByName),
           cash('opening', tx('Opening Cash'), (r) => r.openingFloat),
           cash('expected', tx('Expected Cash'), (r) => r.expected),
-          { ...cash('counted', tx('Cash handed over'), (r) => r.counted), cell: (r) => <>{moneyBold(r.counted)}{others(r) ? <div className="text-xs text-slate-500">{others(r)}</div> : null}</> },
+          { ...cash('counted', tx('Cash handed over'), (r) => r.counted), cell: (r) => moneyBold(r.counted) },
           {
             ...cash('difference', tx('Difference'), (r) => r.difference),
-            cell: (r) => <span className={'font-mono ' + (Number(r.difference) < 0 ? 'text-rose-600' : Number(r.difference) > 0 ? 'text-emerald-600' : '')}>{fmt(r.difference)}</span>,
+            cell: (r) => <span className={'font-mono ' + colour(Number(r.difference))}>{fmt(r.difference)}</span>,
           },
+          ...(rows.some((r) => others(r).length > 0) ? [{
+            key: 'others', header: tx('Other currencies'), align: 'right' as const,
+            cell: (r: ShiftHandoverRow) => others(r).map((o) => (
+              <div key={o.currency} className="whitespace-nowrap font-mono" dir="ltr">
+                {o.counted}{o.byText ? <span className={colour(o.by)}> ({o.byText})</span> : null}
+              </div>
+            )),
+            text: (r: ShiftHandoverRow) => others(r).map((o) => (o.byText ? `${o.counted} (${o.byText})` : o.counted)).join(', '),
+          }] : []),
           person('why', tx('Reason'), (r) => r.varianceReason),
           { key: 'slip', header: '', cell: (r) => (r.outgoingSessionId ? (
             <Button size="sm" variant="outline" className="no-print px-2" title={tx('Print slip')} aria-label={tx('Print slip')}
@@ -946,6 +975,137 @@ const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; rang
           ) : null) },
         ]}
       />
+    </div>
+  );
+};
+
+/* ============== Money in other currencies ============== */
+
+/** Why a drawer's day does not match the books, in words; the code itself for anything newer. */
+const takingsProblem = (code: string) => ({
+  movements_differ: tx('The till and the books differ'),
+  entry_without_till: tx('Booked outside the till'),
+  below_zero: tx('Less than nothing in the drawer'),
+}[code] ?? code);
+
+const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: boolean; range: Range; registerId?: string }> = ({ report, loading, range, registerId }) => {
+  const check = useCurrencyCheck(registerId);
+  const rows = report?.rows ?? [];
+  const oldRates = report?.oldRates ?? [];
+  const drawers = report?.drawers ?? [];
+  const hiddenText = tx('Hidden until the count');
+  const plain = (r: { decimals: number }, v: string | null) => (v == null ? hiddenText : ccyAmount(v, '', r.decimals));
+  /** An amount in the row's own currency; with `value`, what it is worth on the books below it. */
+  const amount = (key: string, header: string, pick: (r: CurrencyTakingsRow) => string | null, value?: (r: CurrencyTakingsRow) => string | null): ReportColumn<CurrencyTakingsRow> => ({
+    key, header, align: 'right', sort: (r) => (pick(r) == null ? null : Number(pick(r))),
+    cell: (r) => (pick(r) == null ? <span className="text-xs text-slate-400">{hiddenText}</span> : (
+      <>
+        <span className={'font-mono ' + (Number(pick(r)) === 0 ? 'text-slate-300' : value ? 'font-bold' : '')}>{plain(r, pick(r))}</span>
+        {value && Number(pick(r)) !== 0 ? <div className="whitespace-nowrap font-mono text-xs text-slate-500">{fmt(value(r))}</div> : null}
+      </>
+    )),
+    text: (r) => pick(r) ?? '', pdf: (r) => plain(r, pick(r)),
+  });
+  /** The same as a figure on its own, for the exports: a file has no second line in a cell. */
+  const worth = (key: string, header: string, pick: (r: CurrencyTakingsRow) => string | null): ReportColumn<CurrencyTakingsRow> => ({
+    key, header, className: 'hidden', cell: () => null, text: (r) => (pick(r) == null ? '' : num(pick(r))), pdf: (r) => (pick(r) == null ? hiddenText : fmt(pick(r))),
+  });
+  /** A kind of movement that never happened in these days has no column: the table has to fit a screen. */
+  const some = (pick: (r: CurrencyTakingsRow) => string | null) => rows.some((r) => pick(r) == null || Number(pick(r)) !== 0);
+  const problems = (r: CurrencyTakingsRow) => r.problems.map((p) => (p === 'entry_without_till' && Number(r.other) !== 0
+    ? `${takingsProblem(p)}: ${plain(r, r.other)}` : takingsProblem(p))).join(', ');
+  const columns: Array<ReportColumn<CurrencyTakingsRow>> = [
+    { key: 'date', header: tx('Day'), sort: (r) => r.date, cell: (r) => <span className="whitespace-nowrap font-semibold">{r.date}</span>, text: (r) => r.date, footer: () => totalRows(rows.length) },
+    { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
+    { key: 'currency', header: tx('Currency'), sort: (r) => r.currency, cell: (r) => <span className="font-semibold">{r.currency}</span>, text: (r) => r.currency },
+    amount('opening', tx('At the start'), (r) => r.opening),
+    {
+      ...amount('taken', tx('Taken'), (r) => r.taken, (r) => r.takenValue),
+      // A total that leaves out what is hidden would read as if nothing was taken.
+      footer: rows.some((r) => r.takenValue == null) ? () => <span className="text-xs text-slate-400">{hiddenText}</span>
+        : totalOf((r: CurrencyTakingsRow) => r.takenValue),
+    },
+    worth('takenValue', tx('Taken, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.takenValue),
+    amount('changeGiven', tx('Given as change'), (r) => r.changeGiven),
+    ...(some((r) => r.refunded) ? [amount('refunded', tx('Refunded'), (r) => r.refunded)] : []),
+    ...(some((r) => r.cashIn) ? [amount('cashIn', tx('Cash In'), (r) => r.cashIn)] : []),
+    ...(some((r) => r.cashOut) ? [amount('cashOut', tx('Cash Out'), (r) => r.cashOut)] : []),
+    ...(some((r) => r.banked) ? [amount('banked', tx('Banked'), (r) => r.banked)] : []),
+    ...(some((r) => r.countDifference) ? [amount('countDifference', tx('Count difference'), (r) => r.countDifference)] : []),
+    amount('closing', tx('At the end'), (r) => r.closing, (r) => r.closingValue),
+    worth('closingValue', tx('At the end, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.closingValue),
+    // Money that never was in the drawer.
+    ...(some((r) => r.otherwise)
+      ? [amount('otherwise', tx('By mobile money or bank'), (r) => r.otherwise, (r) => r.otherwiseValue),
+        worth('otherwiseValue', tx('By mobile money or bank, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.otherwiseValue)] : []),
+    {
+      key: 'books', header: tx('Books'), sort: (r) => (r.matches ? 1 : 0),
+      cell: (r) => (r.matches ? <span className="whitespace-nowrap text-sm text-emerald-700">{tx('Matches')}</span>
+        : <span className="text-sm font-semibold text-rose-600">{problems(r)}</span>),
+      text: (r) => (r.matches ? tx('Matches') : problems(r)),
+    },
+  ];
+  /** What the drawers hold now, per currency over the tills. */
+  const held = [...new Set(drawers.map((d) => d.currency))].map((ccy) => {
+    const mine = drawers.filter((d) => d.currency === ccy);
+    const secret = mine.some((d) => d.holds == null);
+    return {
+      ccy, secret, sum: ccyAmount(sumMoney(mine, (d) => d.holds), ccy, mine[0].decimals), value: sumMoney(mine, (d) => d.value),
+      tills: mine.length > 1 ? mine : [],
+    };
+  });
+  const wrong = check.data?.issues ?? [];
+  return (
+    <div className="space-y-4">
+      <div className="pos-report-grid">
+        {held.map((h) => (
+          <ReportCard key={h.ccy} title={tx('{{ccy}} in the drawers now', { ccy: h.ccy })} value={h.secret ? hiddenText : h.sum}
+            sub={<>
+              {h.secret ? null : <div>{tx('{{amount}} on the books', { amount: fmt(h.value) })}</div>}
+              {h.tills.map((d) => <div key={d.registerId}><bdi>{d.registerName ?? '—'}</bdi>: <bdi>{plain(d, d.holds)}</bdi></div>)}
+            </>} />
+        ))}
+        <ReportCard title={tx('Matches the books')} accent={check.data?.ok === true}
+          value={!check.data ? (check.isError ? '—' : tx('Checking…')) : check.data.ok ? tx('Yes') : tx('No')}
+          sub={!check.data ? undefined : check.data.ok ? tx('every drawer, shift, payment and refund in another currency')
+            : tx('Differences: {{n}}. See the list below.', { n: wrong.length })} />
+      </div>
+      {wrong.length > 0 ? (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700" data-testid="currency-issues">
+          <p className="font-semibold">{tx('The money in other currencies does not match the books. Show this to the accountant.')}</p>
+          <ul className="mt-1 list-disc ps-5">
+            {wrong.slice(0, 20).map((w, i) => <li key={i} dir="ltr">{w}</li>)}
+          </ul>
+        </div>
+      ) : null}
+      <ReportTable<CurrencyTakingsRow>
+        title={heading(tx('Other Currencies'), range)}
+        note={tx('One row for each day, till and currency, in that currency. Below it in small what it is worth on the books. "At the end" is what the drawer held when the day was over.')}
+        rows={rows} loading={loading}
+        exportName={`other-currencies-${suffix(range)}`}
+        emptyMessage={tx('No till took or gave money in another currency in these days.')}
+        rowKey={(r) => `${r.date}-${r.registerId ?? ''}-${r.currency}`}
+        columns={columns}
+      />
+      {oldRates.length > 0 ? (
+        <ReportTable<OldRateSale>
+          title={tx('Sold without a connection at another rate')}
+          note={tx('The till did not know yet that the rate had changed. Nothing has to be corrected: the difference becomes an exchange gain or loss when the money is banked or revalued.')}
+          rows={oldRates}
+          exportName={`other-currencies-old-rates-${suffix(range)}`}
+          initialSortKey="paidAt"
+          rowKey={(r) => r.paymentId}
+          columns={[
+            { key: 'paidAt', header: tx('Date'), sort: (r) => r.paidAt, cell: (r) => <span className="whitespace-nowrap text-sm">{fmtDateTime(r.paidAt)}</span>, text: (r) => fmtDateTime(r.paidAt) },
+            { key: 'sale', header: tx('Sale'), sort: (r) => r.invoiceNumber ?? '', cell: (r) => <span className="font-mono text-sm">{r.invoiceNumber ?? '—'}</span>, text: (r) => r.invoiceNumber ?? '—' },
+            { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
+            { key: 'amount', header: tx('Amount'), align: 'right', sort: (r) => Number(r.amount), cell: (r) => <span className="whitespace-nowrap font-mono">{ccyAmount(r.amount, r.currency, r.decimals)}</span>, text: (r) => ccyAmount(r.amount, r.currency, r.decimals) },
+            { key: 'rate', header: tx('Rate used'), align: 'right', sort: (r) => Number(r.rate), cell: (r) => <span className="font-mono">{rateText(r.rate)}</span>, text: (r) => rateText(r.rate) },
+            { key: 'rateInForce', header: tx('Rate in force'), align: 'right', sort: (r) => (r.rateInForce == null ? null : Number(r.rateInForce)), cell: (r) => <span className="font-mono">{r.rateInForce == null ? '—' : rateText(r.rateInForce)}</span>, text: (r) => (r.rateInForce == null ? '—' : rateText(r.rateInForce)) },
+            { key: 'difference', header: tx('Difference'), align: 'right', sort: (r) => Number(r.difference ?? 0), cell: (r) => (r.difference == null ? '—' : money(r.difference)), text: (r) => (r.difference == null ? '—' : num(r.difference)), pdf: (r) => (r.difference == null ? '—' : fmt(r.difference)), footer: totalOf((r: OldRateSale) => r.difference) },
+          ]}
+        />
+      ) : null}
     </div>
   );
 };
