@@ -43,6 +43,7 @@ public final class CustomerScoring {
     }
 
     /** An open receivable item today. */
+    /** An open item; {@code due} is null for a balance from other books without a due date (ADR-S108). */
     public record Open(String id, String kind, String number, LocalDate due, BigDecimal residual) {}
 
     public record Input(String partnerId, LocalDate asOf, List<Paid> paid, List<Open> open, BigDecimal creditLimit,
@@ -58,12 +59,21 @@ public final class CustomerScoring {
 
     private CustomerScoring() {}
 
+    /**
+     * Open item {@code o} is past its due date at {@code asOf}. A balance from other books without a due date is open
+     * but never overdue (ADR-S108), so it is not.
+     */
+    static boolean overdue(Open o, LocalDate asOf) {
+        return o.due() != null && o.due().isBefore(asOf);
+    }
+
     public static Risk risk(Input in) {
         Map<String, Object> f = new LinkedHashMap<>();
         BigDecimal openTotal = in.open().stream().map(Open::residual).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal overdue = in.open().stream().filter(o -> o.due().isBefore(in.asOf())).map(Open::residual)
+        BigDecimal overdue = in.open().stream().filter(o -> overdue(o, in.asOf())).map(Open::residual)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        boolean over90 = in.open().stream().anyMatch(o -> ChronoUnit.DAYS.between(o.due(), in.asOf()) > 90
+        boolean over90 = in.open().stream().anyMatch(o -> o.due() != null
+                && ChronoUnit.DAYS.between(o.due(), in.asOf()) > 90
                 && o.residual().signum() > 0);
         f.put("paidInvoices", in.paid().size());
         f.put("openAmount", money(openTotal));
@@ -125,7 +135,8 @@ public final class CustomerScoring {
         BigDecimal onTimeShare = in.paid().isEmpty() ? BigDecimal.ZERO
                 : BigDecimal.valueOf(onTime).divide(BigDecimal.valueOf(in.paid().size()), 4, RoundingMode.HALF_UP);
         LocalDate horizon = in.asOf().plusDays(30);
-        BigDecimal dueSoon = in.open().stream().filter(o -> !o.due().isAfter(horizon)).map(Open::residual)
+        BigDecimal dueSoon = in.open().stream().filter(o -> o.due() != null && !o.due().isAfter(horizon))
+                .map(Open::residual)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal monthly = in.sales3m().divide(BigDecimal.valueOf(3), 2, RoundingMode.HALF_UP);
         BigDecimal projected = in.exposure().add(monthly).subtract(dueSoon.multiply(onTimeShare))

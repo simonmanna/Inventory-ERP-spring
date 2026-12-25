@@ -23,7 +23,7 @@ import java.util.Locale;
 public final class CashFlowEngine {
 
     public static final String NAME = "cashflow";
-    public static final String VERSION = "cashflow-2";
+    public static final String VERSION = "cashflow-3";
 
     private static final MathContext MC = new MathContext(20, RoundingMode.HALF_UP);
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -131,7 +131,8 @@ public final class CashFlowEngine {
         BigDecimal doubtful = BigDecimal.ZERO;
         boolean anyOver90 = false;
         for (OpenItem o : s.receivables().items()) {
-            LocalDate due = o.dueDate() != null ? o.dueDate() : o.issueDate();
+            // no due date: a balance from other books, open but never overdue (ADR-S108); counted as due now
+            LocalDate due = o.dueDate();
             BigDecimal amount = o.baseResidual();
             if (due == null || !due.isAfter(s.asOf())) {
                 long age = due == null ? 0 : ChronoUnit.DAYS.between(due, s.asOf());
@@ -148,7 +149,7 @@ public final class CashFlowEngine {
             warnings.add(anyOver90 ? "DOUBTFUL_EXCLUDED" : "OVERDUE_PARTLY_EXCLUDED");
         }
         for (OpenItem o : s.payables().items()) {
-            LocalDate due = o.dueDate() != null ? o.dueDate() : o.issueDate();
+            LocalDate due = o.dueDate();
             int i = due == null || !due.isAfter(s.asOf()) ? 0 : index(first, due);
             payOpen.add(i, o.baseResidual(), BigDecimal.ZERO);
         }

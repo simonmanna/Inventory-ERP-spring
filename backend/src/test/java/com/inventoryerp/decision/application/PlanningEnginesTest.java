@@ -117,6 +117,21 @@ class PlanningEnginesTest {
     }
 
     @Test
+    @DisplayName("ADR-S108: an old balance without a due date is counted as due now, never as doubtful")
+    void oldBalanceWithoutDueDate() {
+        BusinessState base = company();
+        List<OpenItem> ar = new java.util.ArrayList<>(base.receivables().items());
+        // the old invoice of 1 January 2025 would be more than 90 days overdue if its own date counted
+        ar.add(new OpenItem("old", "document", "p", null, LocalDate.of(2025, 1, 1), null, d("400")));
+        BusinessState s = new BusinessState(1, base.asOf(), "UTC", "UGX", List.of(), base.months(), Map.of(),
+                Map.of(), List.of(), base.accounts(), base.cash(), new OpenSide(d("1000"), NO_AGING, 4, ar),
+                base.payables(), base.stock());
+        CashFlowEngine.Result r = CashFlowEngine.run(s, cash(null, ITEMS), null);
+        assertThat(r.months().get(0).collectionsOpen()).isEqualByComparingTo("600");
+        assertThat(r.summary().doubtfulReceivables()).isEqualByComparingTo("100");
+    }
+
+    @Test
     @DisplayName("DC-CF-5: stock count gains, absorbed overhead and exchange results are book entries without cash")
     void bookEntriesWithoutCash() {
         BusinessState base = company();
