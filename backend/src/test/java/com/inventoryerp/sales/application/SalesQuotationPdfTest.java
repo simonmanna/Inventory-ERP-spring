@@ -111,4 +111,65 @@ class SalesQuotationPdfTest {
         assertThat(t).doesNotContain("Plot 5, Kampala", "Disc %", "Kitchen", "12 pcs", "Deliver to site",
                 "50% advance", "QUOTATION");
     }
+
+    static Map<String, Object> item(String name, String type, String unit, String qty, String price, String total) {
+        return new HashMap<>(Map.of("description", name, "type", type, "unit", unit, "quantity", qty, "unitPrice", price,
+                "discountPercent", 0, "total", total));
+    }
+
+    static byte[] form(List<Map<String, Object>> lines, byte[] banner, Map<String, Object> layout) {
+        Map<String, Object> in = new LinkedHashMap<>(Map.of("template", "letterhead", "accentColor", "#1F4E79"));
+        in.putAll(layout);
+        return SalesQuotationFormPdf.render(new SalesQuotationFormPdf.Form(quote().company(), banner, List.of(
+                new SalesQuotationPdf.Fact("Customer Name", "SAMPLE BUILDERS"), new SalesQuotationPdf.Fact("TIN", null)),
+                List.of(new SalesQuotationPdf.Fact("Delivery Location", "SITE 12")), List.of(
+                        new SalesQuotationPdf.Fact("Date", "Dec-16-26"), new SalesQuotationPdf.Fact("Valid Until", null)),
+                lines, "UGX", new BigDecimal("4440000"), "VAT 18%", new BigDecimal("799200"), new BigDecimal("5239200"),
+                "", "1. No cancellations allowed", false), QuoteLayout.validate(in, QuoteLayout.DEFAULT));
+    }
+
+    @Test
+    void letterheadPrintsTheFormWithTypeColumnAndTaxTotals() throws Exception {
+        Map<String, Object> section = new HashMap<>(Map.of("displayType", "line_section", "description", "CONCRETE"));
+        List<Map<String, Object>> lines = List.of(item("AGGREGATE", "", "TON", "40", "27000", "1080000"), section,
+                item("RMC", "C-20", "M3", "8", "420000", "3360000"));
+        byte[] pdf = form(lines, null, Map.of());
+        String t = text(pdf);
+        assertThat(t).contains("Mena Stone Works", "QUOTATION", "BILL TO:", "SAMPLE BUILDERS", "TIN:", "SITE 12",
+                "Dec-16-26", "S/N", "Item Description", "Type", "UOM", "(UGX)", "CONCRETE", "C-20", "3,360,000",
+                "SUBTOTAL:", "4,440,000", "VAT 18%", "799,200", "TOTAL:", "5,239,200", "TERMS & CONDITIONS",
+                "1. No cancellations allowed");
+        assertThat(t).doesNotContain("Valid Until", "Disc %", "4,440,000.00", "NOTES");
+        assertThat(new PdfReader(pdf).getNumberOfPages()).isEqualTo(1);
+    }
+
+    @Test
+    void letterheadShowsDiscountAndCentsWhenALineHasThemAndSurvivesABadBanner() throws Exception {
+        Map<String, Object> l = item("Tile", "", "pc", "1", "100.50", "90.45");
+        l.put("discountPercent", 10);
+        String t = text(form(List.of(l), new byte[] {1, 2, 3}, Map.of("paperSize", "A5")));
+        assertThat(t).contains("Mena Stone Works", "Disc %", "10%", "90.45", "4,440,000.00");
+    }
+
+    @Test
+    void letterheadPutsTheBannerInPlaceOfTheCompanyDetailsAndRunsOverPages() throws Exception {
+        var png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(94, 17, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                "png", png);
+        byte[] pdf = form(java.util.Collections.nCopies(80, item("Sand", "", "TON", "1", "1", "1")), png.toByteArray(),
+                Map.of());
+        assertThat(text(pdf)).doesNotContain("Mena Stone Works").contains("QUOTATION");
+        assertThat(new PdfReader(pdf).getNumberOfPages()).isGreaterThan(1);
+    }
+
+    @Test
+    void letterheadChoicesAreValidated() {
+        assertThat(QuoteLayout.DEFAULT.letterhead()).isFalse();
+        assertThat(QuoteLayout.of(Map.of("template", "x", "bannerFileId", "../x", "titleColor", "red")))
+                .isEqualTo(QuoteLayout.DEFAULT);
+        assertThatThrownBy(() -> QuoteLayout.validate(Map.of("template", "x"), QuoteLayout.DEFAULT))
+                .hasMessage("quoteLayout.template must be one of: classic, letterhead");
+        assertThatThrownBy(() -> QuoteLayout.validate(Map.of("bannerFileId", "x"), QuoteLayout.DEFAULT))
+                .hasMessage("quoteLayout.bannerFileId must be the id of an uploaded file");
+    }
 }

@@ -764,6 +764,14 @@ Settings → Print templates stays separate and is not used by quotations).
   `quoteLayout.<key> must be at most <n> characters`, `quoteLayout.accentColor must be a hex colour like #1F2937`,
   `quoteLayout.paperSize must be one of: A4, A5, Letter`, `quoteLayout.orientation must be one of: landscape, portrait`,
   `quoteLayout must be an object`.
+- **Letterhead style (2026-12-25, owner request; no migration).** `template` (`classic` default, `letterhead`),
+  `bannerFileId` (an uploaded PNG / JPEG, blank = logo and company details) and `titleColor` (`#632423`). `letterhead`
+  renders `SalesQuotationFormPdf`: banner across the page, centred title, *Bill to* block (customer, company, TIN,
+  address, phone, email, agent, project = the agreement's project name, delivery location) beside number and dates, a
+  ruled table (S/N, description, type = variant, UOM, qty, unit price, total price; Disc % only when a line is
+  discounted) and subtotal / VAT / total. Prices print before tax, tax-inclusive ones converted, so the lines add up to
+  the subtotal; optional lines stay outside it. Errors: `quoteLayout.template must be one of: classic, letterhead`,
+  `quoteLayout.bannerFileId must be the id of an uploaded file`. Sales orders and proformas keep their own layout.
 - **Company name.** Quotations print the company settings name (`Organization.name`, Settings → Developer company
   settings) unless the layout's `companyName` overrides it. Before, they printed the POS receipt header's business name.
   Contact lines: organization settings `address` / `phone` / `email` / `taxNumber`, falling back to the receipt header;
