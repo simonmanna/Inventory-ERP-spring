@@ -148,7 +148,7 @@ public class CostAbsorptionService {
         if (rate.get("fleetVehicleId") == null || costing == null) {
             return manual;
         }
-        LocalDate to = LocalDate.now(BusinessZone.get());
+        LocalDate to = BusinessZone.today();
         LocalDate from = to.minusDays(((Number) rate.get("fleetCostDays")).longValue());
         Map<String, Object> report = costing.report(new CostQuery(from, to, "vehicle", str(rate, "fleetVehicleId"),
                 null,

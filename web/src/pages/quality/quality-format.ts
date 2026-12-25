@@ -1,3 +1,4 @@
+import { localDay } from '@/lib/dates';
 /** Formatting helpers of the quality screens (ADR-S013). */
 
 export { toOptions, num } from '../fleet/fleet-format';
@@ -10,6 +11,5 @@ export const optNum = (v: string): number | undefined => (v.trim() === '' ? unde
 
 /** Today as yyyy-mm-dd (local). */
 export const today = () => {
-  const d = new Date();
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return localDay();
 };

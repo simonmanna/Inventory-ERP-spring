@@ -6,6 +6,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -101,7 +102,7 @@ public class RequisitionToOrderService {
                 + " sp.\"productId\" = l.\"productId\" ORDER BY sp.preferred DESC, sp.\"updatedAt\" DESC LIMIT 1),"
                 + " r.\"partnerId\") AS \"suggestedSupplierId\" FROM \"PurchaseRequestLine\" l JOIN \"PurchaseRequest\" r ON"
                 + " r.id = l.\"purchaseRequestId\" LEFT JOIN \"Product\" p ON p.id = l.\"productId\" AND p.\"organizationId\""
-                + " = r.\"organizationId\" WHERE" + where + " ORDER BY COALESCE(l.\"requiredDate\", r.\"neededBy\"::date)"
+                + " = r.\"organizationId\" WHERE" + where + " ORDER BY COALESCE(l.\"requiredDate\", company_day(r.\"neededBy\"))"
                 + " ASC NULLS LAST, r.\"requestNumber\", l.\"lineNumber\" LIMIT 500").params(params));
         for (Map<String, Object> r : rows) {
             Object supplier = r.get("suggestedSupplierId");
@@ -306,7 +307,7 @@ public class RequisitionToOrderService {
         }
         String v = value.trim();
         try {
-            return java.time.LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string (YYYY-MM-DD)");
         }
@@ -435,9 +436,9 @@ public class RequisitionToOrderService {
                 + " \"GoodsReceiptNote\" WHERE \"purchaseOrderId\" = ? AND \"organizationId\" = ? ORDER BY \"receivedAt\"")
                 .params(poId, org())));
         po.put("bills", SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentNumber\", d.status::text AS status,"
-                + " d.\"totalAmount\", d.\"amountResidual\" FROM \"VendorBillLink\" l JOIN \"Document\" d ON d.id ="
-                + " l.\"vendorBillId\" WHERE l.\"organizationId\" = ? AND l.\"purchaseOrderId\" = ? ORDER BY d.\"issueDate\"")
-                .params(org(), poId)));
+                + " d.\"totalAmount\", d.\"amountResidual\" FROM \"Document\" d WHERE d.\"organizationId\" = ? AND d.id"
+                + " IN (SELECT b.bill FROM (" + ProcurementSql.ORDER_BILLS + ") b WHERE b.org = ? AND b.po = ?)"
+                + " ORDER BY d.\"issueDate\", d.\"documentNumber\"").params(org(), org(), poId)));
         po.put("approvals", SqlRows.list(jdbc.sql("SELECT id, status::text AS status, \"createdAt\", \"decidedAt\" FROM"
                 + " \"ApprovalRequest\" WHERE \"organizationId\" = ? AND \"entityType\" = 'purchase_order' AND \"entityId\" = ?"
                 + " ORDER BY \"createdAt\"").params(org(), poId)));
@@ -467,15 +468,15 @@ public class RequisitionToOrderService {
             where.append(" AND o.\"partnerId\" = ?");
             params.add(partnerId);
         }
-        String due = "COALESCE(o.\"promisedDate\", o.\"expectedDeliveryDate\"::date)";
+        String due = "COALESCE(o.\"promisedDate\", company_day(o.\"expectedDeliveryDate\"))";
         if (overdueOnly) {
-            where.append(" AND ").append(due).append(" < CURRENT_DATE");
+            where.append(" AND ").append(due).append(" < company_today()");
         }
         return SqlRows.list(jdbc.sql("SELECT o.id AS \"purchaseOrderId\", o.\"orderNumber\", o.\"partnerId\", p.name AS"
                 + " \"partnerName\", l.id AS \"lineId\", l.description, l.quantity, l.\"receivedQuantity\", l.quantity -"
                 + " l.\"receivedQuantity\" - l.\"cancelledQuantity\" AS \"openQuantity\", l.\"unitPrice\", (l.quantity -"
                 + " l.\"receivedQuantity\" - l.\"cancelledQuantity\") * l.\"unitPrice\" AS \"openValue\", o.\"currencyCode\","
-                + " " + due + " AS \"dueDate\", GREATEST(0, CURRENT_DATE - " + due + ") AS \"daysLate\", o.\"sentAt\","
+                + " " + due + " AS \"dueDate\", GREATEST(0, company_today() - " + due + ") AS \"daysLate\", o.\"sentAt\","
                 + " o.\"acknowledgedAt\" FROM \"PurchaseOrderLine\" l JOIN \"PurchaseOrder\" o ON o.id = l.\"purchaseOrderId\""
                 + " LEFT JOIN \"Partner\" p ON p.id = o.\"partnerId\" WHERE" + where + " ORDER BY \"daysLate\" DESC NULLS"
                 + " LAST, \"dueDate\" ASC NULLS LAST, o.\"orderNumber\" LIMIT 1000").params(params));

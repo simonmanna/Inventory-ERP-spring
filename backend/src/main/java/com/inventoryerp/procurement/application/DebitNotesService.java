@@ -5,7 +5,6 @@ import com.inventoryerp.core.application.UomConversionService.UnitRole;
 import com.inventoryerp.core.application.UomConversionService.LineUnit;
 import com.inventoryerp.core.application.UomConversionService;
 import static com.inventoryerp.procurement.application.ProcurementSql.NOW;
-import static com.inventoryerp.procurement.application.ProcurementSql.num;
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
@@ -22,6 +21,7 @@ import com.inventoryerp.inventory.application.StockService;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -33,7 +33,6 @@ import com.inventoryerp.procurement.domain.DebitNoteLine;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -157,7 +156,7 @@ public class DebitNotesService {
         BigDecimal rate = currency.equalsIgnoreCase(functional) ? BigDecimal.ONE
                 : currencies.resolveStated(currency, functional, input.exchangeRate(),
                         rateDate != null ? rateDate : Instant.now(), "purchase").rate();
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         String prefix = "outbound".equals(input.direction()) ? "DBN-OUT-" + year + "-" : "DBN-IN-" + year + "-";
         String noteNumber = sequence.next("debitnote:" + year, prefix, 5);
         BigDecimal subtotal = Money.ZERO;

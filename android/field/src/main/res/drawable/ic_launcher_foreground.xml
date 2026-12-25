@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A flight of steps with a measuring line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M32,74v-10h12v-10h12v-10h12v-10h10v40z" />
+    <path android:strokeColor="#BAE6FD" android:strokeWidth="3" android:pathData="M32,54l24,-22M29,51l6,6M53,29l6,6" />
+</vector>

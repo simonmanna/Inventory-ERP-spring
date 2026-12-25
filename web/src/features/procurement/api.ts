@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
 import { idempotentPost } from '@/lib/idempotent-request';
+import { useAuthStore } from '@/stores/auth.store';
 
 /**
  * ADR-PROCUREMENT-001 — Source-to-Pay: purchasing policies, supplier lifecycle (qualification, dual-control bank
@@ -334,6 +336,107 @@ export interface PoLifecycle {
   receipts: Array<{ id: string; receiptNumber: string; status: string; receivedAt: string }>;
   bills: Array<{ id: string; documentNumber: string; status: string; totalAmount: string; amountResidual: string }>;
   approvals: Array<{ id: string; status: string; createdAt: string; decidedAt: string | null }>;
+}
+
+/** Less than half a cent is nothing. */
+const CENT = 0.005;
+
+/** What can be paid on an order now (GET /procurement/purchase-orders/:id/payable), in the order currency. */
+export interface PoPayable {
+  currencyCode: string;
+  paymentType: string;
+  received: number | string;
+  billed: number | string;
+  /** Received services and items not kept in stock: a supplier bill settles them, never a payment on the order. */
+  billOnly: number | string;
+  claimed: number | string;
+  paid: number | string;
+  appliedToBills: number | string;
+  remaining: number | string;
+  supplierOwed: number | string;
+  payableNow: number | string;
+  canPay: boolean;
+  message: string | null;
+}
+
+const fetchPoPayable = async (id: string) => (await api.get<PoPayable>(`/procurement/purchase-orders/${id}/payable`)).data;
+
+/** What the server will accept: receipts vouchered, less bills, claims and payments, capped by the supplier ledger. */
+export function usePoPayable(id?: string, enabled = true) {
+  return useQuery({
+    queryKey: ['purchase-order', id, 'payable'],
+    enabled: !!id && enabled,
+    queryFn: () => fetchPoPayable(id!),
+  });
+}
+
+/** Where the payment of an order stands; `on_bill`: it is settled on a supplier bill that is not known to be paid. */
+export type PoPaymentState = 'not_paid' | 'partial' | 'paid' | 'on_bill';
+
+/**
+ * The payment state of an order, what is still due on the order itself and what is settled on supplier bills instead.
+ * Receiving is not paying: `paid` takes a recorded payment, or the settled bill that took the goods over.
+ */
+export function orderPayment(
+  order: { status: string; totalAmount: number | string; totalPaid?: number | string | null; paymentStatus?: string | null },
+  payable?: PoPayable,
+  bills?: PoLifecycle['bills'],
+): { state: PoPaymentState; due: number; onBill: number } {
+  const own = (order.paymentStatus ?? 'not_paid') as PoPaymentState;
+  const paid = Number(order.totalPaid ?? 0);
+  if (!payable || own === 'paid') return { state: own, due: Math.max(0, Number(order.totalAmount) - paid), onBill: 0 };
+
+  const billed = Number(payable.billed);
+  const billOnly = Number(payable.billOnly ?? 0);
+  const onBill = billed + billOnly;
+  // Nothing more will arrive: the server's figure knows returns, claims and a short-closed rest. Before that the goods
+  // still to come count as well.
+  const complete = order.status === 'received' || order.status === 'closed';
+  const due = Math.max(0, complete ? Number(payable.remaining)
+    : Number(order.totalAmount) - onBill - Number(payable.claimed) - (paid - Number(payable.appliedToBills)));
+  if (!complete || due >= CENT) return { state: own, due, onBill };
+
+  const live = (bills ?? []).filter((b) => b.status !== 'draft' && b.status !== 'cancelled');
+  const billsSettled = live.length > 0 && live.every((b) => Number(b.amountResidual) < CENT);
+  // No bill names the services of an order, so their payment cannot be read from here.
+  if (billOnly >= CENT || (billed >= CENT && !billsSettled)) return { state: 'on_bill', due, onBill };
+  return { state: billed >= CENT || paid > 0 ? 'paid' : own, due, onBill };
+}
+
+/** An account a purchase payment can leave: a bank account (transfers and cheques) or a mobile-money wallet. */
+export interface PurchasePaymentAccount {
+  id: string;
+  code: string;
+  name: string;
+  accountType: 'bank' | 'mobile_money';
+  /** The account the server uses when none is named. */
+  isDefault: boolean;
+}
+
+export function usePurchasePaymentAccounts(enabled = true) {
+  return useQuery({
+    queryKey: ['purchase-orders', 'payment-accounts'],
+    enabled,
+    queryFn: async () => (await api.get<PurchasePaymentAccount[]>('/procurement/purchase-orders/payment-accounts')).data,
+  });
+}
+
+/** The default account, else the only one there is. Several without a default (MTN, Airtel): the user has to choose. */
+export const preselectedAccount = (choices: PurchasePaymentAccount[]): string =>
+  (choices.find((a) => a.isDefault) ?? (choices.length === 1 ? choices[0] : undefined))?.id ?? '';
+
+/**
+ * Receiving goods never pays the supplier. For an order that is paid on receipt the payment is the next step: its Pay
+ * screen, when this user may pay and something is due; null otherwise. Never fails: the goods are already in.
+ */
+export async function payPageAfterReceipt(orderId?: string | null): Promise<string | null> {
+  if (!orderId || !useAuthStore.getState().hasPermission(PERMISSIONS.procurement.purchaseOrder.pay)) return null;
+  try {
+    const p = await fetchPoPayable(orderId);
+    return p.paymentType === 'cash' && p.canPay ? `/procurement/purchase-orders/${orderId}/pay?received=1` : null;
+  } catch {
+    return null;
+  }
 }
 
 export function usePoLifecycle(id?: string) {

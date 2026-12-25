@@ -19,6 +19,7 @@ import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -135,7 +136,8 @@ public class TaxCashReports implements ReportProvider {
 
     /**
      * Taxed lines of the period: side ({@code S}ales / {@code P}urchases), sign (credit notes −1), document, partner,
-     * tax code, VAT category, base and tax. Lines without a tax are exempt / untaxed supplies.
+     * tax code, VAT category, base and tax. Lines without a tax are exempt / untaxed supplies. A balance taken over
+     * from other books is no supply of this company ({@link OpeningDocument}).
      */
     List<Map<String, Object>> taxLines(ReportContext ctx, boolean lineLevel) {
         List<Object> p = new ArrayList<>(List.of(ctx.organizationId(), from(ctx), to(ctx)));
@@ -199,7 +201,7 @@ public class TaxCashReports implements ReportProvider {
                 + " d.id = dl.\"documentId\" LEFT JOIN \"Partner\" pt ON pt.id = d.\"partnerId\" LEFT JOIN \"Product\" pr"
                 + " ON pr.id = dl.\"productId\" WHERE d.\"organizationId\" = ? AND d.\"issueDate\" >= ? AND"
                 + " d.\"issueDate\" < ? AND d.status::text IN ('posted', 'paid') AND d.\"documentType\"::text IN"
-                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill')" + df
+                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill') AND " + OpeningDocument.not("d") + df
                 + " AND NOT EXISTS (SELECT 1 FROM \"DocumentLineTax\" bx WHERE bx.\"documentLineId\" = dl.id)"
                 // ADR-S071: multi-tax lines, one row per tax; reverse charge counts on the sales and purchase side.
                 + " UNION ALL SELECT s.side, CASE WHEN d.\"documentType\"::text = 'credit_note' THEN -1 ELSE 1 END,"
@@ -211,7 +213,7 @@ public class TaxCashReports implements ReportProvider {
                 + " pt.id = d.\"partnerId\" LEFT JOIN \"Product\" pr ON pr.id = dl.\"productId\" WHERE"
                 + " d.\"organizationId\" = ? AND d.\"issueDate\" >= ? AND d.\"issueDate\" < ? AND d.status::text IN"
                 + " ('posted', 'paid') AND bx.kind IN ('tax', 'reverse_charge') AND d.\"documentType\"::text IN"
-                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill')" + df
+                + " ('sales_invoice', 'debit_note', 'credit_note', 'vendor_bill') AND " + OpeningDocument.not("d") + df
                 + " UNION ALL SELECT 'S', 1, i.id, 'pos_invoice', i.\"invoiceNumber\", i.\"issueDate\", pt.name,"
                 + " pt.\"taxNumber\", ii.\"taxId\", ii.subtotal, coalesce(ii.\"taxAmount\", 0), ii.id, ii.description,"
                 + " pr.name, NULL FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id = ii.\"invoiceId\" LEFT JOIN \"Partner\" pt"
@@ -462,7 +464,7 @@ public class TaxCashReports implements ReportProvider {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT p.id, p.\"paymentNumber\", p.\"paymentDate\","
                 + " p.direction::text AS direction, pt.name AS partner, pt.\"taxNumber\" AS tin, p.\"partnerId\","
                 + " p.amount + p.\"withholdingAmount\" AS gross, p.\"withholdingAmount\" AS wht, p.amount AS net,"
-                + " to_char(p.\"paymentDate\", 'YYYY-MM') AS month FROM \"Payment\" p LEFT JOIN \"Partner\" pt ON pt.id ="
+                + " to_char(company_day(p.\"paymentDate\"), 'YYYY-MM') AS month FROM \"Payment\" p LEFT JOIN \"Partner\" pt ON pt.id ="
                 + " p.\"partnerId\" WHERE p.\"organizationId\" = ? AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ?"
                 + " AND coalesce(p.\"withholdingAmount\", 0) <> 0 AND p.status::text <> 'cancelled' AND p.\"voidedAt\""
                 + " IS NULL" + f + " ORDER BY p.direction, pt.name, p.\"paymentDate\"").params(p));
@@ -631,7 +633,7 @@ public class TaxCashReports implements ReportProvider {
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT p.\"paymentMethod\", p.direction::text AS"
                 + " direction, count(*) AS n, sum(p.amount) AS amount FROM \"Payment\" p WHERE p.\"organizationId\" = ?"
                 + " AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ? AND p.status::text <> 'cancelled' AND"
-                + " p.\"voidedAt\" IS NULL" + f + " GROUP BY 1, 2").params(p))) {
+                + " p.\"voidedAt\" IS NULL AND " + OpeningDocument.paid("p") + f + " GROUP BY 1, 2").params(p))) {
             String g = methodGroup((String) r.get("paymentMethod"));
             Map<String, Object> a = agg.computeIfAbsent(g, k -> new LinkedHashMap<>(Obj.of("_id", k, "method", k,
                     "receipts", BigDecimal.ZERO, "receiptCount", 0L, "payments", BigDecimal.ZERO, "paymentCount",
@@ -671,7 +673,7 @@ public class TaxCashReports implements ReportProvider {
                 + " p.reference, p.amount, 'payment' AS kind FROM \"Payment\" p LEFT JOIN \"Partner\" pt ON pt.id ="
                 + " p.\"partnerId\" LEFT JOIN \"Account\" a ON a.id = p.\"accountId\" WHERE p.\"organizationId\" = ? AND"
                 + " p.direction::text = ? AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ? AND p.status::text <>"
-                + " 'cancelled' AND p.\"voidedAt\" IS NULL" + f).params(p));
+                + " 'cancelled' AND p.\"voidedAt\" IS NULL AND " + OpeningDocument.paid("p") + f).params(p));
         if (!receipts && ctx.request().partnerIds().isEmpty()) {
             rows.addAll(SqlRows.list(jdbc.sql("SELECT ep.id, ep.\"createdAt\" AS date, e.\"expenseCode\" AS number,"
                     + " ep.\"paymentMethod\" AS method, coalesce(e.\"categoryName\", 'Expense') AS party, a.name AS"

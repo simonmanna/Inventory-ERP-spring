@@ -43,6 +43,9 @@ Rules:
   - AR and AP control accounts are refused as plain GL lines. Customer and supplier balances use their own
     sections instead: each becomes a **posted** sales invoice or vendor bill with one line on the equity
     account. That makes them real open items, so they show in aging and statements and payments can settle them.
+  - Since [ADR-S108](ADR-S108-opening-balances-and-migration.md) a company can set a cut-off date for its move from the
+    old books. From then on this route is refused; old balances are entered and approved as entries, and their other side
+    is Opening Balance Equity. Without a cut-off date nothing changes here.
 - **Tax report.**
   - Output tax comes from posted sales invoices minus credit notes (`DocumentLine`), plus POS invoices.
   - Input tax comes from posted vendor bills minus debit notes.

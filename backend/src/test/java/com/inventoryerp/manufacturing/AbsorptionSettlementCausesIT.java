@@ -11,7 +11,6 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +43,7 @@ class AbsorptionSettlementCausesIT extends MfgTestSupport {
 
     String checkerToken;
     String expense;
-    String today = LocalDate.now(ZoneOffset.UTC).toString();
+    String today = demoToday().toString();
 
     @BeforeAll
     void checker() {
@@ -291,7 +290,7 @@ class AbsorptionSettlementCausesIT extends MfgTestSupport {
         bad.put("basis", "tonnes");
         assertThat(as("POST", C + "/normal-capacities", bad).status()).isEqualTo(400);
         bad.remove("basis");
-        bad.put("reviewDue", LocalDate.now(ZoneOffset.UTC).plusYears(2).toString());
+        bad.put("reviewDue", demoToday().plusYears(2).toString());
         assertThat(as("POST", C + "/normal-capacities", bad).status()).isEqualTo(400);
         assertThat(call("POST", C + "/normal-capacities", Map.of("workCenterId", p.wc(), "costCenterId", p.cc(),
                 "normalCapacity", 10, "derivation", "Design capacity times efficiency", "effectiveFrom", today),

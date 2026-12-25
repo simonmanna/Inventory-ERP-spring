@@ -135,4 +135,77 @@ public final class TenderAccount {
                 : "store_credit".equals(method) || "gift_card".equals(method) ? "GEN" : "BANK";
         return new Resolved(account.id(), journal, sessionId);
     }
+
+    /**
+     * ADR-S106: the account of a till tender in {@code currency}, a currency other than the company's own. Cash goes to
+     * the drawer the shift's register keeps for that currency ({@code CashRegisterCurrencyAccount}); a bank or
+     * mobile-money tender to the named account, which must be held in that currency. In this release the tender
+     * currency is the account's currency; anything else is refused. Card, gift card and store credit stay in the
+     * company's currency and never reach this method.
+     */
+    public static Resolved resolveTill(JdbcClient jdbc, AccountDeterminationService determination, String organizationId,
+            String method, String accountId, String cashSessionId, String currency) {
+        if (method == null || !List.of("cash", "bank", "mobile_money").contains(method)) {
+            throw ApiException.badRequest("Unsupported payment method");
+        }
+        String sessionId = null;
+        if (cashSessionId != null) {
+            jdbc.sql("SELECT id FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(cashSessionId, organizationId).query(String.class).list();
+            record Session(String id, String status, String registerId, String registerCode) {}
+            Session session = jdbc.sql("SELECT s.id, s.status::text AS status, s.\"cashRegisterId\", r.code FROM"
+                            + " \"CashSession\" s JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.id = ?"
+                            + " AND s.\"organizationId\" = ?")
+                    .params(cashSessionId, organizationId)
+                    .query((rs, n) -> new Session(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)))
+                    .optional().orElse(null);
+            if (session == null || !"open".equals(session.status())) {
+                throw ApiException.badRequest("The selected register session is closed or unavailable. Resolve this sale"
+                        + " before changing its register.");
+            }
+            sessionId = session.id();
+            if ("cash".equals(method)) {
+                String drawer = TillTenderService.drawerAccount(jdbc, organizationId, session.registerId(), currency)
+                        .orElseThrow(() -> ApiException.badRequest("Register " + session.registerCode() + " has no "
+                                + currency + " drawer. Name its " + currency + " drawer account under till currencies"));
+                if (accountId != null && !accountId.equals(drawer)) {
+                    throw ApiException.badRequest("Cash must use the selected register’s drawer account");
+                }
+                accountId = drawer;
+            }
+        } else if ("cash".equals(method)) {
+            throw ApiException.badRequest("Select an open register for a cash payment");
+        }
+        if (accountId == null) {
+            throw ApiException.badRequest("Select the " + currency + " " + method.replaceFirst("_", " ")
+                    + " account for this payment");
+        }
+        record Acct(String id, String name, String currencyId, String category, String code, String controlType) {}
+        Acct account = jdbc.sql("SELECT a.id, a.name, a.\"currencyId\", c.key, a.code, a.\"controlAccountType\"::text"
+                        + " FROM \"Account\" a LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\""
+                        + " WHERE a.id = ? AND a.\"organizationId\" = ? AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL")
+                .params(accountId, organizationId)
+                .query((rs, n) -> new Acct(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6)))
+                .optional().orElse(null);
+        if (account == null) {
+            throw ApiException.badRequest("Payment account is inactive or unavailable");
+        }
+        if ("ar".equals(account.controlType()) || "ap".equals(account.controlType())) {
+            throw ApiException.badRequest(ControlAccountGuards.refusal("Payment account",
+                    new ControlAccountGuards.ControlAccount(account.id(), account.code(), account.name(),
+                            account.controlType())));
+        }
+        if (!ALLOWED_CATEGORIES_BY_METHOD.get(method).contains(account.category())) {
+            throw ApiException.badRequest("Account " + account.name() + " is not a " + method.replaceFirst("_", " ")
+                    + " account");
+        }
+        ForeignCash.Denomination held = ForeignCash.of(jdbc, organizationId, account.id());
+        if (held == null || !held.currency().equalsIgnoreCase(currency)) {
+            throw ApiException.badRequest("Account " + account.name() + " is not held in " + currency + "; a " + currency
+                    + " payment needs an account held in " + currency);
+        }
+        ForeignCash.requireDesignated(held);
+        return new Resolved(account.id(), "cash".equals(method) ? "CASH" : "BANK", sessionId);
+    }
 }

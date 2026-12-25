@@ -8,11 +8,11 @@ import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -42,12 +42,16 @@ public class SupplierPaymentScheduleService {
         this.audit = audit;
     }
 
-    /** Open bills by payment date, with totals for overdue, the next 7 and 30 days, later and on hold. */
+    /**
+     * Open bills by payment date, with totals for overdue, the next 7 and 30 days, later and on hold. An old balance
+     * without a due date has no payment date until one is planned: it comes last, under later, and in no range of
+     * dates.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> schedule(String partnerId, String from, String to) {
         LocalDate fromDate = parseDate(from);
         LocalDate toDate = parseDate(to);
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         List<Object> params = new ArrayList<>(List.of(TenantContext.organizationId()));
         StringBuilder where = new StringBuilder(" WHERE d.\"organizationId\" = ? AND d.\"documentType\" = 'vendor_bill'"
                 + " AND d.status IN ('posted', 'paid') AND d.\"amountResidual\" > 0");
@@ -56,7 +60,8 @@ public class SupplierPaymentScheduleService {
             params.add(partnerId);
         }
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT d.id AS \"documentId\", d.\"documentNumber\","
-                + " d.\"partnerId\", p.name AS \"partnerName\", d.reference, d.\"issueDate\", d.\"dueDate\","
+                + " d.\"partnerId\", p.name AS \"partnerName\", d.reference, d.\"issueDate\", d.\"dueDate\", "
+                + OpeningDocument.due("d") + " AS due,"
                 + " d.\"amountResidual\", s.\"plannedDate\"::text AS \"plannedDate\", s.\"plannedAmount\","
                 + " COALESCE(s.\"onHold\", false) AS \"onHold\", s.notes FROM \"Document\" d"
                 + " LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\""
@@ -71,15 +76,17 @@ public class SupplierPaymentScheduleService {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             LocalDate payOn = paymentDate(r);
-            if ((fromDate != null && payOn.isBefore(fromDate)) || (toDate != null && payOn.isAfter(toDate))) {
+            if (payOn == null ? fromDate != null || toDate != null : (fromDate != null && payOn.isBefore(fromDate))
+                    || (toDate != null && payOn.isAfter(toDate))) {
                 continue;
             }
             BigDecimal residual = Money.dec(r.get("amountResidual"));
             BigDecimal amount = r.get("plannedAmount") == null ? residual
                     : Money.min(Money.dec(r.get("plannedAmount")), residual);
-            long days = ChronoUnit.DAYS.between(payOn, today);
+            long days = payOn == null ? 0 : ChronoUnit.DAYS.between(payOn, today);
             boolean onHold = Boolean.TRUE.equals(r.get("onHold"));
-            String bucket = onHold ? "on_hold" : days > 0 ? "overdue" : days >= -7 ? "next_7_days"
+            String bucket = onHold ? "on_hold" : payOn == null ? "later" : days > 0 ? "overdue" : days >= -7
+                    ? "next_7_days"
                     : days >= -30 ? "next_30_days" : "later";
             switch (bucket) {
                 case "on_hold" -> held = held.add(amount);
@@ -88,7 +95,7 @@ public class SupplierPaymentScheduleService {
                 case "next_30_days" -> next30 = next30.add(amount);
                 default -> later = later.add(amount);
             }
-            r.put("paymentDate", payOn.toString());
+            r.put("paymentDate", payOn == null ? null : payOn.toString());
             r.put("scheduledAmount", JsNumbers.dec(amount));
             r.put("amountResidual", JsNumbers.dec(residual));
             r.put("plannedAmount", r.get("plannedAmount") == null ? null
@@ -97,7 +104,8 @@ public class SupplierPaymentScheduleService {
             r.put("bucket", bucket);
             out.add(r);
         }
-        out.sort(Comparator.comparing((Map<String, Object> r) -> (String) r.get("paymentDate"))
+        out.sort(Comparator.comparing((Map<String, Object> r) -> (String) r.get("paymentDate"),
+                Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(r -> (String) r.get("documentNumber")));
         return Obj.of("asOf", today.toString(), "totals", Obj.of("overdue", JsNumbers.dec(overdue), "next7Days",
                 JsNumbers.dec(next7), "next30Days", JsNumbers.dec(next30), "later", JsNumbers.dec(later), "onHold",
@@ -142,11 +150,11 @@ public class SupplierPaymentScheduleService {
     }
 
     private static LocalDate paymentDate(Map<String, Object> row) {
+        Object due = row.remove("due");
         if (row.get("plannedDate") != null) {
             return LocalDate.parse((String) row.get("plannedDate"));
         }
-        Object due = row.get("dueDate") != null ? row.get("dueDate") : row.get("issueDate");
-        return ((Instant) due).atZone(ZoneOffset.UTC).toLocalDate();
+        return due == null ? null : BusinessZone.day((Instant) due);
     }
 
     private static LocalDate parseDate(String raw) {
@@ -154,7 +162,7 @@ public class SupplierPaymentScheduleService {
             return null;
         }
         try {
-            return LocalDate.parse(raw.length() > 10 ? raw.substring(0, 10) : raw);
+            return BusinessZone.date(raw);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("Invalid date: " + raw);
         }

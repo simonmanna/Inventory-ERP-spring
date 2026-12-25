@@ -14,11 +14,12 @@ import { tx } from '@/lib/i18n/tx';
 import { useLetters } from '@/features/helpdesk/api';
 import { IncomingLetterDialog, OutgoingLetterDialog } from './TicketDialogs';
 import { dispatchLabel } from '@/features/helpdesk/labels';
+import { companyClock } from '@/lib/dates';
 
 /** Correspondence register (HD-2): incoming and outgoing letters with numbers, references, dispatch and replies. */
 export function LettersPage() {
   const [direction, setDirection] = useState<'inbound' | 'outbound'>('inbound');
-  const year = new Date().getFullYear();
+  const year = companyClock().getFullYear();
   const [y, setY] = useState(String(year));
   const [q, setQ] = useState('');
   const [awaiting, setAwaiting] = useState(false);

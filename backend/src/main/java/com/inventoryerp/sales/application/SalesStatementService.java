@@ -8,18 +8,22 @@ import static com.inventoryerp.sales.application.SalesDb.str;
 import static com.inventoryerp.sales.application.SalesDb.user;
 
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.invoicing.application.StatementService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,7 +55,8 @@ public class SalesStatementService {
 
     /**
      * Statement with optional {@code from}, {@code to}, {@code branchId}, {@code currencyCode}, {@code type}
-     * (invoice, credit_note, payment, ...). A filtered statement shows a filtered balance, and says so.
+     * (invoice, credit_note, payment, ...). A filtered statement shows a filtered balance, and says so: it starts at
+     * zero, or at the old balances entered in the period (ADR-S108) that match the filter.
      */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
@@ -103,12 +108,19 @@ public class SalesStatementService {
                     params.add(q.get("to"));
                 }
             }
+            String tables = " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
+                    + " JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"Currency\" c ON (c.id = l.\"currencyId\" OR c.code = l.\"currencyId\")";
+            StatementService.OldBalances old = StatementService.oldBalances(true, sql -> db.jdbc().sql(sql)
+                    .params(params), tables + where);
+            out.remove("oldBalances");
+            old.addTo(out);
             List<Map<String, Object>> lines = new ArrayList<>();
-            BigDecimal running = BigDecimal.ZERO;
+            BigDecimal running = old.total();
             for (Map<String, Object> r : db.rows("SELECT e.\"postingDate\" AS date, e.\"entryNumber\", e.\"sourceType\", l.description, l.\"baseDebit\" AS debit,"
-                    + " l.\"baseCredit\" AS credit, l.\"branchId\", d.\"documentNumber\" FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
-                    + " JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"Currency\" c ON (c.id = l.\"currencyId\" OR c.code = l.\"currencyId\") LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\""
-                    + where + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"", params)) {
+                    + " l.\"baseCredit\" AS credit, l.\"branchId\", d.\"documentNumber\"" + tables
+                    + " LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\""
+                    + where + LedgerQueries.MOVEMENTS
+                    + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"", params)) {
                 running = running.add(dec(r.get("debit"))).subtract(dec(r.get("credit")));
                 r.put("reference", r.get("documentNumber") != null ? r.get("documentNumber") : r.get("entryNumber"));
                 r.put("balance", money(running).toPlainString());
@@ -171,13 +183,27 @@ public class SalesStatementService {
                 "sentTo", sentTo, "delivered", delivered, "error", error, "createdById", user()));
     }
 
-    /** Statements to many customers: {@code partnerIds}, or everyone with an open balance. Never stops at one failure. */
+    /**
+     * Statements to many customers: {@code partnerIds}, or everyone with an open balance. Never stops at one failure.
+     * "Everyone" leaves out who has old debts that wait for the end of the move from other books (ADR-S108): nobody has
+     * compared their balance with the old books yet. {@code oldDebts} says how many, only when there are any.
+     */
     @Transactional
     @SuppressWarnings("unchecked")
     public Map<String, Object> sendBulk(Map<String, Object> in) {
         access.assertAllBranches();
-        List<String> ids = in.get("partnerIds") instanceof List<?> l && !l.isEmpty() ? (List<String>) l : outstanding(Map.of()).stream()
-                .map(r -> str(r.get("partnerId"))).toList();
+        List<String> ids;
+        int oldDebts = 0;
+        if (in.get("partnerIds") instanceof List<?> l && !l.isEmpty()) {
+            ids = (List<String>) l;
+        } else {
+            List<String> all = outstanding(Map.of()).stream().map(r -> str(r.get("partnerId"))).toList();
+            Set<String> waiting = new HashSet<>(db.jdbc().sql("SELECT d.\"partnerId\" FROM \"Document\" d WHERE"
+                    + " d.\"organizationId\" = ? AND d.status::text = 'posted' AND d.\"amountResidual\" > 0 AND "
+                    + OpeningDocument.waits("d")).param(org()).query(String.class).list());
+            ids = all.stream().filter(id -> !waiting.contains(id)).toList();
+            oldDebts = all.size() - ids.size();
+        }
         int sent = 0;
         int failed = 0;
         List<Map<String, Object>> results = new ArrayList<>();
@@ -190,7 +216,11 @@ public class SalesStatementService {
             }
             results.add(log);
         }
-        return Obj.of("total", ids.size(), "sent", sent, "failed", failed, "results", results);
+        Map<String, Object> out = Obj.of("total", ids.size(), "sent", sent, "failed", failed, "results", results);
+        if (oldDebts > 0) {
+            out.put("oldDebts", oldDebts);
+        }
+        return out;
     }
 
     /** Customers with an open balance, in base currency, oldest debt first. */
@@ -203,7 +233,7 @@ public class SalesStatementService {
             params.add(q.get("branchId"));
         }
         return db.rows("SELECT d.\"partnerId\", p.name AS \"partnerName\", p.email, count(*) AS documents, COALESCE(sum(d.\"amountResidual\" * d.\"exchangeRate\"), 0) AS outstanding,"
-                + " COALESCE(sum(d.\"amountResidual\" * d.\"exchangeRate\") FILTER (WHERE d.\"dueDate\" < now()), 0) AS overdue, min(d.\"dueDate\") AS \"oldestDue\", (SELECT max(l.\"createdAt\")"
+                + " COALESCE(sum(d.\"amountResidual\" * d.\"exchangeRate\") FILTER (WHERE company_day(d.\"dueDate\") < company_today()), 0) AS overdue, min(d.\"dueDate\") AS \"oldestDue\", (SELECT max(l.\"createdAt\")"
                 + " FROM \"SalesStatementLog\" l WHERE l.\"partnerId\" = d.\"partnerId\") AS \"lastSentAt\" FROM \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ?"
                 + " AND d.\"documentType\"::text = 'sales_invoice' AND d.status::text = 'posted' AND d.\"amountResidual\" > 0" + scope
                 + " GROUP BY d.\"partnerId\", p.name, p.email ORDER BY overdue DESC, outstanding DESC LIMIT 1000", params);

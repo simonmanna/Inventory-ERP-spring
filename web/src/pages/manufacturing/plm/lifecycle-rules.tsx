@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { EmptyState, Field, Panel } from './plm-ui';
 import { ACTIVITY_LABEL, LIFECYCLE, day, selectClass } from './vocab';
+import { companyClock } from '@/lib/dates';
 
 /**
  * The product's lifecycle rules (ADR-S086 §6): what purchasing, production, sales, the till and replenishment may do
@@ -142,7 +143,7 @@ export function RulesTab({ item }: { item: PlmItemDetail }) {
 }
 
 function inDays(n: number): string {
-  const d = new Date();
+  const d = companyClock();
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

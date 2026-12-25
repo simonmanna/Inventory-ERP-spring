@@ -18,13 +18,13 @@ import com.inventoryerp.reporting.spi.ReportCategory;
 import com.inventoryerp.reporting.spi.ReportContext;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportProvider;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.DayOfWeek;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -61,7 +61,9 @@ public class AuditReports implements ReportProvider {
         {"role:update", "journal_entry:post", "Grant access and post journals"},
         {"inventory:adjust", "inventory:approve", "Adjust and approve stock"},
         // Wave C (C5)
-        {"bank_account:update", "bank_reconciliation:approve", "Match bank lines and sign off the reconciliation"}};
+        {"bank_account:update", "bank_reconciliation:approve", "Match bank lines and sign off the reconciliation"},
+        {"bank_reconciliation:reopen", "bank_reconciliation:reopen_approve", "Reopen a bank reconciliation and approve"
+                + " the reopening"}};
 
     private final JdbcClient jdbc;
 
@@ -108,6 +110,9 @@ public class AuditReports implements ReportProvider {
                         + " by rules: unusually large, round amounts, weekend or night posting, manual cash or"
                         + " revenue entries.", "MANAGEMENT", ACC, PERIOD, OptionSpec.number("roundTo",
                                 "Round amount multiple", "1000000")),
+                ReportDefinition.of("audit.reconciliation-reopenings", a, "Reopened Bank Reconciliations",
+                        "Every reopening of a locked bank reconciliation and every refused attempt, with the reason, the"
+                        + " user and what followed.", "OPERATIONAL", AUDIT, PERIOD),
                 ReportDefinition.of("audit.period-status", a, "Period Closing Status", "Fiscal periods with status,"
                         + " who closed them and draft entries still open in each.", "OPERATIONAL", ACC, PERIOD));
     }
@@ -127,6 +132,7 @@ public class AuditReports implements ReportProvider {
             case "audit.duplicate-bills" -> duplicateBills(ctx);
             case "audit.duplicate-payments" -> duplicatePayments(ctx);
             case "audit.anomalies" -> anomalies(ctx);
+            case "audit.reconciliation-reopenings" -> reopenings(ctx);
             case "audit.period-status" -> periodStatus(ctx);
             default -> throw ApiException.notFound("Report " + ctx.definition().id() + " not found");
         };
@@ -238,14 +244,17 @@ public class AuditReports implements ReportProvider {
     ReportBody approvals(ReportContext ctx) {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT d.id, d.\"decidedAt\", r.\"entityType\","
                 + " r.\"entityId\", d.\"stepOrder\", d.status::text AS decision, d.comment, coalesce(nullif(concat_ws(' ',"
-                + " u.\"firstName\", u.\"lastName\"), ''), d.\"approverId\") AS approver, coalesce(nullif(concat_ws(' ',"
+                + " u.\"firstName\", u.\"lastName\"), ''), d.\"approverId\") AS approver, nullif(concat_ws(' ',"
+                + " b.\"firstName\", b.\"lastName\"), '') AS \"onBehalfOf\", coalesce(nullif(concat_ws(' ',"
                 + " q.\"firstName\", q.\"lastName\"), ''), r.\"createdById\") AS requester FROM \"ApprovalDecision\" d JOIN"
                 + " \"ApprovalRequest\" r ON r.id = d.\"requestId\" LEFT JOIN \"User\" u ON u.id = d.\"approverId\" LEFT"
-                + " JOIN \"User\" q ON q.id = r.\"createdById\" WHERE d.\"organizationId\" = ? AND d.\"decidedAt\" >= ? AND"
+                + " JOIN \"User\" q ON q.id = r.\"createdById\" LEFT JOIN \"User\" b ON b.id = d.\"onBehalfOfId\" WHERE"
+                + " d.\"organizationId\" = ? AND d.\"decidedAt\" >= ? AND"
                 + " d.\"decidedAt\" < ? ORDER BY d.\"decidedAt\"").params(ctx.organizationId(), from(ctx), to(ctx)));
         Tables.Builder t = new Tables.Builder(ctx.zone(), date("decidedAt", "Decided"), text("entityType", "Type"),
                 text("entityId", "Record"), text("requester", "Requested by"), text("approver", "Approver"),
-                number("stepOrder", "Step"), text("decision", "Decision"), text("comment", "Comment"));
+                text("onBehalfOf", "On behalf of"), number("stepOrder", "Step"), text("decision", "Decision"),
+                text("comment", "Comment"));
         int selfApproved = 0;
         for (Map<String, Object> r : rows) {
             if (r.get("approver") != null && r.get("approver").equals(r.get("requester"))) {
@@ -284,7 +293,7 @@ public class AuditReports implements ReportProvider {
         int min = Math.max(1, ctx.request().intOption("minDays"));
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT * FROM (SELECT e.id, e.\"entryNumber\","
                 + " e.\"postingDate\", e.\"createdAt\", e.\"postedAt\", e.description, e.\"sourceType\","
-                + " (e.\"createdAt\"::date - e.\"postingDate\"::date) AS lag, (SELECT sum(l.\"baseDebit\") FROM"
+                + " (company_day(e.\"createdAt\") - company_day(e.\"postingDate\")) AS lag, (SELECT sum(l.\"baseDebit\") FROM"
                 + " \"JournalLine\" l WHERE l.\"journalEntryId\" = e.id) AS amount, coalesce(nullif(concat_ws(' ',"
                 + " u.\"firstName\", u.\"lastName\"), ''), e.\"createdBy\") AS \"createdBy\" FROM \"JournalEntry\" e LEFT"
                 + " JOIN \"User\" u ON u.id = e.\"createdBy\" WHERE e.\"organizationId\" = ? AND e.status::text IN"
@@ -421,7 +430,9 @@ public class AuditReports implements ReportProvider {
                 + " AND b.\"partnerId\" = a.\"partnerId\" AND b.id < a.id AND b.status::text NOT IN ('cancelled', 'draft')"
                 + " AND ((a.reference IS NOT NULL AND a.reference <> '' AND a.reference = b.reference) OR"
                 + " (a.\"totalAmount\" = b.\"totalAmount\" AND abs(extract(epoch FROM a.\"issueDate\" - b.\"issueDate\")) <="
-                + " ? * 86400)) LEFT JOIN \"Partner\" pt ON pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND"
+                // old bills all carry the day they were entered, so equal amounts on it say nothing
+                + " ? * 86400 AND NOT " + OpeningDocument.enteredBill("a") + " AND NOT "
+                + OpeningDocument.enteredBill("b") + ")) LEFT JOIN \"Partner\" pt ON pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND"
                 + " a.\"documentType\"::text = 'vendor_bill' AND a.status::text NOT IN ('cancelled', 'draft') AND"
                 + " a.\"issueDate\" >= ? AND a.\"issueDate\" < ? ORDER BY a.\"issueDate\"").params(days,
                 ctx.organizationId(), from(ctx), to(ctx)));
@@ -443,7 +454,8 @@ public class AuditReports implements ReportProvider {
                 + " a.amount AND b.id < a.id AND b.status::text <> 'cancelled' AND b.\"voidedAt\" IS NULL AND"
                 + " abs(extract(epoch FROM a.\"paymentDate\" - b.\"paymentDate\")) <= ? * 86400 LEFT JOIN \"Partner\" pt ON"
                 + " pt.id = a.\"partnerId\" WHERE a.\"organizationId\" = ? AND a.\"partnerId\" IS NOT NULL AND"
-                + " a.status::text <> 'cancelled' AND a.\"voidedAt\" IS NULL AND a.\"refundOfId\" IS NULL AND"
+                + " a.status::text <> 'cancelled' AND a.\"voidedAt\" IS NULL AND a.\"refundOfId\" IS NULL AND "
+                + OpeningDocument.paid("a") + " AND " + OpeningDocument.paid("b") + " AND"
                 + " a.\"paymentDate\" >= ? AND a.\"paymentDate\" < ? ORDER BY a.\"paymentDate\"").params(days,
                 ctx.organizationId(), from(ctx), to(ctx)));
         Tables.Builder t = new Tables.Builder(ctx.zone(), text("partner", "Partner"), text("direction",
@@ -457,8 +469,8 @@ public class AuditReports implements ReportProvider {
     ReportBody anomalies(ReportContext ctx) {
         BigDecimal round = ctx.request().decimalOption("roundTo");
         List<Map<String, Object>> entries = SqlRows.list(jdbc.sql("SELECT e.id, e.\"entryNumber\", e.\"postingDate\","
-                + " e.\"createdAt\", e.description, e.\"sourceType\", " + MANUAL + " AS manual, sum(l.\"baseDebit\") AS"
-                + " amount, bool_or(c.key IN ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue')) AS sensitive,"
+                + " e.\"createdAt\", e.description, e.\"sourceType\", e.\"balanceDate\" IS NOT NULL AS old, " + MANUAL
+                + " AS manual, sum(l.\"baseDebit\") AS amount, bool_or(c.key IN ('cash', 'bank', 'mobile_money', 'petty_cash', 'revenue')) AS sensitive,"
                 + " coalesce(nullif(concat_ws(' ', u.\"firstName\", u.\"lastName\"), ''), e.\"createdBy\") AS \"createdBy\""
                 + " FROM \"JournalEntry\" e JOIN \"JournalLine\" l ON l.\"journalEntryId\" = e.id JOIN \"Account\" a ON"
                 + " a.id = l.\"accountId\" LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" LEFT JOIN \"User\" u"
@@ -467,12 +479,17 @@ public class AuditReports implements ReportProvider {
                 .params(ctx.organizationId(), from(ctx), to(ctx)));
         double sum = 0;
         double sq = 0;
+        int n = 0;
         for (Map<String, Object> e : entries) {
-            double v = dec(e.get("amount")).doubleValue();
-            sum += v;
-            sq += v * v;
+            // a balance taken over from other books is as large as it is: it says nothing about the usual size of an
+            // entry
+            if (!Boolean.TRUE.equals(e.remove("old"))) {
+                double v = dec(e.get("amount")).doubleValue();
+                sum += v;
+                sq += v * v;
+                n++;
+            }
         }
-        int n = entries.size();
         double mean = n == 0 ? 0 : sum / n;
         double sd = n < 2 ? 0 : Math.sqrt(Math.max(0, sq / n - mean * mean));
         BigDecimal limit = BigDecimal.valueOf(mean + 3 * sd).setScale(2, RoundingMode.HALF_UP);
@@ -532,6 +549,66 @@ public class AuditReports implements ReportProvider {
         }
         t.check("NO_DRAFTS_IN_CLOSED", "No draft entries in closed periods", open == 0, open + " closed period(s)"
                 + " with drafts");
+        return t.build(false);
+    }
+
+    /** Reopened bank reconciliations with what followed until the account was locked again, and refused attempts. */
+    ReportBody reopenings(ReportContext ctx) {
+        String who = "nullif(concat_ws(' ', %1$s.\"firstName\", %1$s.\"lastName\"), '')";
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT x.*, (SELECT count(*) FROM \"AuditLog\" c JOIN"
+                + " \"BankStatementLine\" b ON b.id = c.\"entityId\" WHERE c.\"organizationId\" = x.org AND c.entity ="
+                + " 'BankStatementLine' AND b.\"bankAccountId\" = x.acct AND x.outcome = 'Reopened' AND c.\"createdAt\" >="
+                + " x.at AND c.\"createdAt\" <= coalesce(x.\"relockedAt\", 'infinity')) AS \"lineChanges\", (SELECT count(*)"
+                + " FROM \"JournalEntry\" e WHERE e.\"organizationId\" = x.org AND x.outcome = 'Reopened' AND e.status::text"
+                + " IN ('posted', 'reversed') AND e.\"createdAt\" >= x.at AND e.\"createdAt\" <= coalesce(x.\"relockedAt\","
+                + " 'infinity') AND company_day(e.\"postingDate\") <= x.\"statementDate\"::date AND EXISTS (SELECT 1 FROM"
+                + " \"JournalLine\" l WHERE l.\"journalEntryId\" = e.id AND l.\"accountId\" = x.acct)) AS entries FROM"
+                + " (SELECT s.id, s.\"organizationId\" AS org, s.\"bankAccountId\" AS acct, s.\"reopenedAt\" AS at,"
+                + " 'Reopened' AS outcome, a.code || ' ' || a.name AS account, s.\"statementDate\", s.\"closingBalance\", "
+                + who.formatted("l") + " AS \"lockedBy\", s.\"lockedAt\", " + who.formatted("r") + " AS \"byName\","
+                + " s.\"reopenReason\" AS reason, NULL AS refusal, (SELECT string_agg(DISTINCT " + who.formatted("p")
+                + ", ', ') FROM \"ApprovalDecision\" d JOIN \"User\" p ON p.id = d.\"approverId\" WHERE d.\"requestId\" ="
+                + " s.\"reopenRequestId\" AND d.status::text = 'approved') AS \"approvedBy\", n.\"lockedAt\" AS"
+                + " \"relockedAt\", n.\"closingBalance\" AS \"newClosing\" FROM \"BankReconciliationStatement\" s JOIN"
+                + " \"Account\" a ON a.id = s.\"bankAccountId\" LEFT JOIN \"User\" l ON l.id = s.\"lockedBy\" LEFT JOIN"
+                + " \"User\" r ON r.id = s.\"reopenedBy\" LEFT JOIN LATERAL (SELECT m.\"lockedAt\", m.\"closingBalance\""
+                + " FROM \"BankReconciliationStatement\" m WHERE m.\"organizationId\" = s.\"organizationId\" AND"
+                + " m.\"bankAccountId\" = s.\"bankAccountId\" AND m.id <> s.id AND m.\"lockedAt\" >= s.\"reopenedAt\""
+                + " ORDER BY m.\"lockedAt\" LIMIT 1) n ON true WHERE s.\"organizationId\" = ? AND s.\"reopenedAt\" >= ? AND"
+                + " s.\"reopenedAt\" < ? UNION ALL SELECT g.id, g.\"organizationId\", s.\"bankAccountId\", g.\"createdAt\","
+                + " 'Refused', a.code || ' ' || a.name, s.\"statementDate\", s.\"closingBalance\", " + who.formatted("l")
+                + ", s.\"lockedAt\", " + who.formatted("r") + ", g.\"newValues\" ->> 'reason', g.\"newValues\" ->>"
+                + " 'refusal', NULL, NULL, NULL FROM \"AuditLog\" g LEFT JOIN \"BankReconciliationStatement\" s ON s.id ="
+                + " g.\"entityId\" AND s.\"organizationId\" = g.\"organizationId\" LEFT JOIN \"Account\" a ON a.id ="
+                + " s.\"bankAccountId\" LEFT JOIN \"User\" l ON l.id = s.\"lockedBy\" LEFT JOIN \"User\" r ON r.id ="
+                + " g.\"actorId\" WHERE g.\"organizationId\" = ? AND g.entity = 'BankReconciliationStatement' AND g.action::text"
+                + " = 'reject' AND g.\"newValues\" ->> 'attempt' = 'reopen' AND g.\"createdAt\" >= ? AND g.\"createdAt\" < ?)"
+                + " x ORDER BY x.at, x.id").params(ctx.organizationId(), from(ctx), to(ctx), ctx.organizationId(),
+                        from(ctx), to(ctx)));
+        Tables.Builder t = new Tables.Builder(ctx.zone(), date("at", "Date"), text("outcome", "Outcome"),
+                text("account", "Bank account"), date("statementDate", "Reconciled through"), text("closingBalance",
+                        "Closing balance"), text("lockedBy", "Locked by"), date("lockedAt", "Locked on"),
+                text("byName", "Reopened by"), text("reason", "Reason"), text("approvedBy", "Approved by"),
+                text("refusal", "Why refused"), number("lineChanges", "Statement line changes"),
+                number("entries", "Entries posted behind it"), date("relockedAt", "Locked again on"),
+                text("newClosing", "New closing balance"));
+        long open = 0;
+        for (Map<String, Object> r : rows) {
+            if ("Reopened".equals(r.get("outcome")) && r.get("relockedAt") == null) {
+                open++;
+            }
+            if (r.get("statementDate") != null) {
+                r.put("statementDate", Tables.day(r.get("statementDate"), java.time.ZoneOffset.UTC)); // a calendar day
+            }
+            // text, not totals: balances of different accounts and currencies do not add up
+            for (String f : List.of("closingBalance", "newClosing")) {
+                r.put(f, r.get(f) == null ? null : dec(r.get(f)).stripTrailingZeros().toPlainString());
+            }
+            t.line(r, r.get("acct") == null ? Map.of() : Map.of("_row", Drill.route("/bank-reconciliation?account="
+                    + r.get("acct"))));
+        }
+        t.check("REOPENED_LOCKED_AGAIN", "Every reopened reconciliation is locked again", open == 0, open
+                + " still open");
         return t.build(false);
     }
 }

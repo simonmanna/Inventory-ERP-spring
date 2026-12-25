@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface Notification {
   id: string;
@@ -124,7 +125,7 @@ export function NotificationsBell() {
                     <div className="truncate font-medium">{n.title}</div>
                     <div className="line-clamp-2 text-xs text-muted-foreground">{n.body}</div>
                     <div className="mt-1 text-[10px] uppercase text-muted-foreground">
-                      {new Date(n.createdAt).toLocaleString()}
+                      {dateTime(n.createdAt)}
                     </div>
                   </div>
                 </button>

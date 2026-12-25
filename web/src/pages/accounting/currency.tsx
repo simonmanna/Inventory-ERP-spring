@@ -12,16 +12,19 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  useCurrencies, useCurrencyRates, useCreateCurrencyRate, usePendingRates, useDecideRate,
+  useCurrencies, useCurrencyRates, useCreateCurrencyRate,
   RATE_TYPES, type RateType,
 } from '@/features/accounting/api';
 import { PERMISSIONS } from '@erp/shared';
 import { FxRatePoliciesCard } from './fx-rate-policies-card';
+import { PendingRatesCard } from './pending-rates-card';
 import { useFetchRates, useMissingRates, useRateFetchStatus } from '@/features/accounting/fx-report-api';
 import { apiMessage, notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
+import { localDay, localDayOf } from '@/lib/dates';
+import { wallDay } from '@/lib/format';
 
 export function CurrencyPage() {
   const { data: currencies, isLoading: currLoading } = useCurrencies();
@@ -33,15 +36,12 @@ export function CurrencyPage() {
     fromChoice ?? (baseCode !== 'USD' ? 'USD' : (currencies?.find((c) => c.code !== baseCode)?.code ?? ''));
   const [toCode, setToCode] = useState(baseCode);
   const [rate, setRate] = useState('');
-  const [asOf, setAsOf] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+  const [asOf, setAsOf] = useState(() => localDay());
   const [rateType, setRateType] = useState<RateType>('official');
   const [dialogOpen, setDialogOpen] = useState(false);
   const { data: rates, isLoading: ratesLoading, refetch } = useCurrencyRates({ fromCode, toCode, rateType });
   const createRate = useCreateCurrencyRate();
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canApprove = hasPermission(PERMISSIONS.currency.approve);
-  const { data: pending } = usePendingRates();
-  const decide = useDecideRate();
   // FX-8: used currencies without a recent approved rate, and the optional automatic fetch.
   const canRead = hasPermission(PERMISSIONS.currency.read);
   const canUpdate = hasPermission(PERMISSIONS.currency.update);
@@ -155,13 +155,16 @@ export function CurrencyPage() {
         </div>
       </div>
 
+      {/* First on the page: the notice that a rate waits opens it. Shows nothing when none does. */}
+      <PendingRatesCard />
+
       {missing && missing.length > 0 && (
         <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <p className="font-medium">{tx('No approved exchange rate in the last 3 days for:')}</p>
             <p>
-              {missing.map((m) => `${m.currency} (${m.latestRateDate ? tx('last {{v1}}', { v1: format(new Date(m.latestRateDate), 'MMM d, yyyy') }) : tx('never')})`).join(' · ')}
+              {missing.map((m) => `${m.currency} (${m.latestRateDate ? tx('last {{v1}}', { v1: format(wallDay(localDayOf(m.latestRateDate)), 'MMM d, yyyy') }) : tx('never')})`).join(' · ')}
             </p>
           </div>
         </div>
@@ -248,7 +251,7 @@ export function CurrencyPage() {
                         {Number(r.rate).toLocaleString(undefined, { maximumFractionDigits: 8 })}
                       </TableCell>
                       <TableCell className="text-right text-xs text-muted-foreground pr-4">
-                        {format(new Date(r.asOf), 'MMM d, yyyy')}
+                        {format(wallDay(localDayOf(r.asOf)), 'MMM d, yyyy')}
                       </TableCell>
                     </TableRow>
                   ))
@@ -258,41 +261,6 @@ export function CurrencyPage() {
           </CardContent>
         </Card>
       </div>
-
-      {pending && pending.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2 pt-4 px-5 bg-muted/30 border-b rounded-t-lg">
-            <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-              {tx('Rates waiting for approval')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-0">
-            <Table>
-              <TableBody>
-                {pending.map((r) => (
-                  <TableRow key={r.id}>
-                    <TableCell className="text-xs font-mono">{r.rateType}</TableCell>
-                    <TableCell className="text-xs font-semibold">
-                      {Number(r.rate).toLocaleString(undefined, { maximumFractionDigits: 8 })}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{format(new Date(r.asOf), 'MMM d, yyyy')}</TableCell>
-                    <TableCell className="text-right pr-4">
-                      {canApprove && (
-                        <div className="flex justify-end gap-2">
-                          <Button size="sm" variant="outline" disabled={decide.isPending}
-                            onClick={() => decide.mutate({ id: r.id, approve: false })}>{tx('Reject')}</Button>
-                          <Button size="sm" disabled={decide.isPending}
-                            onClick={() => decide.mutate({ id: r.id, approve: true })}>{tx('Approve')}</Button>
-                        </div>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
 
       <FxRatePoliciesCard />
     </div>

@@ -19,10 +19,11 @@ import {
 } from '@/features/tables/api';
 import { fmtMoney } from '@/features/tables/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dayFromToday, localDay } from '@/lib/dates';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const daysAgo = (n: number) =>
-  new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+  dayFromToday(-n);
 
 export const TableReportsPage: React.FC = () => {
   const [utilDate, setUtilDate] = useState(today());

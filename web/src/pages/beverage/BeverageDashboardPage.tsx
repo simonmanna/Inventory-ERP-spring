@@ -10,8 +10,8 @@ import {
   useBeverageDashboard, useBeverageVariance, useBeverageYield, useBeverageBartender, BOTTLE_REASON_CODES,
 } from '@/features/beverage/api';
 import { tx } from '@/lib/i18n/tx';
+import { dayFromToday, localDay } from '@/lib/dates';
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 function Kpi({ label, value, icon: Icon, tone }: { label: string; value: string; icon: any; tone?: string }) {
@@ -36,8 +36,8 @@ const CONF: Record<string, string> = {
 
 export function BeverageDashboardPage() {
   const [tab, setTab] = useState<'variance' | 'yield' | 'bartender'>('variance');
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 30 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(dayFromToday(-30));
+  const [to, setTo] = useState(localDay());
 
   const dash = useBeverageDashboard();
   const variance = useBeverageVariance();

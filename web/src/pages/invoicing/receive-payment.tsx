@@ -9,18 +9,20 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useCashAccounts } from '@/features/accounting/api';
 import { useUploadRecordAttachments } from '@/features/dms/api';
-import { useCreatePayment, useOpenCustomerInvoices, type Invoice } from '@/features/invoicing/api';
+import { dueDay, useCreatePayment, useOpenCustomerInvoices, type Invoice } from '@/features/invoicing/api';
 import { fillInOrder, summariseReceipt, tickAmount, type AllocationInputs } from '@/features/invoicing/receipt-allocation';
 import { PICKABLE_TENDER_CATEGORIES, tenderAccountsFor } from '@/features/invoicing/tender-accounts';
 import { usePartner } from '@/features/partners/api';
 import { useBaseCurrency } from '@/features/sales/deposits';
 import { apiErrorMessage } from '@/lib/api-error';
+import { OldDocumentNote } from '@/components/accounting/old-balances';
 import { date, localDateInput, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
+import { localDayOf } from '@/lib/dates';
 
 const selectCls = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
 
@@ -194,15 +196,15 @@ function ReceiptForm({ partnerId }: { partnerId: string }) {
                   <TableRow><TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">{tx('This customer has no unpaid invoices. Money received now stays on their account.')}</TableCell></TableRow>
                 ) : docs.map((d) => {
                   const over = summary.overpaidIds.includes(d.id);
-                  const due = d.dueDate ?? d.issueDate;
-                  const overdue = localDateInput(new Date(due)) < today;
+                  const due = dueDay(d);
+                  const overdue = !!due && localDayOf(due) < today;
                   return (
                     <TableRow key={d.id}>
                       <TableCell><input type="checkbox" className="h-4 w-4 accent-primary" checked={Number(inputs[d.id]) > 0}
                         aria-label={`${tx('Pay')} ${d.documentNumber}`} onChange={(e) => toggle(d.id, e.target.checked)} /></TableCell>
                       <TableCell><Link to={`/invoices/${d.id}`} className="font-medium text-primary hover:underline">{d.documentNumber}</Link>
-                        <span className={cn('block text-xs text-muted-foreground sm:hidden', overdue && 'text-destructive')}>{date(due)}</span></TableCell>
-                      <TableCell className={cn('hidden text-sm sm:table-cell', overdue && 'font-medium text-destructive')}>{date(due)}</TableCell>
+                        <span className={cn('block text-xs text-muted-foreground sm:hidden', overdue && 'text-destructive')}>{due ? date(due) : '—'}</span><OldDocumentNote doc={d} /></TableCell>
+                      <TableCell className={cn('hidden text-sm sm:table-cell', overdue && 'font-medium text-destructive')}>{due ? date(due) : '—'}</TableCell>
                       <TableCell className="hidden text-right tabular-nums sm:table-cell">{money(d.totalAmount)}</TableCell>
                       <TableCell className="text-right font-medium tabular-nums">{money(d.amountResidual)}</TableCell>
                       <TableCell>

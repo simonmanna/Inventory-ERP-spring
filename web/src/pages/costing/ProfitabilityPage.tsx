@@ -15,6 +15,7 @@ import { dateTime, money } from '@/lib/format';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 type Row = Record<string, unknown>;
 type Tab = 'margins' | 'reconciliation' | 'simulation';
@@ -36,8 +37,6 @@ interface FactRow {
 }
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
-const today = new Date().toISOString().slice(0, 10);
-const monthStart = `${today.slice(0, 8)}01`;
 
 const s = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => {
@@ -94,7 +93,7 @@ export function ProfitabilityPage() {
   const qc = useQueryClient();
   const canSimulate = has(PERMISSIONS.costSimulation.read);
   const [tab, setTab] = useState<Tab>('margins');
-  const [period, setPeriod] = useState({ from: monthStart, to: today });
+  const [period, setPeriod] = useState({ from: firstOfMonth(), to: localDay() });
   const [runId, setRunId] = useState('');
   const runs = useQuery({
     queryKey: ['profitability', 'runs'],

@@ -12,7 +12,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useInventoryValuation, type InventoryValuationItem, useAccountingMoney } from '@/features/accounting/api';
 import { format } from 'date-fns';
 import { tx } from '@/lib/i18n/tx';
-import { localDay } from '@/lib/dates';
+import { localDay, localDayOf } from '@/lib/dates';
+import { wallDay } from '@/lib/format';
 
 export function InventoryValuationPage() {
   const money = useAccountingMoney();
@@ -79,7 +80,7 @@ export function InventoryValuationPage() {
           </CardTitle>
           {data && (
             <span className="text-[10px] text-muted-foreground">
-              {tx('As of')} {format(new Date(data.asOf), 'MMM d, yyyy')} ·{' '}
+              {tx('As of')} {format(wallDay(localDayOf(data.asOf)), 'MMM d, yyyy')} ·{' '}
               {data.basis === 'ledger' ? tx('rebuilt from the stock ledger') : tx('remaining value by costing method (AVCO average, FIFO/batch lots, serial costs, standard cost)')}
             </span>
           )}

@@ -13,6 +13,8 @@ import { errMsg, rfqApi, useOpenRequestLines, useOrderFromRequests, useSupplierO
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
+import { PO_PAYMENT_TYPE_LABELS } from '../po-ui';
 
 interface Pick { qty: string; price: string }
 
@@ -127,8 +129,7 @@ export function SourcingWorkbenchPage() {
           <div>
             <Label>{tx('Payment')}</Label>
             <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={paymentType} onChange={(e) => setPaymentType(e.target.value as 'credit' | 'cash')}>
-              <option value="credit">{tx('On credit')}</option>
-              <option value="cash">{tx('Cash')}</option>
+              {['credit', 'cash'].map((v) => <option key={v} value={v}>{PO_PAYMENT_TYPE_LABELS[v]}</option>)}
             </select>
           </div>
           <div className="flex items-end justify-between gap-3 md:col-span-5">
@@ -169,7 +170,7 @@ export function SourcingWorkbenchPage() {
               {lines.map((l) => {
                 const p = picked[l.id];
                 const due = l.requiredDate ?? l.neededBy;
-                const late = due && due.slice(0, 10) < new Date().toISOString().slice(0, 10);
+                const late = due && due.slice(0, 10) < localDay();
                 return (
                   <TableRow key={l.id} className={p ? 'bg-primary/5' : ''}>
                     <TableCell><input type="checkbox" aria-label={tx('Select line')} checked={!!p} onChange={() => toggle(l)} /></TableCell>

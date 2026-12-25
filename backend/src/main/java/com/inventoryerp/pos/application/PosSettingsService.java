@@ -5,6 +5,8 @@ import static com.inventoryerp.pos.application.PosSql.org;
 
 import com.inventoryerp.core.domain.Product;
 import com.inventoryerp.inventory.domain.StockItem;
+import com.inventoryerp.kernel.audit.AuditService;
+import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.domain.MenuItem;
@@ -26,6 +28,8 @@ public class PosSettingsService {
 
     private final JdbcClient jdbc;
     private final PricingPolicy pricing;
+    private final ReceiptHeader receiptHeader;
+    private final AuditService audit;
     private com.inventoryerp.core.application.UomConversionService uom;
 
     /** R-series: pack quantities in the sales unit (setter: keeps the constructor unchanged). */
@@ -34,9 +38,11 @@ public class PosSettingsService {
         this.uom = uom;
     }
 
-    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing) {
+    public PosSettingsService(JdbcClient jdbc, PricingPolicy pricing, ReceiptHeader receiptHeader, AuditService audit) {
+        this.audit = audit;
         this.jdbc = jdbc;
         this.pricing = pricing;
+        this.receiptHeader = receiptHeader;
     }
 
     /** Finance accounts a POS tender may land in (cash, bank, mobile money + the card clearing account). */
@@ -45,7 +51,9 @@ public class PosSettingsService {
         String clearing = jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key ="
                         + " 'card_clearing' AND \"deletedAt\" IS NULL LIMIT 1")
                 .param(orgId).query(String.class).optional().orElse(null);
-        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\""
+        List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"categoryKey\","
+                + " CASE WHEN upper(a.\"currencyId\") <> (SELECT upper(o.\"currencyCode\") FROM \"Organization\" o WHERE"
+                + " o.id = a.\"organizationId\") THEN upper(a.\"currencyId\") END AS \"otherCurrency\""
                 + " FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE a.\"organizationId\" = ?"
                 + " AND a.\"isActive\" = true AND a.\"deletedAt\" IS NULL AND c.key IN ('cash', 'petty_cash', 'bank',"
                 + " 'mobile_money', 'current_asset') ORDER BY a.code ASC").param(orgId));
@@ -54,8 +62,13 @@ public class PosSettingsService {
             if ("current_asset".equals(a.get("categoryKey")) && !a.get("id").equals(clearing)) {
                 continue;
             }
-            out.add(Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
-                    "accountType", a.get("categoryKey")));
+            Map<String, Object> row = Obj.of("id", a.get("id"), "code", a.get("code"), "name", a.get("name"),
+                    "accountType", a.get("categoryKey"));
+            if (a.get("otherCurrency") != null) {
+                // ADR-S106: an account held in another currency says so; every other row is the one it was.
+                row.put("currencyId", a.get("otherCurrency"));
+            }
+            out.add(row);
         }
         return out;
     }
@@ -156,9 +169,9 @@ public class PosSettingsService {
 
     /** On-hand lots of a batch-tracked product: nearest unexpired expiry, expired and sellable quantities. */
     private Map<String, Object> expiry(String productId) {
-        Map<String, Object> row = SqlRows.one(jdbc.sql("SELECT min(\"expiryDate\") FILTER (WHERE \"expiryDate\" >= CURRENT_DATE)"
-                + " AS nearest, coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" < CURRENT_DATE), 0) AS expired,"
-                + " coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" IS NULL OR \"expiryDate\" >= CURRENT_DATE), 0)"
+        Map<String, Object> row = SqlRows.one(jdbc.sql("SELECT min(\"expiryDate\") FILTER (WHERE \"expiryDate\" >= company_today())"
+                + " AS nearest, coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" < company_today()), 0) AS expired,"
+                + " coalesce(sum(quantity) FILTER (WHERE \"expiryDate\" IS NULL OR \"expiryDate\" >= company_today()), 0)"
                 + " AS sellable FROM \"InventoryBatch\" WHERE \"organizationId\" = ? AND \"productId\" = ?"
                 + " AND \"isActive\" = true AND quantity > 0").params(org(), productId));
         return Obj.of("nearest", row == null ? null : row.get("nearest"), "expiredOnHand",
@@ -279,9 +292,21 @@ public class PosSettingsService {
         out.put("serviceCharge", serviceChargeOf(config).toMap());
         // R-series: the retail till settings with their defaults (docs/spec/pos-retail.md).
         out.put("retail", RetailSettings.of(config.get("retail")).toMap());
+        // ADR-S106: tills that take other currencies (refund pay-out policies), with their defaults.
+        out.put("multiCurrency", MultiCurrencySettings.of(config.get("multiCurrency")).toMap());
         JsonNode approval = pricing.discountApproval();
         out.put("discountApproval", Obj.of("tier1",
                 PosSql.js(PricingPolicy.resolveDiscountThreshold(approval == null ? null : approval.get("tier1")))));
+        return out;
+    }
+
+    /**
+     * What a till reads when it starts: the settings, and the head and foot of its receipts, which it prints itself while
+     * the server cannot be reached.
+     */
+    public Map<String, Object> getTillSettings() {
+        Map<String, Object> out = getPosSettings();
+        out.put("receipt", receiptHeader.forTill());
         return out;
     }
 
@@ -304,6 +329,12 @@ public class PosSettingsService {
         return RetailSettings.of(config == null ? null : config.get("retail"));
     }
 
+    /** ADR-S106: this organisation's settings for tills that take other currencies (defaults when never saved). */
+    public MultiCurrencySettings multiCurrency() {
+        Map<String, Object> config = moduleConfig(org());
+        return MultiCurrencySettings.of(config == null ? null : config.get("multiCurrency"));
+    }
+
     private static ServiceChargePolicy serviceChargeOf(Map<String, Object> config) {
         return ServiceChargePolicy.of(config.get("serviceCharge"),
                 Boolean.TRUE.equals(capabilitiesOf(config).get("serviceCharge")));
@@ -316,12 +347,41 @@ public class PosSettingsService {
                 Boolean.FALSE.equals(config.get("showClosingAmounts")));
     }
 
+    /** The organisation's tills are a counter shop's ({@link PosCapabilities#counterShop}). */
+    public boolean counterShop(String organizationId) {
+        Map<String, Object> config = moduleConfig(organizationId);
+        return config != null && PosCapabilities.counterShop(config.get("posMode"));
+    }
+
     /** {@code getPosSettings().sharedDrawer === true}. */
     public boolean sharedDrawer() {
         return Boolean.TRUE.equals(getPosSettings().get("sharedDrawer"));
     }
 
+    /** The settings a save changed, old and new, in the audit trail: they decide what a till may do without a manager. */
+    private void auditChange(String orgId, Map<String, Object> before, Map<String, Object> after) {
+        Map<String, Object> old = new LinkedHashMap<>();
+        Map<String, Object> now = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : after.entrySet()) {
+            Object was = before.get(e.getKey());
+            if (!same(was, e.getValue())) {
+                old.put(e.getKey(), was);
+                now.put(e.getKey(), e.getValue());
+            }
+        }
+        if (!now.isEmpty()) {
+            audit.recordWithCommand(AuditInput.of("PosSettings", orgId, "update", old, now));
+        }
+    }
+
+    private static boolean same(Object a, Object b) {
+        String x = EntityJson.toJson(a);
+        String y = EntityJson.toJson(b);
+        return java.util.Objects.equals(x == null ? null : EntityJson.tree(x), y == null ? null : EntityJson.tree(y));
+    }
+
     /** Merge {@code dto} into the module config; mirror {@code posMode} as the {@code pos.mode} setting. */
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> updatePosSettings(Map<String, Object> dto) {
         String orgId = org();
         Map<String, Object> existing = moduleConfig(orgId);
@@ -357,7 +417,22 @@ public class PosSettingsService {
                     merged.put(e.getKey(), e.getValue());
                 }
             }
+            List<Map<String, Object>> earlier = RetailSettings.of(config.get("retail"))
+                    .earlierThan(RetailSettings.of(merged).cashRounding());
+            if (!earlier.isEmpty()) {
+                merged.put(RetailSettings.EARLIER_CASH_ROUNDING, earlier);
+            }
             patch.put("retail", merged);
+        }
+        if (patch.get("multiCurrency") instanceof Map<?, ?> mc) {
+            // ADR-S106: a partial multiCurrency patch keeps the stored keys it does not name.
+            Map<String, Object> merged = new LinkedHashMap<>();
+            if (config.get("multiCurrency") instanceof Map<?, ?> old) {
+                merged.putAll(PosSql.map(old));
+            }
+            merged.putAll(PosSql.map(mc));
+            MultiCurrencySettings.validate(merged);
+            patch.put("multiCurrency", MultiCurrencySettings.of(merged).toMap());
         }
         config.putAll(patch);
         String json = EntityJson.toJson(config);
@@ -365,6 +440,7 @@ public class PosSettingsService {
                         + " \"enabledAt\") VALUES (?, ?, 'pos', true, ?::jsonb, " + NOW + ") ON CONFLICT (\"organizationId\","
                         + " \"moduleName\") DO UPDATE SET config = EXCLUDED.config")
                 .params(UUID.randomUUID().toString(), orgId, json).update();
+        auditChange(orgId, existing == null ? Map.of() : existing, config);
         Object posMode = dto.get("posMode");
         if (PosSql.truthy(posMode)) {
             String value = EntityJson.toJson(posMode);

@@ -14,6 +14,7 @@ import {
 } from '@/features/fleet/drivers-api';
 import { Field, OptionalSelect } from './fleet-ui';
 import { toOptions } from './fleet-format';
+import { localDay } from '@/lib/dates';
 
 interface LineDraft {
   key: number;
@@ -37,7 +38,7 @@ export function ClaimFormPage() {
   const drivers = useDriverOptions();
   const vehicles = useVehicles({ page: 1, pageSize: 200, sortBy: 'code' });
   const create = useCreateClaim();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [driverId, setDriverId] = useState(params.get('driverId') ?? '');
   const [vehicleId, setVehicleId] = useState(params.get('vehicleId') ?? '');
   const [claimDate, setClaimDate] = useState(today);

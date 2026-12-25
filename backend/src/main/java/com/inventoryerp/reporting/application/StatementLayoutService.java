@@ -31,10 +31,10 @@ public class StatementLayoutService {
     public static final String DEFAULT_PL = "IFRS_SME_PL";
     public static final String DEFAULT_BS = "IFRS_SME_BS";
     public static final String DEFAULT_CF = "IFRS_SME_CF";
-    static final java.util.List<String> CASH_CATEGORIES = java.util.List.of("cash", "bank", "mobile_money",
+    public static final java.util.List<String> CASH_CATEGORIES = java.util.List.of("cash", "bank", "mobile_money",
             "petty_cash");
 
-    static final Set<String> PL_SECTIONS = Set.of("revenue", "contra_revenue", "other_income", "cogs",
+    public static final Set<String> PL_SECTIONS = Set.of("revenue", "contra_revenue", "other_income", "cogs",
             "operating_expense", "other_expense");
     static final Set<String> BS_SECTIONS = Set.of("current_assets", "non_current_assets", "current_liabilities",
             "long_term_liabilities", "equity");

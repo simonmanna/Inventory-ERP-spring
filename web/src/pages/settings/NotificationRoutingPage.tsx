@@ -34,6 +34,7 @@ const AREA_LABELS: Record<string, string> = {
   maintenance: 'Maintenance & assets',
   production: 'Production & engineering',
   quality: 'Quality',
+  performance: 'Performance & Goals',
 };
 const areaLabel = (a: string | null) => (a ? tx(AREA_LABELS[a] ?? a) : '');
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countLinesFor, countedAfterScan } from './scan-lines';
+import { countLinesFor, countedAfterScan, scanInto } from './scan-lines';
 
 describe('scan helpers (IIP E4)', () => {
   const lines = [
@@ -21,5 +21,16 @@ describe('scan helpers (IIP E4)', () => {
     expect(countedAfterScan('2.5')).toBe('3.5');
     expect(countedAfterScan('4', 12)).toBe('16');
     expect(countedAfterScan('x', 0)).toBe('1');
+    expect(countedAfterScan('0.123456')).toBe('1.123456');
+  });
+
+  it('puts a pack barcode on a document line with its pack quantity', () => {
+    const blank = () => ({ uid: 'new', productId: '', variantId: null as string | null, quantity: 1 });
+    const first = scanInto([blank()], { productId: 'p1', quantity: 24 }, blank);
+    expect(first).toEqual([{ uid: 'new', productId: 'p1', variantId: null, quantity: 24 }]);
+    expect(scanInto(first, { productId: 'p1', quantity: 24 }, blank)[0].quantity).toBe(48);
+    expect(scanInto(first, { productId: 'p1' }, blank)[0].quantity).toBe(25);
+    const other = scanInto(first, { productId: 'p1', variantId: 'v1' }, blank);
+    expect(other.map((l) => [l.variantId, l.quantity])).toEqual([[null, 24], ['v1', 1]]);
   });
 });

@@ -13,6 +13,7 @@ import type { DeliveryStage, SalesDelivery } from '@/features/sales/delivery-api
 import { useDeliveryActionDefs, type DeliveryActionKey, type DeliveryDetailTab } from './DeliveryDetailDialog';
 import { deliveryUnit, isLate, nextAction } from './delivery-view';
 import { METHOD_META, STAGE_META, Section, StageBadge, n, qty, qtyUnit, scheduleLabel } from './delivery-ui';
+import { localDay } from '@/lib/dates';
 
 export type RunDeliveryAction = (key: DeliveryActionKey, d: SalesDelivery, tab?: DeliveryDetailTab) => void;
 
@@ -55,7 +56,7 @@ export function DeliveriesTable({ rows, orderOpen, orderedTotal, deadline, onAct
     const q = search.trim().toLowerCase();
     return !q || [d.code, d.driverName, d.vehiclePlate, d.deliveryNoteNumber, d.trackingNumber, d.transportCompany].some((v) => v?.toLowerCase().includes(q));
   });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const lateFor = (d: SalesDelivery) => [...OPEN_STAGES, 'failed'].includes(d.stage) && isLate(deadline, 1, today);
   const th = 'px-3 py-2';
   const right = cn(th, 'whitespace-nowrap text-right tabular-nums');

@@ -124,12 +124,19 @@ public class InventoryIntegrityService {
      */
     public static final String POS_STOCK_ABANDONED = "pos_stock_abandoned";
 
+    /**
+     * 2026-12-19: a live menu recipe or combo component of a stocked product kept per variant that names no variant:
+     * the sale is paid, but its stock issue is refused. New ones are refused on save; this lists the older ones.
+     * Report-only, organisation level.
+     */
+    public static final String RECIPE_VARIANT_MISSING = "recipe_variant_missing";
+
     /** Every report-only check, in report order. */
     public static final List<String> REPORT_ONLY_CHECKS = List.of(NEGATIVE_QUANTS, ISSUED_SERIAL_LOCATED, OVER_RETURNED,
             UNLINKED_RESTOCKS, GL_TIEOUT_BY_ACCOUNT, STOCK_POSTING_JOBS, TRANSIT_AGE, INVOICE_UNDELIVERED,
             DELIVERY_RETURN_OVERLAP, QUALITY_HOLD_UNQUARANTINED, PERIOD_SHIFTED, FEATURE_RISK, WIP_TIEOUT,
             POS_INVOICE_UNPOSTED, RESERVATIONS_OVERDRAWN, BIN_DRIFT, PICK_ORDERS_ORPHANED, POS_SOLD_NOT_ISSUED,
-            POS_STOCK_ABANDONED);
+            POS_STOCK_ABANDONED, RECIPE_VARIANT_MISSING);
 
     /**
      * Report-only checks that only inform: always ok (so the monitor never raises them), their rows show the scale of a
@@ -364,6 +371,7 @@ public class InventoryIntegrityService {
         checks.add(pickOrdersOrphaned(loc));
         checks.add(posSoldNotIssued(loc));
         checks.add(posStockAbandoned(loc));
+        checks.add(recipeVariantMissing(loc));
         return checks;
     }
 
@@ -592,8 +600,8 @@ public class InventoryIntegrityService {
     private static final String AS_OF_JE_JOIN = " LEFT JOIN je_dates jc ON jc.sid = l.\"ledgerCode\""
             + " LEFT JOIN je_dates jr ON jr.sid = l.\"referenceId\"";
     private static final String AS_OF_LEDGER_DATE = "COALESCE("
-            + "CASE WHEN date_trunc('day', jc.pd) = date_trunc('day', jc.pd_max) THEN jc.pd END,"
-            + " CASE WHEN date_trunc('day', jr.pd) = date_trunc('day', jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
+            + "CASE WHEN company_day(jc.pd) = company_day(jc.pd_max) THEN jc.pd END,"
+            + " CASE WHEN company_day(jr.pd) = company_day(jr.pd_max) THEN jr.pd END, l.\"createdAt\")";
 
     /** As {@link #valuationVsGlByProduct(String)}, as of {@code asOf} ({@code null} = now, no date filter). */
     private IntegrityCheck valuationVsGlByProduct(String loc, Instant asOf) {
@@ -958,6 +966,31 @@ public class InventoryIntegrityService {
         return check(PICK_ORDERS_ORPHANED, "an open sourced pick order has a live source document with stock left"
                 + " for it to ship", null, rendered(warehouse.orphanPickOrders(loc)), "Report-only: cancel the"
                 + " order (POST /warehouse/pick-orders/{id}/cancel) to release its pick tasks and staged stock");
+    }
+
+    /** See {@link #RECIPE_VARIANT_MISSING}. */
+    private IntegrityCheck recipeVariantMissing(String loc) {
+        String invariant = "a recipe or combo component of a stocked product with variants names one";
+        if (loc != null) {
+            return orgLevelSkipped(RECIPE_VARIANT_MISSING, invariant, null);
+        }
+        Found f = find("""
+                SELECT x.*, count(*) OVER () AS failures_total FROM (
+                    SELECT 'menu_item' AS kind, m.id AS "itemId", m.name AS "itemName", p.id AS "productId", p.code,
+                           p.name AS "productName"
+                      FROM "MenuProduct" mp JOIN "MenuItem" m ON m.id = mp."menuItemId" AND m."deletedAt" IS NULL
+                       AND m."isInventoryTracked"
+                      JOIN "Product" p ON p.id = mp."productId" AND p."hasVariants" AND p."trackInventory"
+                     WHERE mp."organizationId" = :org AND mp."variantId" IS NULL
+                    UNION ALL
+                    SELECT 'combo', c.id, c.name, p.id, p.code, p.name
+                      FROM "ComboItem" ci JOIN "Combo" c ON c.id = ci."comboId" AND c."isActive"
+                      JOIN "Product" p ON p.id = ci."productId" AND p."hasVariants" AND p."trackInventory"
+                     WHERE ci."organizationId" = :org AND ci."variantId" IS NULL) x
+                 ORDER BY x."itemName", x."itemId", x."productName"
+                """, params(null, null));
+        return check(RECIPE_VARIANT_MISSING, invariant, null, f,
+                "Report-only: open the menu item or combo, choose the variant and save");
     }
 
     /** Rows computed outside {@link #find}, rendered and capped like its rows. */
@@ -1613,8 +1646,8 @@ public class InventoryIntegrityService {
                      x AS (SELECT l."referenceType",
                                   ((COALESCE(l."effectiveAt", l."createdAt") AT TIME ZONE 'UTC') AT TIME ZONE :tz)::date
                                       AS moved_on,
-                                  COALESCE(CASE WHEN date_trunc('day', jc.pd) = date_trunc('day', jc.pd_max) THEN jc.pd END,
-                                           CASE WHEN date_trunc('day', jr.pd) = date_trunc('day', jr.pd_max) THEN jr.pd END
+                                  COALESCE(CASE WHEN company_day(jc.pd) = company_day(jc.pd_max) THEN jc.pd END,
+                                           CASE WHEN company_day(jr.pd) = company_day(jr.pd_max) THEN jr.pd END
                                   )::date AS posted_on
                              FROM "InventoryLedger" l
                              LEFT JOIN je jc ON jc.sid = l."ledgerCode"

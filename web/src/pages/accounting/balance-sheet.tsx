@@ -17,6 +17,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { toast } from 'sonner';
 import { localDay } from '@/lib/dates';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 
 const today = () => localDay();
 
@@ -317,7 +318,7 @@ export function BalanceSheetPage() {
 
       {data && (
         <p className="text-xs text-slate-400">
-          {tx('As of')} {new Date(data.asOf).toLocaleDateString()} {tx('· Source:')}{' '}
+          {tx('As of')} {date(data.asOf)} {tx('· Source:')}{' '}
           {data.source === 'snapshot' ? tx('Rebuilt snapshot') : tx('Live aggregation')}
         </p>
       )}

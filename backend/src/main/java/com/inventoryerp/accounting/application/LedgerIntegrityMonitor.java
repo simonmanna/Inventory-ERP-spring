@@ -2,6 +2,7 @@ package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.application.LedgerIntegrityService.IntegrityCheck;
 import com.inventoryerp.accounting.application.LedgerIntegrityService.IntegrityReport;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.notifications.NotificationsService;
@@ -9,7 +10,6 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.EntityJson;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +114,7 @@ public class LedgerIntegrityMonitor {
             alert(orgId, "Ledger integrity check failed", "The nightly ledger check found problems: " + list
                     + ". Accounting → Ledger integrity lists the entries, accounts and periods involved.",
                     Obj.of("kind", KIND, "checks", List.copyOf(opened)),
-                    KIND + ":" + LocalDate.now(ZoneOffset.UTC) + ":" + String.join(",", opened));
+                    KIND + ":" + BusinessZone.today() + ":" + String.join(",", opened));
         }
         remind(orgId);
         return new Outcome(report, List.copyOf(opened), List.copyOf(resolved));
@@ -158,14 +158,14 @@ public class LedgerIntegrityMonitor {
     }
 
     /**
-     * Wave D (D3, decision S6): one reminder a day, per user, while a finding that opened on an earlier day (UTC) is
+     * Wave D (D3, decision S6): one reminder a day, per user, while a finding that opened on an earlier day is
      * still open. A finding opened today was announced by its own alert.
      */
     private void remind(String orgId) {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        List<Map<String, Object>> open = SqlRows.list(jdbc.sql("SELECT \"checkKey\", failures, \"firstSeenAt\"::date AS"
+        LocalDate today = BusinessZone.today();
+        List<Map<String, Object>> open = SqlRows.list(jdbc.sql("SELECT \"checkKey\", failures, company_day(\"firstSeenAt\") AS"
                 + " since FROM \"LedgerIntegrityFinding\" WHERE \"organizationId\" = ? AND status = 'open' AND"
-                + " \"firstSeenAt\" < date_trunc('day', now() AT TIME ZONE 'UTC') ORDER BY \"firstSeenAt\","
+                + " \"firstSeenAt\" < company_day_start(company_today()) ORDER BY \"firstSeenAt\","
                 + " \"checkKey\"").param(orgId));
         if (open.isEmpty()) {
             return;

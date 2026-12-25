@@ -20,8 +20,10 @@ import {
   useReportDefinition, useRunReport, useSavedViews, useVerifyRun,
   type Drill, type ReportColumn, type ReportRequest, type ReportResult, type ReportRow,
 } from '@/features/reports/library-api';
+import { reportHead, reportWord } from '@/features/performance/report-words';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 const PRESET_LABELS: Record<string, string> = {
   TODAY: 'Today', YESTERDAY: 'Yesterday', THIS_MONTH: 'This month', LAST_MONTH: 'Last month',
@@ -50,7 +52,8 @@ function formatCell(v: unknown, col: ReportColumn, row: ReportRow): string {
   return String(v);
 }
 
-const LABEL = 'text-[10px] font-bold text-muted-foreground uppercase tracking-wider';
+/** Above its field: a label is inline otherwise and stands beside a short select. */
+const LABEL = 'block text-[10px] font-bold text-muted-foreground uppercase tracking-wider';
 
 function MultiSelect({ label, options, value, onChange }: {
   label: string; options: { id: string; name: string; code?: string }[]; value: string[]; onChange: (v: string[]) => void;
@@ -115,18 +118,22 @@ function ScheduleForm({ reportId, request, onDone }: { reportId: string; request
   );
 }
 
+const isText = (c: ReportColumn) => c.type === 'text' || c.type === 'note' || c.type === 'date';
+
 function ResultTable({ result, showAccounts, onDrill }: {
   result: ReportResult; showAccounts: boolean; onDrill: (d: Drill) => void;
 }) {
   const rows = showAccounts ? result.rows : result.rows.filter((r) => r.kind !== 'account');
+  // the words of a performance report are translated here; a ledger report prints its own labels
+  const words = result.header.basis === null;
   return (
     <div className="overflow-x-auto rounded-lg border bg-white shadow-sm">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-gray-50">
           <tr>
             {result.columns.map((c) => (
-              <th key={c.key} className={`whitespace-nowrap border-b px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-gray-600 ${c.type === 'text' || c.type === 'date' ? 'text-left' : 'text-right'}`}>
-                {c.label}
+              <th key={c.key} className={`whitespace-nowrap border-b px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-gray-600 ${isText(c) ? 'text-start' : 'text-end'}`}>
+                {words ? reportHead(c.label) : c.label}
               </th>
             ))}
           </tr>
@@ -143,10 +150,12 @@ function ResultTable({ result, showAccounts, onDrill }: {
               <tr key={row.id} className={`border-b border-gray-100 hover:bg-blue-50/30 ${tone}`}>
                 {result.columns.map((c, i) => {
                   const d = row.drill?.[c.key];
-                  const text = formatCell(row.values[c.key], c, row);
-                  const numeric = c.type !== 'text' && c.type !== 'date';
+                  const cell = formatCell(row.values[c.key], c, row);
+                  const numeric = !isText(c);
+                  // the mark in front keeps a minus sign before its number in Arabic
+                  const text = numeric ? cell && `\u200e${cell}` : words ? reportWord(c.key, cell) : cell;
                   const neg = numeric && Number(row.values[c.key]) < 0;
-                  const indent = i === 0 ? { paddingLeft: `${0.75 + row.depth * 1.1}rem` } : undefined;
+                  const indent = i === 0 ? { paddingInlineStart: `${0.75 + row.depth * 1.1}rem` } : undefined;
                   const content = d && text ? (
                     <button type="button" onClick={() => onDrill(d)} className="underline decoration-dotted underline-offset-2 hover:text-blue-700" title={tx('Drill down')}>
                       {text}
@@ -155,7 +164,7 @@ function ResultTable({ result, showAccounts, onDrill }: {
                     <Link to={rowDrill.route} className="hover:text-blue-700 hover:underline">{text}</Link>
                   ) : text;
                   return (
-                    <td key={c.key} style={indent} className={`whitespace-nowrap px-3 py-1.5 ${numeric ? 'text-right tabular-nums' : ''} ${neg ? 'text-red-700' : ''}`}>
+                    <td key={c.key} style={indent} className={`${c.type === 'note' ? 'min-w-56 whitespace-pre-line' : 'whitespace-nowrap'} px-3 py-1.5 ${numeric ? 'text-end tabular-nums' : ''} ${neg ? 'text-red-700' : ''}`}>
                       {content}
                     </td>
                   );
@@ -178,6 +187,7 @@ export function ReportViewerPage() {
   const navigate = useNavigate();
   const { data: info, isLoading: defLoading, error: defError } = useReportDefinition(id);
   const def = info?.definition;
+  const defaultPeriod = info && (info.defaultPeriod ?? 'THIS_MONTH');
   const has = (k: string) => !!def?.filters.includes(k as never);
 
   const [draft, setDraft] = useState<ReportRequest>({});
@@ -187,11 +197,11 @@ export function ReportViewerPage() {
   const [exporting, setExporting] = useState('');
 
   useEffect(() => {
-    const fromUrl = decodeRequest(search.get('q'));
-    const initial = fromUrl ?? { period: 'THIS_MONTH' };
+    const initial = decodeRequest(search.get('q')) ?? (defaultPeriod && { period: defaultPeriod });
+    if (!initial) return; // the report says which period it opens with
     setDraft(initial);
     setRequest(initial);
-  }, [id, search]);
+  }, [id, search, defaultPeriod]);
 
   const { data: result, isFetching, error } = useRunReport(def?.engine ? id : undefined, request);
   const branches = useBranchOptions(has('BRANCH'));
@@ -247,12 +257,12 @@ export function ReportViewerPage() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3 print:hidden">
-        <div className="border-l-4 border-[#3b82f6] pl-4 space-y-1">
+        <div className="border-s-4 border-[#3b82f6] ps-4 space-y-1">
           <Link to="/reports/library" className="flex items-center gap-1 text-xs text-gray-500 hover:text-blue-700">
-            <ArrowLeft className="h-3 w-3" /> {tx('Report Library')}
+            <ArrowLeft className="h-3 w-3 rtl:rotate-180" /> {tx('Report Library')}
           </Link>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900">{def.title}</h1>
-          {def.description && <p className="max-w-3xl text-sm text-gray-500">{def.description}</p>}
+          <h1 className="text-2xl font-bold tracking-tight text-gray-900">{tx(def.title)}</h1>
+          {def.description && <p className="max-w-3xl text-sm text-gray-500">{tx(def.description)}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(views.data ?? []).length > 0 && (
@@ -266,16 +276,16 @@ export function ReportViewerPage() {
               {views.data?.map((v) => <option key={v.id} value={v.id}>{v.name}{v.shared ? ` (${tx('shared')})` : ''}</option>)}
             </select>
           )}
-          <Button size="sm" variant="outline" onClick={saveView}><Save className="mr-1 h-3.5 w-3.5" />{tx('Save view')}</Button>
+          <Button size="sm" variant="outline" onClick={saveView}><Save className="me-1 h-3.5 w-3.5" />{tx('Save view')}</Button>
           {info?.canSchedule && (
-            <Button size="sm" variant="outline" onClick={() => setScheduling((s) => !s)}><CalendarClock className="mr-1 h-3.5 w-3.5" />{tx('Schedule')}</Button>
+            <Button size="sm" variant="outline" onClick={() => setScheduling((s) => !s)}><CalendarClock className="me-1 h-3.5 w-3.5" />{tx('Schedule')}</Button>
           )}
           {info?.exportFormats.map((f) => (
             <Button key={f} size="sm" variant="outline" disabled={!result || !!exporting} onClick={() => exportAs(f)}>
-              <Download className="mr-1 h-3.5 w-3.5" />{exporting === f ? '…' : f.toUpperCase()}
+              <Download className="me-1 h-3.5 w-3.5" />{exporting === f ? '…' : f.toUpperCase()}
             </Button>
           ))}
-          <Button size="sm" variant="outline" onClick={() => window.print()} disabled={!result}><Printer className="mr-1 h-3.5 w-3.5" />{tx('Print')}</Button>
+          <Button size="sm" variant="outline" onClick={() => window.print()} disabled={!result}><Printer className="me-1 h-3.5 w-3.5" />{tx('Print')}</Button>
         </div>
       </div>
 
@@ -334,6 +344,11 @@ export function ReportViewerPage() {
                 <select value={value} onChange={(e) => setOption(o.key, e.target.value)} className="h-9 rounded-md border px-2 text-xs">
                   {o.choices.map((c) => <option key={c} value={c}>{c === '' ? tx('Any') : tx(c.replace(/_/g, ' ').toLowerCase())}</option>)}
                 </select>
+              ) : o.type === 'choice' ? (
+                <select value={value} onChange={(e) => setOption(o.key, e.target.value)} className="h-9 max-w-52 rounded-md border px-2 text-xs">
+                  <option value="">{tx('Any')}</option>
+                  {(info?.choices[o.key] ?? []).map((c) => <option key={c.id} value={c.id}>{o.key === 'kpiId' ? tx(c.name) : c.name}</option>)}
+                </select>
               ) : o.type === 'budget' ? (
                 <select value={value} onChange={(e) => setOption(o.key, e.target.value)} className="h-9 rounded-md border px-2 text-xs">
                   <option value="">{tx('Budget covering the period')}</option>
@@ -359,7 +374,7 @@ export function ReportViewerPage() {
             </div>
           </div>
         )}
-        <Button size="sm" className="h-9" onClick={() => run({ ...draft, page: undefined })}><Play className="mr-1 h-3.5 w-3.5" />{tx('Run')}</Button>
+        <Button size="sm" className="h-9" onClick={() => run({ ...draft, page: undefined })}><Play className="me-1 h-3.5 w-3.5" />{tx('Run')}</Button>
         {result?.rows.some((r) => r.kind === 'account') && (
           <label className="flex h-9 items-center gap-1 text-xs">
             <input type="checkbox" checked={showAccounts} onChange={(e) => setShowAccounts(e.target.checked)} /> {tx('Show accounts')}
@@ -373,16 +388,16 @@ export function ReportViewerPage() {
         <div className="space-y-3">
           <div className="rounded-lg border bg-white px-4 py-3 shadow-sm">
             <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">{result.header.company}</div>
-            <div className="text-lg font-bold text-gray-900">{result.header.title}</div>
+            <div className="text-lg font-bold text-gray-900">{tx(result.header.title)}</div>
             <div className="text-xs text-gray-600">
-              {result.header.asOf ? `${tx('As of')} ${result.header.asOf}` : result.header.period}
+              {result.header.asOf ? <>{tx('As of')} <bdi>{result.header.asOf}</bdi></> : reportHead(result.header.period)}
               {' · '}{tx('Amounts in')} {result.header.currency}
-              {' · '}{result.header.basis} {tx('basis')}
-              {' · '}{result.header.branches.length ? result.header.branches.join(', ') : tx('All branches')}
-              {result.header.postingStatus !== 'POSTED' && <> · {tx('includes drafts')}</>}
+              {result.header.basis && <>{' · '}{result.header.basis} {tx('basis')}</>}
+              {result.header.branches && <>{' · '}{result.header.branches.length ? result.header.branches.join(', ') : tx('All branches')}</>}
+              {result.header.postingStatus === 'ALL' && <> · {tx('includes drafts')}</>}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-gray-400">
-              <span>{tx('Generated')} {new Date(result.header.generatedAt).toLocaleString()}{result.header.generatedBy ? ` · ${result.header.generatedBy}` : ''}</span>
+              <span>{tx('Generated')} <bdi>{dateTime(result.header.generatedAt)}</bdi>{result.header.generatedBy ? ` · ${result.header.generatedBy}` : ''}</span>
               <span title={result.header.resultHash}>{tx('Run')} {result.header.runId.slice(0, 8)}</span>
               <button
                 type="button"
@@ -403,7 +418,7 @@ export function ReportViewerPage() {
               {result.checks.map((c) => (
                 <span key={c.code} title={c.detail ?? ''} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${c.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}`}>
                   {c.ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
-                  {c.label}{!c.ok && c.detail ? `: ${c.detail}` : ''}
+                  {tx(c.label)}{!c.ok && c.detail ? `: ${c.detail}` : ''}
                 </span>
               ))}
             </div>
@@ -417,8 +432,8 @@ export function ReportViewerPage() {
           {meta?.pages && meta.pages > 1 && (
             <div className="flex items-center justify-end gap-2 text-xs print:hidden">
               <span>{tx('Page')} {meta.page} / {meta.pages} · {meta.total} {tx('lines')}</span>
-              <Button size="sm" variant="outline" disabled={(meta.page ?? 1) <= 1} onClick={() => run({ ...(request ?? {}), page: (meta.page ?? 1) - 1 })}><ChevronLeft className="h-3.5 w-3.5" /></Button>
-              <Button size="sm" variant="outline" disabled={(meta.page ?? 1) >= meta.pages} onClick={() => run({ ...(request ?? {}), page: (meta.page ?? 1) + 1 })}><ChevronRight className="h-3.5 w-3.5" /></Button>
+              <Button size="sm" variant="outline" disabled={(meta.page ?? 1) <= 1} onClick={() => run({ ...(request ?? {}), page: (meta.page ?? 1) - 1 })}><ChevronLeft className="h-3.5 w-3.5 rtl:rotate-180" /></Button>
+              <Button size="sm" variant="outline" disabled={(meta.page ?? 1) >= meta.pages} onClick={() => run({ ...(request ?? {}), page: (meta.page ?? 1) + 1 })}><ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" /></Button>
             </div>
           )}
 

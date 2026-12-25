@@ -44,7 +44,7 @@ public class SyncStatusService {
                        (SELECT count(*) FROM "SyncOpDeadLetter" x WHERE x."organizationId" = d."organizationId"
                           AND x."deviceId" = d.id AND x.status IN ('open', 'investigating')) AS "openDeadLetters",
                        (SELECT count(*) FROM "SyncAppliedOp" a WHERE a."organizationId" = d."organizationId"
-                          AND a."deviceId" = d.id AND a."committedAt" >= date_trunc('day', now())) AS "opsToday"
+                          AND a."deviceId" = d.id AND a."committedAt" >= company_day_start(company_today())) AS "opsToday"
                 FROM "PosDevice" d
                 LEFT JOIN "Branch" b ON b.id = d."branchId" AND b."organizationId" = d."organizationId"
                 WHERE d."organizationId" = ?
@@ -83,11 +83,11 @@ public class SyncStatusService {
         Map<String, Object> ops = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("""
                 SELECT state, count(*) AS n FROM "SyncAppliedOp"
-                WHERE "organizationId" = ? AND "committedAt" >= date_trunc('day', now()) GROUP BY state""").param(org))) {
+                WHERE "organizationId" = ? AND "committedAt" >= company_day_start(company_today()) GROUP BY state""").param(org))) {
             ops.put(String.valueOf(r.get("state")), ((Number) r.get("n")).longValue());
         }
         long failedToday = jdbc.sql("SELECT count(*) FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ?"
-                + " AND \"createdAt\" >= date_trunc('day', now())").param(org).query(Long.class).single();
+                + " AND \"createdAt\" >= company_day_start(company_today())").param(org).query(Long.class).single();
 
         List<Map<String, Object>> deadLetters = SqlRows.list(jdbc.sql("""
                 SELECT "failureCode", status, count(*) AS n FROM "SyncOpDeadLetter"

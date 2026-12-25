@@ -15,6 +15,7 @@ import com.inventoryerp.core.application.ProductVariantService;
 import com.inventoryerp.core.application.TaxService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.common.ReadMemo;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -32,8 +33,6 @@ import com.inventoryerp.pos.domain.OrderItemModifier;
 import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -136,13 +135,21 @@ public class PosOrdersService {
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
         Totals charged = charge == null ? itemTotals : charge.totals();
         // R-series: the bill total in whole currency units (+ the cash-rounding view the tender screen needs).
-        Totals totals = rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged, false, false).totals();
+        Totals totals = rounding.apply(PosServiceCharge.chargedInputs(inputs, charge), charged,
+                PosRounding.Paid.NO_CASH, false).totals();
         PricingPolicy.Verdict authority = pricing.evaluate(pricingLines(resolved), input);
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
+        Map<String, Object> rules = authority.toMap();
+        List<PosBelowCost.Line> below = belowCost.find(PosBelowCost.cart(resolved), itemTotals.prepared(),
+                (String) input.get("cashSessionId"));
+        if (!below.isEmpty()) {
+            // additive, and only which lines (from 0): what an item costs is not the till's to know
+            rules.put("belowCostLines", below.stream().map(PosBelowCost.Line::index).toList());
+        }
         Map<String, Object> out = Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
                 "discountTotal", PosSql.js(totals.discountTotal()), "taxAmount", PosSql.js(totals.taxAmount()),
-                "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", authority.toMap());
+                "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", rules);
         if (charge != null) {
             out.put("serviceCharge", charge.toMap()); // ADR-S099: additive, only when a charge applies
         }
@@ -153,13 +160,10 @@ public class PosOrdersService {
     /** Resolved lines + their totals, for the checkout / tab paths (quote without serialization). */
     /**
      * {@code total}: the bill total for this payment (R-series: rounded to the currency, and to the cash increment when
-     * the payment has cash); {@code plainTotal}: the same bill without cash rounding (what a quote showed).
+     * the payment has cash); {@code plainTotal}: the same bill without cash rounding (what a quote showed);
+     * {@code prepared}: the lines priced and discounted, in the order of {@code baseLines}.
      */
-    public record Quote(List<Resolved> baseLines, double total, double plainTotal) {
-
-        public Quote(List<Resolved> baseLines, double total) {
-            this(baseLines, total, total);
-        }
+    public record Quote(List<Resolved> baseLines, List<PreparedLine> prepared, double total, double plainTotal) {
 
         /** True when {@code expected} matches the bill with or without cash rounding. */
         public boolean matches(double expected) {
@@ -176,8 +180,9 @@ public class PosOrdersService {
         Totals itemTotals = builder.prepareLines(inputs);
         PosServiceCharge.Charge charge = serviceCharge.preview(inputs, itemTotals, cartOrderType(input));
         BigDecimal charged = (charge == null ? itemTotals : charge.totals()).total();
-        return new Quote(resolved, rounding.target(charged, PosRounding.cashPayment(input)).doubleValue(),
-                rounding.target(charged, false).doubleValue());
+        return new Quote(resolved, itemTotals.prepared(),
+                rounding.target(charged, rounding.paid(input)).doubleValue(),
+                rounding.target(charged, PosRounding.Paid.NO_CASH).doubleValue());
     }
 
     /** The order type a cart is sold as: the stated one, else dine-in at a table, else takeaway (as checkout). */
@@ -192,6 +197,14 @@ public class PosOrdersService {
     @org.springframework.beans.factory.annotation.Autowired
     void setServiceCharge(PosServiceCharge serviceCharge) {
         this.serviceCharge = serviceCharge;
+    }
+
+    private PosBelowCost belowCost;
+
+    /** R-series: lines sold for less than they cost (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBelowCost(PosBelowCost belowCost) {
+        this.belowCost = belowCost;
     }
 
     private PosRounding rounding;
@@ -456,7 +469,10 @@ public class PosOrdersService {
         });
     }
 
-    /** Auto-save: replace the order's item set with exactly these lines. */
+    /**
+     * Auto-save: replace the order's item set with exactly these lines, priced for the customer this save leaves on the
+     * order. An explicit {@code "partnerId": null} makes it a walk-in sale again (left out = customer unchanged).
+     */
     public Map<String, Object> saveItems(String orderId, Map<String, Object> dto) {
         String orgId = org();
         boolean bypassRequired = PosSql.truthy(dto.get("overrideById")) && assertOverride((String) dto.get("overrideById"));
@@ -464,7 +480,12 @@ public class PosOrdersService {
         if (!lines.isEmpty()) {
             validateLines(lines, bypassRequired);
         }
-        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines, orderPartner(orderId));
+        // A customer chosen after the goods were scanned brings their own prices: priced for the customer the order had
+        // before, the saved bill differed from the quote on the screen and the payment was refused.
+        String newPartner = PosSql.truthy(dto.get("partnerId")) ? (String) dto.get("partnerId")
+                : dto.containsKey("partnerId") && dto.get("partnerId") == null ? ensureWalkInCustomer(orgId) : null;
+        List<Resolved> resolved = lines.isEmpty() ? List.of()
+                : resolveLines(lines, newPartner != null ? newPartner : orderPartner(orderId));
         Map<String, Object> saved = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
@@ -473,14 +494,13 @@ public class PosOrdersService {
             requireSellableAtTill(resolved, orderId);
             writeItems(orderId, resolved, true, false, dto);
             Object guestCount = dto.get("guestCount");
-            Object partnerId = dto.get("partnerId");
-            if (guestCount != null || PosSql.truthy(partnerId)) {
+            if (guestCount != null || newPartner != null) {
                 Map<String, Object> data = new LinkedHashMap<>();
                 if (guestCount != null) {
                     data.put("guestCount", intOrNull(guestCount));
                 }
-                if (PosSql.truthy(partnerId)) {
-                    data.put("partnerId", partnerId);
+                if (newPartner != null) {
+                    data.put("partnerId", newPartner);
                 }
                 db.update(Order.class, data, "id = ? AND \"organizationId\" = ?", orderId, orgId);
             }
@@ -978,7 +998,7 @@ public class PosOrdersService {
     }
 
     String nextOrderNumber() {
-        String ymd = Instant.now().atOffset(ZoneOffset.UTC).toLocalDate().toString().replace("-", "");
+        String ymd = BusinessZone.today().toString().replace("-", "");
         return sequence.next("order:" + ymd, "ORD-" + ymd + "-", 6);
     }
 
@@ -1129,7 +1149,7 @@ public class PosOrdersService {
             try {
                 com.inventoryerp.core.application.PriceListService.ListPrice lp = priceLists.resolveWithPromotions(
                         new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(), r.productId(),
-                                BigDecimal.valueOf(r.quantity()), null, null, null, java.time.LocalDate.now(),
+                                BigDecimal.valueOf(r.quantity()), null, null, null, BusinessZone.today(),
                                 r.variantId()));
                 if (lp != null) {
                     // the tier's unit price (or the catalog price) less the tier's discount: a percent promotion
@@ -1195,6 +1215,20 @@ public class PosOrdersService {
                 r.discountPercent(), r.discountType(), r.discountAmount(), r.discountReason(), r.note(), taxInclusive,
                 r.modifiers(), r.variantId(), r.variantName(), r.accompanimentNames(), r.accompanimentOptionIds(),
                 r.course(), r.combo(), r.resolvedMods(), extras);
+    }
+
+    /**
+     * The price a cashier typed on a line whose price was changed. A tax-exempt customer's line is stored without the tax
+     * that was in it ({@link #applyRetail}); sent back as stored, the tax would come off a second time.
+     */
+    BigDecimal typedPrice(Map<String, Object> item) {
+        BigDecimal stored = PosSql.dec(item.get("unitPrice"));
+        return jdbc.sql("SELECT t.rate FROM \"Tax\" t JOIN \"Tax\" line ON line.id = ? AND line.code = 'EXEMPT'"
+                        + " WHERE t.\"organizationId\" = ? AND t.\"isInclusive\" = true AND t.id <> line.id AND t.id = COALESCE("
+                        + "(SELECT \"taxId\" FROM \"MenuItem\" WHERE id = ?), (SELECT \"taxId\" FROM \"Product\" WHERE id = ?))")
+                .params(item.get("taxId"), org(), item.get("menuItemId"), item.get("productId")).query(BigDecimal.class)
+                .optional().map(rate -> stored.multiply(BigDecimal.ONE.add(rate.movePointLeft(2)))
+                        .setScale(4, java.math.RoundingMode.HALF_UP)).orElse(stored);
     }
 
     /** The organisation's "Exempt" VAT (rate 0, category exempt, code {@code EXEMPT}), created on first use. */

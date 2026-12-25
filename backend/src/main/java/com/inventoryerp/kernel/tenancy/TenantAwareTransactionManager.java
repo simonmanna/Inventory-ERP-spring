@@ -40,9 +40,8 @@ public class TenantAwareTransactionManager extends JpaTransactionManager {
         session.enableFilter(TenancyFilters.TENANT).setParameter(TenancyFilters.TENANT_PARAM, orgId);
         session.enableFilter(TenancyFilters.SOFT_DELETE);
         session.doWork(connection -> {
-            try (PreparedStatement ps = connection.prepareStatement("SELECT set_config('app.org_id', ?, true)")) {
-                ps.setString(1, orgId);
-                ps.execute();
+            try (PreparedStatement ps = connection.prepareStatement(TenantBindingDataSource.bindSql(true))) {
+                TenantBindingDataSource.bind(ps, orgId);
             }
         });
     }

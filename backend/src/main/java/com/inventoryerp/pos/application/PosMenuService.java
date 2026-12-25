@@ -288,7 +288,7 @@ public class PosMenuService {
     public Map<String, Object> create(Map<String, Object> input) {
         boolean tracked = !Boolean.FALSE.equals(input.get("isInventoryTracked"));
         List<Map<String, Object>> ingredients = validateIngredients(PosSql.list(input.get("ingredients")), tracked);
-        assertIngredientVariants(ingredients);
+        assertIngredientVariants(ingredients, tracked);
         String stationCode = normalizeStationCode(input.containsKey("stationCode"), input.get("stationCode"));
         String orgId = org();
         return tx.execute(st -> {
@@ -345,12 +345,16 @@ public class PosMenuService {
                 for (Map<String, Object> ing : existingIngredients) {
                     normalized.add(Obj.of("productId", ing.get("productId"), "quantity",
                             PosSql.dec(ing.get("quantity")).doubleValue()));
+                    if (tracked && !Boolean.TRUE.equals(existing.get("isInventoryTracked"))
+                            && ing.get("variantId") == null) {
+                        assertVariantNamed(jdbc, orgId, ing.get("productId")); // tracking is being switched on
+                    }
                 }
             } else if (ingredients == null) {
                 throw new IllegalStateException("Cannot read properties of null (reading 'length')");
             } else {
                 normalized = validateIngredients(PosSql.list(ingredients), tracked);
-                assertIngredientVariants(normalized);
+                assertIngredientVariants(normalized, tracked);
             }
             if (tracked && normalized.isEmpty()) {
                 throw ApiException.badRequest("Inventory-tracked menu items require at least one recipe ingredient");
@@ -402,11 +406,15 @@ public class PosMenuService {
 
     /**
      * POS readiness W3 (deviation from Nest, V863): an ingredient may name one variant of its product. The variant
-     * must be a live, active variant of that product; a product kept per variant is issued from that variant's stock.
+     * must be a live, active variant of that product; a product kept per variant is issued from that variant's stock,
+     * so the recipe of a tracked item must name one (else the sale is paid and its stock issue is refused).
      */
-    private void assertIngredientVariants(List<Map<String, Object>> ingredients) {
+    private void assertIngredientVariants(List<Map<String, Object>> ingredients, boolean tracked) {
         for (Map<String, Object> ing : ingredients) {
             if (ing.get("variantId") == null) {
+                if (tracked) {
+                    assertVariantNamed(jdbc, org(), ing.get("productId"));
+                }
                 continue;
             }
             long n = jdbc.sql("SELECT count(*) FROM \"ProductVariant\" WHERE id = ? AND \"productId\" = ?"
@@ -416,6 +424,15 @@ public class PosMenuService {
                 throw ApiException.badRequest("Recipe ingredient variant does not belong to its product");
             }
         }
+    }
+
+    /** Refuse a recipe or combo component that names no variant of a stocked product kept per variant. */
+    static void assertVariantNamed(JdbcClient jdbc, String orgId, Object productId) {
+        jdbc.sql("SELECT name FROM \"Product\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL"
+                + " AND \"hasVariants\" = true AND \"trackInventory\" = true").params(productId, orgId)
+                .query(String.class).optional().ifPresent(name -> {
+                    throw ApiException.badRequest("Choose a variant for " + name);
+                });
     }
 
     /** Empty / null clears; a code must name a live, active station. */

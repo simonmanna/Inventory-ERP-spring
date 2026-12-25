@@ -5,6 +5,7 @@ import { ReportFilterBar, type ReportFilters } from '@/components/report-filter-
 import { api } from '@/lib/api';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 interface BranchRow {
   branchId: string;
@@ -24,12 +25,12 @@ interface BranchRow {
 }
 
 function monthStart(): string {
-  const d = new Date();
+  const d = companyClock();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
 function today(): string {
-  const d = new Date();
+  const d = companyClock();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 

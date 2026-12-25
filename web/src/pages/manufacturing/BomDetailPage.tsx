@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuthStore } from '@/stores/auth.store';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 import { useBom } from '@/features/manufacturing/api';
 import { useProductOptions } from '@/features/manufacturing/options';
 import { BomStageSetupCard } from './BomStageSetupCard';
@@ -215,7 +216,7 @@ export function BomDetailPage() {
                     {h.current && <Badge>{tx('current')}</Badge>}
                   </div>
                   <div className="flex justify-between gap-2 text-xs text-muted-foreground">
-                    <span>{new Date(h.at).toLocaleString()}</span>
+                    <span>{dateTime(h.at)}</span>
                     {h.value && <span className="font-semibold tabular-nums text-foreground">{tx('Per unit')} {h.value}</span>}
                   </div>
                 </li>

@@ -22,6 +22,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { defaultUnitId, unitPrice as priceForUnit } from '@/features/products/units';
 import { VariantSelect } from '@/features/products/variant-select';
 import type { VariantOption } from '@/features/products/variants-api';
+import { localDay } from '@/lib/dates';
 
 const selectClass =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -53,7 +54,7 @@ export function CreditNoteCreatePage() {
   const createCreditNote = useCreateCreditNote();
   const postCreditNote = usePostCreditNote();
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const { register, control, handleSubmit, watch, setValue, getValues } = useForm<FormValues>({
     defaultValues: { partnerId: '', issueDate: today, reversedDocumentId: '', reference: '', lines: [{ quantity: 1 }] },
   });

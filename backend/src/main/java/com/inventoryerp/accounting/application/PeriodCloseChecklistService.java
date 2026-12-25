@@ -224,14 +224,15 @@ public class PeriodCloseChecklistService {
         long costingUnlocked = count("SELECT count(*) FROM \"JournalEntry\" e WHERE e.\"organizationId\" = ? AND"
                 + " e.status::text <> 'draft' AND e.\"postingDate\" >= ? AND e.\"postingDate\" <= ? AND e.\"sourceType\" ="
                 + " ANY (?) AND NOT EXISTS (SELECT 1 FROM \"CostingPeriodLock\" l WHERE l.\"organizationId\" ="
-                + " e.\"organizationId\" AND l.status = 'locked' AND l.\"periodFrom\" <= e.\"postingDate\"::date AND"
-                + " l.\"periodTo\" >= e.\"postingDate\"::date)", org, startAt, endAt,
+                + " e.\"organizationId\" AND l.status = 'locked' AND l.\"periodFrom\" <= company_day(e.\"postingDate\") AND"
+                + " l.\"periodTo\" >= company_day(e.\"postingDate\"))", org, startAt, endAt,
                 CostingDimensionGuard.COSTING_SOURCES.toArray(String[]::new));
         checks.add(check("costing_close", "Costing period closed (cost close cockpit)", false, costingUnlocked));
         // Finance readiness audit B5 (P3): advisory reminders for the other sub-ledgers that feed the GL.
         long taxActivity = count("SELECT count(*) FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
                 + " l.\"journalEntryId\" WHERE e.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed')"
-                + " AND e.\"postingDate\" >= ? AND e.\"postingDate\" <= ? AND l.\"accountId\" IN (SELECT \"accountId\""
+                + " AND e.\"postingDate\" >= ? AND e.\"postingDate\" <= ?" + LedgerQueries.MOVEMENTS
+                + " AND l.\"accountId\" IN (SELECT \"accountId\""
                 + " FROM \"AccountMapping\" WHERE \"organizationId\" = ? AND key IN ('tax_payable', 'tax_receivable')"
                 + " AND \"deletedAt\" IS NULL UNION SELECT \"accountId\" FROM \"Tax\" WHERE \"organizationId\" = ? AND"
                 + " \"accountId\" IS NOT NULL)", org, startAt, endAt, org, org);

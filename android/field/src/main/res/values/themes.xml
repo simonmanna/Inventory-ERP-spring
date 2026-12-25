@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Field" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#EFF6FF</item>
+    </style>
+</resources>

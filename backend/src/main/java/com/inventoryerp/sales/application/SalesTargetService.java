@@ -4,12 +4,16 @@ import static com.inventoryerp.sales.application.SalesDb.dec;
 import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.sales.application.SalesReportKit.Filter;
+import com.inventoryerp.sales.application.SalesReportKit.Sql;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,23 +23,26 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Sales targets beyond monthly revenue (SG-12): gross profit, collections, new customers and orders, over any period, with
- * alerts that fire once. Revenue comes from {@link SalesRevenueQuery}, so this and the report center agree. Also the customer
- * KPIs: average order value, lifetime value, churn, bad debt.
+ * alerts that fire once. Each actual is the report center's figure: revenue and gross profit from the sales fact, new
+ * customers by their first sale, collections as the cash collected of the performance module.
  */
 @Service
 public class SalesTargetService {
 
     private static final Set<String> METRICS = Set.of("revenue", "gross_profit", "collection", "new_customers", "order_count", "order_value");
     private static final Set<String> PERIODS = Set.of("week", "month", "quarter", "year", "custom");
+    /** Last day of target {@code t}, as {@link #end} calculates it. */
+    static final String PERIOD_END = "COALESCE(t.\"periodEnd\", (t.month + CASE t.\"periodType\" WHEN 'week' THEN interval '7 days' WHEN 'quarter' THEN interval '3 months' WHEN 'year'"
+            + " THEN interval '1 year' ELSE interval '1 month' END - interval '1 day')::date)";
 
     private final SalesDb db;
-    private final SalesRevenueQuery revenue;
+    private final SalesReportFacts facts;
     private final SalesAlerts alerts;
     private final SalesAccess access;
 
-    public SalesTargetService(SalesDb db, SalesRevenueQuery revenue, SalesAlerts alerts, SalesAccess access) {
+    public SalesTargetService(SalesDb db, SalesReportFacts facts, SalesAlerts alerts, SalesAccess access) {
         this.db = db;
-        this.revenue = revenue;
+        this.facts = facts;
         this.alerts = alerts;
         this.access = access;
     }
@@ -52,16 +59,18 @@ public class SalesTargetService {
         }
     }
 
-    private static LocalDate start(Map<String, Object> t) {
-        return LocalDate.parse(String.valueOf(t.get("month")).substring(0, 10));
+    static LocalDate start(Map<String, Object> t) {
+        return BusinessZone.date(String.valueOf(t.get("month")));
     }
 
-    private static LocalDate end(Map<String, Object> t) {
-        if (t.get("periodEnd") != null) {
-            return LocalDate.parse(String.valueOf(t.get("periodEnd")).substring(0, 10));
-        }
+    static LocalDate end(Map<String, Object> t) {
+        return t.get("periodEnd") != null ? BusinessZone.date(String.valueOf(t.get("periodEnd"))) : ownEnd(t);
+    }
+
+    /** Last day of the week, month, quarter or year target {@code t} is set for, whatever end was stored with it. */
+    private static LocalDate ownEnd(Map<String, Object> t) {
         LocalDate s = start(t);
-        return switch (str(t.get("periodType"))) {
+        return switch (t.get("periodType") == null ? "month" : str(t.get("periodType"))) {
             case "week" -> s.plusWeeks(1).minusDays(1);
             case "quarter" -> s.plusMonths(3).minusDays(1);
             case "year" -> s.plusYears(1).minusDays(1);
@@ -69,110 +78,155 @@ public class SalesTargetService {
         };
     }
 
+    /**
+     * What target {@code t} is set for: {@code week, month, quarter, year}, or {@code custom} when it has dates of its own. A
+     * month is a calendar month: one that starts on another day is no share of any.
+     */
+    static String kind(Map<String, Object> t) {
+        String type = t.get("periodType") == null ? "month" : str(t.get("periodType"));
+        return end(t).equals(ownEnd(t)) && ("week".equals(type) || start(t).getDayOfMonth() == 1) ? type : "custom";
+    }
+
+    /** The period {@code d} leaves target {@code now} with must not end before it starts. */
+    static void validatePeriod(Map<String, Object> now, Map<String, Object> d) {
+        Map<String, Object> t = new java.util.HashMap<>(now);
+        t.putAll(d);
+        if (t.get("month") != null && end(t).isBefore(start(t))) {
+            throw ApiException.badRequest("The period end cannot be before its start");
+        }
+    }
+
     private static boolean match(Object want, Object have) {
         return want == null || want.equals(have);
     }
 
-    /** Targets overlapping {@code [from, to]}, each with its own period's actual and achievement %. */
+    /** A product category means something for what was sold, not for orders, customers or money received. */
+    static void validateScope(Object metric, Object productCategoryId) {
+        if (productCategoryId != null && !Set.of("revenue", "gross_profit").contains(String.valueOf(metric))) {
+            throw ApiException.badRequest("Only revenue and gross profit targets can be set for a product category");
+        }
+    }
+
+    /**
+     * Targets overlapping {@code [from, to]} (all of them without dates) with the names of what they are set for. Somebody
+     * limited to some branches gets the targets of those and their own, and nobody without cost access a gross profit
+     * target.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> list(LocalDate from, LocalDate to) {
+        List<Object> params = new ArrayList<>(List.of(org()));
+        String filter = "";
+        if (from != null) {
+            filter = " AND t.month <= ? AND " + PERIOD_END + " >= ?";
+            params.add(to);
+            params.add(from);
+        }
+        String branches = access.branchClause("t.\"branchId\"", params);
+        if (!branches.isEmpty()) {
+            filter += " AND (" + branches.substring(" AND ".length()) + " OR t.\"branchId\" IS NULL AND t.\"salespersonId\" = ?)";
+            params.add(SalesDb.user());
+        }
+        List<Map<String, Object>> rows = db.rows("SELECT t.*, " + SalesReportFacts.personName("t.\"salespersonId\"")
+                + " AS \"salespersonName\", tm.name AS \"teamName\", b.name AS \"branchName\", COALESCE(c.name, mc.name ||"
+                + " ' (menu)') AS \"productCategoryName\""
+                + " FROM \"SalesTarget\" t LEFT JOIN \"CrmTeam\" tm ON tm.id = t.\"teamId\" LEFT JOIN \"Branch\" b ON b.id ="
+                + " t.\"branchId\" LEFT JOIN \"ProductCategory\" c ON c.id = t.\"productCategoryId\" LEFT JOIN"
+                + " \"MenuCategory\" mc ON mc.id = t.\"productCategoryId\" WHERE"
+                + " t.\"organizationId\" = ?" + filter + " ORDER BY t.month DESC, \"salespersonName\", tm.name, t.id", params);
+        if (!access.canSeeCost()) {
+            rows.removeIf(t -> "gross_profit".equals(t.get("metric")));
+        }
+        return rows;
+    }
+
+    /**
+     * {@link #list} with the actual and achievement % of each target over its own period, what is due by today and where that
+     * leaves it.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> achievement(LocalDate from, LocalDate to) {
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> t : db.rows("SELECT t.*, trim(u.\"firstName\" || ' ' || COALESCE(u.\"lastName\", '')) AS \"salespersonName\", tm.name AS \"teamName\", b.name AS"
-                + " \"branchName\", c.name AS \"productCategoryName\" FROM \"SalesTarget\" t LEFT JOIN \"User\" u ON u.id = t.\"salespersonId\" LEFT JOIN \"CrmTeam\" tm ON tm.id ="
-                + " t.\"teamId\" LEFT JOIN \"Branch\" b ON b.id = t.\"branchId\" LEFT JOIN \"ProductCategory\" c ON c.id = t.\"productCategoryId\" WHERE t.\"organizationId\" = ? AND"
-                + " t.month <= ? AND COALESCE(t.\"periodEnd\", (t.month + CASE t.\"periodType\" WHEN 'week' THEN interval '7 days' WHEN 'quarter' THEN interval '3 months' WHEN 'year'"
-                + " THEN interval '1 year' ELSE interval '1 month' END - interval '1 day')::date) >= ? ORDER BY t.month DESC", org(), to, from)) {
-            fill(t);
-            out.add(t);
+        List<Map<String, Object>> out = list(from, to);
+        fillAll(out);
+        LocalDate today = BusinessZone.today();
+        for (Map<String, Object> t : out) {
+            BigDecimal due = due(t, today);
+            t.put("dueAmount", JsNumbers.js(due.setScale(2, RoundingMode.HALF_UP)));
+            t.put("status", status(dec(t.get("amount")), dec(t.get("actualAmount")), due, !end(t).isBefore(today)));
         }
         return out;
     }
 
-    private void fill(Map<String, Object> t) {
+    /** The part of target {@code t} that is due by {@code today}: its amount by the days of its period that have passed. */
+    static BigDecimal due(Map<String, Object> t, LocalDate today) {
+        LocalDate from = start(t);
+        long days = Math.max(1, ChronoUnit.DAYS.between(from, end(t)) + 1);
+        long passed = Math.max(0, Math.min(days, ChronoUnit.DAYS.between(from, today) + 1));
+        return dec(t.get("amount")).multiply(BigDecimal.valueOf(passed)).divide(BigDecimal.valueOf(days), 6,
+                RoundingMode.HALF_UP);
+    }
+
+    /** Whether a target is reached, and while its period is {@code open}, whether enough is for the days that have passed. */
+    static String status(BigDecimal target, BigDecimal actual, BigDecimal due, boolean open) {
+        if (target.signum() == 0) {
+            return "no_target";
+        }
+        return actual.compareTo(target) >= 0 ? "achieved" : !open ? "missed" : actual.compareTo(due) >= 0 ? "on_track"
+                : "behind";
+    }
+
+    /** Fills targets with the actual of their own measure over their own period; one read per measure and period. */
+    void fillAll(List<Map<String, Object>> targets) {
+        Map<String, List<Map<String, Object>>> read = new java.util.HashMap<>();
+        targets.forEach(t -> fill(t, read));
+    }
+
+    private void fill(Map<String, Object> t, Map<String, List<Map<String, Object>>> read) {
         LocalDate from = start(t);
         LocalDate to = end(t);
-        BigDecimal[] actual = actual(t, from, to);
+        String metric = t.get("metric") == null ? "revenue" : str(t.get("metric"));
+        BigDecimal amount = BigDecimal.ZERO;
+        BigDecimal quantity = BigDecimal.ZERO;
+        for (Map<String, Object> r : read.computeIfAbsent(metric + "/" + from + "/" + to, k -> actuals(metric, from, to))) {
+            if (match(t.get("salespersonId"), r.get("salespersonId")) && match(t.get("teamId"), r.get("teamId"))
+                    && match(t.get("branchId"), r.get("branchId"))
+                    // a category that was set on another measure before it was refused is ignored
+                    && (!r.containsKey("productCategoryId") || match(t.get("productCategoryId"), r.get("productCategoryId")))) {
+                amount = amount.add(dec(r.get("amount")));
+                quantity = quantity.add(dec(r.get("quantity")));
+            }
+        }
         BigDecimal target = dec(t.get("amount"));
         t.put("periodEndDate", to);
-        t.put("actualAmount", JsNumbers.js(actual[0].setScale(2, RoundingMode.HALF_UP)));
-        t.put("actualQuantity", JsNumbers.js(actual[1]));
-        t.put("achievementPercent", target.signum() == 0 ? null : JsNumbers.js(actual[0].multiply(BigDecimal.valueOf(100)).divide(target, 1, RoundingMode.HALF_UP)));
+        t.put("actualAmount", JsNumbers.js(amount.setScale(2, RoundingMode.HALF_UP)));
+        t.put("actualQuantity", JsNumbers.js(quantity));
+        t.put("achievementPercent", target.signum() == 0 ? null : JsNumbers.js(amount.multiply(BigDecimal.valueOf(100)).divide(target, 1, RoundingMode.HALF_UP)));
     }
 
-    /** {value in the target's measure, quantity}. */
-    private BigDecimal[] actual(Map<String, Object> t, LocalDate from, LocalDate to) {
-        String metric = str(t.get("metric"));
-        return switch (metric == null ? "revenue" : metric) {
-            case "collection" -> new BigDecimal[] {collected(t, from, to), BigDecimal.ZERO};
-            case "new_customers" -> new BigDecimal[] {newCustomers(t, from, to), BigDecimal.ZERO};
-            case "order_count", "order_value" -> orders(t, from, to, "order_count".equals(metric));
+    /** An order counts in the period it was confirmed in, unless it was cancelled; also in the performance module. */
+    static final String CONFIRMED = "company_between(\"confirmedAt\", ?, ?) AND status <> 'cancelled' AND"
+            + " \"deletedAt\" IS NULL";
+
+    /** {@code metric} over {@code [from, to]} by salesperson, team, branch and, for what was sold, product category. */
+    private List<Map<String, Object>> actuals(String metric, LocalDate from, LocalDate to) {
+        Filter f = Filter.of(from, to);
+        Sql s = switch (metric) {
+            case "collection" -> new Sql("SELECT x.\"salespersonId\", x.\"teamId\", x.\"branchId\", sum(x.amount) AS amount FROM ")
+                    .add(SalesBillingReports.cashCollected(from, to)).add(" x GROUP BY 1, 2, 3");
+            case "new_customers" -> SalesReportFacts.newCustomers(f, "SELECT f.sp AS \"salespersonId\", f.team AS \"teamId\","
+                    + " f.\"branchId\", count(*) AS amount").add(" GROUP BY 1, 2, 3");
+            case "order_count", "order_value" -> new Sql("SELECT o.\"ownerId\" AS \"salespersonId\", o.\"teamId\", o.\"branchId\", "
+                    + ("order_count".equals(metric) ? "count(*)" : "sum(o.total * " + SalesReportFacts.offerRate("o",
+                            "company_day(o.\"confirmedAt\")") + ")") + " AS amount FROM \"SalesOrder\" o WHERE o.\"organizationId\" ="
+                    + " ? AND " + CONFIRMED + " GROUP BY 1, 2, 3", org(), from, to.plusDays(1));
             default -> {
-                BigDecimal amount = BigDecimal.ZERO;
-                BigDecimal qty = BigDecimal.ZERO;
-                for (Map<String, Object> l : revenue.invoiced(from, to)) {
-                    if (match(t.get("salespersonId"), l.get("salespersonId")) && match(t.get("teamId"), l.get("teamId"))
-                            && match(t.get("branchId"), l.get("branchId")) && match(t.get("productCategoryId"), l.get("productCategoryId"))) {
-                        amount = amount.add(dec(l.get("revenue")));
-                        if ("gross_profit".equals(metric)) {
-                            amount = amount.subtract(dec(l.get("cost")));
-                        }
-                        qty = qty.add(dec(l.get("quantity")));
-                    }
-                }
-                yield new BigDecimal[] {amount, qty};
+                String select = "SELECT f.\"salespersonId\", f.\"teamId\", f.\"branchId\", f.\"categoryId\" AS"
+                        + " \"productCategoryId\", sum(f.\"baseQty\") AS quantity, sum(%s) AS amount";
+                yield ("gross_profit".equals(metric) ? facts.base(f, select.formatted("f.revenue - f.cost"))
+                        : facts.plain(f, select.formatted("f.revenue"))).add(" GROUP BY 1, 2, 3, 4");
             }
         };
-    }
-
-    private BigDecimal collected(Map<String, Object> t, LocalDate from, LocalDate to) {
-        List<Object> params = new ArrayList<>(List.of(org(), from, to.plusDays(1)));
-        String extra = filters(t, params, "d");
-        return dec(db.row("SELECT COALESCE(sum((a.amount - COALESCE(a.\"refundedAmount\", 0)) * d.\"exchangeRate\"), 0) AS v FROM \"PaymentAllocation\" a JOIN \"Document\" d ON d.id ="
-                + " COALESCE(a.\"documentId\", a.\"invoiceId\") LEFT JOIN \"Partner\" p ON p.id = d.\"partnerId\" LEFT JOIN \"SalesOrder\" so ON d.\"sourceType\" = 'sales_order' AND so.id ="
-                + " d.\"sourceId\" WHERE d.\"organizationId\" = ? AND a.\"createdAt\" >= ? AND a.\"createdAt\" < ?" + extra, params.toArray()).get("v"));
-    }
-
-    private static String filters(Map<String, Object> t, List<Object> params, String doc) {
-        String sql = "";
-        if (t.get("salespersonId") != null) {
-            sql += " AND COALESCE(" + doc + ".\"salespersonId\", so.\"ownerId\", p.\"salespersonId\") = ?";
-            params.add(t.get("salespersonId"));
-        }
-        if (t.get("branchId") != null) {
-            sql += " AND " + doc + ".\"branchId\" = ?";
-            params.add(t.get("branchId"));
-        }
-        return sql;
-    }
-
-    private BigDecimal newCustomers(Map<String, Object> t, LocalDate from, LocalDate to) {
-        List<Object> params = new ArrayList<>(List.of(org()));
-        String extra = "";
-        if (t.get("salespersonId") != null) {
-            extra = " AND p.\"salespersonId\" = ?";
-            params.add(t.get("salespersonId"));
-        }
-        params.add(from);
-        params.add(to.plusDays(1));
-        return dec(db.row("SELECT count(*) AS v FROM (SELECT d.\"partnerId\", min(d.\"issueDate\") AS first FROM \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE"
-                + " d.\"organizationId\" = ? AND d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')" + extra + " GROUP BY 1) f WHERE f.first >= ? AND f.first < ?",
-                params.toArray()).get("v"));
-    }
-
-    private BigDecimal[] orders(Map<String, Object> t, LocalDate from, LocalDate to, boolean count) {
-        List<Object> params = new ArrayList<>(List.of(org(), from, to.plusDays(1)));
-        String extra = "";
-        if (t.get("salespersonId") != null) {
-            extra += " AND \"ownerId\" = ?";
-            params.add(t.get("salespersonId"));
-        }
-        if (t.get("branchId") != null) {
-            extra += " AND \"branchId\" = ?";
-            params.add(t.get("branchId"));
-        }
-        Map<String, Object> r = db.row("SELECT count(*) AS c, COALESCE(sum(total * \"exchangeRate\"), 0) AS v FROM \"SalesOrder\" WHERE \"organizationId\" = ? AND \"confirmedAt\" >= ? AND"
-                + " \"confirmedAt\" < ? AND status <> 'cancelled' AND \"deletedAt\" IS NULL" + extra, params.toArray());
-        return new BigDecimal[] {count ? dec(r.get("c")) : dec(r.get("v")), BigDecimal.ZERO};
+        db.forReports();
+        return db.rows(s.toString(), s.params);
     }
 
     /**
@@ -182,12 +236,13 @@ public class SalesTargetService {
     @Transactional
     public int runAlerts(LocalDate today) {
         int fired = 0;
+        Map<String, List<Map<String, Object>>> read = new java.util.HashMap<>();
         for (Map<String, Object> t : db.rows("SELECT * FROM \"SalesTarget\" WHERE \"organizationId\" = ? AND month <= ? AND amount > 0", org(), today)) {
             LocalDate to = end(t);
             if (to.isBefore(today.minusDays(31))) {
                 continue;
             }
-            fill(t);
+            fill(t, read);
             BigDecimal pct = dec(t.get("achievementPercent"));
             List<Integer> levels = new ArrayList<>();
             if (t.get("alertPercents") instanceof java.sql.Array a) {
@@ -225,47 +280,5 @@ public class SalesTargetService {
                     "entityId", t.get("id")));
         }
         return n;
-    }
-
-    /** Sales KPIs of {@code [from, to]}, on the one revenue logic. Organization-wide. */
-    @Transactional(readOnly = true)
-    public Map<String, Object> kpis(LocalDate from, LocalDate to) {
-        access.assertAllBranches();
-        BigDecimal rev = BigDecimal.ZERO;
-        BigDecimal cost = BigDecimal.ZERO;
-        Set<String> invoices = new java.util.HashSet<>();
-        Set<String> customers = new java.util.HashSet<>();
-        for (Map<String, Object> l : revenue.invoiced(from, to)) {
-            rev = rev.add(dec(l.get("revenue")));
-            cost = cost.add(dec(l.get("cost")));
-            if ("sales_invoice".equals(l.get("type"))) {
-                invoices.add(str(l.get("documentId")));
-                customers.add(str(l.get("partnerId")));
-            }
-        }
-        long span = java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1;
-        Set<String> earlier = new java.util.HashSet<>();
-        for (Map<String, Object> l : revenue.invoiced(from.minusDays(span), from.minusDays(1))) {
-            if ("sales_invoice".equals(l.get("type"))) {
-                earlier.add(str(l.get("partnerId")));
-            }
-        }
-        long lost = earlier.stream().filter(c -> !customers.contains(c)).count();
-        Map<String, Object> life = db.row("SELECT COALESCE(sum(d.\"subtotal\" * d.\"exchangeRate\"), 0) AS v, count(DISTINCT d.\"partnerId\") AS c FROM \"Document\" d WHERE d.\"organizationId\" = ? AND"
-                + " d.\"documentType\"::text = 'sales_invoice' AND d.status::text IN ('posted', 'paid')", org());
-        BigDecimal badDebt = dec(db.row("SELECT COALESCE(sum(\"totalAmount\" * \"exchangeRate\"), 0) AS v FROM \"Document\" WHERE \"organizationId\" = ? AND \"documentType\"::text = 'credit_note' AND"
-                + " status::text IN ('posted', 'paid') AND data->>'creditType' = 'write_off' AND \"issueDate\" >= ? AND \"issueDate\" < ?", org(), from, to.plusDays(1)).get("v"));
-        return Obj.of("from", from, "to", to, "revenue", money(rev), "grossProfit", money(rev.subtract(cost)), "invoices", invoices.size(), "averageOrderValue", ratio(rev, invoices.size()),
-                "activeCustomers", customers.size(), "newCustomers", newCustomers(Map.of(), from, to).intValue(), "lifetimeValue", ratio(dec(life.get("v")), dec(life.get("c")).longValue()),
-                "lostCustomers", lost, "churnPercent", earlier.isEmpty() ? null : JsNumbers.js(BigDecimal.valueOf(lost * 100).divide(BigDecimal.valueOf(earlier.size()), 1, RoundingMode.HALF_UP)),
-                "badDebt", money(badDebt));
-    }
-
-    private static Object money(BigDecimal v) {
-        return JsNumbers.js(v.setScale(2, RoundingMode.HALF_UP));
-    }
-
-    private static Object ratio(BigDecimal v, long n) {
-        return n == 0 ? JsNumbers.js(BigDecimal.ZERO) : money(v.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP));
     }
 }

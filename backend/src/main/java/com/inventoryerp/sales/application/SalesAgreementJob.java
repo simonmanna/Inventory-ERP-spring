@@ -39,11 +39,11 @@ public class SalesAgreementJob {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"SalesAgreement\" WHERE status = 'active'"
                 + " UNION SELECT DISTINCT \"organizationId\" FROM \"RebateProgram\" WHERE status = 'active'")
                 .query(String.class).list();
-        LocalDate yesterday = LocalDate.now(BusinessZone.get()).minusDays(1);
+        LocalDate yesterday = BusinessZone.today().minusDays(1);
         for (String orgId : orgs) {
             try {
                 TenantContext.run(TenantContext.TenantStore.organization(orgId), () -> {
-                    agreements.expireDue(LocalDate.now(BusinessZone.get()));
+                    agreements.expireDue(BusinessZone.today());
                     rebates.accrue(yesterday);
                 });
             } catch (RuntimeException e) {

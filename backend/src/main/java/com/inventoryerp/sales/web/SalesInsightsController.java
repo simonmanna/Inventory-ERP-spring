@@ -1,6 +1,5 @@
 package com.inventoryerp.sales.web;
 
-import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.licensing.LicenseFeatures;
 import com.inventoryerp.kernel.licensing.RequiresFeature;
 import com.inventoryerp.kernel.security.Permissions;
@@ -59,11 +58,9 @@ public final class SalesInsightsController {
         private final SalesAnalyticsService analytics;
         private final SalesAdvisorService advisor;
         private final SalesPresentationService presentation;
-        private final com.inventoryerp.sales.application.SalesTargetService targets;
 
         public Analytics(SalesAnalyticsService analytics, SalesAdvisorService advisor,
-                SalesPresentationService presentation, com.inventoryerp.sales.application.SalesTargetService targets) {
-            this.targets = targets;
+                SalesPresentationService presentation) {
             this.analytics = analytics;
             this.advisor = advisor;
             this.presentation = presentation;
@@ -71,43 +68,40 @@ public final class SalesInsightsController {
 
         @GetMapping("/analytics/dashboard")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
-        public Map<String, Object> dashboard() {
-            return analytics.dashboard();
+        public Map<String, Object> dashboard(@RequestParam Map<String, String> q) {
+            return analytics.dashboard(q);
         }
 
         @GetMapping("/analytics/analysis")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
-        public Map<String, Object> analysis(@RequestParam(required = false) String groupBy,
-                @RequestParam(required = false) String from, @RequestParam(required = false) String to) {
-            return analytics.analysis(groupBy, from, to);
+        public Map<String, Object> analysis(@RequestParam Map<String, String> q) {
+            return analytics.analysis(q);
         }
 
         @GetMapping("/analytics/kpis")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
-        public Map<String, Object> kpis(@RequestParam(required = false) String from, @RequestParam(required = false) String to) {
-            java.time.LocalDate end = to == null || to.isBlank() ? java.time.LocalDate.now(BusinessZone.get()) : java.time.LocalDate.parse(to);
-            return targets.kpis(from == null || from.isBlank() ? end.withDayOfMonth(1) : java.time.LocalDate.parse(from), end);
+        public Map<String, Object> kpis(@RequestParam Map<String, String> q) {
+            return analytics.kpis(q);
         }
 
         @GetMapping("/analytics/profitability")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
-        public Map<String, Object> profitability(@RequestParam(required = false) String from,
-                @RequestParam(required = false) String to) {
-            return analytics.profitability(from, to);
+        public Map<String, Object> profitability(@RequestParam Map<String, String> q) {
+            return analytics.profitability(q);
         }
 
         @GetMapping("/analytics/forecast")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
-        public Map<String, Object> forecast(@RequestParam(required = false, defaultValue = "3") int months) {
-            return analytics.forecast(months);
+        public Map<String, Object> forecast(@RequestParam(required = false, defaultValue = "3") int months,
+                @RequestParam Map<String, String> q) {
+            return analytics.forecast(months, q);
         }
 
         /** Data set of the stakeholder sales presentation (the web client renders the PPTX). */
         @GetMapping("/analytics/presentation")
         @RequirePermissions(Permissions.SALES__REPORT_READ)
-        public Map<String, Object> presentation(@RequestParam(required = false) String from,
-                @RequestParam(required = false) String to) {
-            return presentation.snapshot(from, to);
+        public Map<String, Object> presentation(@RequestParam Map<String, String> q) {
+            return presentation.snapshot(q);
         }
 
         @GetMapping("/advisor")

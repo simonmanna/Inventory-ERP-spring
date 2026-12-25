@@ -37,6 +37,10 @@ public class CrmQuotationService {
         return sales.credit(partnerId, extra);
     }
 
+    public Map<String, Object> creditOfCustomer(String partnerId) {
+        return sales.creditOfCustomer(partnerId);
+    }
+
     public Map<String, Object> create(Map<String, Object> in) {
         return sales.create(in);
     }
@@ -113,8 +117,8 @@ public class CrmQuotationService {
         return sales.decline(id, reason, lostReasonId);
     }
 
-    public Map<String, Object> duplicate(String id) {
-        return sales.duplicate(id);
+    public Map<String, Object> duplicate(String id, String measurementName) {
+        return sales.duplicate(id, measurementName);
     }
 
     public Map<String, Object> previewPrices(Map<String, Object> in) {

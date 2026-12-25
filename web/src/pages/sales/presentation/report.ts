@@ -1,5 +1,6 @@
-import { buildAnalysis } from './analysis';
+import { buildAnalysis, filterLine, periodWord } from './analysis';
 import type { PresentationCategory, PresentationData } from './types';
+import { companyClock } from '@/lib/dates';
 
 /**
  * Weekly sales & marketing report deck — a faithful replica of the owner's hand-made
@@ -64,7 +65,11 @@ export interface ReportSlide {
 }
 
 /** A slide the presenter added; it sits after the generated slide `after` ('' = at the end). */
-export interface ExtraSlide extends ReportSlide { kind: 'custom'; after: string }
+export interface ExtraSlide extends ReportSlide {
+  kind: 'custom'; after: string;
+  /** The deck it was written for, by name: what somebody typed on it does not follow the period. */
+  made?: string;
+}
 
 let seq = 0;
 /** New blank user slide with sensible placeholder content for its layout. */
@@ -109,9 +114,9 @@ export type SlideEdit = Partial<Omit<ReportSlide, 'id' | 'kind'>>;
 
 export interface ReportInput {
   data: PresentationData;
-  /** Period two lengths back (for the "last 3 weeks" comparison); null while loading. */
+  /** The period before the previous one, for the comparison of three; without it two are compared. */
   older: PresentationData | null;
-  /** Month-to-date numbers for the "Month" column; null while loading. */
+  /** The month up to the end of a shorter period, for its "Month" column. */
   month: PresentationData | null;
   presenter: string;
 }
@@ -135,23 +140,18 @@ export function coverRange(from: string, to: string): string {
   return a.y === b.y ? `${f(a)}–${f(b)} ${b.y}` : `${f(a)} ${a.y}–${f(b)} ${b.y}`;
 }
 /** Report date "02-NOV-2026". */
-export const reportDate = (d = new Date()) => `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`;
-const weekLabel = (from: string, to: string) => `${dayMon(from)} - ${dayMon(to)}`;
+export const reportDate = (d = companyClock()) => `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`;
+const periodLabel = (from: string, to: string) => (parts(from).y === parts(to).y ? `${dayMon(from)} - ${dayMon(to)}` : `${dayMon(from)} ${parts(from).y} - ${dayMon(to)} ${parts(to).y}`);
 
-const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const shift = (iso: string, days: number) => { const p = parts(iso); return isoDate(new Date(p.y, p.m - 1, p.d + days)); };
-
-/** The period of equal length immediately before `previousPeriod` (third bar of the comparison). */
-export function olderPeriod(data: PresentationData): { from: string; to: string } {
-  const days = data.period.days;
-  return { from: shift(data.previousPeriod.from, -days), to: shift(data.previousPeriod.from, -1) };
-}
-
-/** First of the month of the period end up to the period end. */
-export function monthToDate(data: PresentationData): { from: string; to: string } {
+/** The month up to the end of a period shorter than one; null for a longer period, which is compared with the one before instead. */
+export function monthToDate(data: PresentationData): { from: string; to: string } | null {
+  if (!['day', 'week'].includes(periodWord(data.period))) return null;
   const p = parts(data.period.to);
   return { from: `${p.y}-${String(p.m).padStart(2, '0')}-01`, to: data.period.to };
 }
+
+/** "WEEKLY ACTIVITY REPORT", "MONTHLY …"; any other days have no name. */
+const ACTIVITY = { day: 'DAILY ', week: 'WEEKLY ', month: 'MONTHLY ', quarter: 'QUARTERLY ', year: 'ANNUAL ', period: '' };
 
 const first = (name: string) => name.split(/\s+/)[0] ?? name;
 const title = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
@@ -176,13 +176,15 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
   const short = title(first(org).toLowerCase());
   const k = data.kpis;
   const slides: ReportSlide[] = [];
+  const word = periodWord(data.period);
+  const only = filterLine(data);
   const base = (id: string, kind: SlideKind, label: string, on = true): ReportSlide =>
     ({ id, kind, label, on, title: '', subtitle: '', heading: '', text: '', note: '' });
 
   // 1 — cover
   slides.push({
     ...base('cover', 'cover', 'Cover'),
-    title: `${short}  Sales & Marketing overview|  ${coverRange(data.period.from, data.period.to)}`,
+    title: `${short}  Sales & Marketing overview|  ${coverRange(data.period.from, data.period.to)}${only && `\n${only}`}`,
     meta: { logoText: org.toUpperCase(), logoSub: 'GROUP' },
     images: ['', '/presentation/cover.jpg'],
   });
@@ -192,25 +194,28 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
   slides.push(an.exec);
 
   // 2 — weekly activity report + commercial summary
-  const visits = (d: PresentationData | null) => (d ? Object.values(d.activities.counts).reduce((a, b) => a + Number(b), 0) : null);
-  const meetings = (d: PresentationData | null) => (d ? Number(d.activities.counts.meeting ?? 0) : null);
+  const visits = (d: PresentationData | null) => (d?.activities ? Object.values(d.activities.counts).reduce((a, b) => a + Number(b), 0) : null);
+  const meetings = (d: PresentationData | null) => (d?.activities ? Number(d.activities.counts.meeting ?? 0) : null);
   const m = month;
+  const upcoming = data.activities?.upcoming ?? [];
   const reasons = [...new Set(data.lostBusiness.map((l) => l.reason).filter(Boolean) as string[])];
   const s = (v: number | null | undefined) => (v == null ? '' : String(v));
+  const monthly = monthToDate(data) !== null;
+  const activity = `${ACTIVITY[word]}ACTIVITY REPORT`;
   slides.push({
-    ...base('summary', 'summary', 'Weekly activity report'),
-    title: `WEEKLY ACTIVITY REPORT — ${org.toUpperCase()}`,
+    ...base('summary', 'summary', activity.charAt(0) + activity.slice(1).toLowerCase()),
+    title: `${activity} — ${org.toUpperCase()}`,
     heading: '1.COMMERCIAL SUMMARY',
     meta: { submittedBy: presenter, role: 'Acting Sales & Marketing', reportDate: reportDate() },
     table: {
-      header: ['Metric', 'This Week', 'Month', 'Comment'],
+      header: ['Metric', `This ${title(word)}`, monthly ? 'Month' : `Previous ${title(word)}`, 'Comment'],
       rows: [
         ['Visitors', s(visits(data)), s(visits(m)), ''],
         ['Site visits completed', s(meetings(data)), s(meetings(m)), ''],
-        ['Quotes issued', s(k.quotationsIssued.count), s(m?.kpis.quotationsIssued.count), ''],
-        ['Orders confirmed', s(k.ordersConfirmed.count), s(m?.kpis.ordersConfirmed.count), ''],
+        ['Quotes issued', s(k.quotationsIssued.count), s(monthly ? m?.kpis.quotationsIssued.count : k.quotationsIssued.previousCount), ''],
+        ['Orders confirmed', s(k.ordersConfirmed.count), s(monthly ? m?.kpis.ordersConfirmed.count : k.ordersConfirmed.previousCount), ''],
         ['Orders lost', s(k.ordersLost.count), s(m?.kpis.ordersLost.count), reasons.join('\n')],
-        [`Revenue confirmed (${cur})`, money2(k.revenue.current), m ? money2(m.kpis.revenue.current) : '', 'Invoiced sales, net of returns'],
+        [`Revenue confirmed (${cur})`, money2(k.revenue.current), monthly ? (m ? money2(m.kpis.revenue.current) : '') : money2(k.revenue.previous), 'Invoiced sales, net of returns'],
         ['', '', '', ''], ['', '', '', ''], ['', '', '', ''],
       ],
     },
@@ -225,8 +230,12 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
     const on = i < 3;
     const id = c.key ?? 'uncat';
     const L = c.label.toUpperCase();
-    const total = c.products.reduce((a, p) => a + p.revenue, 0);
-    const qty = c.products.reduce((a, p) => a + p.quantity, 0);
+    const others = c.productCount - c.products.length;
+    const rest = c.revenue - c.products.reduce((a, p) => a + p.revenue, 0);
+    const restQty = c.quantity == null ? null : c.quantity - c.products.reduce((a, p) => a + p.quantity, 0);
+    // products in different units are not added up; each then names its own
+    const qty = (p: { quantity: number; unit: string | null }) => (c.quantity == null && p.unit ? `${quantity(p.quantity)} ${unitLabel(p.unit)}` : quantity(p.quantity));
+    const share = (v: number) => nfShare(c.revenue ? (v / c.revenue) * 100 : 0);
     slides.push({
       ...base(`cat-table-${id}`, 'catTable', `${c.label} — performance`, on),
       title: `${n++}.${L} SALES PERFORMANCE`,
@@ -234,8 +243,11 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
       note: 'Revenue % = Product revenue ÷ Total revenue × 100',
       table: {
         header: [`${L} / PRODUCT ITEM`, `${c.unit === 'pc' ? 'QUANTITY' : 'VOLUME'} (${unitLabel(c.unit)})`, `TOTAL REVENUE (${cur})`, '(%) share'],
-        rows: c.products.map((p) => [productName(p.label), quantity(p.quantity), money2(p.revenue), nfShare(total ? (p.revenue / total) * 100 : 0)]),
-        total: ['TOTAL', quantity(qty), money2(total), '100%'],
+        rows: [
+          ...c.products.map((p) => [productName(p.label), qty(p), money2(p.revenue), share(p.revenue)]),
+          ...(others > 0 ? [[`${others} OTHER PRODUCT${others === 1 ? '' : 'S'}`, restQty == null ? '' : quantity(restQty), money2(rest), share(rest)]] : []),
+        ],
+        total: ['TOTAL', c.quantity == null ? '' : quantity(c.quantity), money2(c.revenue), '100%'],
       },
     });
     slides.push({
@@ -250,18 +262,18 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
       },
     });
     const olderCat = older?.categories.find((x) => x.key === c.key);
-    const weeks = [
-      { label: older ? weekLabel(older.period.from, older.period.to) : '', value: olderCat?.revenue ?? 0 },
-      { label: weekLabel(data.previousPeriod.from, data.previousPeriod.to), value: c.previousRevenue },
-      { label: weekLabel(data.period.from, data.period.to), value: c.revenue },
+    const spans = [
+      ...(older ? [{ label: periodLabel(older.period.from, older.period.to), value: olderCat?.revenue ?? 0 }] : []),
+      { label: periodLabel(data.previousPeriod.from, data.previousPeriod.to), value: c.previousRevenue },
+      { label: periodLabel(data.period.from, data.period.to), value: c.revenue },
     ];
     slides.push({
-      ...base(`cat-compare-${id}`, 'catCompare', `${c.label} — 3-week comparison`, on),
-      title: `${n++}. ${L} SALES COMPARISION`,
+      ...base(`cat-compare-${id}`, 'catCompare', `${c.label} — ${spans.length}-${word} comparison`, on),
+      title: `${n++}. ${L} SALES COMPARISON`,
       heading: `${L} SALES UPDATE`,
-      text: comparisonText(c, weeks[0].value, cur),
-      note: 'LAST 3 WEEKS GRAPH',
-      chart: { title: '', xTitle: '', yTitle: '', series: 'SALES', labels: weeks.map((w) => w.label), values: weeks.map((w) => w.value) },
+      text: comparisonText(c, older ? olderCat?.revenue ?? 0 : null, cur, word, before(data)),
+      note: `LAST ${spans.length} ${word.toUpperCase()}S GRAPH`,
+      chart: { title: '', xTitle: '', yTitle: '', series: 'SALES', labels: spans.map((w) => w.label), values: spans.map((w) => w.value) },
     });
   });
 
@@ -273,7 +285,7 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
     `${l.kind === 'order' ? 'Sales order' : 'Quotation'} ${l.number} — ${cur} ${money2(l.value)}`,
     l.reason ?? (l.kind === 'order' ? 'Order cancelled' : 'Quotation not accepted'),
   ]);
-  for (const r of data.pipeline.lostReasons) lostRows.push(['CRM opportunities', `${r.count} opportunit${r.count === 1 ? 'y' : 'ies'} worth ${cur} ${money2(r.value)}`, r.reason]);
+  for (const r of data.pipeline?.lostReasons ?? []) lostRows.push(['CRM opportunities', `${r.count} opportunit${r.count === 1 ? 'y' : 'ies'} worth ${cur} ${money2(r.value)}`, r.reason]);
   slides.push({
     ...base('lost', 'lost', 'Lost sales opportunities'),
     title: 'LOST SALES OPPORTUNITIES',
@@ -284,9 +296,9 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
   slides.push(an.receivables, an.forecast, an.risks);
 
   // marketing update — sites visited
-  const visited = [...new Set([...data.activities.highlights, ...data.activities.upcoming].map((a) => a.subject).filter(Boolean) as string[])];
+  const visited = [...new Set([...(data.activities?.highlights ?? []), ...upcoming].map((a) => a.subject).filter(Boolean) as string[])];
   slides.push({
-    ...base('visits', 'visits', 'Marketing update — visits'),
+    ...base('visits', 'visits', 'Marketing update — visits', !!data.activities),
     title: `${3 * Math.min(3, cats.length) + 2}. Marketing update`,
     heading: 'Visiting the following office & Sites',
     list: visited.slice(0, 5).map((v) => v.toUpperCase()),
@@ -294,15 +306,15 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
   });
 
   // market update — open pipeline
-  const nextFor = (customer: string | null) => data.activities.upcoming.find((a) => a.subject && a.subject === customer);
+  const nextFor = (customer: string | null) => upcoming.find((a) => a.subject && a.subject === customer);
   slides.push({
-    ...base('market', 'market', 'Market update'),
+    ...base('market', 'market', 'Market update', !!data.pipeline),
     title: 'MARKET UPDATE',
     subtitle: 'Sales pipeline – customer engagement, quotations and follow-up',
     note: 'Priority: Maintain customer contact and follow up on all submitted quotations.',
     table: {
       header: ['Customer', 'Market Update', 'Current Status / Next Action'],
-      rows: data.pipeline.topOpen.slice(0, 4).map((o) => {
+      rows: (data.pipeline?.topOpen ?? []).slice(0, 4).map((o) => {
         const next = nextFor(o.customer);
         return [
           o.customer ?? o.name,
@@ -327,7 +339,7 @@ export function buildReport({ data, older, month, presenter }: ReportInput): Rep
       header: ['Customer', 'Opportunity / Progress', 'Status / Next Action'],
       rows: [
         ...won.map((c) => [c.name, `Invoiced ${cur} ${money2(c.revenue)} across ${c.invoices} invoice${c.invoices === 1 ? '' : 's'} (${nfShare(c.sharePercent)} of revenue).`, 'Delivery in progress. Keep the account active with follow-up orders.']),
-        ...data.activities.upcoming.filter((a) => a.subject && !won.some((c) => c.name === a.subject)).slice(0, 2)
+        ...upcoming.filter((a) => a.subject && !won.some((c) => c.name === a.subject)).slice(0, 2)
           .map((a) => [a.subject ?? '', a.title, `Scheduled${a.date ? ` for ${dayMon(a.date)}` : ''}.`]),
       ].slice(0, progressRows),
     },
@@ -400,18 +412,39 @@ function observation(c: PresentationCategory, cur: string): string {
     + (low.length ? ` Sales of ${low.slice(0, 3).join(', ')} remain low and need attention.` : '');
 }
 
-function comparisonText(c: PresentationCategory, olderRevenue: number, cur: string): string {
-  const prev = c.previousRevenue;
-  const now = c.revenue;
-  if (prev === 0 && olderRevenue === 0) return `${c.label} recorded ${cur} ${money2(now)} in sales this week — the first sales in the three-week window.`;
-  const pct = prev ? ((now - prev) / prev) * 100 : null;
-  const dir = pct == null ? 'rose' : pct >= 0 ? 'rose' : 'dropped';
-  return `${c.label} sales ${dir}${pct == null ? '' : ` ${Math.abs(pct).toFixed(1)}%`} to ${cur} ${money2(now)} compared with last week (${cur} ${money2(prev)}). We are following up with our main clients to keep orders moving.`;
+/** What the figures are compared with, in words: a period still running has the same days of the one before beside it. */
+export function before(data: Pick<PresentationData, 'period' | 'previousPeriod'>): string {
+  const word = periodWord(data.period);
+  if (word === 'day') return 'the day before';
+  const a = parts(data.previousPeriod.to);
+  const next = new Date(a.y, a.m - 1, a.d + 1);
+  const p = parts(data.period.from);
+  const whole = next.getFullYear() === p.y && next.getMonth() + 1 === p.m && next.getDate() === p.d;
+  if (data.period.span === 'months') {
+    const last = parts(data.period.to);
+    return `the ${(last.y - p.y) * 12 + last.m - p.m + 1} months before`;
+  }
+  if (word === 'period') return `the ${data.period.days} days before`;
+  return whole ? `last ${word}` : `the same days of last ${word}`;
 }
 
-/** Applies stored edits on top of freshly built slides. */
+/** `olderRevenue` is null when the period before the previous one is not known. */
+function comparisonText(c: PresentationCategory, olderRevenue: number | null, cur: string, word: string, versus: string): string {
+  const prev = c.previousRevenue;
+  const now = c.revenue;
+  if (prev === 0 && olderRevenue === 0) return `${c.label} recorded ${cur} ${money2(now)} in sales this ${word} — the first sales in the three-${word} window.`;
+  const pct = prev ? ((now - prev) / prev) * 100 : null;
+  const same = Math.abs(now - prev) < 0.005;
+  const dir = same ? 'stayed' : now > prev ? 'rose' : 'dropped';
+  return `${c.label} sales ${dir}${pct == null || same ? '' : ` ${Math.abs(pct).toFixed(1)}%`} ${same ? 'at' : 'to'} ${cur} ${money2(now)} compared with ${versus} (${cur} ${money2(prev)}). We are following up with our main clients to keep orders moving.`;
+}
+
+/** Applies stored edits on top of freshly built slides; of the key-value fields only the changed ones are stored. */
 export function applyEdits(slides: ReportSlide[], edits: Record<string, SlideEdit>): ReportSlide[] {
-  return slides.map((s) => (edits[s.id] ? { ...s, ...edits[s.id] } : s));
+  return slides.map((s) => {
+    const e = edits[s.id];
+    return e ? { ...s, ...e, ...(e.meta ? { meta: { ...s.meta, ...e.meta } } : {}) } : s;
+  });
 }
 
 /** Display number for slide `index` among included slides (1-based), or null if excluded. */

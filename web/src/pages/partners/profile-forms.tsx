@@ -24,7 +24,9 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { useAccounts, usePaymentTerms } from '@/features/accounting/api';
-import { useHrEmployees, type HrEmployee } from '@/features/hr/api';
+import { useCrmUsers } from '@/features/crm/suite-api';
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
 import { useSalePaymentModes } from '@/features/sales/sale-fiscal-api';
 import {
   INCOTERMS, type AutoPostBills, type ContactInput, type PartnerBankAccount, type PartnerContact, type PartnerProfile,
@@ -225,17 +227,20 @@ export function generalPayload(v: GeneralValues) {
 export function SalesConfigFields({ value, onChange, disabled }: {
   value: PartnerProfile; onChange: (patch: Partial<PartnerProfile>) => void; disabled?: boolean;
 }) {
-  const { data: employees } = useHrEmployees({ pageSize: 200 });
+  // Salespeople are logins, as on sales orders: reports, targets and commissions count by login.
+  const { data: people } = useCrmUsers(useAuthStore((s) => s.hasPermission(PERMISSIONS.user.read)));
   const { data: terms = [] } = usePaymentTerms();
   const { data: modes = [] } = useSalePaymentModes();
-  const people = ((employees as { data?: HrEmployee[] } | undefined)?.data ?? []);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-4">
       <FormSection title={tx('Sales')}>
         <FieldRow label={tx('Salesperson')} htmlFor="sc-sp" hint={tx('Default salesperson on new quotations, orders and invoices')}>
           <select id="sc-sp" disabled={disabled} className={selectCls} value={value.salespersonId ?? ''} onChange={(e) => onChange({ salespersonId: e.target.value || null })}>
             <option value="">{tx('None')}</option>
-            {people.map((e) => <option key={e.id} value={e.id}>{[e.firstName, e.lastName].filter(Boolean).join(' ')}</option>)}
+            {value.salespersonId && !(people ?? []).some((u) => u.id === value.salespersonId) && (
+              <option value={value.salespersonId}>{tx('Current salesperson')}</option>
+            )}
+            {(people ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         </FieldRow>
         <FieldRow label={tx('Payment Terms')} htmlFor="sc-pt">

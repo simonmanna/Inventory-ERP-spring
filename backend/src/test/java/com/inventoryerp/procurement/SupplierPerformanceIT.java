@@ -61,7 +61,7 @@ class SupplierPerformanceIT extends ApiTestSupport {
     @Test
     @DisplayName("scorecard: on-time, fill rate, quality from inspection lots, price variance from three-way match")
     void scorecard() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = demoToday();
         String onTime = order(10, 100, today.plusDays(5));
         receive(onTime, 10, 100);
         String late = order(10, 100, today.minusDays(2));
@@ -104,7 +104,7 @@ class SupplierPerformanceIT extends ApiTestSupport {
     @Test
     @DisplayName("Purchases report data: orders in the date range with their totals, none outside it")
     void purchasesReport() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = demoToday();
         String po = order(4, 25, today.plusDays(1));
         JsonNode inRange = ok(200, "GET", "/procurement/purchase-orders?partnerId=" + supplier
                 + "&pageSize=200&dateFrom="
@@ -125,7 +125,7 @@ class SupplierPerformanceIT extends ApiTestSupport {
     @Test
     @DisplayName("tenant isolation: another organization's scorecard does not list this supplier")
     void tenantIsolation() {
-        order(1, 10, LocalDate.now().plusDays(1));
+        order(1, 10, demoToday().plusDays(1));
         Res other = call("GET", "/procurement/reports/supplier-performance?partnerId=" + supplier, null, otherToken);
         assertThat(other.status()).isEqualTo(200);
         assertThat(other.body().get("rows")).isEmpty();

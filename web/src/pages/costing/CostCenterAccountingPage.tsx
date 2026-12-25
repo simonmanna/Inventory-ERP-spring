@@ -35,9 +35,9 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
-const firstOfMonth = () => new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 
 function CenterSelect({ value, onChange, centers, allowEmpty }: { value: string; onChange: (v: string) => void; centers: Array<CostCenterNode & { depth: number }>; allowEmpty?: string }) {
   return (

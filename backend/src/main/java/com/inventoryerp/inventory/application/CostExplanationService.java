@@ -1,5 +1,6 @@
 package com.inventoryerp.inventory.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -7,6 +8,7 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -387,7 +389,7 @@ public class CostExplanationService {
                 + " ORDER BY l.\"createdAt\" DESC, l.\"ledgerCode\" DESC LIMIT 1")
                 .params(loc == null ? List.of(org(), productId) : List.of(org(), productId, loc)));
         if (last != null) {
-            lines.add("Stock last came in on " + last.get("createdAt").toString().substring(0, 10) + ": "
+            lines.add("Stock last came in on " + BusinessZone.day((Instant) last.get("createdAt")) + ": "
                     + qty(SqlRows.dec(last, "quantityChange")) + unit + (last.get("unitCost") == null ? "" : " at "
                     + money(SqlRows.dec(last, "unitCost")) + " a unit") + " (" + last.get("doc") + ").");
         }

@@ -17,6 +17,7 @@ import { Labeled } from './DeliveryEditorDialog';
 import { DeliveryPlanPanel } from './DeliveryPlanPanel';
 import { DeliveryDocuments, DeliveryNotePreview, ReturnsList, type DeliveryAttachments, type ReturnView } from './delivery-docs';
 import { Kpi, LineBar, Progress, Section, n, qty, qtyUnit } from './delivery-ui';
+import { localDay } from '@/lib/dates';
 
 /** Handover status of an invoice (one handover per document). */
 export type HandoverStatus = 'pending' | 'scheduled' | 'dispatched' | 'delivered' | 'failed';
@@ -253,7 +254,7 @@ function Fulfilment({ rows, status, collect, tracksIssue, issuedLabel, stockLoca
   ];
   const cols = useColumns<LineCol>('handover-lines', defs);
   const on = (k: LineCol) => defs.some((d) => d.key === k) && cols.shown(k);
-  const late = !!form.deadline && !done && form.deadline < new Date().toISOString().slice(0, 10);
+  const late = !!form.deadline && !done && form.deadline < localDay();
   const returns = docs?.returns ?? [];
   const th = 'px-3 py-2 text-right';
 

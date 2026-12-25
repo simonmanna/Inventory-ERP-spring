@@ -7,6 +7,14 @@ package com.inventoryerp.invoicing.application;
  */
 public interface InvoicePostGuard {
 
+    /**
+     * Lock order (IPR LK-3, ADR-S094 C2b): called in the transaction that posts or cancels an invoice or posts a credit
+     * note, after its approval gate and before a row is locked or a number is taken. A module that writes against its
+     * own record at the end of it (a fiscal document of the sale) locks that record here, so every command takes the
+     * source before the document, its number and the ledger.
+     */
+    default void lockSource(String documentId) {}
+
     /** Called inside the posting transaction, before the workflow transition. */
     void beforePost(String documentId);
 
@@ -22,6 +30,19 @@ public interface InvoicePostGuard {
      * journal entry: a module reverses what it booked for the post (a revenue deferral). Throwing rolls the cancel back.
      */
     default void afterCancel(String documentId) {}
+
+    /**
+     * ADR-S108: called inside the cancelling transaction of a posted invoice before anything is locked. A module that
+     * always locks a row of its own before its invoices does so here too; otherwise a cancel and that module could each
+     * hold what the other needs. Throwing refuses the cancel.
+     */
+    default void beforeCancelLocks(String documentId) {}
+
+    /**
+     * Called inside the cancelling transaction of a posted invoice, once its row is locked and before anything is
+     * reversed: a module refuses the cancel while something still depends on the posted invoice. Throwing rolls back.
+     */
+    default void beforeCancel(String documentId) {}
 
     /**
      * ADR-S094 C4b: called inside the posting transaction of a credit note, after its journal entry, settlement and

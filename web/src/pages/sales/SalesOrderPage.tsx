@@ -54,6 +54,7 @@ import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { FromSalesOrderDialog } from '@/features/projects/from-sales-order-dialog';
 import { MilestonesPanel } from './DeliveriesPages';
 import { openWhatsapp, whatsappNumber } from '@/lib/whatsapp';
+import { localDayOf } from '@/lib/dates';
 import { OrderDeliveryTab } from './delivery/OrderDeliveryTab';
 import { DeliveryPlanPanel } from './delivery/DeliveryPlanPanel';
 import { blankHeader, OrderHeaderFields, useHeaderOptions, type OrderHeader } from './OrderHeaderFields';
@@ -575,7 +576,7 @@ export function SalesOrderPage() {
     if (!o) return;
     const fmt = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const qtyFmt = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
-    const day = (o.confirmedAt ?? o.createdAt ?? '').slice(0, 10).split('-').reverse().join('/');
+    const day = localDayOf(o.confirmedAt ?? o.createdAt).split('-').reverse().join('/');
     const branchName = headerOptions.branches.find((b) => b.id === o.branchId)?.name ?? '';
     const items = (o.lines ?? []).map((l, i) => {
       const spec = l.variantName || (l.description && l.description !== l.productName ? l.description : '');
@@ -635,7 +636,6 @@ export function SalesOrderPage() {
           )}
         </div>
       ) : <span className="font-medium">{o?.partnerName}</span>}
-      {editable && partnerId && <CustomerSummary partnerId={partnerId} />}
     </InlineField>
   );
   const totals = (
@@ -702,7 +702,8 @@ export function SalesOrderPage() {
     </InlineField>
   )];
   const headerFields: Array<[string, ReactNode]> = [
-    ['customer', customerField],
+    // the credit line goes below the row, not beside the label: it needs the whole width of the column to stay one line
+    ['customer', <>{customerField}{editable && partnerId && <CustomerSummary partnerId={partnerId} compact />}</>],
     ['customerRef', <OrderHeaderFields key="customerRef" only={['customerRef']} {...headerProps} />],
     salesperson,
     ['payment', <OrderHeaderFields key="payment" only={['payment']} {...headerProps} />],

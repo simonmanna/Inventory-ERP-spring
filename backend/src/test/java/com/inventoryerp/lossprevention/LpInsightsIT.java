@@ -9,6 +9,8 @@ import com.inventoryerp.lossprevention.application.LpInsightsService;
 import com.inventoryerp.lossprevention.web.LossPreventionInsightsController;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,6 +54,11 @@ class LpInsightsIT extends ApiTestSupport {
         return branch;
     }
 
+    /** A clock time of the demo company as the moment it is recorded with. */
+    static String at(LocalDate date, String time) {
+        return date.atTime(LocalTime.parse(time)).atZone(ZoneId.of("Africa/Kampala")).toInstant().toString();
+    }
+
     Map<String, Object> event(String type, String sourceEventId, String time, String level, String evidence,
             Map<String, Object> ids, Map<String, Object> payload) {
         Map<String, Object> e = new LinkedHashMap<>();
@@ -61,7 +68,7 @@ class LpInsightsIT extends ApiTestSupport {
         e.put("branchId", branch());
         e.put("actorId", cashier);
         e.put("businessDate", day.toString());
-        e.put("occurredAt", day + "T" + time + "Z");
+        e.put("occurredAt", at(day, time));
         e.put("schemaVersion", 1);
         e.put("type", type);
         e.putAll(ids);
@@ -221,7 +228,7 @@ class LpInsightsIT extends ApiTestSupport {
     void breakdowns() {
         JsonNode hourly = ok(200, "GET", "/loss-prevention/insights/hourly?" + q(), null).get("rows");
         assertThat(hourly).hasSize(24);
-        // Business time zone is UTC in tests: sales 2 and 3 at 10:xx, ticket 1 created at 10:00.
+        // By the company's clock: sales 2 and 3 at 10:xx, ticket 1 created at 10:00.
         assertThat(hourly.get(10).get("sales").asLong()).isEqualTo(2);
         assertThat(hourly.get(10).get("kitchenTickets").asLong()).isEqualTo(1);
         assertThat(dec(hourly.get(10).get("averagePrepSeconds"))).isEqualByComparingTo("300");
@@ -326,7 +333,7 @@ class LpInsightsIT extends ApiTestSupport {
         Map<String, Object> e = event("kitchen.stage", "late-stage-" + next, "00:20:00", "ticket", "kds",
                 Map.of("ticketId", "tl-" + source), Map.of("stage", "dispatched", "station", "Hot"));
         e.put("businessDate", next.toString());
-        e.put("occurredAt", next + "T00:20:00Z");
+        e.put("occurredAt", at(next, "00:20:00"));
         ingest(List.of(e));
         jdbc.sql("UPDATE \"LpMetricDay\" SET \"dirtyAt\" = \"dirtyAt\" - INTERVAL '1 hour' WHERE \"organizationId\" = ?"
                 + " AND \"businessDate\" BETWEEN ? AND ?").params(demoOrg, java.sql.Date.valueOf(empty),

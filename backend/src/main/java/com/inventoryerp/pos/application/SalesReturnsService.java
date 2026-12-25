@@ -168,10 +168,15 @@ public class SalesReturnsService {
         nestPartner(inv);
         List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT ii.id, ii.description, ii.\"variantName\","
                 + " ii.\"productId\", ii.\"menuItemId\", ii.quantity, ii.\"refundedQty\","
-                + " ii.quantity - ii.\"refundedQty\" AS remaining, ii.\"unitPrice\", ii.subtotal, ii.\"taxAmount\", ii.total"
+                + " ii.quantity - ii.\"refundedQty\" AS remaining, ii.\"unitPrice\", ii.subtotal, ii.\"taxAmount\", ii.total,"
+                // the rounding and the service charge of a bill: no goods, and the refund adds them by itself
+                + " ii.\"lineKind\""
                 + " FROM \"InvoiceItem\" ii WHERE ii.\"invoiceId\" = ? AND ii.\"organizationId\" = ?"
                 + " ORDER BY ii.\"lineNumber\" ASC, ii.\"createdAt\" ASC").params(invoiceId, orgId));
         for (Map<String, Object> l : lines) {
+            if (l.get("lineKind") == null) {
+                l.remove("lineKind"); // goods
+            }
             BigDecimal qty = SqlRows.dec(l, "quantity");
             BigDecimal gross = SqlRows.dec(l, "subtotal").add(SqlRows.dec(l, "taxAmount"));
             // Per-unit refund value, matching the refund engine's pro-rata (subtotal + tax) × qty / quantity.
@@ -183,6 +188,17 @@ public class SalesReturnsService {
                 + " JOIN \"Payment\" p ON p.id = a.\"paymentId\" WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ?"
                 + " AND p.direction::text = 'inbound' AND p.status::text <> 'cancelled' GROUP BY p.\"paymentMethod\""
                 + " ORDER BY p.\"paymentMethod\"").params(invoiceId, orgId)));
+        // ADR-S106: the other currencies the sale was paid in, so that the screen asks how such money goes back only
+        // when there is any. A sale paid in the company's currency answers what it answered before.
+        List<String> paidIn = jdbc.sql("SELECT DISTINCT upper(p.\"tenderCurrencyId\") FROM \"PaymentAllocation\" a"
+                + " JOIN \"Payment\" p ON p.id = a.\"paymentId\" JOIN \"Organization\" o ON o.id = a.\"organizationId\""
+                + " WHERE a.\"invoiceId\" = ? AND a.\"organizationId\" = ? AND p.direction::text = 'inbound'"
+                + " AND p.status::text <> 'cancelled' AND p.\"tenderCurrencyId\" IS NOT NULL"
+                + " AND upper(p.\"tenderCurrencyId\") <> upper(coalesce(o.\"currencyCode\", '')) ORDER BY 1")
+                .params(invoiceId, orgId).query(String.class).list();
+        if (!paidIn.isEmpty()) {
+            inv.put("tenderCurrencies", paidIn);
+        }
         inv.put("returns", SqlRows.list(jdbc.sql("SELECT r.id, " + RETURN_NUMBER_SQL + " AS \"returnNumber\", r.amount,"
                 + " r.reason, r.\"stockDisposition\", r.\"createdAt\" FROM \"PosRefund\" r JOIN \"Invoice\" i"
                 + " ON i.id = r.\"invoiceId\" WHERE r.\"invoiceId\" = ? AND r.\"organizationId\" = ?"
@@ -209,7 +225,7 @@ public class SalesReturnsService {
             return null;
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (RuntimeException e) {
             return null;
         }

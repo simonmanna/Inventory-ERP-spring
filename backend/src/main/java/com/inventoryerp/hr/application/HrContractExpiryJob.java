@@ -32,7 +32,7 @@ public class HrContractExpiryJob {
     @SchedulerLock(name = "hr-contract-expiry", lockAtMostFor = "PT10M")
     public void tick() {
         List<String> orgs = jdbc.sql("SELECT DISTINCT \"organizationId\" FROM \"HrEmployeeContract\" WHERE status ="
-                + " 'active' AND \"endDate\" < CURRENT_DATE AND \"deletedAt\" IS NULL").query(String.class).list();
+                + " 'active' AND \"endDate\" < company_today() AND \"deletedAt\" IS NULL").query(String.class).list();
         for (String orgId : orgs) {
             try {
                 int expired = TenantContext.run(TenantContext.TenantStore.organization(orgId), contracts::expireDue);

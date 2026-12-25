@@ -60,6 +60,9 @@ const GROUPS: Array<[string, Array<[string, string, Kind]>]> = [
     ['quoteEmailSubject', 'Email subject ({number} {customer} {validUntil} {total} {company})', 'text'],
     ['quoteEmailBody', 'Email message (also {link}: the online link)', 'text'],
   ]],
+  [tx('Site measurements'), [
+    ['measurementOfflineDays', tx('Days the field app works without a connection (1–60)'), 'num'],
+  ]],
   ['Proforma invoices', [
     ['proformaAdvancePercent', 'Default advance %', 'num'],
     ['proformaBankDetails', 'Bank details', 'text'],

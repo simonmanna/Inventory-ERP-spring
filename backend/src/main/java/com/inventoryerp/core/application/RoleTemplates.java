@@ -8,7 +8,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /**
  * SF-13 (sales flow audit 2026-12-01): editable sales role templates every organization starts with, so the
  * order-to-cash steps can be split between people (separation of duties). V791 created the same templates for the
- * organizations that existed then; keep the two in step when a template changes.
+ * organizations that existed then; keep the two in step when a template changes. V879 added the permissions of the move
+ * from the old books (ADR-S108) to the templates that carry them here, V887_2 those of site measurements (ADR-S111).
  */
 public final class RoleTemplates {
 
@@ -23,7 +24,9 @@ public final class RoleTemplates {
                     "sales:quotation:convert", "sales:customer:read", "sales:pricing:read", "sales:delivery:read",
                     "sales:return:read", "sales:return:write", "sales:complaint:read", "sales:complaint:write",
                     "sales:report:read", "sales:collections:read", "partner:read", "partner:create", "product:read",
-                    "inventory:read", "invoice:read", "payment:read", "crm:activity:read", "crm:activity:write")),
+                    "inventory:read", "invoice:read", "payment:read", "crm:activity:read", "crm:activity:write",
+                    "sales:measurement:read", "sales:measurement:write", "sales:measurement:assign",
+                    "sales:measurement:quote")),
             new Template("Sales Manager",
                     "Sales template: approves orders, changes, quotations and returns; closes short and cancels",
                     List.of("sales:order:read", "sales:order:read_all", "sales:order:write", "sales:order:confirm",
@@ -36,7 +39,9 @@ public final class RoleTemplates {
                     "sales:complaint:read", "sales:complaint:write", "sales:report:read", "sales:cost:read",
                     "sales:commission:read", "sales:target:manage", "sales:collections:read", "partner:read",
                     "partner:create", "partner:update", "product:read", "inventory:read", "invoice:read",
-                    "payment:read", "credit_note:read", "crm:activity:read", "crm:activity:write")),
+                    "payment:read", "credit_note:read", "crm:activity:read", "crm:activity:write",
+                    "opening_balance:create", "sales:measurement:read", "sales:measurement:write",
+                    "sales:measurement:assign", "sales:measurement:quote")),
             new Template("Dispatcher",
                     "Sales template: plans and dispatches deliveries, records proof of delivery, issues gate passes",
                     List.of("sales:order:read", "sales:order:read_all", "sales:delivery:read", "sales:delivery:write",
@@ -74,7 +79,7 @@ public final class RoleTemplates {
                     List.of("journal_entry:read", "journal_entry:create", "account:read", "invoice:read",
                     "invoice:create", "invoice:update", "payment:read", "payment:create", "expense:read",
                     "expense:create", "bank_account:read", "bank_account:update", "partner:read", "currency:read",
-                    "tax:read", "fiscal_period:read")),
+                    "tax:read", "fiscal_period:read", "opening_balance:create")),
             new Template("Accountant",
                     "Finance template: posts and reverses journals, posts invoices, allocates payments, settles VAT,"
                             + " signs off bank reconciliations, maintains rates",
@@ -82,17 +87,19 @@ public final class RoleTemplates {
                     "invoice:read", "invoice:post", "payment:read", "payment:allocate", "expense:read",
                     "bank_account:read", "bank_reconciliation:approve", "partner:read", "currency:read",
                     "currency:update", "currency:approve", "tax:read", "tax:settle", "fiscal_period:read",
-                    "report:accounting", "report:ar")),
+                    "report:accounting", "report:ar", "opening_balance:create", "opening_balance:approve")),
             new Template("Finance Manager",
                     "Finance template: closes, locks and reopens periods, closes the year, overrides the integrity"
                             + " gate with a reason, approves rate overrides",
                     List.of("journal_entry:read", "journal_entry:post", "journal_entry:reverse", "account:read",
                     "invoice:read", "payment:read", "expense:read", "bank_account:read", "bank_reconciliation:approve",
+                    "bank_reconciliation:reopen", "bank_reconciliation:reopen_approve",
                     "partner:read", "currency:read", "currency:approve", "currency:rate_override", "tax:read",
                     "tax:settle", "fiscal_period:read", "fiscal_period:update", "fiscal_period:sign_off",
                     "fiscal_period:close", "fiscal_period:lock", "fiscal_period:reopen",
                     "fiscal_period:close_override", "fiscal_year:close",
-                    "report:accounting", "report:ar")));
+                    "report:accounting", "report:ar", "opening_balance:create", "opening_balance:approve",
+                    "opening_balance:close")));
 
     /**
      * Operations templates (owner request 2026-12-14, V854): the counter and the store next to the sales and finance
@@ -122,11 +129,20 @@ public final class RoleTemplates {
                     "gate_pass:issue", "product:read", "product_category:read", "uom:read",
                     "branch:read", "partner:read")));
 
+    /**
+     * Field template (ADR-S111): measures on site. Sees only the jobs given to them or started by them, and no price,
+     * customer balance or quotation content. V887_2 created the same template for the organizations that existed then.
+     */
+    public static final List<Template> FIELD = List.of(
+            new Template("Field Operator",
+                    "Field template: measures on site and sends the measurements to sales; sees no prices",
+                    List.of("sales:measurement:read", "sales:measurement:write")));
+
     private RoleTemplates() {}
 
     /** Create the templates the organization does not have yet (by name). */
     public static void seed(JdbcClient jdbc, String orgId) {
-        for (Template t : Stream.of(SALES, FINANCE, OPERATIONS).flatMap(List::stream).toList()) {
+        for (Template t : Stream.of(SALES, FINANCE, OPERATIONS, FIELD).flatMap(List::stream).toList()) {
             jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, description, \"isSystem\", permissions,"
                     + " \"updatedAt\") VALUES (?, ?, ?, ?, false, ?, now()) ON CONFLICT (\"organizationId\", name) DO NOTHING")
                     .params(UUID.randomUUID().toString(), orgId, t.name(), t.description(),

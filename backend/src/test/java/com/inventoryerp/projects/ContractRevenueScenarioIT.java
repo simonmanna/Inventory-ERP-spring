@@ -6,8 +6,6 @@ import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.projects.web.ContractController;
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +28,7 @@ import com.inventoryerp.BooksGuard;
 class ContractRevenueScenarioIT extends ApiTestSupport {
 
     String sfx = UUID.randomUUID().toString().substring(0, 6);
-    String today = LocalDate.now(ZoneOffset.UTC).toString();
+    String today = demoToday().toString();
     String checkerToken;
     String customer;
     String supplier;

@@ -47,7 +47,7 @@ function AccountFormDialog({ open, onClose, editing, initialType }: { open: bool
     if (!form.name.trim() || !form.code.trim()) { toast.error(tx('Name and code are required')); return; }
     try {
       if (editing) {
-        await update.mutateAsync({ id: editing.id, name: form.name.trim(), bankName: form.bankName.trim() || undefined, accountNumber: form.accountNumber.trim() || undefined, isDefault: form.isDefault });
+        await update.mutateAsync({ id: editing.id, name: form.name.trim(), bankName: form.bankName.trim(), accountNumber: form.accountNumber.trim(), isDefault: form.isDefault });
         toast.success(tx('Account updated'));
       } else {
         await create.mutateAsync({ code: form.code.trim(), name: form.name.trim(), accountType: form.type, currencyId: form.currencyId || undefined, bankName: form.bankName.trim() || undefined, accountNumber: form.accountNumber.trim() || undefined, isDefault: form.isDefault });
@@ -170,7 +170,6 @@ export function MoneyAccountsPage() {
 
   return (
     <MoneyPage
-      title={tx('Accounts')}
       description={tx('Every place the business holds money, what flows into each one, and its current book balance.')}
       actions={hasPermission(PERMISSIONS.account.create) ? (
         <Button className="min-h-[44px]" onClick={() => setDialog({ editing: null })}><Plus className="mr-2 h-4 w-4" /> {tx('Add account')}</Button>
@@ -246,7 +245,14 @@ export function MoneyAccountsPage() {
                       </button>
                       <div className="flex items-center justify-between gap-4 sm:justify-end">
                         <div className="text-right">
-                          <MoneyAmount value={a.balance} className={cn('font-semibold', Number(a.balance) < 0 && 'text-destructive')} />
+                          {a.foreignBalance != null ? (
+                            <>
+                              <MoneyAmount value={a.foreignBalance} currency={a.currencyCode} className={cn('font-semibold', Number(a.foreignBalance) < 0 && 'text-destructive')} />
+                              <p className="text-xs text-muted-foreground">{tx('Book value')} <MoneyAmount value={a.balance} /></p>
+                            </>
+                          ) : (
+                            <MoneyAmount value={a.balance} className={cn('font-semibold', Number(a.balance) < 0 && 'text-destructive')} />
+                          )}
                           <p className="text-[11px] text-muted-foreground">
                             {Number(a.todayIn ?? 0) || Number(a.todayOut ?? 0)
                               ? <>{tx('Today +')}<MoneyAmount value={a.todayIn} currency="" /> / −<MoneyAmount value={a.todayOut} currency="" /></>

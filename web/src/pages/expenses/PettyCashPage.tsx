@@ -3,9 +3,12 @@ import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { fmt, lookupsApi, pettyCashApi, userName, type Row } from '@/lib/api/expenseExtras';
 import { tx } from '@/lib/i18n/tx';
 import { act, DataTable, ErrorBox, fieldLabel, FormDialog, PageShell, selectCls, Spinner, useLoad } from './expense-ui';
+import { firstOfMonth, localDay, localDayOf } from '@/lib/dates';
+import { dateTime } from '@/lib/format';
 
 function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: () => void; onSaved: () => void }) {
   const [accounts, setAccounts] = useState<Row[]>([]);
@@ -67,8 +70,8 @@ function FundDialog({ fund, onClose, onSaved }: { fund?: Row | null; onClose: ()
 
 function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const fund = useLoad(() => pettyCashApi.get(id), [id]);
-  const [from, setFrom] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]);
-  const [to, setTo] = useState(() => new Date().toISOString().split('T')[0]);
+  const [from, setFrom] = useState(() => firstOfMonth());
+  const [to, setTo] = useState(() => localDay());
   const st = useLoad(() => pettyCashApi.statement(id, from, to), [id, from, to]);
   const [mode, setMode] = useState<'replenish' | 'count' | 'edit' | null>(null);
   const [accounts, setAccounts] = useState<Row[]>([]);
@@ -110,11 +113,11 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
         <div className="flex gap-2 items-end">
           <div><label className={fieldLabel}>{tx('From')}</label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div><label className={fieldLabel}>{tx('To')}</label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-          {st.data && <span className="text-sm ml-auto">{tx('Opening')} <b>{fmt(st.data.openingBalance)}</b> → {tx('Closing')} <b>{fmt(st.data.closingBalance)}</b>{st.data.currencyCode ? ` ${st.data.currencyCode}` : ''}</span>}
+          {st.data && <span className="text-sm ml-auto">{tx('Opening')} <b>{fmt(st.data.openingBalance)}</b>{st.data.oldBalances ? ` (${ofWhichOld(st.data.oldBalances, fmt)})` : ''} → {tx('Closing')} <b>{fmt(st.data.closingBalance)}</b>{st.data.currencyCode ? ` ${st.data.currencyCode}` : ''}</span>}
         </div>
         <ErrorBox error={st.error} />
         <DataTable rows={st.data?.lines} columns={[
-          { key: 'postingDate', label: tx('Date'), render: (r) => String(r.postingDate).split('T')[0] },
+          { key: 'postingDate', label: tx('Date'), render: (r) => localDayOf(String(r.postingDate)) },
           { key: 'entryNumber', label: tx('Entry') }, { key: 'description', label: tx('Description') },
           { key: 'debit', label: tx('In'), right: true, render: (r) => (r.debit ? fmt(r.debit) : '') },
           { key: 'credit', label: tx('Out'), right: true, render: (r) => (r.credit ? fmt(r.credit) : '') },
@@ -122,7 +125,7 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
         ]} />
         <h3 className="text-sm font-semibold">{tx('Recent counts')}</h3>
         <DataTable rows={f.counts} columns={[
-          { key: 'countedAt', label: tx('When'), render: (r) => String(r.countedAt).replace('T', ' ').slice(0, 16) },
+          { key: 'countedAt', label: tx('When'), render: (r) => dateTime(String(r.countedAt)) },
           { key: 'expectedBalance', label: tx('Expected'), right: true, render: (r) => fmt(r.expectedBalance) },
           { key: 'countedAmount', label: tx('Counted'), right: true, render: (r) => fmt(r.countedAmount) },
           { key: 'difference', label: tx('Over / short'), right: true, render: (r) => fmt(r.difference) },
@@ -185,7 +188,7 @@ export default function PettyCashPage() {
         { key: 'floatAmount', label: tx('Float'), right: true, render: (r) => fmt(r.floatAmount) },
         { key: 'balance', label: tx('Balance'), right: true, render: (r) => fmt(r.balance) },
         { key: 'replenishmentDue', label: tx('To replenish'), right: true, render: (r) => fmt(r.replenishmentDue) },
-        { key: 'lastCount', label: tx('Last count'), render: (r) => r.lastCount ? String(r.lastCount.countedAt).split('T')[0] : tx('never') },
+        { key: 'lastCount', label: tx('Last count'), render: (r) => r.lastCount ? localDayOf(r.lastCount.countedAt) : tx('never') },
       ]} />}
       {creating && <FundDialog onClose={() => setCreating(false)} onSaved={funds.reload} />}
       {detail && <FundDetail id={detail} onClose={() => setDetail(null)} onChanged={funds.reload} />}

@@ -11,7 +11,8 @@ export type FilterKey =
 export interface OptionSpec {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'select' | 'date' | 'budget';
+  /** `choice` offers the ids in `DefinitionInfo.choices`. */
+  type: 'text' | 'number' | 'select' | 'date' | 'budget' | 'choice';
   choices: string[];
   defaultValue: string | null;
 }
@@ -57,7 +58,7 @@ export interface ReportRequest {
   options?: Record<string, string>;
 }
 
-export interface ReportColumn { key: string; label: string; type: 'text' | 'date' | 'money' | 'number' | 'percent' }
+export interface ReportColumn { key: string; label: string; type: 'text' | 'note' | 'date' | 'money' | 'number' | 'percent' }
 export interface Drill { reportId: string | null; params: ReportRequest | null; route: string | null }
 export interface ReportRow {
   id: string;
@@ -79,9 +80,10 @@ export interface ReportHeader {
   to: string | null;
   asOf: string | null;
   currency: string | null;
-  basis: string;
-  branches: string[];
-  postingStatus: string;
+  /** These three are null when the figures do not come from the ledger. */
+  basis: string | null;
+  branches: string[] | null;
+  postingStatus: string | null;
   generatedAt: string;
   generatedBy: string | null;
   runId: string;
@@ -97,6 +99,9 @@ export interface ReportResult {
 }
 export interface DefinitionInfo {
   definition: ReportDefinition;
+  /** The preset the report opens with; null for a screen outside the report engine. */
+  defaultPeriod: string | null;
+  choices: Record<string, { id: string; name: string }[]>;
   periodPresets: string[];
   compareOptions: string[];
   layouts: { code: string; name: string; kind: string; isSystem: boolean }[];

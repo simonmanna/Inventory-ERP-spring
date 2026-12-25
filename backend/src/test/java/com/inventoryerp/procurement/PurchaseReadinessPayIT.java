@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.accounting.support.AccountingFixtures;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,7 +29,7 @@ import tools.jackson.databind.JsonNode;
 class PurchaseReadinessPayIT extends AccountingFixtures {
 
     String warehouse;
-    String today = LocalDate.now().toString();
+    String today = demoToday().toString();
 
     @BeforeAll
     void fixtures() {
@@ -83,7 +82,7 @@ class PurchaseReadinessPayIT extends AccountingFixtures {
 
     String demoRate(String ccy, int rate) {
         ok(201, "POST", "/currencies/rates", Map.of("fromCode", ccy, "toCode", baseCurrency(demoOrg), "asOf",
-                LocalDate.now().minusDays(1).toString(), "rate", rate));
+                demoToday().minusDays(1).toString(), "rate", rate));
         return ccy;
     }
 

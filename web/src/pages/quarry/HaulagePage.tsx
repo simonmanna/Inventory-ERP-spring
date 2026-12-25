@@ -10,6 +10,7 @@ import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { DESTINATION_LABEL, SHIFT_LABEL, useDeleteRow, useHaulage, useQuarryLookups, useSaveRow, useTicketSearch, type Haulage } from '@/features/quarry/api';
 import { FormDialog, toOptions, tonnes, type FieldSpec } from './quarry-ui';
+import { localDay } from '@/lib/dates';
 
 /** Haulage face → ROM stockpile / crusher: loads × truck capacity or a weighbridge ticket; pulled into extraction logs. */
 export function HaulagePage() {
@@ -28,7 +29,7 @@ export function HaulagePage() {
     ...(editing && editing !== 'new' && editing.weighbridgeTicketId ? [{ value: editing.weighbridgeTicketId, label: editing.ticketNumber ?? editing.weighbridgeTicketId }] : []),
     ...(tickets.data ?? []).map((t) => ({ value: t.id, label: `${t.ticketNumber} · ${t.registrationPlate} · ${Number(t.netKg) / 1000} t` })),
   ];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const fields: FieldSpec[] = [
     { name: 'siteId', label: tx('Site'), type: 'select', required: true, options: (L?.sites ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })) },
     { name: 'fromZoneId', label: tx('From face / bench'), type: 'select', options: (L?.zones ?? []).map((z) => ({ value: z.id, label: `${z.code} · ${z.name}` })) },

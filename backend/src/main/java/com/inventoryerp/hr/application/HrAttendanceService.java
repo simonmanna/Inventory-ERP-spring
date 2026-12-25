@@ -12,6 +12,7 @@ import com.inventoryerp.hr.domain.HrEmployee;
 import com.inventoryerp.hr.domain.HrShift;
 import com.inventoryerp.hr.domain.HrShiftAssignment;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.application.PosDb;
@@ -235,7 +236,7 @@ public class HrAttendanceService {
     /** Mark a calendar day as approved leave (called inside the leave approval transaction). */
     public void markLeaveDay(String employeeId, Instant date, String notes) {
         String orgId = org();
-        Instant dateStart = date.atOffset(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant dateStart = BusinessZone.day(date).atStartOfDay(ZoneOffset.UTC).toInstant();
         Map<String, Object> existing = dayRow(employeeId, dateStart);
         if (existing != null) {
             hr.update(HrAttendance.class, (String) existing.get("id"), Obj.of("status", "ON_LEAVE",
@@ -260,8 +261,8 @@ public class HrAttendanceService {
                 w.and("date < ?", SqlRows.ts(HrDb.addDays(HrDb.attendanceDay(query.get("to"), tz), 1)));
             }
         }
-        List<Map<String, Object>> rows = w.list("date DESC, \"createdAt\" DESC", HrDb.take(query.get("take"), 50, 200),
-                HrDb.skip(query.get("skip")));
+        int take = HrDb.takeOf(query, 50, 200);
+        List<Map<String, Object>> rows = w.list("date DESC, \"createdAt\" DESC", take, HrDb.skipOf(query, take));
         hr.oneAll(rows, "employee", HrEmployee.class, "employeeId", EMPLOYEE_REF);
         hr.oneAll(rows, "shift", HrShift.class, "shiftId");
         return HrDb.rows(rows, w.count());

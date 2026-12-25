@@ -13,6 +13,7 @@ import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
@@ -48,6 +49,10 @@ import org.springframework.transaction.annotation.Transactional;
  * invoiced ahead of its deliveries (deferred) or delivered ahead of its invoices (accrued), never both. Deliveries that
  * a historical Fleet goods invoice bills outside the sale's invoice links are left out.
  *
+ * <p>{@code D} is never more than can be invoiced, as {@link SalesFulfilmentService#rebuild} bills: once the proof of
+ * delivery is in, what the customer accepted (units damaged, missing or refused are never invoiced); a sale billed as
+ * ordered up to its order; an excess over the order only where it is billed; and what was decided by hand.
+ *
  * <p>The amount is {@code A} × the line's net unit price ({@code lineSubtotal ÷ quantity}, after line and order
  * discounts, without tax) at the sale's rate. The accrual entry (Dr {@code unbilled_receivable} per customer / Cr the
  * revenue account the invoice will use, no VAT) is dated the period end; its mirror is dated the day after; both are
@@ -67,14 +72,16 @@ public class SalesUnbilledAccrualService {
 
     private static final String FIGURES = """
             WITH disp AS (
-                   SELECT dl."sourceLineId" AS lid,
-                          sum(COALESCE(ll."dispatchedQty", 0))
-                          - sum(CASE WHEN COALESCE(t."returnedAt", t."deliveredAt", t."dispatchedAt") < ?
-                                     THEN COALESCE(ll."returnedQty", 0) ELSE 0 END) AS qty
+                   SELECT dl."sourceLineId" AS lid, sum(x.net) AS qty,
+                          sum(CASE WHEN t.status IN ('delivered', 'closed') AND COALESCE(t."deliveredAt", t."dispatchedAt") < ?
+                                   THEN LEAST(COALESCE(ll."billableQty", ll."deliveredQty", 0), x.net)
+                                   ELSE x.net END) AS accepted
                      FROM "FleetLoadLine" ll
                      JOIN "FleetLoad" t ON t.id = ll."loadId"
                      JOIN "FleetDeliveryOrderLine" dl ON dl.id = ll."deliveryOrderLineId"
                      JOIN "FleetDeliveryOrder" fd ON fd.id = dl."deliveryOrderId"
+                    CROSS JOIN LATERAL (SELECT COALESCE(ll."dispatchedQty", 0) - CASE WHEN COALESCE(t."returnedAt",
+                               t."deliveredAt", t."dispatchedAt") < ? THEN COALESCE(ll."returnedQty", 0) ELSE 0 END AS net) x
                     WHERE fd."organizationId" = ? AND fd."sourceType" = 'sales_order' AND fd.status <> 'cancelled'
                       AND t.status IN ('dispatched', 'in_transit', 'delivered', 'closed', 'returned')
                       AND t."dispatchedAt" < ?
@@ -109,8 +116,12 @@ public class SalesUnbilledAccrualService {
                                ELSE d.status::text IN ('posted', 'paid') AND d."issueDate" < ? END
                     GROUP BY 1)
             SELECT l.id, l."orderId", o.number, o."saleType", o."partnerId", p.name AS "partnerName",
-                   o."branchId", l."productId", pr.name AS "productName", l.description, l.quantity, l."lineSubtotal",
+                   o."branchId", br.name AS "branchName", l."productId", pr.name AS "productName", l.description, l.quantity, l."lineSubtotal",
                    o."currencyCode", o."exchangeRate", c."incomeAccountId", disp.qty AS dispatched,
+                   CASE WHEN pr."billingBasis" = 'ordered' OR COALESCE(o."billingPolicy", pr."invoicePolicy") = 'ordered'
+                             THEN LEAST(disp.qty, l.quantity - l."qtyCancelled")
+                        WHEN st."overOrderExcess" = 'absorb' THEN LEAST(disp.accepted, l.quantity - l."qtyCancelled")
+                        ELSE disp.accepted END AS billable, own.quantity AS decided,
                    COALESCE(ret.returned, 0) AS returned, COALESCE(ret.written, 0) AS written,
                    COALESCE(inv.qty, 0) AS invoiced
               FROM disp
@@ -119,8 +130,12 @@ public class SalesUnbilledAccrualService {
               LEFT JOIN ret ON ret.lid = l.id
               LEFT JOIN inv ON inv.lid = l.id
               LEFT JOIN "Partner" p ON p.id = o."partnerId"
+              LEFT JOIN "Branch" br ON br.id = o."branchId"
               LEFT JOIN "Product" pr ON pr.id = l."productId"
               LEFT JOIN "ProductCategory" c ON c.id = pr."categoryId"
+              LEFT JOIN "SalesSettings" st ON st."organizationId" = o."organizationId"
+              LEFT JOIN LATERAL (SELECT f.basis, f.quantity FROM "SalesFulfilmentDecision" f WHERE f."orderLineId" = l.id
+                                    AND f."createdAt" < ? ORDER BY f."createdAt" DESC LIMIT 1) own ON own.basis = 'manual'
              WHERE l."organizationId" = ? AND o."deletedAt" IS NULL AND l."productId" IS NOT NULL
                AND l.quantity > 0 AND l."lineSubtotal" > 0
              ORDER BY o.number, l."sortOrder", l.id""";
@@ -147,7 +162,7 @@ public class SalesUnbilledAccrualService {
 
     /** One sale line's figures as of the period end; {@code quantity} and {@code amount} are what is accrued. */
     record Figure(String orderId, String number, String saleType, String partnerId, String partnerName,
-            String branchId, String lineId, String productId, String description, String revenueAccountId,
+            String branchId, String branchName, String lineId, String productId, String description, String revenueAccountId,
             BigDecimal dispatched, BigDecimal returned, BigDecimal writtenOff, BigDecimal invoiced, BigDecimal quantity,
             String currencyCode, BigDecimal rate, BigDecimal unitAmount, BigDecimal amount) {
 
@@ -158,6 +173,8 @@ public class SalesUnbilledAccrualService {
             m.put("saleType", saleType);
             m.put("partnerId", partnerId);
             m.put("partnerName", partnerName);
+            m.put("branchId", branchId);
+            m.put("branchName", branchName);
             m.put("orderLineId", lineId);
             m.put("productId", productId);
             m.put("description", description);
@@ -166,6 +183,8 @@ public class SalesUnbilledAccrualService {
             m.put("qtyReturned", JsNumbers.js(returned));
             m.put("qtyWrittenOff", JsNumbers.js(writtenOff));
             m.put("qtyInvoiced", JsNumbers.js(invoiced));
+            m.put("qtyNotBillable", JsNumbers.js(dispatched.subtract(returned).subtract(writtenOff).subtract(invoiced)
+                    .subtract(quantity)));
             m.put("quantity", JsNumbers.js(quantity));
             m.put("currencyCode", currencyCode);
             m.put("exchangeRate", JsNumbers.js(rate));
@@ -234,14 +253,16 @@ public class SalesUnbilledAccrualService {
         }
         a.put("lines", db.rows("""
                 SELECT x."orderId", o.number, o."saleType", x."orderLineId", x."partnerId",
-                       p.name AS "partnerName", x."productId", pr.name AS "productName",
+                       p.name AS "partnerName", x."branchId", br.name AS "branchName", x."productId", pr.name AS "productName",
                        l.description, x."revenueAccountId", ac.code AS "revenueAccountCode", x."qtyDispatched",
-                       x."qtyReturned", x."qtyWrittenOff", x."qtyInvoiced", x.quantity, x."currencyCode",
+                       x."qtyReturned", x."qtyWrittenOff", x."qtyInvoiced", x."qtyDispatched" - x."qtyReturned"
+                            - x."qtyWrittenOff" - x."qtyInvoiced" - x.quantity AS "qtyNotBillable", x.quantity, x."currencyCode",
                        x."exchangeRate", x."unitAmount", x.amount, '/sales/orders/' || x."orderId" AS "_route"
                   FROM "SalesUnbilledAccrualLine" x
                   JOIN "SalesOrder" o ON o.id = x."orderId"
                   JOIN "SalesOrderLine" l ON l.id = x."orderLineId"
                   LEFT JOIN "Partner" p ON p.id = x."partnerId"
+                  LEFT JOIN "Branch" br ON br.id = x."branchId"
                   LEFT JOIN "Product" pr ON pr.id = x."productId"
                   LEFT JOIN "Account" ac ON ac.id = x."revenueAccountId"
                  WHERE x."accrualId" = ? AND x."organizationId" = ?
@@ -385,12 +406,15 @@ public class SalesUnbilledAccrualService {
         Map<String, String> revenueAccounts = new HashMap<>();
         List<Figure> out = new ArrayList<>();
         List<Map<String, Object>> problems = new ArrayList<>();
-        for (Map<String, Object> r : raw(FIGURES, end, org(), end, end, end, end, org(), org(), end, end, end, org())) {
+        for (Map<String, Object> r : raw(FIGURES, end, end, org(), end, end, end, end, org(), org(), end, end, end, end,
+                org())) {
             BigDecimal dispatched = dec(r.get("dispatched"));
             BigDecimal returned = dec(r.get("returned"));
             BigDecimal written = dec(r.get("written"));
             BigDecimal invoiced = dec(r.get("invoiced"));
-            BigDecimal qty = dispatched.subtract(returned).subtract(written).subtract(invoiced);
+            boolean decided = r.get("decided") != null;
+            BigDecimal due = (decided ? dispatched : dec(r.get("billable"))).subtract(returned).subtract(written);
+            BigDecimal qty = (decided ? due.min(dec(r.get("decided"))) : due).subtract(invoiced);
             if (qty.signum() <= 0) {
                 continue;
             }
@@ -414,7 +438,8 @@ public class SalesUnbilledAccrualService {
                     k -> determination.incomeAccount(null, category));
             String description = str(r.get("description"));
             out.add(new Figure(str(r.get("orderId")), str(r.get("number")), str(r.get("saleType")),
-                    str(r.get("partnerId")), str(r.get("partnerName")), str(r.get("branchId")), str(r.get("id")),
+                    str(r.get("partnerId")), str(r.get("partnerName")), str(r.get("branchId")), str(r.get("branchName")),
+                    str(r.get("id")),
                     str(r.get("productId")), description == null ? str(r.get("productName")) : description, revenue,
                     dispatched, returned, written, invoiced, qty, ccy == null ? base : ccy, rate, unit, amount));
         }
@@ -450,7 +475,7 @@ public class SalesUnbilledAccrualService {
 
     private static LocalDate date(String value, String field) {
         try {
-            return LocalDate.parse(value.trim().length() > 10 ? value.trim().substring(0, 10) : value.trim());
+            return BusinessZone.date(value.trim());
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a date (YYYY-MM-DD)");
         }

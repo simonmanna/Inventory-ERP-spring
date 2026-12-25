@@ -2,9 +2,6 @@ import { Badge } from '@/components/ui/badge';
 import { tx } from '@/lib/i18n/tx';
 
 /** Shared bits of the advanced planning screens (ADR-S019). */
-export const ymd = (d: Date) => d.toISOString().slice(0, 10);
-export const addDays = (d: Date, days: number) => new Date(d.getTime() + days * 86_400_000);
-
 export const priorityOptions = () => [
   { value: '1', label: tx('Low') }, { value: '2', label: tx('Normal') },
   { value: '3', label: tx('High') }, { value: '4', label: tx('Urgent') },

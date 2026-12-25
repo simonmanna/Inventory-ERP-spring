@@ -6,7 +6,41 @@ import { cartLinePayload } from './cart-payload';
 import { quoteOrderType, type ServiceChargeQuote } from './service-charge';
 import type { QuoteRounding } from './retail-money';
 
-export function useSaleQuote() {
+/** What the company's discount rules make of the cart (`POST /pos/orders/quote`, `authority`). */
+export interface QuoteAuthority {
+  maxDiscountPercent?: number;
+  threshold?: number;
+  discountAmount?: number;
+  thresholdAmount?: number;
+  requiresReason?: boolean;
+  /** A manager has to approve before the sale can be settled. */
+  requiresApproval?: boolean;
+  hasDiscountPermission?: boolean;
+  /**
+   * The lines (from 0, in the order sent) that would be sold below what they cost, where the company wants a manager's
+   * approval and a reason for that. Only which lines: the cost itself is not told to a till.
+   */
+  belowCostLines?: number[];
+}
+
+export interface SaleQuote {
+  total: number;
+  subtotal: number;
+  taxAmount: number;
+  discountTotal: number;
+  pricingVersion: number;
+  /**
+   * One row per line sent, in the same order: the price charged (price list, quantity price, size, add-ons), and for a
+   * price the cashier changed the one before.
+   */
+  baseLines?: Array<{ unitPrice?: number | string | null; originalUnitPrice?: number | null }>;
+  authority?: QuoteAuthority;
+  serviceCharge?: ServiceChargeQuote;
+  rounding?: QuoteRounding;
+}
+
+/** `cashSessionId`: the shift the cart is sold in, which says what stock location the goods come from. */
+export function useSaleQuote(cashSessionId?: string) {
   const cart = useCartStore();
   const organizationId = useAuthStore((s) => s.organization?.id);
   const body = {
@@ -17,10 +51,11 @@ export function useSaleQuote() {
     // R-series: the bill's customer, so the quote has the customer's pricelist prices and tax exemption that the
     // settle applies (without it a wholesale customer's bill was refused with "The price has changed").
     partnerId: cart.customer?.id || undefined,
+    cashSessionId: cashSessionId || undefined,
   };
   return useQuery({
     queryKey: ['pos-sale-quote', organizationId, body],
-    queryFn: async () => (await api.post<{ total: number; subtotal: number; taxAmount: number; discountTotal: number; pricingVersion: number; serviceCharge?: ServiceChargeQuote; rounding?: QuoteRounding }>('/pos/orders/quote', body)).data,
+    queryFn: async () => (await api.post<SaleQuote>('/pos/orders/quote', body)).data,
     enabled: cart.lines.length > 0 && !!organizationId,
     staleTime: 15_000, retry: false,
   });

@@ -126,6 +126,12 @@ object CartEngine {
         return Exact(unit, gross, discount, amount, tax, net.add(tax))
     }
 
+    /** A line as the server books it: its amount without the tax (its share of the order discount off), and the tax. */
+    data class Booked(val subtotal: BigDecimal, val tax: BigDecimal)
+
+    fun booked(line: CartLine, transactionDiscountPercent: Double = 0.0, scale: Int = taxScale): Booked =
+        exact(line, transactionDiscountPercent, scale).let { Booked(it.total.subtract(it.tax), it.tax) }
+
     fun lineTotals(line: CartLine, transactionDiscountPercent: Double = 0.0, scale: Int = taxScale): LineTotals {
         val e = exact(line, transactionDiscountPercent, scale)
         return LineTotals(

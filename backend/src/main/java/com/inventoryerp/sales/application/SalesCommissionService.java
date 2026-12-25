@@ -79,9 +79,12 @@ public class SalesCommissionService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> rules() {
         return db.rows("SELECT r.*, trim(u.\"firstName\" || ' ' || COALESCE(u.\"lastName\", '')) AS \"salespersonName\", t.name AS \"teamName\", c.name AS"
-                + " \"productCategoryName\" FROM \"SalesCommissionRule\" r LEFT JOIN \"User\" u ON u.id = r.\"salespersonId\""
+                + " \"productCategoryName\", pr.name AS \"productName\", pa.name AS \"partnerName\", pc.name AS"
+                + " \"partnerCategoryName\" FROM \"SalesCommissionRule\" r LEFT JOIN \"User\" u ON u.id = r.\"salespersonId\""
                 + " LEFT JOIN \"CrmTeam\" t ON t.id = r.\"teamId\" LEFT JOIN \"ProductCategory\" c ON c.id ="
-                + " r.\"productCategoryId\" WHERE r.\"organizationId\" = ? ORDER BY r.priority DESC, r.name", org());
+                + " r.\"productCategoryId\" LEFT JOIN \"Product\" pr ON pr.id = r.\"productId\" LEFT JOIN \"Partner\" pa ON"
+                + " pa.id = r.\"partnerId\" LEFT JOIN \"PartnerCategory\" pc ON pc.id = r.\"partnerCategoryId\" WHERE"
+                + " r.\"organizationId\" = ? ORDER BY r.priority DESC, r.name", org());
     }
 
     @Transactional
@@ -191,21 +194,39 @@ public class SalesCommissionService {
 
     // ------------------------------------------------------------------ computation
 
-    /** Commission lines of {@code salespersonId} (null = everyone) for {@code [from, to]}. */
+    /**
+     * Commission lines of {@code salespersonId} (null = everyone) for {@code [from, to]}, month by month as the statements
+     * are: the rules in force in the month a line was earned, and tiers that start again with each month.
+     */
     List<Map<String, Object>> compute(String salespersonId, LocalDate from, LocalDate to) {
-        List<Map<String, Object>> rules = db.rows("SELECT * FROM \"SalesCommissionRule\" WHERE \"organizationId\" = ? AND"
-                + " \"isActive\" AND (\"validFrom\" IS NULL OR \"validFrom\" <= ?) AND (\"validTo\" IS NULL OR \"validTo\""
-                + " >= ?) ORDER BY priority DESC", org(), to, from);
-        List<Map<String, Object>> source = new ArrayList<>(revenue.invoiced(from, to));
-        source.addAll(revenue.paid(from, to));
+        return compute(salespersonId, from, to, l -> true);
+    }
+
+    /** {@link #compute(String, LocalDate, LocalDate)} on the revenue lines {@code of} takes; tiers still run over all. */
+    List<Map<String, Object>> compute(String salespersonId, LocalDate from, LocalDate to,
+            java.util.function.Predicate<Map<String, Object>> of) {
+        List<Map<String, Object>> active = db.rows("SELECT * FROM \"SalesCommissionRule\" WHERE \"organizationId\" = ? AND"
+                + " \"isActive\" ORDER BY priority DESC", org());
+        // what was sold earlier in the first month is part of its tiers
+        LocalDate first = from.withDayOfMonth(1);
+        List<Map<String, Object>> source = new ArrayList<>();
+        if (pays(active, "invoiced")) {
+            source.addAll(revenue.invoiced(first, to));
+        }
+        if (pays(active, "paid")) {
+            source.addAll(revenue.paid(first, to));
+        }
         List<Map<String, Object>> out = new ArrayList<>();
+        Map<LocalDate, List<Map<String, Object>>> inForce = new LinkedHashMap<>();
         Map<String, BigDecimal> running = new LinkedHashMap<>();
         for (Map<String, Object> l : source) {
             String sp = str(l.get("salespersonId"));
             if (sp == null) {
                 continue;
             }
-            Map<String, Object> rule = best(rules, l);
+            LocalDate earned = SalesReportKit.asDate(l.get("earnedOn"));
+            LocalDate month = earned.withDayOfMonth(1);
+            Map<String, Object> rule = best(inForce.computeIfAbsent(month, m -> inForce(active, m)), l);
             if (rule == null || !rule.get("basis").equals(l.get("basis"))) {
                 continue;
             }
@@ -215,9 +236,12 @@ public class SalesCommissionService {
             BigDecimal rate = dec(rule.get("rate"));
             BigDecimal amount = switch (str(rule.get("method"))) {
                 case "per_unit" -> qty.multiply(rate);
-                case "percent_margin" -> tiered(rule, margin, rate, running, sp);
-                default -> tiered(rule, rev, rate, running, sp);
+                case "percent_margin" -> tiered(rule, margin, rate, running, month + "|" + sp);
+                default -> tiered(rule, rev, rate, running, month + "|" + sp);
             };
+            if (earned.isBefore(from) || !of.test(l)) {
+                continue;
+            }
             for (Map<String, Object> share : shares(rule, sp, amount)) {
                 String earner = str(share.get("salespersonId"));
                 if (salespersonId != null && !salespersonId.equals(earner)) {
@@ -229,7 +253,19 @@ public class SalesCommissionService {
         return out;
     }
 
-    /** SG-11: the amount, at the rate or through the rule's marginal tiers on this salesperson's running total. */
+    /** Whether one of {@code rules} pays on {@code basis}; the lines of the other are not worth reading. */
+    private static boolean pays(List<Map<String, Object>> rules, String basis) {
+        return rules.stream().anyMatch(r -> basis.equals(r.get("basis")));
+    }
+
+    /** Those of {@code rules} that are valid on some day of the month that starts on {@code month}. */
+    private static List<Map<String, Object>> inForce(List<Map<String, Object>> rules, LocalDate month) {
+        LocalDate last = month.plusMonths(1).minusDays(1);
+        return rules.stream().filter(r -> (r.get("validFrom") == null || !SalesReportKit.asDate(r.get("validFrom")).isAfter(last))
+                && (r.get("validTo") == null || !SalesReportKit.asDate(r.get("validTo")).isBefore(month))).toList();
+    }
+
+    /** SG-11: the amount, at the rate or through the rule's marginal tiers on this salesperson's running total of the month. */
     private static BigDecimal tiered(Map<String, Object> rule, BigDecimal base, BigDecimal rate, Map<String, BigDecimal> running, String sp) {
         List<Map<String, Object>> tiers = tierList(rule.get("tiers"));
         if (tiers.isEmpty()) {
@@ -344,10 +380,10 @@ public class SalesCommissionService {
 
     static LocalDate month(String month) {
         if (blank(month)) {
-            return LocalDate.now(BusinessZone.get()).withDayOfMonth(1);
+            return BusinessZone.today().withDayOfMonth(1);
         }
         try {
-            return LocalDate.parse(month.length() == 7 ? month + "-01" : month.substring(0, 10)).withDayOfMonth(1);
+            return BusinessZone.date(month.length() == 7 ? month + "-01" : month).withDayOfMonth(1);
         } catch (RuntimeException e) {
             throw ApiException.badRequest("Invalid month: " + month);
         }
@@ -399,7 +435,7 @@ public class SalesCommissionService {
 
     /**
      * Draft statements of {@code month} for {@code salespersonId} (or every salesperson with commission lines). An
-     * existing draft of the month is recomputed; an approved one is left alone.
+     * existing draft of the month is recomputed, also when nothing it was made of is left; an approved one is left alone.
      */
     @Transactional
     public List<Map<String, Object>> generate(String month, String salespersonId) {
@@ -411,6 +447,10 @@ public class SalesCommissionService {
             people.add(salespersonId);
         }
         lines.forEach(l -> people.add(str(l.get("salespersonId"))));
+        if (salespersonId == null) {
+            db.rows("SELECT \"salespersonId\" FROM \"CommissionStatement\" WHERE \"organizationId\" = ? AND \"periodStart\" = ?"
+                    + " AND status = 'draft' ORDER BY number", org(), from).forEach(s -> people.add(str(s.get("salespersonId"))));
+        }
         // SG-11: whoever ended a period negative carries it into the next statement, even with no sales this month.
         for (Map<String, Object> c : db.rows(UNCONSUMED_CARRY, org(), from)) {
             if (salespersonId == null || salespersonId.equals(c.get("salespersonId"))) {
@@ -598,25 +638,13 @@ public class SalesCommissionService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> targets(String month) {
-        List<Object> params = new ArrayList<>(List.of(org()));
-        String filter = "";
-        if (!blank(month)) {
-            filter = " AND t.month <= ? AND COALESCE(t.\"periodEnd\", (t.month + interval '1 month' - interval '1 day')::date) >= ?";
-            params.add(month(month).plusMonths(1).minusDays(1));
-            params.add(month(month));
-        }
-        return db.rows("SELECT t.*, trim(u.\"firstName\" || ' ' || COALESCE(u.\"lastName\", '')) AS \"salespersonName\", tm.name AS \"teamName\", b.name AS"
-                + " \"branchName\", c.name AS \"productCategoryName\" FROM \"SalesTarget\" t LEFT JOIN \"User\" u ON u.id ="
-                + " t.\"salespersonId\" LEFT JOIN \"CrmTeam\" tm ON tm.id = t.\"teamId\" LEFT JOIN \"Branch\" b ON b.id ="
-                + " t.\"branchId\" LEFT JOIN \"ProductCategory\" c ON c.id = t.\"productCategoryId\" WHERE"
-                + " t.\"organizationId\" = ?" + filter + " ORDER BY t.month DESC, trim(u.\"firstName\" || ' ' || COALESCE(u.\"lastName\", '')), tm.name", params);
+        LocalDate from = blank(month) ? null : month(month);
+        return targetsSvc.list(from, from == null ? null : from.plusMonths(1).minusDays(1));
     }
 
     @Transactional
     public Map<String, Object> saveTarget(String id, Map<String, Object> in) {
-        if (id != null) {
-            db.require("SalesTarget", id, "Sales target not found");
-        }
+        Map<String, Object> now = id == null ? Map.of() : db.require("SalesTarget", id, "Sales target not found");
         Map<String, Object> d = new LinkedHashMap<>();
         if (id == null || in.containsKey("month") || in.containsKey("periodStart")) {
             String period = str(in.get("periodType"));
@@ -626,17 +654,22 @@ public class SalesCommissionService {
             }
             if (in.containsKey("periodEnd")) {
                 d.put("periodEnd", SalesDb.date(str(in.get("periodEnd"))));
+            } else if (id != null && !"custom".equals(d.getOrDefault("periodType", now.get("periodType")))) {
+                d.put("periodEnd", null); // a week, month, quarter or year ends by itself, wherever it is moved to
             }
         }
         if (in.containsKey("metric")) {
             d.put("metric", str(in.get("metric")));
         }
         SalesTargetService.validate(d);
+        SalesTargetService.validatePeriod(now, d);
         for (String k : List.of("salespersonId", "teamId", "branchId", "productCategoryId")) {
             if (in.containsKey(k)) {
                 d.put(k, blank(str(in.get(k))) ? null : str(in.get(k)));
             }
         }
+        SalesTargetService.validateScope(d.containsKey("metric") ? d.get("metric") : now.getOrDefault("metric", "revenue"),
+                d.containsKey("productCategoryId") ? d.get("productCategoryId") : now.get("productCategoryId"));
         if (id == null || in.containsKey("amount")) {
             BigDecimal amount = dec(in.get("amount"));
             if (in.get("amount") == null || amount.signum() < 0) {
@@ -647,7 +680,7 @@ public class SalesCommissionService {
         if (in.containsKey("quantity")) {
             d.put("quantity", SalesDb.decOrNull(in.get("quantity")));
         }
-        Map<String, Object> row = id == null ? db.insert("SalesTarget", d) : db.patch("SalesTarget", id, d, false);
+        Map<String, Object> row = id == null ? db.insert("SalesTarget", d) : db.patch("SalesTarget", id, d, true);
         audit.recordWithCommand(AuditInput.of("SalesTarget", str(row.get("id")), id == null ? "create" : "update", null,
                 Obj.of("fields", d.keySet())));
         return row;

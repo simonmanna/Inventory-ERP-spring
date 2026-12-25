@@ -1,6 +1,6 @@
 // R-series retail line dialogs: serial capture for serial-tracked products and the price override (price + reason).
 import React, { useEffect, useRef, useState } from 'react';
-import { Barcode, Tag } from 'lucide-react';
+import { Barcode, StickyNote, Tag } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -70,7 +70,35 @@ export const SerialCaptureDialog: React.FC<SerialProps> = ({ request, onDone, on
   );
 };
 
-const PRICE_REASONS = ['Damaged item', 'Price match', 'Shelf price differs', 'Clearance'];
+/** A note on a cart line, printed on the receipt. */
+export const LineNoteDialog: React.FC<{
+  line: { lineId: string; name: string; note?: string } | null;
+  onClose: () => void;
+  onApply: (lineId: string, note: string) => void;
+}> = ({ line, onClose, onApply }) => {
+  const [note, setNote] = useState('');
+  useEffect(() => { setNote(line?.note ?? ''); }, [line]);
+  if (!line) return null;
+  const save = () => { onApply(line.lineId, note.trim()); onClose(); };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-[420px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><StickyNote className="h-4 w-4 text-amber-600" /> {tx('Note')}</DialogTitle>
+          <DialogDescription>{line.name}</DialogDescription>
+        </DialogHeader>
+        <Input autoFocus maxLength={200} value={note} aria-label={tx('Note')} onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } }} />
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
+          <Button onClick={save}>{tx('Save')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+const priceReasons = () => [tx('Damaged item'), tx('Price match'), tx('Shelf price differs'), tx('Clearance')];
 
 interface PriceProps {
   line: { lineId: string; name: string; unitPrice: number } | null;
@@ -102,9 +130,9 @@ export const PriceOverrideDialog: React.FC<PriceProps> = ({ line, onClose, onApp
           <div>
             <Label htmlFor="override-reason">{tx('Reason')}</Label>
             <div className="flex flex-wrap gap-1.5 mb-1.5">
-              {PRICE_REASONS.map((r) => (
+              {priceReasons().map((r) => (
                 <button key={r} type="button" className="rounded-full border px-2.5 py-1 text-xs hover:bg-slate-50"
-                  onClick={() => setReason(tx(r))}>{tx(r)}</button>
+                  onClick={() => setReason(r)}>{r}</button>
               ))}
             </div>
             <Input id="override-reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)}

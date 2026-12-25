@@ -16,9 +16,10 @@ import { errMsg, useCostComponents, useLandedCostReport, useSaveCostComponent, t
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock, localDay } from '@/lib/dates';
 
-const yearStart = () => `${new Date().getFullYear()}-01-01`;
-const today = () => new Date().toISOString().slice(0, 10);
+const yearStart = () => `${companyClock().getFullYear()}-01-01`;
+const today = () => localDay();
 
 /** Landed cost reports and the cost component master (ADR-S007 §7). */
 export function LandedCostReportsPage() {

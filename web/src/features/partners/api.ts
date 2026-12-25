@@ -93,6 +93,8 @@ export interface CustomerStatement {
   available: number | null;
   /** Manual block on new credit sales (Partner.creditHold). */
   creditHold: boolean;
+  /** Owed from before the move to this ERP and in no other figure until it is finished; only when there is any. */
+  oldDebts?: number;
   entries: CustomerStatementEntry[];
 }
 
@@ -113,9 +115,10 @@ export function useCustomerStatement(partnerId: string | undefined) {
  * level. Typing it as `{ total: number }` made `data.total` permanently
  * `undefined`, so the tile rendered blank without ever erroring.
  */
-export function usePartnerStats() {
+export function usePartnerStats(enabled = true) {
   return useQuery({
     queryKey: ['partners-stats'],
+    enabled,
     queryFn: async () =>
       (await api.get<PaginatedResult<Partner>>('/partners', { params: { page: 1, pageSize: 1 } })).data,
   });
@@ -327,6 +330,8 @@ export interface FollowupLine {
   dueDate: string | null;
   balance: number;
   company: string | null;
+  /** From the old books, and waiting until the move to this ERP is finished: nobody is reminded of it before. */
+  oldDebt?: boolean;
 }
 
 export interface PartnerFollowup {
@@ -343,6 +348,8 @@ export interface PartnerFollowup {
   amountOverdue: number;
   oldestDueDate: string | null;
   daysOverdue: number;
+  /** How much of the amount due waits like that; absent without any. */
+  oldDebts?: number;
   promise: { id: string; amount: number; promisedDate: string; notes: string | null } | null;
   lines: FollowupLine[];
 }

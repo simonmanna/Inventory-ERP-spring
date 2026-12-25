@@ -14,6 +14,7 @@ import { shopFloorRoutes } from '@/pages/manufacturing/shop-floor/routes';
 import { planningBoardRoutes } from '@/pages/manufacturing/planning-board/routes';
 import { mfgCostingRoutes } from '@/pages/manufacturing/costing/routes';
 import { plmRoutes } from '@/pages/manufacturing/plm/routes';
+import { performanceRoutes } from '@/pages/performance/routes';
 import { RequirePermission } from '@/components/require-permission';
 import { RequireReport } from '@/components/require-report';
 import { PERMISSIONS } from '@erp/shared';
@@ -22,10 +23,12 @@ import { qualityRoutes } from '@/pages/quality/routes';
 import { qualityControlRoutes } from '@/pages/quality-control/routes';
 import { quarryRoutes } from '@/pages/quarry/routes';
 import { analyticsRoutes } from '@/pages/analytics/routes';
+import { decisionRoutes } from '@/pages/decision/routes';
 import { crushingRoutes } from '@/pages/crushing/routes';
 import { processingRoutes } from '@/pages/processing/routes';
 import { driverRoutes } from '@/pages/driver/routes';
 import { portalRoutes } from '@/pages/portal/routes';
+import { OPENING_ENTRY_PERMISSIONS } from '@/features/opening-balances/api';
 import { AI_OPS_PATH, AI_OPS_ROUTE_PERMISSIONS } from '@/pages/ai-operations/access';
 import { AiOperationsRedirect } from '@/pages/ai-operations/AiOperationsRedirect';
 
@@ -139,6 +142,7 @@ const TrialBalancePage = lazy(() => import('@/pages/accounting/trial-balance').t
 const BudgetsPage = lazy(() => import('@/pages/accounting/budgets').then((m) => ({ default: m.BudgetsPage })));
 const BudgetDetailPage = lazy(() => import('@/pages/accounting/budget-detail').then((m) => ({ default: m.BudgetDetailPage })));
 const OpeningBalancesPage = lazy(() => import('@/pages/accounting/opening-balances').then((m) => ({ default: m.OpeningBalancesPage })));
+const OpeningBalanceEntryPage = lazy(() => import('@/pages/accounting/opening-balance-entry').then((m) => ({ default: m.OpeningBalanceEntryPage })));
 const TaxReportPage = lazy(() => import('@/pages/accounting/tax-report').then((m) => ({ default: m.TaxReportPage })));
 const FxTreasuryPage = lazy(() => import('@/pages/accounting/fx-treasury'));
 const FxReportPage = lazy(() => import('@/pages/accounting/fx-report'));
@@ -217,6 +221,7 @@ const SerialLookupPage = lazy(() => import('@/pages/inventory/SerialLookupPage')
 const ProductImportPage = lazy(() => import('@/pages/products/ProductImportPage'));
 const CountSheetPrintPage = lazy(() => import('@/pages/inventory/CountSheetPrintPage'));
 const StockAdjustmentsPage = lazy(() => import('@/pages/inventory/StockAdjustmentsPage').then((m) => ({ default: m.StockAdjustmentsPage })));
+const StockOutsPage = lazy(() => import('@/pages/inventory/StockOutsPage').then((m) => ({ default: m.StockOutsPage })));
 const WastePage = lazy(() => import('@/pages/inventory/WastePage').then((m) => ({ default: m.WastePage })));
 const StockTransfersPage = lazy(() => import('@/pages/inventory/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
 const InventoryCountPage = lazy(() => import('@/pages/inventory/InventoryCountPage').then((m) => ({ default: m.InventoryCountPage })));
@@ -249,6 +254,8 @@ const HrDashboardPage = lazy(() => import('@/pages/hr/HrDashboardPage').then((m)
 const HrEmployeesPage = lazy(() => import('@/pages/hr/HrEmployeesPage').then((m) => ({ default: m.HrEmployeesPage })));
 const HrEmployeeDetailPage = lazy(() => import('@/pages/hr/HrEmployeeDetailPage').then((m) => ({ default: m.HrEmployeeDetailPage })));
 const HrDepartmentsPage = lazy(() => import('@/pages/hr/HrDepartmentsPage').then((m) => ({ default: m.HrDepartmentsPage })));
+const HrTeamsPage = lazy(() => import('@/pages/hr/HrTeamsPage').then((m) => ({ default: m.HrTeamsPage })));
+const HrAttendanceCheckPage = lazy(() => import('@/pages/hr/HrAttendanceCheckPage').then((m) => ({ default: m.HrAttendanceCheckPage })));
 const HrPositionsPage = lazy(() => import('@/pages/hr/HrPositionsPage').then((m) => ({ default: m.HrPositionsPage })));
 const HrShiftsPage = lazy(() => import('@/pages/hr/HrShiftsPage').then((m) => ({ default: m.HrShiftsPage })));
 const HrAttendancePage = lazy(() => import('@/pages/hr/HrAttendancePage').then((m) => ({ default: m.HrAttendancePage })));
@@ -325,6 +332,7 @@ const TaskEditPage = lazy(() => import('@/pages/tasks/TaskEditPage').then((m) =>
 const SharePage = lazy(() => import('@/pages/public/SharePage').then((m) => ({ default: m.SharePage })));
 const PublicQuotePage = lazy(() => import('@/pages/public/PublicQuotePage').then((m) => ({ default: m.PublicQuotePage })));
 const PublicLeadFormPage = lazy(() => import('@/pages/public/PublicLeadFormPage').then((m) => ({ default: m.PublicLeadFormPage })));
+const PublicOptOutPage = lazy(() => import('@/pages/public/PublicOptOutPage').then((m) => ({ default: m.PublicOptOutPage })));
 
 const appRoutes = (
   <>
@@ -338,9 +346,13 @@ const appRoutes = (
         <Route path="/share/:token" element={<SharePage />} />
         <Route path="/q/:token" element={<PublicQuotePage />} />
         <Route path="/forms/lead/:formKey" element={<PublicLeadFormPage />} />
+        {/* Opt-out link of a marketing message (ADR-S109) — token-authorized, no staff login. */}
+        <Route path="/u/:token" element={<PublicOptOutPage />} />
         <Route element={<ProtectedRoute />}>
           {/* KDS — full-screen kitchen monitor, chrome-less (no sidebar/header). */}
           <Route path="/pos/kds" element={<KdsPage />} />
+          {/* POS customer display — second monitor / pole display: the customer never sees the staff menu. */}
+          <Route path="/pos/display" element={<DisplayPage />} />
           {/* Driver web app (DRIVER-1) — phone shell, no sidebar. */}
           {driverRoutes}
           {/* Customer portal (PORTAL-1) — customers never see the staff shell. */}
@@ -358,8 +370,6 @@ const appRoutes = (
             {/* POS Dashboard — the sales/KPI dashboard, reachable from the Point of Sale menu. */}
             <Route path="/pos/dashboard" element={<DashboardPage />} />
             <Route path="/pos/settings" element={<RequirePermission permission={PERMISSIONS.setting.update}><PosSettingsPage /></RequirePermission>} />
-            {/* POS customer display — second monitor / pole display, no shell. */}
-            <Route path="/pos/display" element={<DisplayPage />} />
             {/* KDS station configuration (admin, inside the shell). */}
             <Route path="/pos/kitchen-stations" element={<KitchenStationsPage />} />
             <Route path="/pos/printers" element={<PrintersPage />} />
@@ -444,7 +454,7 @@ const appRoutes = (
             {/* Static segments must stay ahead of /accounts/:id. */}
             <Route path="/accounts/categories" element={<RequirePermission permission={PERMISSIONS.accountCategory.read}><AccountCategoriesPage /></RequirePermission>} />
             <Route path="/accounts/:id" element={<RequirePermission permission={PERMISSIONS.account.read}><AccountDetailPage /></RequirePermission>} />
-            {/* Money & Accounts — overview keeps the old /accounts/cash-accounts URL. */}
+            {/* Cash and Banks — overview keeps the old /accounts/cash-accounts URL. */}
             <Route path="/accounts/cash-accounts" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyOverviewPage /></RequirePermission>} />
             <Route path="/accounts/cash-accounts/accounts" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyAccountsPage /></RequirePermission>} />
             <Route path="/accounts/cash-accounts/activity" element={<RequirePermission permission={PERMISSIONS.account.read}><MoneyActivityPage /></RequirePermission>} />
@@ -470,7 +480,8 @@ const appRoutes = (
             <Route path="/trial-balance" element={<RequireReport reportId="accounting.trial-balance"><TrialBalancePage /></RequireReport>} />
             <Route path="/budgets" element={<RequirePermission permission={PERMISSIONS.budget.read}><BudgetsPage /></RequirePermission>} />
             <Route path="/budgets/:id" element={<RequirePermission permission={PERMISSIONS.budget.read}><BudgetDetailPage /></RequirePermission>} />
-            <Route path="/opening-balances" element={<RequirePermission permission={PERMISSIONS.openingBalance.read}><OpeningBalancesPage /></RequirePermission>} />
+            <Route path="/opening-balances" element={<RequirePermission permission={OPENING_ENTRY_PERMISSIONS}><OpeningBalancesPage /></RequirePermission>} />
+            <Route path="/opening-balances/:id" element={<RequirePermission permission={OPENING_ENTRY_PERMISSIONS}><OpeningBalanceEntryPage /></RequirePermission>} />
             <Route path="/tax-report" element={<RequirePermission permission={PERMISSIONS.report.accounting}><TaxReportPage /></RequirePermission>} />
             <Route path="/reports/sales-analysis" element={<RequirePermission permission={PERMISSIONS.report.ar}><SalesAnalysisPage /></RequirePermission>} />
             <Route path="/reports/branches" element={<RequirePermission permission={PERMISSIONS.report.accounting}><BranchPerformancePage /></RequirePermission>} />
@@ -590,6 +601,7 @@ const appRoutes = (
             <Route path="/inventory/items/:productId" element={<RequirePermission permission={PERMISSIONS.inventory.read}><InventoryDetailPage /></RequirePermission>} />
             <Route path="/inventory/serial-lookup" element={<RequirePermission permission={PERMISSIONS.inventory.read}><SerialLookupPage /></RequirePermission>} />
             <Route path="/inventory/adjustments" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockAdjustmentsPage /></RequirePermission>} />
+            <Route path="/inventory/stock-outs" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockOutsPage /></RequirePermission>} />
             <Route path="/inventory/waste" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><WastePage /></RequirePermission>} />
             <Route path="/inventory/transfers" element={<RequirePermission permission={PERMISSIONS.inventoryDoc.read}><StockTransfersPage /></RequirePermission>} />
             <Route path="/inventory/reports" element={<RequireReport reportId="inventory.reports"><InventoryReportsPage /></RequireReport>} />
@@ -619,6 +631,7 @@ const appRoutes = (
             {quarryRoutes}
             {/* Management dashboards (ADR-S020) — screens in pages/analytics/routes.tsx */}
             {analyticsRoutes}
+            {decisionRoutes}
             {/* Repair & Maintenance — static segments before /repair/orders/:id */}
             <Route path="/repair" element={<RepairDashboardPage />} />
             <Route path="/repair/orders" element={<RepairOrdersPage />} />
@@ -631,6 +644,8 @@ const appRoutes = (
             <Route path="/repair/contracts" element={<RepairContractsPage />} />
             <Route path="/repair/reports" element={<RequireReport reportId="repair.reports"><RepairReportsPage /></RequireReport>} />
 
+            {/* Performance and goals (ADR-S104) */}
+            {performanceRoutes}
             {/* Workforce Management (HR) — static segments before /hr/employees/:id */}
             <Route path="/hr" element={<HrDashboardPage />} />
             {/* Self-service and team live under /hr but must precede the
@@ -655,7 +670,9 @@ const appRoutes = (
             <Route path="/hr/employees" element={<HrEmployeesPage />} />
             <Route path="/hr/employees/:id" element={<HrEmployeeDetailPage />} />
             <Route path="/hr/departments" element={<HrDepartmentsPage />} />
+            <Route path="/hr/teams" element={<HrTeamsPage />} />
             <Route path="/hr/positions" element={<HrPositionsPage />} />
+            <Route path="/hr/attendance/check" element={<HrAttendanceCheckPage />} />
             <Route path="/hr/shifts" element={<HrShiftsPage />} />
             <Route path="/hr/attendance" element={<HrAttendancePage />} />
             <Route path="/hr/timesheets" element={<HrTimesheetsPage />} />

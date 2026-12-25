@@ -197,7 +197,7 @@ public class SalesRebateService {
     @Transactional
     @SuppressWarnings("unchecked")
     public Map<String, Object> accrue(LocalDate asOf) {
-        LocalDate on = asOf == null ? LocalDate.now(BusinessZone.get()) : asOf;
+        LocalDate on = asOf == null ? BusinessZone.today() : asOf;
         List<Map<String, Object>> touched = new ArrayList<>();
         BigDecimal posted = BigDecimal.ZERO;
         for (Map<String, Object> p : db.rows("SELECT * FROM \"RebateProgram\" WHERE \"organizationId\" = ? AND status ="
@@ -347,7 +347,7 @@ public class SalesRebateService {
         if ("settled".equals(a.get("status"))) {
             throw ApiException.badRequest("Rebate accrual is already settled");
         }
-        if (!((LocalDate) a.get("periodEnd")).isBefore(LocalDate.now(BusinessZone.get()))) {
+        if (!((LocalDate) a.get("periodEnd")).isBefore(BusinessZone.today())) {
             throw ApiException.badRequest("Rebate period has not ended yet");
         }
         BigDecimal amount = dec(a.get("amount"));
@@ -369,7 +369,7 @@ public class SalesRebateService {
                 ? LineInput.of(null, accrualAccount(), desc, BigDecimal.ONE, amount, BigDecimal.ZERO, null, null)
                 : new LineInput(null, null, null, null, accrualAccount(), desc, BigDecimal.ONE, amount, BigDecimal.ZERO,
                         null, null, null, "manual", taxId, null, true);
-        Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(a.get("partnerId")), LocalDate.now(BusinessZone.get())
+        Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(a.get("partnerId")), BusinessZone.today()
                 .toString(), null, "REBATE", desc, open == null ? null : str(open.get("id")), List.of(line)), new SourceRef.CreditFor(open == null ? null : str(open.get("id")), "sales"));
         String cnId = str(cn.get("id"));
         creditNotes.post(cnId, "none");
@@ -380,7 +380,7 @@ public class SalesRebateService {
                     cnId, org()).get("taxAmount")).setScale(2, RoundingMode.HALF_UP);
             if (tax.signum() > 0) {
                 String vatDesc = "Rebate VAT recovered · " + desc;
-                posting.post(new PostingRequest("GEN", LocalDate.now(BusinessZone.get()).atStartOfDay(BusinessZone.get())
+                posting.post(new PostingRequest("GEN", BusinessZone.today().atStartOfDay(BusinessZone.get())
                         .toInstant(), vatDesc, null, null, "rebate_accrual", accrualId, null, "rebate_vat:" + accrualId,
                         null, null, null, List.of(new Line(accrualAccount(), tax, null, str(a.get("partnerId")), vatDesc,
                                 null, null, null), new Line(rebateAccount(), null, tax, str(a.get("partnerId")), vatDesc,

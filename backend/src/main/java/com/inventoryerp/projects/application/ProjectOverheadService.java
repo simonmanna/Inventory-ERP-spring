@@ -9,6 +9,7 @@ import com.inventoryerp.accounting.application.CostingReversals;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -341,7 +342,7 @@ public class ProjectOverheadService {
         }
         try {
             YearMonth ym = YearMonth.parse(v.trim().length() > 7 ? v.trim().substring(0, 7) : v.trim());
-            if (ym.isAfter(YearMonth.now(ZoneOffset.UTC))) {
+            if (ym.isAfter(YearMonth.from(BusinessZone.today()))) {
                 throw ApiException.badRequest("period cannot be in the future");
             }
             return ym;

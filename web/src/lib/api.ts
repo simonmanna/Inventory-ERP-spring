@@ -1,5 +1,5 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios';
-import { useAuthStore } from '@/stores/auth.store';
+import { useAuthStore, type SessionOrganization } from '@/stores/auth.store';
 import { getPosToken, posSessionRevoked } from '@/features/pos/pos-session';
 import { toast } from 'sonner';
 import { notify } from '@/lib/notify';
@@ -108,6 +108,8 @@ function needsConnectionError(config: AxiosRequestConfig): AxiosError {
 }
 
 api.interceptors.request.use((config) => {
+  // With the JSON default above, axios would turn a form into JSON and lose the file in it.
+  if (config.data instanceof FormData) config.headers['Content-Type'] = 'multipart/form-data';
   const token = useAuthStore.getState().accessToken;
   if (token) {
     config.headers = config.headers ?? {};
@@ -116,7 +118,8 @@ api.interceptors.request.use((config) => {
   // Attribute POS requests to the cashier who PINned in (the backend overrides
   // the request identity from this token; the bearer JWT still bounds the org).
   const posToken = getPosToken();
-  if (posToken) {
+  // `false`: the request is about the login itself (its password), whoever is signed in at the till.
+  if (posToken && config.headers?.['X-Pos-User'] !== false) {
     config.headers = config.headers ?? {};
     config.headers['X-Pos-User'] = posToken;
   }
@@ -142,21 +145,51 @@ api.interceptors.request.use((config) => {
 });
 
 // ---- Automatic refresh on 401 (single-flight) ----
-let refreshing: Promise<string | null> | null = null;
+let refreshing: Promise<string | null | undefined> | null = null;
 
-async function refresh(): Promise<string | null> {
+/** When an access token runs out. */
+const runsOut = (jwt: string): number => JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp;
+
+/**
+ * The tabs of one browser share a session, and a refresh token works once: what another tab has renewed is this tab's
+ * too. Presenting the used token instead signed out the till beside a page with reports, a quarter of an hour later.
+ */
+function renewedElsewhere(): string | null {
+  try {
+    const { state } = JSON.parse(localStorage.getItem('cafe-pos-auth')!);
+    const { accessToken, user, setTokens } = useAuthStore.getState();
+    if (!state.refreshToken || state.user?.id !== user?.id || !(runsOut(state.accessToken) > runsOut(accessToken!))) return null;
+    setTokens(state.accessToken, state.refreshToken);
+    return state.accessToken;
+  } catch {
+    return null; // nothing saved, or signed out here or there
+  }
+}
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === 'cafe-pos-auth') renewedElsewhere(); });
+
+/** The new access token; `null` when the session is over; `undefined` when the server could not be asked. */
+async function refresh(): Promise<string | null | undefined> {
   const refreshToken = useAuthStore.getState().refreshToken;
   if (!refreshToken) return null;
+  const renewed = renewedElsewhere();
+  if (renewed) return renewed;
   try {
-    const res = await axios.post<{ accessToken: string; refreshToken: string }>(
+    const res = await axios.post<{ accessToken: string; refreshToken: string; organization?: SessionOrganization }>(
       `${baseURL}/auth/refresh`,
       { refreshToken },
     );
-    useAuthStore.getState().setTokens(res.data.accessToken, res.data.refreshToken);
+    const { organization, setOrganization, setTokens } = useAuthStore.getState();
+    setTokens(res.data.accessToken, res.data.refreshToken);
+    // Its time zone or currency can have changed since sign-in.
+    if (res.data.organization) setOrganization({ ...organization, ...res.data.organization });
     return res.data.accessToken;
-  } catch {
-    useAuthStore.getState().clear();
-    return null;
+  } catch (e) {
+    // Only the server's own refusal ends the session: not a lost connection, nor a server that is starting or busy.
+    if (![400, 401, 403].includes(Number((e as AxiosError).response?.status))) return undefined;
+    await new Promise((later) => setTimeout(later, 1000)); // another tab may have asked at the same moment
+    const token = renewedElsewhere();
+    if (!token) useAuthStore.getState().clear();
+    return token;
   }
 }
 
@@ -176,6 +209,14 @@ function noteLicenceHeaders(headers: unknown): void {
   if (warning) useLicenseStore.getState().noteWarning(warning);
 }
 
+/**
+ * The web server in front of the API answers with a page of its own while the API is down or starting (502, 503, 504);
+ * the API itself answers JSON. That is no answer at all: the till sells offline, as without a connection.
+ */
+function answeredByGateway({ response }: AxiosError): boolean {
+  return Number(response?.status) >= 502 && !String(response?.headers?.['content-type'] ?? '').includes('json');
+}
+
 api.interceptors.response.use(
   (r) => { noteServerReachable(); noteLicenceHeaders(r.headers); return r; },
   async (err: AxiosError) => {
@@ -186,7 +227,8 @@ api.interceptors.response.use(
       (err as AxiosError & { notified?: boolean }).notified = true;
       throw err;
     }
-    const status = err.response?.status;
+    if (answeredByGateway(err)) err.response = undefined;
+    let status = err.response?.status;
     // The server answered — whatever it said, it is up.
     if (status) noteServerReachable();
     const original = err.config as (AxiosRequestConfig & { _retry?: boolean }) | undefined;
@@ -198,12 +240,14 @@ api.interceptors.response.use(
       notify.error((err.response?.data as any)?.message || tx('This cashier can no longer use the POS.'));
       throw err;
     }
-    // A 401 for a wrong PIN (manager override, approval, void/refund with a manager PIN) is an answer about the PIN,
-    // not an expired access token: refreshing and re-sending it would count a second failed attempt against the
-    // manager's lockout and hide the real message.
-    const pinRequest = !!original && (original.url?.includes('/pos/override') === true
-      || (typeof original.data === 'string' && /"(managerPin|overridePin|incomingPin|pin)"\s*:/.test(original.data)));
-    if (status === 401 && original && !original._retry && !original.url?.includes('/auth/') && !pinRequest) {
+    // A 401 for a wrong PIN (sign-in, manager override, approval, void/refund with a manager PIN) is an answer about the
+    // PIN, not an expired access token: refreshing and re-sending it would count a second failed attempt against the
+    // lockout and hide the real message. The guard in front of the PIN check says so when it is the token: the right PIN,
+    // entered just after the session had run out, was refused.
+    const pinRequest = !!original && (/\/pos\/(auth|override)\b/.test(original.url ?? '')
+      || (typeof original.data === 'string' && /"(managerPin|overridePin|incomingPin|pin)"\s*:/.test(original.data)))
+      && (err.response?.data as any)?.message !== 'Authentication required';
+    if (status === 401 && original && !original._retry && !original.url?.startsWith('/auth/') && !pinRequest) {
       original._retry = true;
       refreshing = refreshing ?? refresh();
       const newToken = await refreshing;
@@ -213,6 +257,7 @@ api.interceptors.response.use(
         (original.headers as Record<string, string>).Authorization = `Bearer ${newToken}`;
         return api.request(original);
       }
+      if (newToken === undefined) status = err.response = undefined; // the connection went while the session was renewed
     }
     // Surface the server's actionable message rather than generic Axios text.
     // The API returns { message: string | string[] } on 4xx; expose it as

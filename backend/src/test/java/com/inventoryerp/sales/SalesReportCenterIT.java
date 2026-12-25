@@ -30,7 +30,7 @@ import tools.jackson.databind.JsonNode;
 class SalesReportCenterIT extends ApiTestSupport {
 
     final String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-    final LocalDate today = LocalDate.now();
+    final LocalDate today = demoToday();
     String product;
     String customer;
     String invoice;
@@ -90,13 +90,16 @@ class SalesReportCenterIT extends ApiTestSupport {
         jdbc.sql("INSERT INTO \"SalesTarget\" (id, \"organizationId\", month, \"salespersonId\", amount) VALUES (?, ?, ?,"
                 + " ?, 16000)").params(UUID.randomUUID().toString(), demoOrg, today.withDayOfMonth(1), salesperson)
                 .update();
-        jdbc.sql("INSERT INTO \"Deal\" (id, \"organizationId\", name, amount, status, probability, \"ownerId\","
-                + " \"partnerId\", \"expectedClose\", \"updatedAt\") VALUES (?, ?, ?, 50000, 'open', 40, ?, ?, ?, now())")
-                .params(UUID.randomUUID().toString(), demoOrg, "Road project " + sfx, salesperson, customer,
+        // in the company's own currency: a deal that names none is in dollars, and another test may bring in their rate
+        String own = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg).query(String.class)
+                .single();
+        jdbc.sql("INSERT INTO \"Deal\" (id, \"organizationId\", name, amount, \"currencyCode\", status, probability, \"ownerId\","
+                + " \"partnerId\", \"expectedClose\", \"updatedAt\") VALUES (?, ?, ?, 50000, ?, 'open', 40, ?, ?, ?, now())")
+                .params(UUID.randomUUID().toString(), demoOrg, "Road project " + sfx, own, salesperson, customer,
                         today.plusMonths(1)).update();
-        jdbc.sql("INSERT INTO \"Deal\" (id, \"organizationId\", name, amount, status, \"ownerId\", \"partnerId\","
-                + " \"lostAt\", \"lostNote\", \"updatedAt\") VALUES (?, ?, ?, 7000, 'lost', ?, ?, now(), 'price', now())")
-                .params(UUID.randomUUID().toString(), demoOrg, "Lost bid " + sfx, salesperson, customer).update();
+        jdbc.sql("INSERT INTO \"Deal\" (id, \"organizationId\", name, amount, \"currencyCode\", status, \"ownerId\", \"partnerId\","
+                + " \"lostAt\", \"lostNote\", \"updatedAt\") VALUES (?, ?, ?, 7000, ?, 'lost', ?, ?, now(), 'price', now())")
+                .params(UUID.randomUUID().toString(), demoOrg, "Lost bid " + sfx, own, salesperson, customer).update();
         jdbc.sql("INSERT INTO \"Activity\" (id, \"organizationId\", type, title, \"createdById\", \"partnerId\","
                 + " \"updatedAt\") VALUES (?, ?, 'call', 'Follow up', ?, ?, now())").params(UUID.randomUUID().toString(),
                         demoOrg, salesperson, customer).update();

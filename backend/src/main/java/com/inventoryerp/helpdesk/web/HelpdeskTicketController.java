@@ -5,6 +5,7 @@ import com.inventoryerp.helpdesk.application.HelpdeskTicketService.LetterInput;
 import com.inventoryerp.helpdesk.application.HelpdeskTicketService.Scan;
 import com.inventoryerp.helpdesk.application.HelpdeskTicketService.TicketFilter;
 import com.inventoryerp.helpdesk.application.HelpdeskTicketService.TicketInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.shared.web.ApiException;
@@ -290,7 +291,7 @@ public class HelpdeskTicketController {
             return null;
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + DATE_MSG);
         }

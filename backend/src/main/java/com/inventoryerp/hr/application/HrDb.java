@@ -2,6 +2,7 @@ package com.inventoryerp.hr.application;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.BaseCrudService;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -365,6 +366,22 @@ public class HrDb {
         return prismaInt(v, "take");
     }
 
+    /**
+     * Rows of a list: {@code take} as Nest reads it, else the {@code pageSize} the web sends (docs/spec/hr.md, deviation
+     * "pickers beyond 50 people").
+     */
+    public static int takeOf(Map<String, String> query, int def, int max) {
+        return take(query.get("take") != null ? query.get("take") : query.get("pageSize"), def, max);
+    }
+
+    /** First row of a list: {@code skip}, else the {@code page} the web sends. */
+    public static int skipOf(Map<String, String> query, int take) {
+        if (query.get("skip") != null || query.get("page") == null) {
+            return skip(query.get("skip"));
+        }
+        return Math.max(0, take(query.get("page"), 1, Integer.MAX_VALUE) - 1) * take;
+    }
+
     /** {@code Number(raw ?? 0)} as a Prisma {@code skip}. */
     public static int skip(Object raw) {
         double n = raw == null ? 0 : jsNumber(raw);
@@ -446,16 +463,8 @@ public class HrDb {
 
     /** The organisation's IANA zone, or UTC when unset or invalid. */
     public ZoneId timezone(String orgId) {
-        String tz = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(orgId).query(String.class)
-                .optional().orElse(null);
-        if (tz == null || tz.isEmpty()) {
-            return ZoneOffset.UTC;
-        }
-        try {
-            return ZoneId.of(tz);
-        } catch (RuntimeException e) {
-            return ZoneOffset.UTC;
-        }
+        return BusinessZone.parse(jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(orgId)
+                .query(String.class).optional().orElse(null));
     }
 
     /** The attendance day of an instant or a date input: that calendar day at UTC midnight. */
@@ -470,7 +479,7 @@ public class HrDb {
         } else {
             at = (Instant) value;
         }
-        return at.atZone(zone).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+        return BusinessZone.day(at, zone).atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     public static Instant addDays(Instant day, long days) {

@@ -431,7 +431,8 @@ class GlAutomationIT extends AccountingFixtures {
         assertThat(okAs(b, 200, "GET", "/bank-reconciliation/rules?bankAccountId=" + bank, null)).hasSize(2);
 
         String day = LocalDate.now().toString();
-        okAs(b, 200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank, "currencyCode", "USD",
+        okAs(b, 200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank, "currencyCode",
+                baseCurrency(b.org()),
                 "lines", List.of(Map.of("postedAt", day, "externalRef", "FEE-1", "description", "Monthly CHARGE",
                                 "amount", -25),
                         Map.of("postedAt", day, "externalRef", "TR-1", "description", "Transfer INV-77", "amount", 410),
@@ -456,15 +457,16 @@ class GlAutomationIT extends AccountingFixtures {
     @Test
     @DisplayName("[ADR-S073] grouped and partial matches; outstanding nets allocations; a locked statement refuses")
     void groupedAndPartialMatches() {
-        String account = UUID.randomUUID().toString();
+        String account = freshBankAccount();
         String partner = demoPartner("GL grouped", false);
         String p100 = payment(demoOrg, partner, account, "inbound", 100);
         String p200 = payment(demoOrg, partner, account, "inbound", 200);
         String p500 = payment(demoOrg, partner, account, "inbound", 500);
         String p80 = payment(demoOrg, partner, account, "inbound", 80);
         String out = payment(demoOrg, partner, account, "outbound", 300);
-        String day = LocalDate.now().toString();
-        ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", account, "currencyCode", "USD",
+        String day = demoToday().toString();
+        ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", account, "currencyCode",
+                baseCurrency(demoOrg),
                 "lines", List.of(Map.of("postedAt", day, "externalRef", "G300", "description", "Two receipts", "amount",
                                 300),
                         Map.of("postedAt", day, "externalRef", "S200", "description", "Part 1", "amount", 200),
@@ -497,13 +499,15 @@ class GlAutomationIT extends AccountingFixtures {
         assertThat(new BigDecimal(statement.get("unrecordedStatement").asString())).isEqualByComparingTo("0");
 
         // Lock rule: a line on or before a locked statement cannot be allocated.
-        String locked = UUID.randomUUID().toString();
+        String locked = freshBankAccount();
         String lp = payment(demoOrg, partner, locked, "inbound", 70);
-        String old = LocalDate.now().minusDays(5).toString();
-        ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", locked, "currencyCode", "USD",
+        String old = demoToday().minusDays(5).toString();
+        ok(200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", locked, "currencyCode",
+                baseCurrency(demoOrg),
                 "lines", List.of(Map.of("postedAt", old, "externalRef", "L70", "description", "Old", "amount", 70))));
         Res lock = as("POST", "/bank-reconciliation/statement", Map.of("bankAccountId", locked, "asOf",
-                LocalDate.now().minusDays(3).toString(), "closingBalance", 70));
+                demoToday().minusDays(3).toString(), "closingBalance", 70, "acceptOpenLines", true, "notes",
+                "Receipt not matched yet"));
         assertThat(lock.status()).as(lock.raw().body()).isLessThan(300);
         Res refused = as("POST", "/bank-reconciliation/lines/" + lineId(demoOrg, locked, "L70") + "/allocate",
                 Map.of("allocations", List.of(Map.of("paymentId", lp))));

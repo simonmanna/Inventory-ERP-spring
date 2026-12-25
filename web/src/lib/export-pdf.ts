@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 import { tx } from './i18n/tx';
+import { dateTime } from '@/lib/format';
 
 export interface ExportPdfOptions {
   /** Line under the title, e.g. the active filters. */
@@ -30,10 +31,10 @@ async function buildPDF(
   const pageHeight = doc.internal.pageSize.getHeight();
 
   doc.setFontSize(14);
-  doc.text(title, 14, 18);
+  doc.text(title.replace(/→/g, '–'), 14, 18); // the PDF's own font has no arrow
   doc.setFontSize(8);
   doc.setTextColor(110);
-  doc.text(`Generated ${new Date().toLocaleString()} · ${rows.length} row(s)`, 14, 24);
+  doc.text(`Generated ${dateTime(new Date())} · ${rows.length} row(s)`, 14, 24);
   let startY = 30;
   if (opts.subtitle) {
     const lines = doc.splitTextToSize(opts.subtitle, pageWidth - 28);

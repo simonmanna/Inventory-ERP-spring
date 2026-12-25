@@ -16,6 +16,7 @@ import com.inventoryerp.kernel.approvals.ControlledActionService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -32,7 +33,6 @@ import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -587,6 +587,14 @@ public class VendorBillService {
         this.reversals = reversals;
     }
 
+    private org.springframework.beans.factory.ObjectProvider<OpeningBalanceEntryService> openingEntries;
+
+    /** ADR-S108: an old bill belongs to a line of an opening balance entry. A provider, because that service uses us. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpeningEntries(org.springframework.beans.factory.ObjectProvider<OpeningBalanceEntryService> openingEntries) {
+        this.openingEntries = openingEntries;
+    }
+
     /**
      * Internal void for a workflow that owns the bill and ran its own controls (a landed-cost voucher reversing the
      * bills it generated): no approval gate or separation-of-duties check, the same settlement checks, GL reversal and
@@ -628,10 +636,17 @@ public class VendorBillService {
             reversals.assertSeparated("Document", id, java.util.Arrays.asList((String) doc.get("createdBy"),
                     (String) doc.get("postedBy")));
         }
+        boolean oldBalance = OpeningBalanceService.SOURCE.equals(doc.get("sourceType"));
+        if (oldBalance) {
+            openingEntries.getObject().beforeBillVoided(id);
+        }
         jdbc.sql("SELECT id FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
                 .query().listOfRows();
         assertNothingSettled(id, number);
         workflow.transition("vendor_bill", id, "cancel", Obj.of("reason", reason), doc);
+        if (oldBalance) {
+            openingEntries.getObject().billVoided(id);
+        }
         reversals.record(new com.inventoryerp.accounting.application.DocumentReversalService.Recording("vendor_bill", id,
                 number, (String) doc.get("partnerId"), reason, "Document", List.of("vendor_bill"),
                 List.of("vendor_bill_cancel"), List.of()));
@@ -654,7 +669,7 @@ public class VendorBillService {
     }
 
     /** Supplier payments, posted debit notes and settled supplier claims block a void; each is named with its action. */
-    private void assertNothingSettled(String id, String number) {
+    void assertNothingSettled(String id, String number) {
         List<Map<String, Object>> paid = reversals.appliedPayments(id);
         BigDecimal amountPaid = jdbc.sql("SELECT \"amountPaid\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, org())
                 .query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);
@@ -695,7 +710,7 @@ public class VendorBillService {
         // Dates are stored as UTC wall time of the calendar day; "future" means after today in the company's zone,
         // so a bill dated today in Kampala at 01:00 (still yesterday in UTC) is accepted.
         LocalDate today = LocalDate.now(OrgDates.orgTimezone(jdbc, org()));
-        if (issue.atZone(ZoneOffset.UTC).toLocalDate().isAfter(today)) {
+        if (BusinessZone.day(issue).isAfter(today)) {
             throw ApiException.badRequest("Issue date cannot be in the future");
         }
         if (dueDate != null && EntityPatch.toInstant(dueDate).isBefore(issue)) {
@@ -719,8 +734,8 @@ public class VendorBillService {
             accounts.add(partnerAp);
         }
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT e.id, e.\"postingDate\", e.\"entryNumber\","
-                + " e.description, e.\"sourceType\", e.\"sourceId\", e.\"reversalOfId\", COALESCE(SUM(l.\"baseCredit\"), 0)"
-                + " AS cr, COALESCE(SUM(l.\"baseDebit\"), 0) AS dr FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON"
+                + " e.\"balanceDate\" IS NOT NULL AS old, e.description, e.\"sourceType\", e.\"sourceId\","
+                + " e.\"reversalOfId\", COALESCE(SUM(l.\"baseCredit\"), 0) AS cr, COALESCE(SUM(l.\"baseDebit\"), 0) AS dr FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON"
                 + " e.id = l.\"journalEntryId\" WHERE l.\"organizationId\" = ? AND l.\"partnerId\" = ? AND l.\"accountId\" ="
                 + " ANY(?::text[]) AND e.status IN ('posted', 'reversed') GROUP BY e.id ORDER BY e.\"postingDate\" ASC,"
                 + " e.\"createdAt\" ASC, e.\"entryNumber\" ASC").params(org, partnerId, accounts.toArray(String[]::new)));
@@ -731,7 +746,9 @@ public class VendorBillService {
             BigDecimal credit = Money.dec(r.get("dr"));
             running = running.add(debit).subtract(credit);
             String source = String.valueOf(r.get("sourceType"));
-            String type = r.get("reversalOfId") != null ? "reversal" : switch (source) {
+            // an old balance (ADR-S108) is neither a bill of ours nor money we paid
+            String type = r.get("reversalOfId") != null ? "reversal" : Boolean.TRUE.equals(r.get("old"))
+                    ? OpeningBalanceService.SOURCE : switch (source) {
                 case "vendor_bill" -> "bill";
                 case VendorBillWriteOffService.SOURCE -> "write_off";
                 case "payment" -> "payment";

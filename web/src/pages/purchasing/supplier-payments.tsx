@@ -26,6 +26,7 @@ import { PERMISSIONS } from '@erp/shared';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { SupplierBankAccountSelect } from '@/features/procurement/supplier-bank-account-select';
+import { localDay } from '@/lib/dates';
 
 const statusVariant: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
   posted: 'default',
@@ -68,7 +69,7 @@ export function SupplierPaymentsPage() {
   const form = useForm<FormValues>({
     defaultValues: {
       partnerId: '',
-      paymentDate: new Date().toISOString().slice(0, 10),
+      paymentDate: localDay(),
       amount: '',
       paymentMethod: 'cash',
       accountId: '',
@@ -93,7 +94,7 @@ export function SupplierPaymentsPage() {
       setOpen(false);
       form.reset({
         partnerId: '',
-        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentDate: localDay(),
         amount: '',
         paymentMethod: 'cash',
         accountId: '',

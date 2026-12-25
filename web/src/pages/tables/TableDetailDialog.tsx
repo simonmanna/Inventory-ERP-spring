@@ -28,6 +28,7 @@ import { api } from '@/lib/api';
 import type { PosTable } from '@/features/tables/types';
 import { statusMeta, fmtMoney, minutesBetween } from '@/features/tables/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 // Release 2026-09-r2 finding F8. Re-enable once the endpoint is fixed.
 const TABLES_PAGE_SPLIT_ENABLED = false;
@@ -215,7 +216,7 @@ export const TableDetailDialog: React.FC<Props> = ({ table, onClose, onEdit }) =
                     <span className="font-extrabold">{r.customerName}</span> · {r.partySize} {tx('pax')}
                   </div>
                   <div className="text-slate-500">
-                    {new Date(r.startAt).toLocaleString([], {
+                    {dateAs(r.startAt, {
                       month: 'short',
                       day: 'numeric',
                       hour: '2-digit',

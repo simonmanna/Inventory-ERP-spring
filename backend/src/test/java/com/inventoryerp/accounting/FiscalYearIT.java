@@ -31,8 +31,8 @@ class FiscalYearIT extends ApiTestSupport {
     Books freshBooks() {
         String code = "fy-" + UUID.randomUUID().toString().substring(0, 8);
         Res boot = call("POST", "/organizations/bootstrap", Map.of("organizationCode", code, "organizationName", "FY Co",
-                "adminEmail", "owner@" + code + ".test", "adminFirstName", "Owner", "adminPassword", "Owner@12345"),
-                (String) null);
+                "adminEmail", "owner@" + code + ".test", "adminFirstName", "Owner", "adminPassword", "Owner@12345",
+                "timezone", "UTC"), (String) null);
         assertThat(boot.status()).as(boot.raw().body()).isEqualTo(201);
         String org = boot.body().get("organization").get("id").asString();
         String ownerId = boot.body().get("adminUser").get("id").asString();

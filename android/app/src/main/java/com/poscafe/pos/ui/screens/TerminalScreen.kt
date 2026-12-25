@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
+import androidx.compose.material.icons.outlined.Lock
 
 // =====================================================================
 // Screen
@@ -270,6 +271,17 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
     val paymentMethods by vm.paymentMethods.collectAsStateWithLifecycle()
     val tipsEnabled by vm.tipsEnabled.collectAsStateWithLifecycle()
     LaunchedEffect(showCheckout, splitCheckout) { if (showCheckout || splitCheckout) vm.clearError() }
+    // ADR-S106: the rates grow old while the sheet is open, and a sync brings new ones: look again now and then.
+    val desk by vm.desk.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(showCheckout || splitCheckout) {
+        if (!showCheckout && !splitCheckout) return@LaunchedEffect
+        if (vm.ratesNeedSync()) com.poscafe.pos.sync.SyncWorker.syncNow(context, replace = false)
+        while (true) {
+            vm.refreshDesk()
+            kotlinx.coroutines.delay(15_000)
+        }
+    }
 
     if (showCheckout) {
         CheckoutSheet(
@@ -279,9 +291,10 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             hasCustomer = selectedCustomer != null,
             methods = paymentMethods,
             onDismiss = { showCheckout = false },
+            desk = desk,
             tipsEnabled = tipsEnabled,
-            onCharge = { tenders, tip ->
-                vm.charge(tenders, onDone = { showCheckout = false }, tip = tip)
+            onCharge = { tenders, tip, change ->
+                vm.charge(tenders, onDone = { showCheckout = false }, tip = tip, change = change)
             },
         )
     }
@@ -303,9 +316,10 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             hasCustomer = selectedCustomer != null,
             methods = paymentMethods,
             onDismiss = { splitCheckout = false },
+            desk = desk,
             tipsEnabled = tipsEnabled,
-            onCharge = { tenders, tip ->
-                vm.settleLines(splitSelection, tenders, onDone = { splitCheckout = false }, tip = tip)
+            onCharge = { tenders, tip, change ->
+                vm.settleLines(splitSelection, tenders, onDone = { splitCheckout = false }, tip = tip, change = change)
             },
         )
     }
@@ -333,8 +347,8 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
         OpenSessionDialog(
             options = vm.opening,
             error = vm.openError,
-            onOpen = { registerId, float, sourceId, notes ->
-                vm.openSession(registerId, float, sourceId, notes) { showOpenSession = false }
+            onOpen = { registerId, float, sourceId, notes, others ->
+                vm.openSession(registerId, float, sourceId, notes, others) { showOpenSession = false }
             },
             onDismiss = { showOpenSession = false },
         )
@@ -573,17 +587,27 @@ internal fun TerminalHeader(
         }
         if (sessionOpen && foreignShiftOwner != null) {
             Spacer(Modifier.height(8.dp))
+            val accents = com.poscafe.pos.ui.theme.LocalPosAccents.current
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(16.dp),
+                color = accents.warningContainer,
+                border = androidx.compose.foundation.BorderStroke(1.dp, accents.warning.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    "Shift opened by $foreignShiftOwner. Close it (More → Close session) and open your own to sell.",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                )
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = accents.warning,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "Shift opened by $foreignShiftOwner. Close it (More → Close session) and open your own to sell.",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accents.onWarningContainer,
+                    )
+                }
             }
         }
         if (isRetailMode) {

@@ -150,7 +150,7 @@ public class FleetDemoSeedContributor implements SeedContributor {
         if (id("FleetVehicle", "code", "TRK-01", org) != null) {
             return Obj.of("skipped", true);
         }
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         categories.ensureDefaults();
         String tipper = id("FleetVehicleCategory", "code", "TIPPER", org);
         String loaderClass = id("FleetVehicleCategory", "code", "WHEEL_LOADER", org);

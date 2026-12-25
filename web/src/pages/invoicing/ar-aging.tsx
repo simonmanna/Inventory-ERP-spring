@@ -5,10 +5,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DataTable, type Column } from '@/components/data-table';
+import { OldDocumentNote, oldDocumentText } from '@/components/accounting/old-balances';
 import { money, date } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
 import { useArAging, type AgingRow } from '@/features/invoicing/api';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const BUCKETS: { key: keyof import('@/features/invoicing/api').AgingBuckets; label: string }[] = [
   { key: 'current', label: tx('Current') },
@@ -30,7 +32,7 @@ export function ArAgingPage() {
   }, [data, customer]);
 
   const columns: Column<AgingRow>[] = [
-    { key: 'documentNumber', header: tx('Invoice') },
+    { key: 'documentNumber', header: tx('Invoice'), render: (r) => <>{r.documentNumber}<OldDocumentNote doc={r} /></> },
     { key: 'partnerName', header: tx('Customer') },
     { key: 'dueDate', header: tx('Due'), render: (r) => date(r.dueDate) },
     { key: 'daysOverdue', header: tx('Days overdue'), render: (r) => (r.daysOverdue > 0 ? r.daysOverdue : '-') },
@@ -38,10 +40,13 @@ export function ArAgingPage() {
   ];
 
   const onExport = () => {
+    // a column for the old invoice only when there are balances from other books
+    const old = rows.some((r) => oldDocumentText(r));
     exportCSV(
-      `ar-aging-${asOf || new Date().toISOString().slice(0, 10)}.csv`,
-      [tx('Invoice'), tx('Customer'), tx('Due'), tx('Days overdue'), tx('Outstanding')],
-      rows.map((r) => [r.documentNumber, r.partnerName ?? '', r.dueDate ?? '', String(r.daysOverdue), String(r.residual)]),
+      `ar-aging-${asOf || localDay()}.csv`,
+      [tx('Invoice'), tx('Customer'), tx('Due'), tx('Days overdue'), tx('Outstanding'), ...(old ? [tx('Old invoice')] : [])],
+      rows.map((r) => [r.documentNumber, r.partnerName ?? '', r.dueDate ?? '', String(r.daysOverdue), String(r.residual),
+        ...(old ? [oldDocumentText(r) ?? ''] : [])]),
     );
   };
 

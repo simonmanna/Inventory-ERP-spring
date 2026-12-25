@@ -9,7 +9,7 @@ const {
   ACCESS_LABELS, AGENT_EVENT_LABELS, AGENT_STATUS_LABELS, CASE_STATE_LABELS, EVIDENCE_KIND_LABELS,
   EVIDENCE_ORIGIN_LABELS, EVIDENCE_STATE_LABELS, EVIDENCE_STATE_VARIANT, HEALTH_LABELS, HEALTH_REASON_LABELS,
   HEALTH_VARIANT, LINK_LABELS, PARAM_CHOICE_LABELS, PARAM_LABELS, SETTING_LABELS, STREAM_LABELS, ZONE_LABELS, ZONE_USES,
-  cameraChoices, centroid, clamp01, clipLength, labelOf, round4, toLocalInput, toNumber, words,
+  cameraChoices, centroid, clamp01, clipLength, fromLocalInput, labelOf, round4, toLocalInput, toNumber, words,
 } = await import('./vision-ui');
 const {
   EVIDENCE_STATES, PARAM_CHOICES, VISION_SETTINGS, ZONE_DEFAULT_PARAMS, ZONE_LINKS, ZONE_TYPES,
@@ -129,6 +129,12 @@ describe('toLocalInput', () => {
   it('formats a date for a datetime-local input in local time', () => {
     expect(toLocalInput(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02T03:04:05');
     expect(toLocalInput(new Date(2026, 10, 19, 23, 59, 0))).toBe('2026-11-19T23:59:00');
+  });
+
+  it('reads back the same instant, and an incomplete entry as no instant', () => {
+    const at = new Date('2026-11-19T21:30:15Z');
+    expect(fromLocalInput(toLocalInput(at))).toEqual(at);
+    expect(Number.isNaN(fromLocalInput('').getTime())).toBe(true);
   });
 });
 

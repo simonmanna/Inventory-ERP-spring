@@ -16,16 +16,15 @@ import {
   pct, qty, useCreateShiftPlan, useCreateTarget, useDeleteShiftPlan, useDeleteTarget, usePublishShiftPlan, useShiftPlans,
   useTargets,
 } from '@/features/manufacturing/api-planning';
-import { addDays, ymd } from './planning-ui';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 /** Shift plans (draft, publish, actual vs target) and period production targets (ADR-S019). */
 export function ShiftPlansPage() {
-  const today = new Date();
-  const [from, setFrom] = useState(ymd(today));
-  const [to, setTo] = useState(ymd(addDays(today, 6)));
+  const [from, setFrom] = useState(localDay());
+  const [to, setTo] = useState(dayFromToday(6));
   const [workCenterId, setWorkCenterId] = useState('');
   const [shiftId, setShiftId] = useState('');
-  const [shiftDate, setShiftDate] = useState(ymd(today));
+  const [shiftDate, setShiftDate] = useState(localDay());
   const [target, setTarget] = useState('');
   const [periodTarget, setPeriodTarget] = useState('');
   const can = useAuthStore((s) => s.hasPermission);

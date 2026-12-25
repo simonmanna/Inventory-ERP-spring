@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs, dateTime } from '@/lib/format';
 import { useLpCases, useLpDashboard, type LpCase, type Severity } from '@/features/loss-prevention/api';
 import { useInsightsSummary } from '@/features/loss-prevention/insights-api';
 import { fetchLpEvidenceContent, blobErrorMessage, useLpEvidenceList, type Evidence } from '@/features/loss-prevention/vision-api';
@@ -62,10 +63,10 @@ const PILL: Record<PillState, { label: string; pill: string; dot: string }> = {
     pill: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300' },
 };
 
-const clock = (d: Date) => d.toLocaleString(undefined, {
+const clock = (at: number) => dateAs(at, {
   day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
 });
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const timeOf = (iso: string) => dateAs(iso, { hour: '2-digit', minute: '2-digit' });
 function ago(iso: string, now: number) {
   const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
   if (m < 1) return tx('just now');
@@ -164,7 +165,7 @@ export function IntelligenceOverview({ vision, canEvidence, insights, engineLabe
             {ps.label}
           </span>
           <span className="hidden rounded-full border bg-muted/50 px-3 py-1.5 text-sm tabular-nums text-muted-foreground sm:inline">
-            {clock(new Date(now))}
+            {clock(now)}
           </span>
           <button type="button" onClick={toggleFull} title={full ? tx('Exit full screen') : tx('Full screen')}
             className="rounded-full border p-2 text-muted-foreground transition hover:bg-muted hover:text-foreground">
@@ -310,7 +311,7 @@ function FeaturedAlert({ c, now, branchName, engineLabel, showEvidence, onOpen }
           <EvidenceMedia evidence={showEvidence ? best : undefined} loading={showEvidence && evidence.isLoading}
             c={c} tone={t} engineLabel={engineLabel} />
           <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/70 px-2.5 py-1 text-sm font-semibold text-white tabular-nums">
-            {new Date(best?.startedAt ?? c.openedAt).toLocaleString()}
+            {dateTime(best?.startedAt ?? c.openedAt)}
           </div>
           <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-black/70 px-2.5 py-1 text-sm font-semibold text-white">
             {camera?.name ?? c.caseNumber}
@@ -328,7 +329,7 @@ function FeaturedAlert({ c, now, branchName, engineLabel, showEvidence, onOpen }
           </div>
           <dl className="space-y-2.5 text-sm">
             <Row icon={<Clock className={cn('h-5 w-5', t.text)} />} label={tx('Time')}
-              value={`${new Date(c.openedAt).toLocaleString()} · ${ago(c.openedAt, now)}`} />
+              value={`${dateTime(c.openedAt)} · ${ago(c.openedAt, now)}`} />
             <Row icon={<Calendar className="h-5 w-5 text-muted-foreground" />} label={tx('Business day')} value={c.businessDate} />
             <Row icon={<Eye className="h-5 w-5 text-muted-foreground" />} label={tx('Status')} value={STATE_LABELS[c.state]} />
             <Row icon={<MapPin className="h-5 w-5 text-rose-500" />} label={tx('Location')} value={branchName ?? '—'} />

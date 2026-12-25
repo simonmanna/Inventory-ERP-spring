@@ -17,6 +17,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const GROUP_LABEL: Record<string, string> = {
   supplier: tx('Suppliers'),
@@ -67,7 +68,7 @@ export function PurchasingPoliciesPage() {
   const create = useCreatePolicy();
   const action = usePolicyAction();
   const [editing, setEditing] = useState<PolicyDefinition | null>(null);
-  const [form, setForm] = useState({ scopeType: 'org' as PolicyScope, scopeId: '', value: '', effectiveFrom: new Date().toISOString().slice(0, 10), notes: '' });
+  const [form, setForm] = useState({ scopeType: 'org' as PolicyScope, scopeId: '', value: '', effectiveFrom: localDay(), notes: '' });
 
   const groups = useMemo(() => {
     const out = new Map<string, PolicyDefinition[]>();
@@ -88,7 +89,7 @@ export function PurchasingPoliciesPage() {
       scopeType: 'org',
       scopeId: '',
       value: Array.isArray(current) ? current.join(', ') : current == null ? '' : String(current),
-      effectiveFrom: new Date().toISOString().slice(0, 10),
+      effectiveFrom: localDay(),
       notes: '',
     });
     setEditing(d);

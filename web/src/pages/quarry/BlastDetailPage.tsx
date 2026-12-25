@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ListPageHeader } from '@/components/list';
 import { useAuthStore } from '@/stores/auth.store';
 import { notify, apiMessage } from '@/lib/notify';
-import { date, dateTime, money } from '@/lib/format';
+import { date, dateTime, localDateTimeInput, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { Field, OptionalSelect } from '@/pages/fleet/fleet-ui';
 import {
@@ -156,7 +156,7 @@ export function BlastDetailPage() {
       {dialog === 'fire' && (
         <FormDialog title={tx('Record firing of {{code}}', { code: b.code })} fields={fireFields()} saving={action.isPending}
           description={tx('The shotfirer, licence, blast permit, exclusion zone and estimated tonnes must be on the record.')}
-          defaults={{ firedAt: new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16), misfireCount: '0' }}
+          defaults={{ firedAt: localDateTimeInput(), misfireCount: '0' }}
           onSave={(body) => action.mutateAsync({ id: b.id, action: 'fire', body })} onClose={() => setDialog(null)} />
       )}
       {dialog === 'cancel' && (

@@ -5,15 +5,32 @@ import {
   WedgeBuffer, createScanQueue, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow, resolveBarcodeToHit,
   scanTargetBlocked,
 } from '../retail-scan';
-import { cashRound, cashTotalFor, dueFor, quickCashAmounts } from '../retail-money';
+import { cashRound, cashRuleFor, cashTotalFor, dueFor, leftFor, quickCashAmounts, refundTotal } from '../retail-money';
 import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '../retail-sale';
 import { RecordedOfflineError, opFor } from '../pos-ops';
 import { fetchAllPages } from '../paging';
-import { cartLinePayload } from '../cart-payload';
+import { cartLinePayload, draftRestore, serverLineToCart } from '../cart-payload';
 import type { CartLine } from '../types';
+import { useAuthStore } from '@/stores/auth.store';
 
 const line = (over: Partial<CartLine> = {}): CartLine => ({
   lineId: 'l1', productId: 'p1', name: 'Soap', quantity: 3, unitPrice: 2500, discountPercent: 0, ...over,
+});
+
+describe('a parked sale called back', () => {
+  it('has no customer when it was saved for nobody in particular', () => {
+    expect(draftRestore({ customer: { id: 'w', code: 'WALKIN', name: 'Walk-in Customer' } }).customer).toBeNull();
+    expect(draftRestore({ customer: null }).customer).toBeNull();
+    const named = { id: 'c', code: 'C-1', name: 'Kololo' };
+    expect(draftRestore({ customer: named }).customer).toEqual(named);
+  });
+
+  it('keeps a changed price, the serials and the lot, and sends them back with the next save', () => {
+    const line = serverLineToCart({ id: 'l1', productId: 'p', description: 'Gin', quantity: '1', unitPrice: '240000',
+      overridePrice: '240000', priceOverrideReason: 'Price match', serialNumbers: ['S1'], lotId: 'lot' });
+    expect(line).toMatchObject({ overridePrice: 240000, priceOverrideReason: 'Price match', serialNumbers: ['S1'], lotId: 'lot' });
+    expect(cartLinePayload(line)).toMatchObject({ overridePrice: 240000, priceOverrideReason: 'Price match', serialNumbers: ['S1'], lotId: 'lot' });
+  });
 });
 
 describe('keyboard-wedge scan capture', () => {
@@ -161,6 +178,21 @@ describe('expiry at the till', () => {
     expect(expiryVerdict({ expiredOnHand: 3 }, 1, 'allow', today)).toBe('ok');
     expect(expiryVerdict(null, 1, 'block', today)).toBe('ok');
   });
+
+  it('a lot is good through its expiry date, by the company\'s calendar', () => {
+    const before = useAuthStore.getState().organization;
+    useAuthStore.setState({ organization: { timezone: 'Africa/Juba' } as any });
+    try {
+      for (const nearest of ['2026-12-01', '2026-12-01T00:00:00.000Z']) {
+        const lot = { nearest, sellableOnHand: 10 };
+        expect(expiryVerdict(lot, 1, 'warn', today)).toBe('ok');
+        expect(expiryVerdict(lot, 1, 'warn', new Date('2026-12-01T21:59:59Z'))).toBe('ok');
+        expect(expiryVerdict(lot, 1, 'warn', new Date('2026-12-01T22:00:00Z'))).toBe('warn'); // midnight in Juba
+      }
+    } finally {
+      useAuthStore.setState({ organization: before });
+    }
+  });
 });
 
 describe('cash rounding', () => {
@@ -188,6 +220,57 @@ describe('cash rounding', () => {
     expect(dueFor([{ method: 'card' }, { method: 'cash' }], 2833, 2850)).toBe(2850);
     expect(dueFor([{ method: 'cash' }], 2833)).toBe(2833);
   });
+
+  it('never rounds an amount down to nothing', () => {
+    expect(cashRound(40, 100, 'nearest')).toBe(40);
+    expect(cashRound(0, 100, 'nearest')).toBe(0);
+  });
+});
+
+describe('only the part paid in cash is rounded', () => {
+  const rule = { increment: 100, mode: 'nearest' };
+  const momo = (amount: number) => ({ method: 'mobile_money', amount });
+  const cash = (amount: number) => ({ method: 'cash', amount });
+
+  it('the rule is the one of the server, or of the settings while there is no connection', () => {
+    expect(cashRuleFor({ cashTotal: 12800, increment: 100, mode: 'nearest', appliesTo: 'cash' }, undefined, false)).toEqual(rule);
+    expect(cashRuleFor(null, { increment: 100 }, true)).toEqual(rule);
+    expect(cashRuleFor(null, { increment: 100 }, false)).toBeUndefined();
+    expect(cashRuleFor({ cashTotal: 12833, increment: 0, mode: 'nearest' }, { increment: 100 }, false)).toBeUndefined(); // off by now
+    // where every total is rounded the rule is only for the cash next to money in another currency (till-rounding.test.ts)
+    expect(cashRuleFor({ cashTotal: 12800, increment: 100, mode: 'nearest', appliesTo: 'all' }, undefined, false)).toEqual({ ...rule, everyTotal: true });
+    expect(cashRuleFor({ cashTotal: 12800, increment: 100 }, { increment: 100 }, false)).toBeUndefined(); // a server that rounds the whole bill
+  });
+
+  it('a bill is due at what the others pay plus the rounded cash', () => {
+    expect(dueFor([momo(12833)], 12833, 12800, rule)).toBe(12833);
+    expect(dueFor([cash(12800)], 12833, 12800, rule)).toBe(12800);
+    expect(dueFor([momo(5025), cash(7800)], 12833, 12800, rule)).toBe(12825);
+    expect(dueFor([cash(7800), momo(5033)], 12833, 12800, rule)).toBe(12833);
+    expect(dueFor([momo(5025), cash(5000)], 10000, undefined, rule)).toBe(10025); // a round bill, an odd rest
+    expect(dueFor([momo(12833), { method: 'cash' }], 12833, 12800, rule)).toBe(12833); // nothing left for cash
+  });
+
+  it('says what is left for each way to pay, whichever came first', () => {
+    expect(leftFor('cash', [], 12833, 12800, rule)).toBe(12800);
+    expect(leftFor('mobile_money', [], 12833, 12800, rule)).toBe(12833);
+    expect(leftFor('cash', [momo(5025)], 12833, 12800, rule)).toBe(7800);
+    expect(leftFor('mobile_money', [cash(7800)], 12833, 12800, rule)).toBe(5033);
+    expect(leftFor('mobile_money', [cash(12800)], 12833, 12800, rule)).toBe(0); // paid: 33 are rounded off
+    expect(leftFor('cash', [momo(5025), cash(7800)], 12833, 12800, rule)).toBe(0);
+    expect(leftFor('cash', [cash(5000)], 12833)).toBe(7833); // no rounding at all
+    expect(leftFor('mobile_money', [cash(5000)], 12833)).toBe(7833);
+    expect(leftFor('mobile_money', [cash(5000)], 12833, 12800)).toBe(7800); // the server that rounds the whole bill
+  });
+
+  it('a return shows what will be paid back: round cash, and with the last goods all that is left', () => {
+    const p = { value: 9666.666667, left: 29000, everything: false, allCash: true, rule, decimals: 0 };
+    expect(refundTotal(p)).toBe(9700);
+    expect(refundTotal({ ...p, allCash: false })).toBe(9667);
+    expect(refundTotal({ ...p, rule: undefined })).toBe(9667);
+    expect(refundTotal({ ...p, everything: true, left: 9600 })).toBe(9600);
+    expect(refundTotal({ ...p, value: 2866, left: 2900 })).toBe(2866); // goods are still out: never all that is left
+  });
 });
 
 describe('quick cash', () => {
@@ -211,6 +294,10 @@ describe('offline mid-sale fallback', () => {
     expect(shouldFallbackToCheckout({ response: { status: 409, data: { message: 'changed on another terminal' } } })).toBe(false);
     expect(shouldFallbackToCheckout(new RecordedOfflineError({ opId: 'o', clientId: 'c', type: 'sale.checkout' }))).toBe(false);
     expect(shouldFallbackToCheckout(null)).toBe(false);
+  });
+
+  it('never sells the cart again when the payment itself was sent: only its answer may be lost', () => {
+    expect(shouldFallbackToCheckout(Object.assign(new Error('timeout of 30000ms exceeded'), { keptOnDevice: true }))).toBe(false);
   });
 });
 

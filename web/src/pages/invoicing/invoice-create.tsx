@@ -32,7 +32,7 @@ import {
   type PaymentTerm,
   type Journal,
 } from '@/features/accounting/api';
-import { useHrEmployees, type HrEmployee } from '@/features/hr/api';
+import { useCrmUsers } from '@/features/crm/suite-api';
 import { tx } from '@/lib/i18n/tx';
 import { UnitSelect } from '@/components/unit-select';
 import { TaxPicker } from '@/components/tax-picker';
@@ -46,6 +46,7 @@ import { cachedVariantOption, type VariantOption } from '@/features/products/var
 import {
   EMPTY_SIZE, LineSizeFields, hasSize, sizePayload, useProductSizing, type LineSize, type SizingMode,
 } from '@/features/products/sizing';
+import { localDay } from '@/lib/dates';
 
 /** Odoo-style flat field: no box, a hairline underline that turns blue on focus. */
 const fieldClass =
@@ -208,7 +209,8 @@ export function InvoiceCreatePage() {
   const { data: paymentTerms } = usePaymentTerms();
   const { data: fiscalPositions } = useFiscalPositions();
   const { data: journalsData } = useJournals();
-  const { data: employeesData } = useHrEmployees({ pageSize: 200 });
+  // Salespeople are logins, as on sales orders: reports, targets and commissions count by login.
+  const { data: salespeople } = useCrmUsers(useAuthStore((s) => s.hasPermission(PERMISSIONS.user.read)));
   const createInvoice = useCreateInvoice();
   const [handover, setHandover] = useState<HandoverForm>(() => emptyHandover());
   const canUpdateInvoice = useAuthStore((s) => s.hasPermission(PERMISSIONS.invoice.update));
@@ -224,7 +226,7 @@ export function InvoiceCreatePage() {
     const [previewPending, setPreviewPending] = useState(false);
     const defaultJournalApplied = useRef(false);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const { register, control, handleSubmit, watch, setValue, getValues } = useForm<FormValues>({
     defaultValues: {
       partnerId: '',
@@ -254,7 +256,6 @@ export function InvoiceCreatePage() {
   const journalList = (journalsData?.data ?? []).filter(
     (j: Journal) => j.isActive && j.journalType === 'sales',
   );
-  const salespersonList = (employeesData?.data ?? []) as HrEmployee[];
 
   /* When a payment term is chosen, auto-fill the due date from its method. */
   const selectedTermId = watch('paymentTermId');
@@ -585,11 +586,7 @@ export function InvoiceCreatePage() {
               <MetaRow label={tx('Salesperson')}>
                 <select id="salespersonId" className={selectClassSm} {...register('salespersonId')}>
                   <option value="">{tx('— Not assigned —')}</option>
-                  {salespersonList.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName ?? ''}
-                    </option>
-                  ))}
+                  {(salespeople ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                 </select>
               </MetaRow>
               <MetaRow label={tx('Source Doc')}>

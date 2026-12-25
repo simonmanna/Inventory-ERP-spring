@@ -187,7 +187,9 @@ public class NotificationRouter {
         Map<String, Object> params = new HashMap<>();
         payload.properties().forEach(e -> {
             JsonNode v = e.getValue();
-            if (v != null && v.isValueNode() && !v.isNull()) {
+            if (v == null || v.isNull()) {
+                params.put(e.getKey(), null); // known but empty (a trip without a linked driver): the party finds nobody
+            } else if (v.isValueNode()) {
                 params.put(e.getKey(), v.isNumber() ? v.numberValue() : v.isBoolean() ? v.asBoolean() : v.asString());
             }
         });

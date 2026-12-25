@@ -16,7 +16,6 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -449,7 +448,7 @@ public class SalesRevenueDeferralService {
 
     /** The business day of {@code at}, as the ledger dates its entries (midnight UTC of the local date). */
     private static Instant businessDay(Instant at) {
-        return LocalDate.ofInstant(at, BusinessZone.get()).atStartOfDay().toInstant(ZoneOffset.UTC);
+        return BusinessZone.day(at).atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     private static Instant today() {

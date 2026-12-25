@@ -3,6 +3,7 @@ package com.inventoryerp.procurement.web;
 import static com.inventoryerp.procurement.web.ProcurementDtos.DATE_MSG;
 import static com.inventoryerp.procurement.web.ProcurementDtos.ISO_DATE;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
@@ -286,7 +287,7 @@ public class LandedCostVoucherController {
 
     static LocalDate day(String v, String field) {
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException | NullPointerException e) {
             throw ApiException.badRequest(field + " must be a date (YYYY-MM-DD)");
         }

@@ -1,178 +1,149 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ArrowRight, Loader2, Search } from 'lucide-react';
+import { Link, useNavigate } from 'react-router';
+import { Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { ListPageHeader } from '@/components/list';
+import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
-import { useReportCatalog, useReportDashboard, useReportLookups, type DashboardTop, type ReportParams } from '@/features/sales/report-center-api';
+import {
+  useReportCatalog, useReportDashboard, type DashboardKpi, type ReportRow, type ReportSeries, type TrendPoint,
+} from '@/features/sales/report-center-api';
+import { FigureCard, Segment, TopList, type Open } from './ReportCards';
 import { ReportChart } from './ReportChart';
+import { ReportFilters } from './ReportFilters';
+import { drillState, PERIOD_AND_BRANCH, PICKERS, reportRequest } from './report-filters';
 import { formatCell } from './report-format';
-import { KpiTiles } from './ReportViewer';
-import { PERIODS, requestParams } from './report-period';
 import { HUB_ICON, REPORT_PAGES, reportHref } from './report-pages';
+import { periodOf } from './report-period';
+import { Answer, Freshness, LoadFailed } from './ReportStatus';
+import { KpiTiles, type Tile } from './ReportViewer';
+import { useAddress } from './use-address';
 
-function TopList({ title, rows, report, onOpen }: { title: string; rows: DashboardTop[]; report: string; onOpen: (key: string, params?: ReportParams) => void }) {
-  const max = Math.max(1, ...rows.map((r) => Number(r.revenue) || 0));
-  return (
-    <div className="rounded-xl border bg-card p-4 shadow-sm">
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <button type="button" onClick={() => onOpen(report)} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">{tx('Full report')}<ArrowRight className="h-3 w-3" /></button>
-      </div>
-      {rows.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{tx('No sales in this period.')}</p>}
-      <ul className="space-y-2.5">
-        {rows.map((r, i) => (
-          <li key={r.id ?? i}>
-            <button type="button" className="w-full text-left" disabled={!r._drill} onClick={() => r._drill && onOpen(r._drill.report, r._drill.params)}>
-              <div className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="truncate"><span className="mr-1.5 text-xs text-muted-foreground">{i + 1}</span>{r.label}</span>
-                <span className="shrink-0 tabular-nums font-medium">{formatCell(r.revenue, 'money')}</span>
-              </div>
-              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(2, (Number(r.revenue) / max) * 100)}%` }} />
-              </div>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+const NET: ReportSeries = { key: 'revenue', label: 'Net sales', kind: 'bar' };
+const PROFIT: ReportSeries = { key: 'margin', label: 'Gross profit', kind: 'line' };
+const MONEY = [{ key: 'revenue', label: 'Net sales', type: 'money' as const }, { key: 'margin', label: 'Gross profit', type: 'money' as const }];
+const withMargin = (rows: Array<{ margin?: number }>) => rows.some((r) => r.margin !== undefined);
+
+/** The line under a tile: what its second figure means. */
+function hintOf(k: DashboardKpi, previous: string): string | null {
+  const main = k.key === 'target' ? (k.value == null ? tx('No company target set') : `${tx('Target')} ${formatCell(k.sub, 'money')}`)
+    : k.sub == null ? (k.key === 'revenue' ? tx('No previous period to compare with') : null)
+      : k.key === 'revenue' ? `${Number(k.sub) > 0 ? '+' : ''}${formatCell(k.sub, 'percent')} ${tx('vs')} ${previous}`
+        : k.key === 'margin' ? `${tx('Margin')} ${formatCell(k.sub, 'percent')}`
+          : k.key === 'overdue' ? `${k.sub} ${tx('invoices')}` : formatCell(k.sub, 'money');
+  if (!k.ignores?.length) return main;
+  const names = k.ignores.map((f) => PICKERS.find((p) => p.filter === f)?.label ?? f).join(', ');
+  return `${main ? `${main} · ` : ''}${tx('Not filtered by:')} ${names}`;
 }
 
 /** Sales → Reporting → Sales Reports: executive dashboard and the searchable catalog of every sales report. */
 export function SalesReportsHubPage() {
-  const [search, setSearch] = useSearchParams();
-  const state: ReportParams = useMemo(() => ({ period: search.get('period') ?? 'this_year', branchId: search.get('branchId') ?? '' }), [search]);
-  const params = useMemo(() => requestParams(state), [state]);
-  const { data: dash, isFetching } = useReportDashboard(params);
-  const { data: catalog } = useReportCatalog();
-  const { data: lk } = useReportLookups();
+  const { state, change, reset } = useAddress();
+  const catalogQuery = useReportCatalog();
+  const { data: catalog } = catalogQuery;
+  // before the catalog is read the page asks for the period and the branch only, which every server knows
+  const def = catalog?.overview ?? PERIOD_AND_BRANCH;
+  const params = useMemo(() => reportRequest(def, state), [def, state]);
+  const dashQuery = useReportDashboard(params);
+  const { data: dash } = dashQuery;
   const navigate = useNavigate();
   const [q, setQ] = useState('');
-  const open = (key: string, extra: ReportParams = {}) => {
-    const p: ReportParams = { period: state.period };
-    if (state.branchId) p.branchId = state.branchId;
-    navigate(reportHref(catalog, key, { ...p, ...extra }));
-  };
-  const setFilter = (k: string, v: string) => {
-    const next = new URLSearchParams(search);
-    if (v) next.set(k, v); else next.delete(k);
-    setSearch(next, { replace: true });
-  };
+  const open: Open = (key, extra = {}) => navigate(reportHref(catalog, key, drillState({ ...state, period: periodOf(state) }, extra)));
   const needle = q.trim().toLowerCase();
+  const months = state.trend === 'months';
+  const points: TrendPoint[] = (months ? dash?.trend : dash?.periodTrend.points) ?? [];
+  const profit = !!dash && withMargin(dash.trend);
+  const stale = dashQuery.isPlaceholderData;
+
+  const tiles: Tile[] = (dash?.kpis ?? []).map((k) => ({
+    key: k.key, label: k.label, value: k.value, type: k.type, hint: hintOf(k, `${date(dash?.previousFrom)} – ${date(dash?.previousTo)}`),
+    badge: k.now ? tx('Now') : undefined, title: k.now ? tx('Open today, whatever the period.') : undefined, onClick: () => open(k.report),
+  }));
 
   return (
     <div className="space-y-5">
       <ListPageHeader icon={HUB_ICON} title={tx('Sales reports')}
         description={`${tx('Executive overview and')} ${catalog?.count ?? '…'} ${tx('reports across sales, customers, products, orders, deliveries, billing, collections, team and profitability.')}`}
-        actions={(
-          <div data-tour="sales.reports.filters" className="flex flex-wrap items-center gap-2">
-            {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-            <select className="h-9 rounded-md border bg-background px-2 text-sm" value={state.period} onChange={(e) => setFilter('period', e.target.value)}>
-              {PERIODS.filter(([k]) => k !== 'custom').map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-            <select className="h-9 rounded-md border bg-background px-2 text-sm" value={state.branchId} onChange={(e) => setFilter('branchId', e.target.value)}>
-              <option value="">{tx('All branches')}</option>
-              {(lk?.branches ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
-          </div>
-        )} />
+        actions={<Freshness at={stale ? null : dash?.generatedAt} busy={dashQuery.isFetching} onRefresh={() => dashQuery.refetch()} />} />
 
-      {dash ? (
-        <>
-          <KpiTiles kpis={dash.kpis.map((k) => ({
-            key: k.key, label: k.label, value: k.value, type: k.type,
-            hint: k.sub == null || (k.key === 'target' && k.value == null) ? (k.key === 'target' ? tx('No company target set') : null) : k.key === 'revenue' ? `${formatCell(k.sub, 'percent')} ${tx('vs previous period')}`
-              : k.key === 'margin' ? `${tx('Margin')} ${formatCell(k.sub, 'percent')}` : k.key === 'overdue' ? `${k.sub} ${tx('invoices')}`
-                : k.key === 'target' ? `${tx('Target')} ${formatCell(k.sub, 'money')}` : formatCell(k.sub, 'money'),
-            onClick: () => open(k.report),
-          }))} />
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <div className="rounded-xl border bg-card p-4 shadow-sm">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">{tx('Sales trend — last 12 months')}</h3>
-                <button type="button" onClick={() => open('sales-trend', { period: 'last_12_months' })} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">{tx('Trend analysis')}<ArrowRight className="h-3 w-3" /></button>
-              </div>
-              <ReportChart spec={{ kind: 'combo', x: 'label', stacked: false, series: [{ key: 'revenue', label: tx('Net sales'), kind: 'bar' }, { key: 'margin', label: tx('Gross profit'), kind: 'line' }] }}
-                rows={dash.trend} columns={[{ key: 'revenue', label: 'Net sales', type: 'money' }, { key: 'margin', label: 'Gross profit', type: 'money' }]} height={280} />
+      <ReportFilters def={def} state={state} onChange={change} onReset={reset} applied={dash?.applied} tour="sales.reports.filters" />
+
+      <Answer query={dashQuery} failed={tx('The sales figures could not be loaded.')}>
+        {dash && (
+          <div className="space-y-5">
+            <KpiTiles kpis={tiles} wide />
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+              <FigureCard title={months ? tx('Sales trend — last 12 months') : tx('Sales trend — selected period')} action={tx('Trend analysis')}
+                onOpen={() => open('sales-trend', months ? { period: 'last_12_months' } : {})}
+                extra={<Segment label={tx('Trend')} options={[['', tx('Period')], ['months', tx('12 months')]]} value={months ? 'months' : ''} onChange={(v) => change({ trend: v })} />}>
+                <ReportChart spec={{ kind: 'combo', x: 'label', stacked: false, series: profit ? [NET, PROFIT] : [NET] }} rows={points as unknown as ReportRow[]} columns={MONEY} height={280} />
+              </FigureCard>
+              <FigureCard title={tx('Sales by channel')} action={tx('Details')} onOpen={() => open('sales-by-channel')}>
+                <ReportChart spec={{ kind: 'pie', x: 'label', stacked: false, series: [NET] }} rows={dash.byChannel} columns={MONEY} height={280}
+                  onSelect={(r) => r._drill && open(r._drill.report, r._drill.params)} />
+              </FigureCard>
             </div>
-            <div className="rounded-xl border bg-card p-4 shadow-sm">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">{tx('Sales by channel')}</h3>
-                <button type="button" onClick={() => open('sales-by-channel')} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">{tx('Details')}<ArrowRight className="h-3 w-3" /></button>
-              </div>
-              <ReportChart spec={{ kind: 'pie', x: 'label', stacked: false, series: [{ key: 'revenue', label: tx('Net sales'), kind: 'bar' }] }}
-                rows={dash.byChannel} columns={[{ key: 'revenue', label: 'Net sales', type: 'money' }]} height={280} />
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <TopList title={tx('Top 5 customers')} rows={dash.topCustomers} report="top-customers" onOpen={open} />
+              <TopList title={tx('Top 5 products')} rows={dash.topProducts} report="top-products" onOpen={open} />
+              <TopList title={tx('Top 5 sales representatives')} rows={dash.topSalespeople} report="salesperson-ranking" onOpen={open} />
             </div>
-          </div>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <TopList title={tx('Top 5 customers')} rows={dash.topCustomers} report="top-customers" onOpen={open} />
-            <TopList title={tx('Top 5 products')} rows={dash.topProducts} report="top-products" onOpen={open} />
-            <TopList title={tx('Top 5 sales representatives')} rows={dash.topSalespeople} report="salesperson-ranking" onOpen={open} />
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded-xl border bg-card p-4 shadow-sm">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">{tx('Sales by branch')}</h3>
-                <button type="button" onClick={() => open('sales-by-branch')} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">{tx('Details')}<ArrowRight className="h-3 w-3" /></button>
-              </div>
-              <ReportChart spec={{ kind: 'hbar', x: 'label', stacked: false, series: [{ key: 'revenue', label: tx('Net sales'), kind: 'bar' }, { key: 'margin', label: tx('Gross profit'), kind: 'bar' }] }}
-                rows={dash.byBranch} columns={[{ key: 'revenue', label: 'Net sales', type: 'money' }, { key: 'margin', label: 'Gross profit', type: 'money' }]} height={240}
-                onSelect={(r) => r._drill && open(r._drill.report, r._drill.params)} />
-            </div>
-            <div className="rounded-xl border bg-card p-4 shadow-sm">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">{tx('Sales by product category')}</h3>
-                <button type="button" onClick={() => open('category-sales')} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">{tx('Details')}<ArrowRight className="h-3 w-3" /></button>
-              </div>
-              <ReportChart spec={{ kind: 'hbar', x: 'label', stacked: false, series: [{ key: 'revenue', label: tx('Net sales'), kind: 'bar' }] }}
-                rows={dash.byCategory} columns={[{ key: 'revenue', label: 'Net sales', type: 'money' }]} height={240}
-                onSelect={(r) => r._drill && open(r._drill.report, r._drill.params)} />
+            <div className="grid gap-4 lg:grid-cols-2">
+              <FigureCard title={tx('Sales by branch')} action={tx('Details')} onOpen={() => open('sales-by-branch')}>
+                <ReportChart spec={{ kind: 'hbar', x: 'label', stacked: false, series: withMargin(dash.byBranch) ? [NET, { ...PROFIT, kind: 'bar' }] : [NET] }} rows={dash.byBranch} columns={MONEY} height={240}
+                  onSelect={(r) => r._drill && open(r._drill.report, r._drill.params)} />
+              </FigureCard>
+              <FigureCard title={tx('Sales by product category')} action={tx('Details')} onOpen={() => open('category-sales')}>
+                <ReportChart spec={{ kind: 'hbar', x: 'label', stacked: false, series: [NET] }} rows={dash.byCategory} columns={MONEY} height={240}
+                  onSelect={(r) => r._drill && open(r._drill.report, r._drill.params)} />
+              </FigureCard>
             </div>
           </div>
-        </>
-      ) : (
-        <div className="flex h-60 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
-      )}
+        )}
+      </Answer>
 
       <section data-tour="sales.reports.catalog" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">{tx('All sales reports')}</h2>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input className="h-9 w-72 pl-8" placeholder={tx('Search reports…')} value={q} onChange={(e) => setQ(e.target.value)} />
+            <Search className="pointer-events-none absolute start-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input type="search" className="h-9 w-72 max-w-full ps-8" aria-label={tx('Search reports…')} placeholder={tx('Search reports…')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
+        {catalogQuery.isError && !catalog && <LoadFailed error={catalogQuery.error} onRetry={() => catalogQuery.refetch()}>{tx('Could not load the report list.')}</LoadFailed>}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {REPORT_PAGES.map((p) => {
             const reports = (catalog?.categories ?? []).filter((c) => p.categories.includes(c.key)).flatMap((c) => c.reports)
-              .filter((r) => !needle || `${r.title} ${r.description}`.toLowerCase().includes(needle));
-            if (catalog && reports.length === 0) return null;
+              .filter((r) => !needle || `${r.title} ${r.description} ${tx(r.title)}`.toLowerCase().includes(needle));
+            if (reports.length === 0) return null;
             const Icon = p.icon;
             return (
               <div key={p.slug} className="flex flex-col rounded-xl border bg-card p-4 shadow-sm">
-                <Link to={`/sales/reports/${p.slug}`} data-tour={`sales.reports.page.${p.slug}`} className="group flex items-start gap-3">
+                <Link to={reportHref(catalog, reports[0].key, drillState(state, {}))} data-tour={`sales.reports.page.${p.slug}`} className="group flex items-start gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Icon className="h-5 w-5" /></span>
                   <span className="min-w-0">
                     <span className="flex items-center gap-1 font-semibold group-hover:text-primary">{p.title}<span className="text-xs font-normal text-muted-foreground">· {reports.length}</span></span>
-                    <span className="block text-xs text-muted-foreground">{tx(p.description)}</span>
+                    <span className="block text-xs text-muted-foreground">{p.description}</span>
                   </span>
                 </Link>
                 <ul className="mt-3 flex flex-wrap gap-1.5">
                   {reports.slice(0, needle ? 50 : 8).map((r) => (
                     <li key={r.key}>
-                      <button type="button" onClick={() => open(r.key)} title={r.description}
-                        className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 hover:border-primary/50 hover:bg-primary/5 hover:text-primary">{r.title}</button>
+                      <button type="button" onClick={() => open(r.key)} title={tx(r.description)}
+                        className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 hover:border-primary/50 hover:bg-primary/5 hover:text-primary">{tx(r.title)}</button>
                     </li>
                   ))}
                   {!needle && reports.length > 8 && (
-                    <li><Link to={`/sales/reports/${p.slug}`} className="inline-block px-2 py-1 text-xs text-primary hover:underline">+{reports.length - 8} {tx('more')}</Link></li>
+                    <li><Link to={reportHref(catalog, reports[0].key, drillState(state, {}))} className="inline-block px-2 py-1 text-xs text-primary hover:underline">+{reports.length - 8} {tx('more')}</Link></li>
                   )}
                 </ul>
               </div>
             );
           })}
         </div>
+        {catalog && needle && !catalog.categories.some((c) => c.reports.some((r) => `${r.title} ${r.description} ${tx(r.title)}`.toLowerCase().includes(needle))) && (
+          <p className="py-8 text-center text-sm text-muted-foreground">{tx('No matches found')}</p>
+        )}
       </section>
     </div>
   );

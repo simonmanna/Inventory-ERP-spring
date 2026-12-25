@@ -23,6 +23,7 @@ import { DepositReceiptFields } from './DepositReceiptFields';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { useCashAccounts } from '@/features/accounting/api';
 import { approvalAwareError, depositCurrencyBody, depositCurrencyIncomplete, useBaseCurrency, useDepositProofUpload, type DepositCurrency } from '@/features/sales/deposits';
+import { localDay } from '@/lib/dates';
 
 /** A customer deposit (advance) as returned by `GET /customer-deposits`. */
 export interface Deposit {
@@ -201,7 +202,7 @@ function NewDepositDialog({ partnerId: fixed, partnerName: fixedName, onClose, o
   const [partnerName, setPartnerName] = useState<string | null>(fixedName ?? null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('bank');
-  const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receivedDate, setReceivedDate] = useState(localDay());
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [fx, setFx] = useState<DepositCurrency>({ currency: '', accountId: '', rate: '' });

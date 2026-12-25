@@ -9,6 +9,7 @@ import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -577,9 +578,7 @@ public class InventoryRevaluationService {
      * ({@code inventory.maxBackdateDays}).
      */
     private void assertDate(LocalDate date) {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        LocalDate local = LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get());
-        if (date.isAfter(local.isAfter(today) ? local : today)) {
+        if (date.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("Revaluation date cannot be in the future");
         }
         if (stock != null) {
@@ -645,12 +644,12 @@ public class InventoryRevaluationService {
         if (v instanceof java.sql.Date sd) {
             return sd.toLocalDate();
         }
-        return v instanceof LocalDate ? v : LocalDate.parse(v.toString().substring(0, 10));
+        return v instanceof LocalDate ? v : BusinessZone.date(v.toString());
     }
 
     private static LocalDate day(String raw) {
         if (raw == null || raw.isBlank()) {
-            return LocalDate.now(ZoneOffset.UTC);
+            return BusinessZone.today();
         }
         try {
             return LocalDate.parse(raw.trim());

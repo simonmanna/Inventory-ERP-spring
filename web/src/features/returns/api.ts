@@ -97,6 +97,8 @@ export interface ReturnableLine {
   unitPrice: Money;
   unitRefund: Money;
   total: Money;
+  /** The rounding or the service charge of the bill, no goods: the refund gives its share back by itself. */
+  lineKind?: 'rounding' | 'service_charge';
 }
 
 export interface ReturnableInvoice {
@@ -115,6 +117,8 @@ export interface ReturnableInvoice {
   partner: PartnerRef | null;
   lines: ReturnableLine[];
   tenders: Array<{ paymentMethod: string; amount: Money; refundedAmount: Money }>;
+  /** ADR-S106: the other currencies the sale was paid in; absent on a sale paid in the company's currency. */
+  tenderCurrencies?: string[];
   returns: Array<{ id: string; returnNumber: string; amount: Money; reason: string; stockDisposition: StockDisposition; createdAt: string }>;
 }
 
@@ -137,6 +141,8 @@ export interface CreateReturnBody {
   lines: Array<{ lineId: string; quantity: number }>;
   /** R-series: refund over the original payment methods (default) or into the customer's store credit. */
   refundTo?: 'original' | 'store_credit';
+  /** ADR-S106: how money that came in another currency goes back; sent only when the screen offered the choice. */
+  refundPolicy?: 'base_original' | 'tender_original' | 'tender_current';
 }
 
 export interface CreateReturnResult {
@@ -147,6 +153,8 @@ export interface CreateReturnResult {
   amountReturned: Money;
   /** Wave D (D5): present only when the bill had a tip and the refund completed it. */
   tips?: RefundTips;
+  /** ADR-S106: what to hand back per currency, when any of it is not the company's currency. */
+  payoutLines?: Array<{ currency: string; amount: number | string }>;
 }
 
 export const CHANNEL_LABEL: Record<ReturnChannel, string> = { retail: tx('Retail'), restaurant: tx('Café / Restaurant') };

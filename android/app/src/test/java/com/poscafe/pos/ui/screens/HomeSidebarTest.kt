@@ -58,7 +58,7 @@ class HomeSidebarTest {
     @Test
     fun `sections follow a shift and the active section starts open`() {
         show()
-        listOf("Dashboard", "Sell", "Receipts", "Cash & Shifts", "Reports", "Catalog", "Stock", "Customers",
+        listOf("Summary", "Sell", "Receipts", "Cash & Shifts", "Reports", "Catalog", "Stock", "Customers",
             "Setup", "Device").forEach {
             compose.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed()
         }
@@ -103,7 +103,7 @@ class HomeSidebarTest {
         listOf("Sell", "Receipts", "Cash & Shifts", "Device").forEach {
             compose.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed()
         }
-        listOf("Dashboard", "Reports", "Catalog", "Stock", "Setup").forEach {
+        listOf("Summary", "Reports", "Catalog", "Stock", "Setup").forEach {
             compose.onNodeWithText(it, useUnmergedTree = true).assertDoesNotExist()
         }
         compose.onNodeWithText("Device").performClick()

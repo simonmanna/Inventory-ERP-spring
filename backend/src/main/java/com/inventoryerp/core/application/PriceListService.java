@@ -2,6 +2,7 @@ package com.inventoryerp.core.application;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -129,7 +130,7 @@ public class PriceListService {
                 .orElse(null);
         String zone = blank(q.siteId()) == null ? null : jdbc.sql("SELECT zone FROM \"FleetCustomerSite\" WHERE id = ? AND"
                 + " \"organizationId\" = ?").params(q.siteId(), org()).query(String.class).optional().orElse(null);
-        java.sql.Date on = java.sql.Date.valueOf(q.on() == null ? LocalDate.now() : q.on());
+        java.sql.Date on = java.sql.Date.valueOf(q.on() == null ? BusinessZone.today() : q.on());
         BigDecimal qty = q.quantity() == null ? BigDecimal.ONE : q.quantity();
         List<Map<String, Object>> candidates = SqlRows.list(jdbc.sql("""
                 SELECT i."unitPrice", i."discountPercent", i."uomId", i."minQuantity", l.id AS "listId", l.name AS "listName"

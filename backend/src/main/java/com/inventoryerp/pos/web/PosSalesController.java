@@ -80,6 +80,8 @@ public class PosSalesController {
             String discountReason,
             String overrideById,
             String overridePin,
+            // R-series: why a line of this sale goes for less than it costs (retail.belowCostRequiresApproval)
+            String belowCostReason,
             @Valid List<TenderRequest> tenders,
             String paymentMethod,
             Double amountTendered,
@@ -94,7 +96,9 @@ public class PosSalesController {
             @OneOf({"tender", "credit"}) String settleMode,
             @Valid PosOrderDtos.TipRequest tip,
             // R-series: the open, unbilled order an offline-sold retail cart replaces (cancelled with the sale).
-            String replacesOrderId) {}
+            String replacesOrderId,
+            // ADR-S106: how the change is given, when any of it is in a till currency.
+            @Valid List<PosOrderDtos.ChangeLegRequest> change) {}
 
     /** R-series {@code POST /pos/line-voids}: lines removed from a cart before they were billed. */
     public record LineVoidRequest(
@@ -164,11 +168,15 @@ public class PosSalesController {
             String discountReason,
             String overrideById,
             String overridePin,
+            // R-series: as on the checkout
+            String belowCostReason,
             String cashSessionId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt,
             @OneOf({"tender", "credit"}) String settleMode,
             String partnerId,
-            @Valid PosOrderDtos.TipRequest tip) {}
+            @Valid PosOrderDtos.TipRequest tip,
+            // ADR-S106: how the change is given, when any of it is in a till currency.
+            @Valid List<PosOrderDtos.ChangeLegRequest> change) {}
 
     private final PosService svc;
     private final PosInvoiceService billing;

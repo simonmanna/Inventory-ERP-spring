@@ -8,6 +8,7 @@ import static com.inventoryerp.projects.application.PmSupport.sqlDate;
 
 import com.inventoryerp.hr.application.HrProjectTimeService;
 import com.inventoryerp.hr.application.HrProjectTimeService.Mirror;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.security.Permissions;
@@ -19,7 +20,6 @@ import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -113,7 +113,7 @@ public class ProjectTimesheetService {
         String user = owner(in.userId(), target.project());
         LocalDate date = day(in.date(), "date");
         if (date == null) {
-            date = LocalDate.now(ZoneOffset.UTC);
+            date = BusinessZone.today();
         }
         BigDecimal h = amount(in.hours());
         checkDay(user, date, h, null);
@@ -180,7 +180,7 @@ public class ProjectTimesheetService {
     /** Monday-based week of {@code start}: one row per project / task with the hours of each day. */
     @Transactional(readOnly = true)
     public Map<String, Object> week(String start, String userId) {
-        LocalDate monday = (day(start, "start") == null ? LocalDate.now(ZoneOffset.UTC) : day(start, "start"))
+        LocalDate monday = (day(start, "start") == null ? BusinessZone.today() : day(start, "start"))
                 .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         String user = gridUser(userId);
         List<LocalDate> days = new ArrayList<>();
@@ -319,7 +319,7 @@ public class ProjectTimesheetService {
         BigDecimal h = BigDecimal.valueOf(Math.max(seconds, 60)).divide(BigDecimal.valueOf(3600), 2,
                 RoundingMode.HALF_UP).max(new BigDecimal("0.02"));
         Map<String, Object> line = log(new LogInput((String) t.get("projectId"), (String) t.get("taskId"), null,
-                LocalDate.now(ZoneOffset.UTC).toString(), h, description, null));
+                BusinessZone.today().toString(), h, description, null));
         return Obj.of("running", false, "line", line);
     }
 

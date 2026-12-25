@@ -130,7 +130,7 @@ public class DmsRequestService {
         return SqlRows.list(jdbc.sql("""
                 SELECT r.*, trim(coalesce(a."firstName", '') || ' ' || coalesce(a."lastName", '')) AS "requestedFromName",
                   trim(coalesce(b."firstName", '') || ' ' || coalesce(b."lastName", '')) AS "requestedByName",
-                  w.name AS "workspaceName", (r.status = 'open' AND r."dueOn" < current_date) AS overdue
+                  w.name AS "workspaceName", (r.status = 'open' AND r."dueOn" < company_today()) AS overdue
                 FROM "DmsRequest" r LEFT JOIN "User" a ON a.id = r."requestedFromUserId"
                 LEFT JOIN "User" b ON b.id = r."requestedById" LEFT JOIN "DmsWorkspace" w ON w.id = r."workspaceId"
                 """ + where + " ORDER BY (r.status = 'open') DESC, r.\"dueOn\" NULLS LAST, r.\"createdAt\" DESC")

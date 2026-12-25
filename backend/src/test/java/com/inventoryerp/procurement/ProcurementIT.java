@@ -10,7 +10,6 @@ import com.inventoryerp.procurement.application.LandedCostService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,7 +46,7 @@ class ProcurementIT extends ApiTestSupport {
     String adminId;
     String warehouse;
     String supplier;
-    String today = LocalDate.now().toString();
+    String today = demoToday().toString();
 
     @BeforeAll
     void fixtures() {
@@ -56,7 +55,7 @@ class ProcurementIT extends ApiTestSupport {
         warehouse = ok(201, "POST", "/inventory/locations", Map.of("code", "PW-" + suffix(), "name", "Purchasing "
                 + suffix(), "type", "warehouse")).get("id").asString();
         supplier = partner("Acme Supplies");
-        // A cash purchase pays out of the buyer's open till (findOpen() without a register = the caller's session).
+        // A cash payment leaves the payer's open till (findOpen() without a register = the caller's session).
         long open = jdbc.sql("SELECT count(*) FROM \"CashSession\" WHERE \"organizationId\" = ? AND \"userId\" = ?"
                 + " AND status = 'open'").params(demoOrg, adminId).query(Long.class).single();
         if (open == 0) {
@@ -226,7 +225,7 @@ class ProcurementIT extends ApiTestSupport {
                 "neededBy", today, "lines", List.of(Map.of("description", "Beans", "quantity", 20,
                         "estimatedUnitPrice", 12.5))));
         String id = pr.get("id").asString();
-        assertThat(pr.get("requestNumber").asString()).startsWith("PR-" + LocalDate.now().getYear() + "-");
+        assertThat(pr.get("requestNumber").asString()).startsWith("PR-" + demoToday().getYear() + "-");
         assertThat(pr.get("status").asString()).isEqualTo("draft");
         assertThat(pr.get("requestedById").asString()).isEqualTo(adminId);
         assertThat(pr.get("lines").get(0).get("estimatedUnitPrice").asString()).isEqualTo("12.5");
@@ -296,7 +295,7 @@ class ProcurementIT extends ApiTestSupport {
 
         JsonNode po = createPo("credit", product, 10, 100, 18);
         assertThat(po.get("status").asString()).isEqualTo("active");
-        assertThat(po.get("orderNumber").asString()).startsWith("PO-" + LocalDate.now().getYear() + "-");
+        assertThat(po.get("orderNumber").asString()).startsWith("PO-" + demoToday().getYear() + "-");
         assertThat(po.get("subtotal").asString()).isEqualTo("1000");
         assertThat(po.get("taxAmount").asString()).isEqualTo("180");
         assertThat(po.get("totalAmount").asString()).isEqualTo("1180");
@@ -320,7 +319,8 @@ class ProcurementIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("cash PO receive also relieves AP against the till: AP flat, cash −200, paid (procurement-flow)")
+    @DisplayName("cash PO: the receipt leaves AP open and the till alone; the payment settles it, cash −200, paid"
+            + " (procurement-flow, deviation: Nest paid on receive)")
     void cashPurchase() {
         String product = product();
         BigDecimal ap0 = balance(mapped("accounts_payable"));
@@ -329,16 +329,24 @@ class ProcurementIT extends ApiTestSupport {
                 + " LIMIT 1").params(demoOrg, adminId).query(String.class).single();
         BigDecimal cash0 = balance(cashAccount);
         JsonNode po = createPo("cash", product, 5, 40, null);
-        assertThat(po.get("paymentStatus").isNull()).isTrue();
+        assertThat(po.get("paymentStatus").asString()).isEqualTo("not_paid");
         receive(po.get("id").asString(), List.of(rline(product, 5, 40)));
+        assertThat(balance(mapped("accounts_payable")).subtract(ap0)).isEqualByComparingTo("-200");
+        assertThat(balance(cashAccount).subtract(cash0)).isEqualByComparingTo("0");
+        JsonNode open = ok(200, "GET", "/procurement/purchase-orders/" + po.get("id").asString(), null);
+        assertThat(open.get("paymentStatus").asString()).isEqualTo("not_paid");
+        assertThat(open.get("payments")).isEmpty();
+
+        money("POST", "/procurement/purchase-orders/" + po.get("id").asString() + "/pay", Map.of("method", "cash"));
         assertThat(balance(mapped("accounts_payable")).subtract(ap0)).isEqualByComparingTo("0");
         assertThat(balance(cashAccount).subtract(cash0)).isEqualByComparingTo("-200");
         JsonNode settled = ok(200, "GET", "/procurement/purchase-orders/" + po.get("id").asString(), null);
         assertThat(settled.get("paymentStatus").asString()).isEqualTo("paid");
         assertThat(settled.get("totalPaid").asString()).isEqualTo("200");
-        assertThat(settled.get("payments").get(0).get("reference").asString()).startsWith("auto:GRN GRN-");
+        assertThat(settled.get("payments").get(0).get("method").asString()).isEqualTo("cash");
+        assertThat(settled.get("payments").get(0).get("accountId").asString()).isEqualTo(cashAccount);
         long payOuts = jdbc.sql("SELECT count(*) FROM \"CashMovement\" WHERE \"organizationId\" = ? AND reason = ?")
-                .params(demoOrg, "Cash purchase PO " + po.get("orderNumber").asString()).query(Long.class).single();
+                .params(demoOrg, "Payment PO " + po.get("orderNumber").asString()).query(Long.class).single();
         assertThat(payOuts).isEqualTo(1);
     }
 
@@ -411,7 +419,7 @@ class ProcurementIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("credit PO pay: Dr AP / Cr Bank, overpay refused, cash PO refused, concurrent pays settle once")
+    @DisplayName("credit PO pay: Dr AP / Cr Bank, overpay refused, nothing received refused, concurrent pays settle once")
     void payments() {
         String product = product();
         String poId = createPo("credit", product, 1, 500, null).get("id").asString();
@@ -442,7 +450,7 @@ class ProcurementIT extends ApiTestSupport {
 
         String cashPo = createPo("cash", product, 1, 1, null).get("id").asString();
         Res cash = keyed("POST", "/procurement/purchase-orders/" + cashPo + "/pay", Map.of("amount", 1));
-        assertThat(cash.body().get("message").asString()).isEqualTo("Only credit purchases can accept manual payments");
+        assertThat(cash.body().get("message").asString()).startsWith("Nothing has been received on this purchase order");
 
         // inv-readiness P0-2: concurrent full-balance payments on one credit PO — exactly one succeeds.
         // ADR-PROCUREMENT-001 P0-4: a PO only pays what its receipts vouchered, so the race order is received first.
@@ -677,6 +685,7 @@ class ProcurementIT extends ApiTestSupport {
         // A paid PO's receipt cannot be reversed.
         String paidPo = createPo("cash", product, 1, 5, null).get("id").asString();
         String grn = receive(paidPo, List.of(rline(product, 1, 5))).get("grn").get("id").asString();
+        money("POST", "/procurement/purchase-orders/" + paidPo + "/pay", Map.of("method", "cash"));
         Res refused = keyed("PATCH", "/procurement/goods-receipts/" + grn + "/reverse", Map.of("reason", "x"));
         assertThat(refused.body().get("message").asString()).endsWith(
                 "already has payments — return the goods with a debit note instead");
@@ -827,7 +836,7 @@ class ProcurementIT extends ApiTestSupport {
                 "reason", "price_adjustment", "lines", List.of(Map.of("description", "Under-billed", "quantity", 2,
                         "unitPrice", 25))));
         String id = note.get("id").asString();
-        assertThat(note.get("noteNumber").asString()).startsWith("DBN-OUT-" + LocalDate.now().getYear() + "-");
+        assertThat(note.get("noteNumber").asString()).startsWith("DBN-OUT-" + demoToday().getYear() + "-");
         assertThat(note.get("totalAmount").asString()).isEqualTo("50");
         assertThat(note.get("customFields").size()).isZero();
         BigDecimal ar0 = balance(mapped("accounts_receivable"));
@@ -1133,6 +1142,7 @@ class ProcurementIT extends ApiTestSupport {
         // Accounting controls (2026-11-17): +4 supplier-claim quantity routes, +1 debit-note reversal.
         // Readiness gaps h06-F6 (2026-11-18): +1 GET /procurement/purchase-orders/{id}/payable.
         // Purchase readiness H7 (2026-11-27): +1 GET /procurement/suppliers/{partnerId}/bank-accounts/verified.
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.procurement")).isEqualTo(204);
+        // Payment timing and method (2026-12-24): +1 GET /procurement/purchase-orders/payment-accounts.
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.procurement")).isEqualTo(205);
     }
 }

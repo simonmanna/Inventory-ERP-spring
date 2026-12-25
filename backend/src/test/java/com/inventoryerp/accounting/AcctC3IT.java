@@ -59,8 +59,8 @@ class AcctC3IT extends AccountingFixtures {
         String bank = account(b.org(), CASH);
         insertStatement(b, bank, "500");
         assertThat(check(report(b), LedgerIntegrityService.BANK_STATEMENTS).get("ok").asBoolean()).isTrue();
-        jdbc.sql("UPDATE \"BankReconciliationStatement\" SET \"ledgerBalance\" = 450 WHERE \"organizationId\" = ?")
-                .param(b.org()).update();
+        // a locked statement cannot be rewritten (V875), so a later one records the other balance
+        insertStatement(b, bank, "450", LocalDate.now().plusDays(1).toString());
         JsonNode bankDrift = check(report(b), LedgerIntegrityService.BANK_STATEMENTS);
         assertThat(bankDrift.get("ok").asBoolean()).isFalse();
         assertThat(new BigDecimal(bankDrift.get("rows").get(0).get("difference").asString()))
@@ -173,10 +173,14 @@ class AcctC3IT extends AccountingFixtures {
     }
 
     private void insertStatement(Books b, String accountId, String ledgerBalance) {
+        insertStatement(b, accountId, ledgerBalance, today());
+    }
+
+    private void insertStatement(Books b, String accountId, String ledgerBalance, String day) {
         jdbc.sql("INSERT INTO \"BankReconciliationStatement\" (id, \"organizationId\", \"bankAccountId\","
                 + " \"statementDate\", \"closingBalance\", \"ledgerBalance\", \"outstandingBook\","
                 + " \"unrecordedStatement\", difference) VALUES (?, ?, ?, ?::timestamp, ?, ?, 0, 0, 0)")
-                .params(UUID.randomUUID().toString(), b.org(), accountId, today() + " 23:59:59.999",
+                .params(UUID.randomUUID().toString(), b.org(), accountId, day + " 23:59:59.999",
                         new BigDecimal(ledgerBalance), new BigDecimal(ledgerBalance)).update();
     }
 

@@ -4,16 +4,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.security.Permissions;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.flyway.autoconfigure.FlywayConnectionDetails;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -108,7 +119,7 @@ class IprStockControlsIT extends InventoryAuditSupport {
         String code = "ipr-" + UUID.randomUUID().toString().substring(0, 8);
         Res boot = call("POST", "/organizations/bootstrap", Map.of("organizationCode", code, "organizationName",
                 "IPR Controls Co", "adminEmail", "owner@" + code + ".test", "adminFirstName", "Owner",
-                "adminPassword", "Owner@12345"), (String) null);
+                "adminPassword", "Owner@12345", "timezone", "UTC"), (String) null);
         assertThat(boot.status()).as(boot.raw().body()).isEqualTo(201);
         String token = login(code, "owner@" + code + ".test", "Owner@12345");
         Map<String, Boolean> rules = new HashMap<>();
@@ -396,5 +407,232 @@ class IprStockControlsIT extends InventoryAuditSupport {
         } finally {
             okA(200, "DELETE", "/approval-workflows/" + wf, null);
         }
+    }
+
+    // ------------------------------------------------------------------ INV-prod A7
+
+    /** An open alert of a transfer rule: main below 10, {@code supply} units at alt. Returns {ruleId, alertId}. */
+    private String[] alertOf(String productId, int supply) {
+        okA(200, "POST", "/inventory/direct-stock/in", direct(alt, List.of(item(productId, supply, 1))));
+        String rule = okA(201, "POST", "/inventory/replenishment/rules", Map.of("productId", productId, "locationId",
+                main, "minQty", 10, "maxQty", 20, "route", "transfer", "sourceLocationId", alt)).get("id").asString();
+        okA(201, "POST", "/inventory/replenishment/scan", null);
+        return new String[] {rule, lastAlert(rule).get("id").toString()};
+    }
+
+    private Map<String, Object> lastAlert(String rule) {
+        return asOrg(() -> jdbc.sql("SELECT id, status, \"statusReason\", \"documentId\" FROM"
+                + " \"InventoryReplenishmentAlert\" WHERE \"ruleId\" = ? ORDER BY \"createdAt\" DESC, id LIMIT 1")
+                .param(rule).query().singleRow());
+    }
+
+    @Test
+    @DisplayName("INV-prod A7: an alert asked for but never answered can be closed, and the rule raises it again; one"
+            + " with a live document cannot")
+    void stuckReplenishmentAlertCanBeClosed() {
+        String p = product("IPR-A7");
+        String[] a = alertOf(p, 50);
+        asOrgRun(() -> jdbc.sql("UPDATE \"InventoryReplenishmentAlert\" SET status = 'requested' WHERE id = ?")
+                .param(a[1]).update());
+        okA(201, "POST", "/inventory/replenishment/scan", null);
+        assertThat(lastAlert(a[0]).get("status")).as("nobody answered: the rule stays silent").isEqualTo("requested");
+        JsonNode closed = okA(201, "POST", "/inventory/replenishment/alerts/" + a[1] + "/dismiss", Map.of("reason",
+                "Never answered"));
+        assertThat(closed.get("status").asString()).isEqualTo("resolved");
+        assertThat(closed.get("statusReason").asString()).contains("Never answered");
+        okA(201, "POST", "/inventory/replenishment/scan", null);
+        Map<String, Object> again = lastAlert(a[0]);
+        assertThat(again.get("status")).isEqualTo("open");
+        assertThat(again.get("id")).isNotEqualTo(a[1]);
+
+        okA(201, "POST", "/inventory/replenishment/requisition", Map.of("alertIds", List.of(again.get("id"))));
+        Res live = api("POST", "/inventory/replenishment/alerts/" + again.get("id") + "/dismiss", Map.of("reason", "no"));
+        assertThat(live.status()).as(live.raw().body()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("INV-prod A7: a transfer that arrived short is over; the next scan opens its alert again")
+    void shortTransferReopensItsAlert() {
+        String p = product("IPR-A7S");
+        String[] a = alertOf(p, 50);
+        okA(201, "POST", "/inventory/replenishment/requisition", Map.of("alertIds", List.of(a[1])));
+        String transfer = (String) lastAlert(a[0]).get("documentId");
+        okA(200, "POST", "/inventory/transfers/" + transfer + "/approve", null);
+        assertThat(onHand(p, main)).isEqualByComparingTo("20");
+        okA(200, "POST", "/inventory/direct-stock/out", direct(main, List.of(Map.of("productId", p, "quantity", 17))));
+        okA(201, "POST", "/inventory/replenishment/scan", null);
+        assertThat(lastAlert(a[0]).get("status")).isEqualTo("open");
+        assertThat((String) lastAlert(a[0]).get("statusReason")).startsWith("Re-opened");
+    }
+
+    // ------------------------------------------------------------------ INV-prod A9
+
+    @Test
+    @DisplayName("INV-prod A9: goods-in-transit accounting cannot be switched while goods are in transit")
+    void transitAccountingIsLockedWhileGoodsAreInTransit() {
+        // its own organization: other tests of this class leave goods in transit
+        AuditOrg shared = new AuditOrg(org, orgCode, auditUserId, auditToken, main, alt, categoryId, uomId);
+        use(newOrg());
+        try {
+            String p = product("IPR-A9", Map.of("costPrice", 5));
+            okA(200, "POST", "/inventory/direct-stock/in", direct(main, List.of(item(p, 10, 5))));
+            String key = "/settings/inventory.transitGlSeparation";
+            JsonNode trf = dispatchedTransit(p, 4);
+            Res refused = api("PUT", key, Map.of("value", true));
+            assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+            assertThat(refused.body().get("message").asString()).contains("in transit");
+            okA(200, "PUT", key, Map.of("value", false));
+            assertGlTieOut();
+            okA(200, "POST", "/inventory/transfers/" + trf.get("id").asString() + "/receive", receipt(trf.get("items").get(0)
+                    .get("id").asString(), 4, 0, 0, null, null, null));
+            okA(200, "PUT", key, Map.of("value", true));
+            JsonNode second = dispatchedTransit(p, 2);
+            Res off = api("PUT", key, Map.of("value", false));
+            assertThat(off.status()).as(off.raw().body()).isEqualTo(400);
+            Res unset = api("DELETE", key, null);
+            assertThat(unset.status()).as(unset.raw().body()).isEqualTo(400);
+            String other = asOrg(() -> jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE key = 'inventory'"
+                    + " AND \"organizationId\" = ?").param(org).query(String.class).optional().orElseThrow());
+            Res moved = api("PUT", "/account-mappings/stock_in_transit", Map.of("accountId", other, "force", true));
+            assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+            assertThat(moved.body().get("message").asString()).contains("in transit");
+            okA(200, "POST", "/inventory/transfers/" + second.get("id").asString() + "/receive", receipt(second.get("items")
+                    .get(0).get("id").asString(), 2, 0, 0, null, null, null));
+            okA(200, "PUT", key, Map.of("value", false));
+            assertIntegrityGreen();
+            assertGlTieOut();
+        } finally {
+            use(shared);
+        }
+    }
+
+    @Test
+    @DisplayName("INV-prod A9 (review): a switch of transit accounting, or of its account, waits for a stock move in flight"
+            + " and then counts the goods that move put in transit")
+    void transitSwitchWaitsForAMoveInFlight() throws Exception {
+        AuditOrg shared = new AuditOrg(org, orgCode, auditUserId, auditToken, main, alt, categoryId, uomId);
+        use(newOrg());
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            String p = product("IPR-A9R", Map.of("costPrice", 5));
+            okA(200, "POST", "/inventory/direct-stock/in", direct(main, List.of(item(p, 10, 5))));
+            JsonNode trf = dispatchedTransit(p, 3);
+            okA(200, "POST", "/inventory/transfers/" + trf.get("id").asString() + "/receive", receipt(trf.get("items")
+                    .get(0).get("id").asString(), 3, 0, 0, null, null, null));
+            String quant = asOrg(() -> jdbc.sql("SELECT s.id FROM \"StockItem\" s JOIN \"InventoryLocation\" l ON l.id ="
+                    + " s.\"locationId\" WHERE s.\"organizationId\" = ? AND s.\"productId\" = ? AND l.type::text = 'transit'")
+                    .params(org, p).query(String.class).single());
+            String key = "/settings/inventory.transitGlSeparation";
+            Res refused = whileAMoveIsInFlight(pool, quant, () -> api("PUT", key, Map.of("value", true)));
+            assertThat(refused.status()).as(refused.raw().body()).isEqualTo(400);
+            assertThat(refused.body().get("message").asString()).contains("in transit");
+
+            okA(200, "PUT", key, Map.of("value", true));
+            String other = asOrg(() -> jdbc.sql("SELECT \"accountId\" FROM \"AccountMapping\" WHERE key = 'inventory'"
+                    + " AND \"organizationId\" = ?").param(org).query(String.class).optional().orElseThrow());
+            Res moved = whileAMoveIsInFlight(pool, quant, () -> api("PUT", "/account-mappings/stock_in_transit",
+                    Map.of("accountId", other, "force", true)));
+            assertThat(moved.status()).as(moved.raw().body()).isEqualTo(400);
+            assertThat(moved.body().get("message").asString()).contains("in transit");
+            okA(200, "PUT", key, Map.of("value", false));
+        } finally {
+            pool.shutdownNow();
+            use(shared);
+        }
+    }
+
+    /**
+     * Plays a stock move in flight on a schema-owner connection: it holds the organisation's costing key shared, as every
+     * move does from its start to its commit. {@code change} is started and must wait for that key; the move then puts 3
+     * units into the transit quant {@code quant} and commits. Returns the answer of {@code change}; the quant is emptied
+     * again afterwards.
+     */
+    private Res whileAMoveIsInFlight(ExecutorService pool, String quant, java.util.concurrent.Callable<Res> change)
+            throws Exception {
+        try (Connection c = ownerConnection()) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_xact_lock_shared(hashtext(?)::bigint)")) {
+                ps.setString(1, "costing:" + org);
+                ps.executeQuery().close();
+            }
+            Future<Res> answer = pool.submit(change);
+            awaitWaiters(c, 1);
+            try (PreparedStatement ps = c.prepareStatement("UPDATE \"StockItem\" SET quantity = 3 WHERE id = ?")) {
+                ps.setString(1, quant);
+                assertThat(ps.executeUpdate()).isEqualTo(1);
+            }
+            c.commit();
+            return answer.get(60, TimeUnit.SECONDS);
+        } finally {
+            owner("UPDATE \"StockItem\" SET quantity = 0 WHERE id = '" + quant + "'");
+        }
+    }
+
+    private Connection ownerConnection() throws SQLException {
+        FlywayConnectionDetails o = ownerDetails.getIfAvailable();
+        String url = o != null && o.getJdbcUrl() != null ? o.getJdbcUrl() : System.getenv("JDBC_DATABASE_URL");
+        String user = o != null && o.getUsername() != null ? o.getUsername() : System.getenv("FLYWAY_USER");
+        String password = o != null && o.getPassword() != null ? o.getPassword() : System.getenv("FLYWAY_PASSWORD");
+        Connection c = DriverManager.getConnection(url, user, password);
+        c.setAutoCommit(false);
+        try (Statement s = c.createStatement()) {
+            s.execute("SET LOCAL lock_timeout = '20s'");
+        }
+        return c;
+    }
+
+    /** Wait until at least {@code n} other sessions of this database wait on a lock. */
+    private static void awaitWaiters(Connection c, int n) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT count(*) FROM pg_stat_activity WHERE datname ="
+                    + " current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()");
+                    ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                if (rs.getInt(1) >= n) {
+                    return;
+                }
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("fewer than " + n + " sessions waiting on a lock");
+    }
+
+    private void use(AuditOrg o) {
+        org = o.id();
+        orgCode = o.code();
+        auditUserId = o.userId();
+        auditToken = o.token();
+        main = o.main();
+        alt = o.alt();
+        categoryId = o.categoryId();
+        uomId = o.uomId();
+    }
+
+    // ------------------------------------------------------------------ INV-prod B6
+
+    @Test
+    @DisplayName("INV-prod B6: direct stock in and out name the serial units; a wrong number is refused")
+    void directStockNamesItsSerials() {
+        String p = product("B6-SER", Map.of("serialTracking", true, "costPrice", 2));
+        String a = "B6-A-" + UUID.randomUUID();
+        String b = "B6-B-" + UUID.randomUUID();
+        okA(200, "POST", "/inventory/direct-stock/in", direct(main, List.of(Map.of("productId", p, "quantity", 2,
+                "unitCost", 2, "serialNumbers", List.of(a, b)))));
+        Res unknown = api("POST", "/inventory/direct-stock/out", direct(main, List.of(Map.of("productId", p, "quantity",
+                1, "serialNumbers", List.of("B6-NONE")))));
+        assertThat(unknown.status()).as(unknown.raw().body()).isEqualTo(400);
+        assertThat(unknown.body().get("message").asString())
+                .isEqualTo("Serial number(s) not available at this location: B6-NONE");
+        okA(200, "POST", "/inventory/direct-stock/out", direct(main, List.of(Map.of("productId", p, "quantity", 1,
+                "serialNumbers", List.of(b)))));
+        assertThat(serialStatus(a)).isEqualTo("in_stock");
+        assertThat(serialStatus(b)).as("the named unit left, not the oldest").isEqualTo("issued");
+        assertIntegrityGreen();
+        assertGlTieOut();
+    }
+
+    private String serialStatus(String serial) {
+        return asOrg(() -> jdbc.sql("SELECT status::text FROM \"InventorySerial\" WHERE \"organizationId\" = ? AND"
+                + " \"serialNumber\" = ?").params(org, serial).query(String.class).single());
     }
 }

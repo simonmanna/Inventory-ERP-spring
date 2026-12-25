@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, serverUnreachable } from '@/lib/api';
 import { apiErrorMessage, describeApiError } from '@/lib/api-error';
+import { localDayOf } from '@/lib/dates';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
 import { useTillProducts } from '@/features/pos/api';
@@ -17,6 +18,7 @@ import {
   addNoReceiptLine, giftCardCodeValid, noReceiptBlocker, noReceiptLinesPayload, noReceiptRefundOptions, noReceiptTotal,
   noReceiptUnitPrice, type GiftCard, type NoReceiptLine,
 } from '@/features/pos/retail-extras';
+import { printHtml } from '@/lib/print-html';
 import { useNoReceiptReturn, useSellGiftCard, type NoReceiptReturnResult } from '@/features/pos/retail-extras-api';
 import { CustomerDialog } from './CustomerDialog';
 import type { Customer } from './types';
@@ -25,19 +27,17 @@ const fmt = (n: number | string) => `${useAuthStore.getState().organization?.cur
 const actionBtn = 'inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const sel = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm';
 
-/** Print a small gift-card slip in its own window (the browser print path; no server receipt exists for it). */
-function printGiftCardSlip(card: GiftCard) {
-  const w = window.open('', '_blank', 'width=360,height=480');
-  if (!w) { toast.error(tx('The browser blocked the print window')); return; }
+/** Print a small gift-card slip on this computer's printer (no server receipt exists for it). */
+async function printGiftCardSlip(card: GiftCard) {
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
   const org = useAuthStore.getState().organization?.name ?? '';
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(tx('Gift card'))}</title>
-<style>body{font-family:monospace;text-align:center;padding:16px}h1{font-size:16px}.code{font-size:22px;font-weight:bold;letter-spacing:2px;margin:12px 0}</style>
+  const printed = await printHtml(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(tx('Gift card'))}</title>
+<style>*{margin:0;box-sizing:border-box}body{width:72mm;font-family:monospace;text-align:center;padding:3mm 2mm 14mm}h1{font-size:16px}.code{font-size:20px;font-weight:bold;letter-spacing:1px;margin:12px 0;overflow-wrap:anywhere}</style>
 </head><body><div>${esc(org)}</div><h1>${esc(tx('Gift card'))}</h1><div class="code">${esc(card.code)}</div>
 <div>${esc(tx('Value'))}: ${esc(fmt(card.initialAmount))}</div>
-${card.expiresAt ? `<div>${esc(tx('Valid until'))}: ${esc(String(card.expiresAt).slice(0, 10))}</div>` : ''}
-<script>window.onload=function(){window.print();}</script></body></html>`);
-  w.document.close();
+${card.expiresAt ? `<div>${esc(tx('Valid until'))}: ${esc(localDayOf(card.expiresAt))}</div>` : ''}
+</body></html>`);
+  if (!printed) toast.error(tx('This browser could not print.'));
 }
 
 /* ------------------------------------------------------------------ gift card */
@@ -113,7 +113,7 @@ export const GiftCardButton: React.FC<{
               <div className="text-xs uppercase tracking-wide text-slate-500">{tx('Gift card code')}</div>
               <div className="font-mono text-2xl font-bold tracking-widest">{sold.code}</div>
               <div className="text-sm">{tx('Value')}: <span className="font-semibold">{fmt(sold.initialAmount)}</span>
-                {sold.expiresAt ? <> · {tx('Valid until')} {String(sold.expiresAt).slice(0, 10)}</> : null}</div>
+                {sold.expiresAt ? <> · {tx('Valid until')} {localDayOf(sold.expiresAt)}</> : null}</div>
               <div className="flex justify-center gap-2">
                 <Button variant="outline" onClick={() => { void navigator.clipboard?.writeText(sold.code).then(() => toast.success(tx('Code copied'))); }}>
                   <Copy className="h-4 w-4 mr-1" /> {tx('Copy')}

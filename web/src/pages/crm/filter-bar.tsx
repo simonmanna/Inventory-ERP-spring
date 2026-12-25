@@ -12,11 +12,12 @@ import { cn } from '@/lib/utils';
 import {
   GROUP_BY_LABEL, crmApi, useCrmLookups, useCrmMutation, useSavedFilters,
 } from '@/features/crm/suite-api';
+import { companyClock, dayFromToday } from '@/lib/dates';
 
 /** Filter keys understood by the opportunity / lead endpoints. */
 export const FILTER_KEYS = [
   'q', 'mine', 'unassigned', 'status', 'ownerId', 'teamId', 'sourceId', 'tagId', 'stageId', 'lostReasonId', 'priority',
-  'activityState', 'createdFrom', 'createdTo', 'closeFrom', 'closeTo', 'city', 'country', 'partnerId',
+  'activityState', 'createdFrom', 'createdTo', 'closeFrom', 'closeTo', 'city', 'country', 'partnerId', 'campaignId',
 ] as const;
 
 export type FilterState = Partial<Record<(typeof FILTER_KEYS)[number], string>>;
@@ -63,7 +64,7 @@ export function useCrmFilters(defaults: FilterState = {}) {
 
 const iso = (d: Date) => localDateInput(d);
 function rangeOf(kind: 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear' | 'last30') {
-  const now = new Date();
+  const now = companyClock();
   const y = now.getFullYear();
   const m = now.getMonth();
   switch (kind) {
@@ -71,7 +72,7 @@ function rangeOf(kind: 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear' | 
     case 'lastMonth': return [iso(new Date(y, m - 1, 1)), iso(new Date(y, m, 0))];
     case 'thisQuarter': { const q = Math.floor(m / 3) * 3; return [iso(new Date(y, q, 1)), iso(new Date(y, q + 3, 0))]; }
     case 'thisYear': return [iso(new Date(y, 0, 1)), iso(new Date(y, 11, 31))];
-    default: return [iso(new Date(Date.now() - 29 * 86_400_000)), iso(now)];
+    default: return [dayFromToday(-29), iso(now)];
   }
 }
 
@@ -109,6 +110,7 @@ export function CrmFilterBar({ scope, state, groupByOptions, showStatus = true }
   if (filters.ownerId) chips.push({ key: 'ow', label: tx('Salesperson') + ': ' + (lk?.users.find((u) => u.id === filters.ownerId)?.name ?? '…'), clear: { ownerId: null } });
   if (filters.teamId) chips.push({ key: 'tm', label: tx('Team') + ': ' + nameOf(lk?.teams, filters.teamId), clear: { teamId: null } });
   if (filters.sourceId) chips.push({ key: 'so', label: tx('Source') + ': ' + nameOf(lk?.sources, filters.sourceId), clear: { sourceId: null } });
+  if (filters.campaignId) chips.push({ key: 'ca', label: tx('Campaign') + ': ' + (lk ? nameOf(lk.campaigns, filters.campaignId) : '…'), clear: { campaignId: null } });
   if (filters.tagId) chips.push({ key: 'tg', label: tx('Tag') + ': ' + nameOf(lk?.tags, filters.tagId), clear: { tagId: null } });
   if (filters.stageId) chips.push({ key: 'sg', label: tx('Stage') + ': ' + nameOf(lk?.stages, filters.stageId), clear: { stageId: null } });
   if (filters.lostReasonId) chips.push({ key: 'lr', label: tx('Lost reason') + ': ' + nameOf(lk?.lostReasons, filters.lostReasonId), clear: { lostReasonId: null } });
@@ -207,6 +209,12 @@ export function CrmFilterBar({ scope, state, groupByOptions, showStatus = true }
                 <option value="">{tx('Any source')}</option>
                 {(lk?.sources ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </select>
+              {(lk?.campaigns ?? []).length > 0 && (
+                <select className={sel} value={filters.campaignId ?? ''} onChange={(e) => set({ campaignId: e.target.value || null })}>
+                  <option value="">{tx('Any campaign')}</option>
+                  {lk!.campaigns!.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </select>
+              )}
               <select className={sel} value={filters.tagId ?? ''} onChange={(e) => set({ tagId: e.target.value || null })}>
                 <option value="">{tx('Any tag')}</option>
                 {(lk?.tags ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}

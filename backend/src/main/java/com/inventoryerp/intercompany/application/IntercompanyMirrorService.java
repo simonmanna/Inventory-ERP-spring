@@ -5,6 +5,7 @@ import com.inventoryerp.intercompany.application.IntercompanyPartnerService.Sett
 import com.inventoryerp.invoicing.application.DocumentBuilderService.LineInput;
 import com.inventoryerp.invoicing.application.VendorBillService;
 import com.inventoryerp.invoicing.application.VendorBillService.BillInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -233,7 +234,7 @@ public class IntercompanyMirrorService {
     }
 
     private static String day(Timestamp t) {
-        return t.toLocalDateTime().toLocalDate().toString();
+        return BusinessZone.day(t.toLocalDateTime().toInstant(java.time.ZoneOffset.UTC)).toString();
     }
 
     // ---- reads ----------------------------------------------------------------------------------------------------

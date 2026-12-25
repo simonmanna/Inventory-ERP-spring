@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,11 +61,18 @@ import org.springframework.transaction.annotation.Transactional;
  * only by the workflow of the document or process that posted it. {@code reverse} refuses an entry that is no longer
  * {@code posted} (400), so a workflow replay can never mirror an entry twice; the document's status check makes the
  * replay a no-op first.
+ *
+ * <p>Two dates (ADR-S108): every entry has a posting date, which decides its period, the locks and the ledger balance.
+ * An opening entry ({@link #postOpening}) also keeps its balance date, the position it describes; reports tell an
+ * opening balance from a movement by it. Nothing else writes that date, and a reversal takes over its original's.
  */
 @Service
 public class PostingService {
 
     private static final BigDecimal ROUNDING_EPSILON = new BigDecimal("0.01");
+
+    /** The account classes an opening entry may use (ADR-S108). */
+    private static final Set<String> BALANCE_SHEET = Set.of("asset", "liability", "equity");
 
     private final EntityManager em;
     private final JdbcClient jdbc;
@@ -119,6 +127,27 @@ public class PostingService {
      */
     @Transactional
     public Map<String, Object> post(PostingRequest request, List<CurrencyService.Resolution> legRates) {
+        return post(request, legRates, null);
+    }
+
+    /**
+     * ADR-S108: post an opening entry, a balance the company brings from its old books. The checks, numbering and
+     * idempotency are those of {@link #post(PostingRequest)}; the entry also keeps {@code balanceDate}, the position it
+     * describes (00:00 of the cut-off date).
+     *
+     * <p>A request without a date is posted at the balance date itself, or now when that day is closed. A stated date
+     * is kept to the minute: 00:00 of the cut-off date does not move to noon, as a date without a time does in
+     * {@link #post(PostingRequest)}. Refused: a balance date that has not come yet, a posting before the balance date,
+     * and any account outside the balance sheet (the result of the old year is part of equity).
+     */
+    @Transactional
+    public Map<String, Object> postOpening(PostingRequest request, Instant balanceDate) {
+        java.util.Objects.requireNonNull(balanceDate, "balanceDate");
+        return post(request, List.of(), balanceDate);
+    }
+
+    private Map<String, Object> post(PostingRequest request, List<CurrencyService.Resolution> legRates,
+            Instant balanceDate) {
         if (request.lines() == null || request.lines().size() < 2) {
             throw ApiException.badRequest("A journal entry requires at least two lines");
         }
@@ -144,15 +173,20 @@ public class PostingService {
         }
         Journal journal = journal(request.journalCode());
         ZoneId zone = AccountingDay.zone(jdbc, organizationId);
-        Instant date = AccountingDay.normalize(request.date(), zone);
+        Instant date = balanceDate == null ? AccountingDay.normalize(request.date(), zone)
+                : openingDate(request.date(), balanceDate, zone);
         fiscalPeriod.assertOpen(date);
-        CurrencyService.Resolution fx = resolution(request, date);
+        CurrencyService.Resolution fx = balanceDate == null ? resolution(request, date)
+                : openingResolution(request, balanceDate);
         BigDecimal rate = fx.rate();
         CheckedLines checked = checkLines(organizationId, date, PostingMath.normalizeLines(request.lines(), rate),
                 request.currencyId(), request.costCenterId(), request.branchId(), request.dimensions(),
-                request.sourceType(), true, false, true, true);
+                request.sourceType(), true, false, true, true, balanceDate != null);
         List<NormalizedLine> lines = checked.lines();
         boolean centersResolved = checked.centersResolved();
+        if (balanceDate != null) {
+            assertBalanceSheetAccounts(lines.stream().map(NormalizedLine::accountId).collect(Collectors.toSet()));
+        }
 
         int year = AccountingDay.year(date, zone);
         String entryNumber = sequence.next("journal:" + journal.getCode() + ":" + year,
@@ -163,6 +197,7 @@ public class PostingService {
         entry.setJournalId(journal.getId());
         entry.setEntryNumber(entryNumber);
         entry.setPostingDate(date);
+        entry.setBalanceDate(balanceDate);
         entry.setDescription(request.description());
         entry.setStatus(JournalEntryStatus.POSTED);
         entry.setCurrencyId(request.currencyId());
@@ -245,6 +280,8 @@ public class PostingService {
         reversal.setJournalId(original.getJournalId());
         reversal.setEntryNumber(entryNumber);
         reversal.setPostingDate(when);
+        // ADR-S108: undoing an opening balance is no movement either
+        reversal.setBalanceDate(original.getBalanceDate());
         reversal.setDescription(description != null ? description : "Reversal of " + original.getEntryNumber());
         reversal.setStatus(JournalEntryStatus.POSTED);
         reversal.setCurrencyId(original.getCurrencyId());
@@ -319,9 +356,88 @@ public class PostingService {
         return openDateOrToday(originalDate);
     }
 
+    /**
+     * ADR-S108: when an opening entry is posted: at the stated time, else at the balance date, else (that day is
+     * closed) now; never before the position it describes.
+     */
+    private Instant openingDate(Instant stated, Instant balanceDate, ZoneId zone) {
+        assertReached(balanceDate, zone);
+        Instant date = stated == null ? openDateOrToday(balanceDate) : stated;
+        if (date.isBefore(balanceDate)) {
+            throw ApiException.badRequest("An opening balance cannot be posted on "
+                    + FiscalPeriodControl.day(date, zone) + ", before the cut-off date "
+                    + FiscalPeriodControl.day(balanceDate, zone));
+        }
+        return date;
+    }
+
+    /** ADR-S108: the position an opening entry describes has come; nothing is posted before the cut-off date. */
+    static void assertReached(Instant balanceDate, ZoneId zone) {
+        if (balanceDate.isAfter(Instant.now())) {
+            throw ApiException.badRequest("Opening balances can be posted from "
+                    + FiscalPeriodControl.day(balanceDate, zone) + " on, the cut-off date");
+        }
+    }
+
+    /**
+     * ADR-S108: why no opening entry can use an account, or null when it can: what {@link #postOpening} asks of each
+     * account, for those who want to know before they post.
+     */
+    public String openingRefusal(String accountId) {
+        try {
+            assertAccountIds(Set.of(accountId), true, false);
+            assertBalanceSheetAccounts(Set.of(accountId));
+            return null;
+        } catch (ApiException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** ADR-S108: an opening entry uses balance sheet accounts only; profit and loss stays untouched. */
+    private void assertBalanceSheetAccounts(Set<String> ids) {
+        for (AccountMeta a : accounts.meta(ids).values()) {
+            if (!BALANCE_SHEET.contains(a.classification())) {
+                throw ApiException.badRequest("Account " + a.code() + " " + a.name() + " is not a balance sheet"
+                        + " account: an opening balance cannot use it. The result of the old year is part of equity.");
+            }
+        }
+    }
+
+    /**
+     * ADR-S108: Opening Balance Equity takes opening entries only, so what stands on it is always what came from the
+     * old books; an ordinary entry is refused, whatever document or setting names the account. Looks nothing up unless
+     * an equity account is used.
+     */
+    private void assertNotOpeningEquity(String organizationId, java.util.Collection<AccountMeta> used) {
+        List<String> equity = used.stream().filter(a -> "equity".equals(a.classification())).map(AccountMeta::id)
+                .toList();
+        if (equity.isEmpty()) {
+            return;
+        }
+        jdbc.sql("SELECT a.code || ' ' || a.name FROM \"OpeningBalanceMigration\" m JOIN \"Account\" a"
+                        + " ON a.id = m.\"equityAccountId\" WHERE m.\"organizationId\" = :org"
+                        + " AND m.\"equityAccountId\" IN (:used)")
+                .param("org", organizationId).param("used", equity).query(String.class).optional()
+                .ifPresent(name -> {
+                    throw ApiException.badRequest("Account " + name + " only takes the balances brought from the old"
+                            + " books; choose another account");
+                });
+    }
+
     /** {@code date} when it may still be posted to (books lock, open period), else today. */
     public Instant openDateOrToday(Instant date) {
         return date != null && fiscalPeriod.isOpen(date) ? date : Instant.now();
+    }
+
+    /**
+     * ADR-S108: {@code date} when an entry on these accounts may still be posted to it, else today: as
+     * {@link #openDateOrToday(Instant)}, and also today when a settled VAT period or a locked bank reconciliation
+     * covers that day for one of them.
+     */
+    public Instant openDateOrToday(Instant date, java.util.Collection<String> accountIds) {
+        String org = TenantContext.organizationId();
+        return date != null && fiscalPeriod.isOpen(date) && taxLockedThrough(org, date, accountIds, null) == null
+                && bankReconciledThrough(org, date, accountIds) == null ? date : Instant.now();
     }
 
     /**
@@ -387,9 +503,11 @@ public class PostingService {
             return null;
         }
         java.time.LocalDate day = AccountingDay.of(date, AccountingDay.zone(jdbc, org));
+        // statementDate is the statement's calendar day (its last second), not a moment: converted to a clock ahead of
+        // UTC it would be the next day, and a month-end lock would also stop postings on the first of the month
         return jdbc.sql("SELECT a.code, to_char(max(s.\"statementDate\"), 'YYYY-MM-DD') AS through"
                         + " FROM \"BankReconciliationStatement\" s JOIN \"Account\" a ON a.id = s.\"bankAccountId\""
-                        + " WHERE s.\"organizationId\" = ? AND s.\"bankAccountId\" = ANY(?::text[]) GROUP BY a.code"
+                        + " WHERE s.\"organizationId\" = ? AND s.\"reopenedAt\" IS NULL AND s.\"bankAccountId\" = ANY(?::text[]) GROUP BY a.code"
                         + " HAVING max(s.\"statementDate\")::date >= ?::date ORDER BY a.code LIMIT 1")
                 .params(org, new java.util.LinkedHashSet<>(accountIds).toArray(String[]::new), java.sql.Date.valueOf(day))
                 .query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).optional().orElse(null);
@@ -480,7 +598,7 @@ public class PostingService {
         BigDecimal rate = resolution(request, date).rate();
         CheckedLines checked = checkLines(organizationId, date, PostingMath.normalizeLines(request.lines(), rate),
                 request.currencyId(), request.costCenterId(), request.branchId(), request.dimensions(),
-                request.sourceType(), false, adjustment, true, false);
+                request.sourceType(), false, adjustment, true, false, false);
         List<NormalizedLine> lines = checked.lines();
         boolean centersResolved = checked.centersResolved();
         Map<String, String> entryDims = normalizeDimensions(request.dimensions());
@@ -587,7 +705,7 @@ public class PostingService {
         }
         // Stored line centres are already effective (the header's was inherited at staging), so no header centre.
         CheckedLines checked = checkLines(organizationId, draft.getPostingDate(), stored, draft.getCurrencyId(), null,
-                draft.getBranchId(), entryDims, draft.getSourceType(), false, controlAdjustment, false, true);
+                draft.getBranchId(), entryDims, draft.getSourceType(), false, controlAdjustment, false, true, false);
         if (checked.lines().size() != rows.size()) {
             throw ApiException.badRequest("The draft's lines no longer match its cost center split rules; discard it"
                     + " and enter it again");
@@ -671,8 +789,17 @@ public class PostingService {
     }
 
     private Map<String, Object> render(JournalEntry entry, List<JournalLine> lines) {
-        Map<String, Object> out = EntityJson.of(entry);
+        Map<String, Object> out = json(entry);
         out.put("lines", EntityJson.list(lines));
+        return out;
+    }
+
+    /** The entry's columns; {@code balanceDate} only on an opening entry (ADR-S108), so no other answer changes. */
+    static Map<String, Object> json(JournalEntry entry) {
+        Map<String, Object> out = EntityJson.of(entry);
+        if (entry.getBalanceDate() == null) {
+            out.remove("balanceDate");
+        }
         return out;
     }
 
@@ -730,6 +857,22 @@ public class PostingService {
     }
 
     /**
+     * ADR-S108: the rate of an opening entry, at the balance date and under the company's rule for opening balances,
+     * whatever document carries the entry. A stated rate was settled when the balance was entered (a stated 1 counts
+     * too) and is not judged again.
+     */
+    private CurrencyService.Resolution openingResolution(PostingRequest request, Instant balanceDate) {
+        String baseCode = baseCurrency();
+        if (request.currencyId() == null || request.currencyId().equals(baseCode)) {
+            return resolution(request, balanceDate);
+        }
+        return request.exchangeRate() == null
+                ? currency.resolveStated(request.currencyId(), baseCode, null, balanceDate, "opening_balance")
+                : currency.settled(request.currencyId(), baseCode, Money.dec(request.exchangeRate()), balanceDate,
+                        "opening_balance");
+    }
+
+    /**
      * FX-2 B: the rate-policy context of a posting, from its source. Sources a module resolves itself (payments,
      * treasury moves, deposits) carry their context on the leg rates they pass; unknown sources use the defaults.
      */
@@ -776,18 +919,22 @@ public class PostingService {
      * line with a partner of this organization),
      * VAT period open, balanced in transaction and base currency (a base residual of at most 0.01 goes to the rounding
      * account when {@code allowRounding}, else any base residual is refused), foreign cash denominations, cost-centre
-     * rules and analytic dimensions; the costing guard when {@code costingGuard}. Returns the lines to persist.
+     * rules and analytic dimensions; the costing guard when {@code costingGuard}; Opening Balance Equity only in an
+     * {@code opening} entry. Returns the lines to persist.
      */
     private CheckedLines checkLines(String organizationId, Instant date, List<NormalizedLine> normalized,
             String currencyId, String costCenterId, String branchId, Map<String, Object> dimensions,
             String sourceType, boolean systemContext, boolean controlAdjustment, boolean allowRounding,
-            boolean costingGuard) {
+            boolean costingGuard, boolean opening) {
         List<NormalizedLine> lines = new ArrayList<>(normalized);
         List<PostingMath.LineValidationError> errors = PostingMath.validateLines(lines);
         if (!errors.isEmpty()) {
             throw ApiException.badRequest(errors.getFirst().message());
         }
         Map<String, AccountMeta> metas = assertAccounts(lines, systemContext, controlAdjustment);
+        if (!opening) {
+            assertNotOpeningEquity(organizationId, metas.values());
+        }
         if (controlAdjustment) {
             assertControlAdjustmentLines(organizationId, lines, metas);
         }

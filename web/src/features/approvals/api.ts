@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { ApprovalBlock } from './blocks';
 
 /** Approval hub + rules builder client (ADR-S061). */
 
 export type Priority = 'low' | 'medium' | 'high' | 'critical';
 export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
 export type InboxScope = 'mine' | 'requested' | 'all';
-export type ApproverScope = 'permission' | 'department_manager' | 'user' | 'role';
+export type ApproverScope = 'permission' | 'department_manager' | 'line_manager' | 'user' | 'role';
 
 export interface PersonRef {
   id: string;
@@ -31,6 +32,12 @@ export interface InboxCard {
   stage: { stepOrder: number; name: string | null; index: number; total: number };
   decisionCount: number;
   canDecide: boolean;
+  /** A rule administrator may return the request while nobody can approve it. */
+  canSendBack: boolean;
+  /** Set while nobody can approve the request: its rule is incomplete, broken or gone. */
+  blocked: ApprovalBlock | null;
+  /** The caller would decide as the delegate of this person. */
+  onBehalfOf: PersonRef | null;
 }
 
 export type StageState =
@@ -43,10 +50,14 @@ export type StageState =
   | 'skipped';
 
 export interface StageAssignee {
-  kind: ApproverScope;
+  kind: ApproverScope | 'nobody';
   label: string;
+  /** With kind `nobody`: why. */
+  reason: ApprovalBlock | null;
   permissions: string[];
   users: PersonRef[];
+  /** Who may decide today as the delegate of one of the users. */
+  standIns?: { person: PersonRef; onBehalfOf: PersonRef }[];
 }
 
 export interface TimelineStage {
@@ -57,6 +68,8 @@ export interface TimelineStage {
   approvals: number;
   decisions: {
     approver: PersonRef;
+    /** The person the approver decided for, as their delegate. */
+    onBehalfOf: PersonRef | null;
     status: 'approved' | 'rejected';
     comment: string | null;
     decidedAt: string;
@@ -71,6 +84,7 @@ export interface Timeline {
   details: { key: string; label: string; value: unknown }[];
   snapshot: Record<string, unknown>;
   canDecide: boolean;
+  canSendBack: boolean;
 }
 
 export interface Summary {
@@ -165,6 +179,8 @@ export interface BuilderMeta {
 
 export interface Simulation {
   needsApproval: boolean;
+  /** Why the request would wait at its first stage with nobody able to approve it. */
+  blocked: ApprovalBlock | null;
   priority: Priority;
   workflow: { id: string; name: string } | null;
   stages: { stepOrder: number; name: string; applies: boolean; requiredCount: number; assignee: StageAssignee }[];

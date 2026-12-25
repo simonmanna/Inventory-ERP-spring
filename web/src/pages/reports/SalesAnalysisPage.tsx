@@ -6,6 +6,7 @@ import { useHrDepartments } from '@/features/hr/api';
 import { api } from '@/lib/api';
 import { money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 interface SalesRow {
   key: string;
@@ -36,7 +37,7 @@ function isoDay(d: Date): string {
 
 /** Net sales of posted invoices by product, branch, customer, salesperson or month (SALES-5). */
 export function SalesAnalysisPage() {
-  const now = new Date();
+  const now = companyClock();
   const [filters, setFilters] = useState<ReportFilters>({
     from: isoDay(new Date(now.getFullYear(), now.getMonth(), 1)), to: isoDay(now),
   });

@@ -129,6 +129,7 @@ services:
       POSTGRES_DB: ${DB_NAME:-erp}
       SUPERSET_META_DB_PASSWORD: ${SUPERSET_META_DB_PASSWORD:-}
       SUPERSET_READER_PASSWORD: ${SUPERSET_READER_PASSWORD:-}
+      APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
     volumes:
       - bi:/bi:ro
       - ./infra/docker/superset/init-db.sh:/init-db.sh:ro
@@ -155,6 +156,8 @@ services:
       # Secrets come from /bi/secrets.env (bi-secrets: .env values, else generated); bootstrap.sh builds the
       # metadata database URI from them.
       SUPERSET_DB_HOST: db
+      # "Today" and "last month" in the dashboards' time filter: the installation's calendar, not UTC (ADR-S105).
+      TZ: ${APP_TIMEZONE:-UTC}
       SUPERSET_REDIS_URL: redis://superset-redis:6379/0
       SUPERSET_FRAME_ANCESTORS: ${SUPERSET_FRAME_ANCESTORS:-http://localhost:8080 http://localhost:5173}
       SUPERSET_COOKIE_SECURE: ${SUPERSET_COOKIE_SECURE:-false}

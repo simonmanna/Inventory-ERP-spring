@@ -169,10 +169,16 @@ public class CashMovementReportService {
             openingIn = num(opening, "inflow");
             openingOut = num(opening, "outflow");
         }
+        // ADR-S108: money that was there already at the cut-off date did not come in: it is part of the opening balance
+        Map<String, Object> oldParams = new LinkedHashMap<>(scopeParams);
+        Map<String, Object> old = SqlRows.one(spec("SELECT COALESCE(SUM(jl.\"baseDebit\" - jl.\"baseCredit\"), 0) AS net"
+                + FROM + " WHERE" + scope + " AND je.\"organizationId\" = :org AND je.\"balanceDate\" IS NOT NULL"
+                + between(from, to, oldParams), oldParams));
+        double oldBalances = num(old, "net");
         Map<Object, List<Map<String, Object>>> counterparties = counterparties(orgId, rows);
         double cashIn = num(totals, "inflow");
         double cashOut = num(totals, "outflow");
-        double openingBalance = openingIn - openingOut;
+        double openingBalance = openingIn - openingOut + oldBalances;
         long count = totals == null ? 0 : ((Number) totals.get("count")).longValue();
 
         List<Map<String, Object>> data = new ArrayList<>();
@@ -214,31 +220,40 @@ public class CashMovementReportService {
             seriesRows.add(body("period", s.get("period"), "cashIn", toFixed2(in), "cashOut", toFixed2(out),
                     "net", toFixed2(in - out), "runningBalance", toFixed2(running), "movementCount", ((Number) s.get("count")).longValue()));
         }
-        return body("filters", filterEcho,
-                "summary", body("openingBalance", toFixed2(openingBalance), "cashIn", toFixed2(cashIn), "cashOut", toFixed2(cashOut),
-                        "netChange", toFixed2(cashIn - cashOut), "closingBalance", toFixed2(openingBalance + cashIn - cashOut),
-                        "movementCount", count, "inflowCount", ((Number) totals.get("inflow_count")).longValue(),
-                        "outflowCount", ((Number) totals.get("outflow_count")).longValue(),
-                        "largestInflow", toFixed2(num(totals, "max_in")), "largestOutflow", toFixed2(num(totals, "max_out")),
-                        "externalIn", toFixed2(num(entryTotals, "external_in")),
-                        "externalOut", toFixed2(num(entryTotals, "external_out")),
-                        "internalMoved", toFixed2(num(entryTotals, "internal_moved"))),
+        Map<String, Object> summary = body("openingBalance", toFixed2(openingBalance), "cashIn", toFixed2(cashIn),
+                "cashOut", toFixed2(cashOut), "netChange", toFixed2(cashIn - cashOut), "closingBalance",
+                toFixed2(openingBalance + cashIn - cashOut), "movementCount", count, "inflowCount",
+                ((Number) totals.get("inflow_count")).longValue(), "outflowCount", ((Number) totals.get("outflow_count"))
+                .longValue(), "largestInflow", toFixed2(num(totals, "max_in")), "largestOutflow",
+                toFixed2(num(totals, "max_out")), "externalIn", toFixed2(num(entryTotals, "external_in")),
+                "externalOut", toFixed2(num(entryTotals, "external_out")), "internalMoved",
+                toFixed2(num(entryTotals, "internal_moved")));
+        if (oldBalances != 0) {
+            summary.put("oldBalances", toFixed2(oldBalances)); // of the opening balance, entered in this period
+        }
+        return body("filters", filterEcho, "summary", summary,
                 "data", data, "byAccount", accountRows, "byCategory", categoryRows, "series", seriesRows,
                 "accountOptions", accountOptions, "categoryOptions", MoneyActivityTaxonomy.CATEGORY_OPTIONS,
                 "page", page, "pageSize", pageSize, "total", count, "totalPages", Math.max(1, (long) Math.ceil(count / (double) pageSize)));
     }
 
-    private Where movementFilters(Filters f, Instant from, Instant to, String scope, Map<String, Object> scopeParams) {
-        StringBuilder sql = new StringBuilder(scope);
-        Map<String, Object> params = new LinkedHashMap<>(scopeParams);
+    private static String between(Instant from, Instant to, Map<String, Object> params) {
+        String sql = "";
         if (from != null) {
-            sql.append(" AND je.\"postingDate\" >= :from");
+            sql += " AND je.\"postingDate\" >= :from";
             params.put("from", FiscalPeriodControl.ts(from));
         }
         if (to != null) {
-            sql.append(" AND je.\"postingDate\" <= :to");
+            sql += " AND je.\"postingDate\" <= :to";
             params.put("to", FiscalPeriodControl.ts(to));
         }
+        return sql;
+    }
+
+    private Where movementFilters(Filters f, Instant from, Instant to, String scope, Map<String, Object> scopeParams) {
+        Map<String, Object> params = new LinkedHashMap<>(scopeParams);
+        StringBuilder sql = new StringBuilder(scope).append(LedgerQueries.movements("je"))
+                .append(between(from, to, params));
         if ("in".equals(f.direction())) {
             sql.append(" AND jl.\"baseDebit\" > 0");
         }

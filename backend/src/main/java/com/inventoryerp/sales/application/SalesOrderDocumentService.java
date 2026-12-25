@@ -51,7 +51,7 @@ public class SalesOrderDocumentService {
         QuoteLayout layout = new QuoteLayout("SALES ORDER", q.companyName(), q.showLogo(), q.showCompanyDetails(),
                 q.accentColor(), q.paperSize(), q.orientation(), q.showUnit(), q.showDiscount(), q.showTax(),
                 q.showSize(), q.showSections(), q.showSalesperson(), q.showNotes(), q.showTerms(), q.showSignature(),
-                q.headerText(), q.footerText());
+                q.headerText(), q.footerText(), QuoteLayout.DEFAULT.template(), "", q.titleColor());
         SalesLetterhead.Head head = letterhead.company(layout.companyName());
         List<SalesQuotationPdf.Fact> facts = new ArrayList<>();
         for (String[] f : facts(o, layout.showSalesperson())) {
@@ -145,8 +145,8 @@ public class SalesOrderDocumentService {
                 : v instanceof Instant i ? i : null;
         if (at == null) {
             String s = String.valueOf(v);
-            return s.length() >= 10 ? s.substring(0, 10) : s;
+            return s.length() >= 10 ? BusinessZone.date(s).toString() : s;
         }
-        return LocalDate.ofInstant(at, BusinessZone.get()).toString();
+        return BusinessZone.day(at).toString();
     }
 }

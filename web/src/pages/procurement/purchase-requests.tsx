@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { date } from '@/lib/format';
 
 interface ApprovalState {
   id: string;
@@ -122,7 +123,7 @@ export function PurchaseRequestsPage() {
                   <CardTitle className="text-base">{pr.requestNumber}</CardTitle>
                   <CardDescription>
                     {pr.description ?? '—'}
-                    {pr.neededBy && ` · needed by ${new Date(pr.neededBy).toLocaleDateString()}`}
+                    {pr.neededBy && ` · needed by ${date(pr.neededBy)}`}
                   </CardDescription>
                 </div>
                 <Badge variant={pr.status === 'approved' ? 'default' : pr.status === 'rejected' ? 'destructive' : 'secondary'}>
@@ -132,7 +133,7 @@ export function PurchaseRequestsPage() {
             </CardHeader>
             <CardContent className="space-y-2 text-sm">
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>{tx('Created')} {new Date(pr.createdAt).toLocaleDateString()}</span>
+                <span>{tx('Created')} {date(pr.createdAt)}</span>
                 <span>{pr._count?.orders ?? 0} {tx('PO(s)')}</span>
               </div>
               {pr.status === 'submitted' && <ApprovalProgress id={pr.id} />}

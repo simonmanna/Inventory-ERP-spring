@@ -8,6 +8,7 @@ import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { LOSS_LABEL, useQuarryLookups, useQuarryReport, type LossKind, type Variance } from '@/features/quarry/api';
 import { StatTile, VariancePill, qty, tonnes } from './quarry-ui';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 type Row = Record<string, string | number | null | Variance>;
 const s = (v: unknown) => (v === null || v === undefined ? '' : String(v));
@@ -26,9 +27,8 @@ function Table({ heads, rows }: { heads: string[]; rows: Array<Array<React.React
 
 /** Quarry reports: extraction vs target, cost per tonne by site and period, losses, royalties & levies. */
 export function QuarryReportsPage() {
-  const first = new Date(); first.setDate(1);
-  const [from, setFrom] = useState(first.toISOString().slice(0, 10));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   const [siteId, setSiteId] = useState('');
   const [groupBy, setGroupBy] = useState('month');
   const lookups = useQuarryLookups();

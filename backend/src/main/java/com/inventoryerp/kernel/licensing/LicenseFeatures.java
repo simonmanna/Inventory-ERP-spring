@@ -77,9 +77,11 @@ public final class LicenseFeatures {
 
     /**
      * Add-on modules (ADR-S086) sold as part of another feature: their licence ceiling is that feature's. PLM is part
-     * of manufacturing, so no installed licence lost PLM when it became its own module.
+     * of manufacturing, so no installed licence lost PLM when it became its own module; performance targets (ADR-S104)
+     * are part of HR.
      */
-    public static final java.util.Map<String, String> FEATURE_BY_ADD_ON = java.util.Map.of("plm", MANUFACTURING);
+    public static final java.util.Map<String, String> FEATURE_BY_ADD_ON = java.util.Map.of("plm", MANUFACTURING,
+            "performance", HR);
 
     /**
      * The feature a {@code @RequiresModule} name is sold as, or {@code null} for a module the

@@ -47,6 +47,13 @@ public final class JsFormat {
         return "UGX " + locale(Double.isNaN(v) ? 0 : v);
     }
 
+    /** ADR-S106: {@link #ugx} with the company's own currency code ({@code "SSP 1,000"}). */
+    public static String money(String currencyCode, Object n) {
+        double v = PosSql.num(n);
+        return (currencyCode == null || currencyCode.isBlank() ? "UGX" : currencyCode) + " "
+                + locale(Double.isNaN(v) ? 0 : v);
+    }
+
     /** {@code String(n)} of a JS number. */
     public static String str(double n) {
         return JsNumbers.toJsString(n);

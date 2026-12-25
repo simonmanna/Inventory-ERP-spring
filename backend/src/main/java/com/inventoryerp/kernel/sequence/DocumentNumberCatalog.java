@@ -25,6 +25,7 @@ public final class DocumentNumberCatalog {
                 new Entry("supplier-payment", "Supplier payment", "Procurement", "PV-{YYYY}-", 6, true),
                 new Entry("landed_cost", "Landed cost", "Procurement", "LC-", 5, false),
                 new Entry("crm_quotation", "Quotation", "Sales", "QT-{YYYY}-", 5, true),
+                new Entry("sales_measurement", "Site measurement", "Sales", "MS-{YYYY}-", 5, true),
                 new Entry("fleet_delivery_order", "Delivery order", "Sales", "DO-", 6, false),
                 new Entry("fleet_delivery_note", "Delivery note", "Sales", "DN-", 6, false),
                 new Entry("expense", "Expense", "Finance", "EXP-", 5, true),

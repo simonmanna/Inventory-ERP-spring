@@ -14,6 +14,7 @@ import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { usePlanner, type PlannedActivity } from '@/features/crm/suite-api';
 import { TYPE_ICON, typeLabel } from './crm-ui';
+import { companyClock, companyZone, localDayOf } from '@/lib/dates';
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -26,7 +27,7 @@ export function ActivityCalendar({ scope, assignedToId, type, onDone }: {
   scope: string; assignedToId?: string; type?: string; onDone?: (id: string) => void;
 }) {
   const [mode, setMode] = useState<'week' | 'month'>('week');
-  const [anchor, setAnchor] = useState(() => new Date());
+  const [anchor, setAnchor] = useState(() => companyClock());
   const navigate = useNavigate();
 
   const days = useMemo(() => {
@@ -48,13 +49,13 @@ export function ActivityCalendar({ scope, assignedToId, type, onDone }: {
     const m = new Map<string, PlannedActivity[]>();
     for (const a of data?.data ?? []) {
       if (!a.dueAt) continue;
-      const k = iso(new Date(a.dueAt));
+      const k = localDayOf(a.dueAt);
       m.set(k, [...(m.get(k) ?? []), a]);
     }
     return m;
   }, [data]);
 
-  const today = iso(new Date());
+  const today = iso(companyClock());
   const step = (n: number) => setAnchor((a) => (mode === 'week' ? addDays(a, 7 * n) : new Date(a.getFullYear(), a.getMonth() + n, 1)));
   const title = mode === 'month'
     ? anchor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
@@ -66,7 +67,7 @@ export function ActivityCalendar({ scope, assignedToId, type, onDone }: {
 
   const Item = ({ a, compact }: { a: PlannedActivity; compact?: boolean }) => {
     const Icon = TYPE_ICON[a.type] ?? TYPE_ICON.task;
-    const time = a.dueAt ? new Date(a.dueAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+    const time = a.dueAt ? new Date(a.dueAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: companyZone() }) : '';
     return (
       <button type="button" onClick={() => open(a)} title={`${typeLabel(a.type)} · ${a.title}${a.dealName ? ` · ${a.dealName}` : ''} · ${a.dueAt ? dateTime(a.dueAt) : ''}`}
         className={cn('flex w-full items-center gap-1.5 truncate rounded-md border-l-2 px-1.5 py-1 text-left text-xs transition-colors hover:bg-muted',
@@ -84,7 +85,7 @@ export function ActivityCalendar({ scope, assignedToId, type, onDone }: {
     <div className="rounded-xl border bg-card shadow-sm">
       <div className="flex flex-wrap items-center gap-2 border-b p-2">
         <Button size="sm" variant="ghost" onClick={() => step(-1)} aria-label={tx('Previous')}><ChevronLeft className="h-4 w-4" /></Button>
-        <Button size="sm" variant="outline" onClick={() => setAnchor(new Date())}>{tx('Today')}</Button>
+        <Button size="sm" variant="outline" onClick={() => setAnchor(companyClock())}>{tx('Today')}</Button>
         <Button size="sm" variant="ghost" onClick={() => step(1)} aria-label={tx('Next')}><ChevronRight className="h-4 w-4" /></Button>
         <h2 className="ml-1 text-sm font-semibold">{title}</h2>
         <div className="ml-auto flex rounded-md border bg-background p-0.5">

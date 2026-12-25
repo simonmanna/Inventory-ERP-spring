@@ -16,6 +16,7 @@ import {
 } from '@/features/helpdesk/api';
 import { filesOf } from '@/components/dms/file-utils';
 import { channelLabel, dispatchLabel } from '@/features/helpdesk/labels';
+import { localDay } from '@/lib/dates';
 
 
 function PartnerPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -103,7 +104,7 @@ export function IncomingLetterDialog({ open, onOpenChange }: { open: boolean; on
   const register = useRegisterIncomingLetter();
   const input = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [f, setF] = useState<Record<string, string>>({ letterDate: today, confidentiality: 'normal', priority: 'normal' });
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
   const submit = async () => {

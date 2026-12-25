@@ -1,5 +1,10 @@
 package com.inventoryerp.lossprevention.application.assistant;
 
+import com.inventoryerp.kernel.ai.AiHttp;
+import com.inventoryerp.kernel.ai.AiProvider;
+import com.inventoryerp.kernel.ai.AiProviderException;
+import com.inventoryerp.kernel.ai.AnthropicAiProvider;
+import com.inventoryerp.kernel.ai.OpenAiCompatibleProvider;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.auth.EncryptionService;
@@ -304,7 +309,7 @@ public class LpAssistantService {
     private Map<String, Object> draft(Map<String, Object> s, String kind, String ref, String task,
             Map<String, Object> context, Set<String> allowed, boolean needsCitation) {
         long today = jdbc.sql("SELECT count(*) FROM \"LpAssistantLog\" WHERE \"organizationId\" = ? AND"
-                + " \"createdAt\" >= date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')").param(LpScope.org())
+                + " \"createdAt\" >= company_day_start(company_today())").param(LpScope.org())
                 .query(Long.class).single();
         if (today >= dailyLimit) {
             throw new ApiException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "The assistant's daily"

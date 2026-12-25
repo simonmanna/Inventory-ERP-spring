@@ -73,7 +73,7 @@ public class PurchaseCommitments {
 
     private void doSync(String purchaseOrderId) {
         Map<String, Object> po = SqlRows.one(jdbc.sql("SELECT id, \"orderNumber\", status::text AS status, \"branchId\","
-                + " \"currencyCode\", \"exchangeRate\", to_char(\"orderDate\", 'YYYY-MM') AS period, \"deletedAt\""
+                + " \"currencyCode\", \"exchangeRate\", to_char(company_day(\"orderDate\"), 'YYYY-MM') AS period, \"deletedAt\""
                 + " FROM \"PurchaseOrder\" WHERE id = ? AND \"organizationId\" = ?").params(purchaseOrderId, org()));
         if (po == null) {
             return;
@@ -112,7 +112,7 @@ public class PurchaseCommitments {
             return List.of();
         }
         BigDecimal rate = rate(currencyCode, exchangeRate);
-        String period = jdbc.sql("SELECT to_char(" + ProcurementSql.NOW + ", 'YYYY-MM')").query(String.class).single();
+        String period = jdbc.sql("SELECT to_char(company_today(), 'YYYY-MM')").query(String.class).single();
         List<Line> lines = new ArrayList<>();
         for (Draft d : drafts) {
             BigDecimal amount = Money.round(d.quantity().multiply(d.unitPrice()).multiply(rate));

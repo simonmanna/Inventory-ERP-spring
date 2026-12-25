@@ -33,6 +33,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 /** CSV download of rows (LC-6 export convention: one header row, values as shown). */
 export function downloadCsv(name: string, rows: Record<string, unknown>[]) {
@@ -489,7 +490,7 @@ export function TraceTree({ voucherId }: { voucherId: string }) {
 function CustomsTab() {
   const tariffs = useQuery({ queryKey: ['customs-tariffs'], queryFn: async () => (await api.get<any[]>('/procurement/customs/tariffs')).data });
   const calcs = useQuery({ queryKey: ['customs-calculations'], queryFn: async () => (await api.get<any[]>('/procurement/customs/calculations')).data });
-  const [f, setF] = useState<Record<string, string>>({ importCountry: '', hsCode: '', originCountry: '', declarationDate: new Date().toISOString().slice(0, 10), fobValue: '', freight: '', insurance: '', transactionValue: '', quantity: '' });
+  const [f, setF] = useState<Record<string, string>>({ importCountry: '', hsCode: '', originCountry: '', declarationDate: localDay(), fobValue: '', freight: '', insurance: '', transactionValue: '', quantity: '' });
   const [result, setResult] = useState<any>(null);
   const run = async () => {
     try {

@@ -127,6 +127,9 @@ Behaviour notes:
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Production
+  reports, costing periods, weekly forecast and "today" on the shop floor use the company's day.
+
 IPR wave 3, stream E3 (branch `fix/ipr-w3`, **pending owner sign-off**; evidence
 [w3-engine-closeout](../audits/ipr-evidence/w3-engine-closeout.md)):
 

@@ -6,6 +6,7 @@ import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.AccountingPolicyService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.settings.SettingResolverService;
 import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
 import com.inventoryerp.accounting.application.AccountResolverService;
@@ -1914,7 +1915,7 @@ public class LandedCostVoucherService {
             }
         }
         String clearing = clearingAccount();
-        String fallbackDate = voucherDate.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
+        String fallbackDate = BusinessZone.day(voucherDate).toString();
         for (List<Map<String, Object>> group : groups.values()) {
             Map<String, Object> first = group.getFirst();
             // h-05 F1: re-checked under the invoice's lock — no second bill for an invoice already billed outside

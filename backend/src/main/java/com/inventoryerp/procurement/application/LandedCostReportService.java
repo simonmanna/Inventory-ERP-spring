@@ -3,12 +3,14 @@ package com.inventoryerp.procurement.application;
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 
 import com.inventoryerp.accounting.application.AccountResolverService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,7 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LandedCostReportService {
 
-    private static final String POSTED = " l.\"organizationId\" = ? AND l.status = 'posted' AND l.date >= ? AND l.date < ?";
+    private static final String POSTED = " l.\"organizationId\" = ? AND l.status = 'posted' AND company_between(l.date, ?, ?)";
 
     private final JdbcClient jdbc;
     private final AccountResolverService accounts;
@@ -168,16 +170,17 @@ public class LandedCostReportService {
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> productProfitability(LocalDate from, LocalDate to) {
-        LocalDate end = to.plusDays(1);
-        Map<String, ProfitabilitySources.Revenue> revenue = sources.revenue(from, end);
+        Timestamp start = SqlRows.ts(BusinessZone.start(from));
+        Timestamp end = SqlRows.ts(BusinessZone.end(to));
+        Map<String, ProfitabilitySources.Revenue> revenue = sources.revenue(start, end);
         Map<String, BigDecimal> cogs = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT \"productId\", -SUM(\"totalValue\") AS cogs FROM"
                 + " \"InventoryLedger\" WHERE \"organizationId\" = ? AND type = 'issue' AND \"createdAt\" >= ?"
-                + " AND \"createdAt\" < ? GROUP BY 1").params(org(), from, end))) {
+                + " AND \"createdAt\" < ? GROUP BY 1").params(org(), start, end))) {
             cogs.put((String) r.get("productId"), Money.dec(r.get("cogs")).abs());
         }
-        Map<String, Map<String, BigDecimal>> postSale = sources.postSale(from, end);
-        Map<String, BigDecimal> reclass = sources.carried(from, end).reclass();
+        Map<String, Map<String, BigDecimal>> postSale = sources.postSale(start, end);
+        Map<String, BigDecimal> reclass = sources.carried(start, end).reclass();
         java.util.Set<String> ids = new java.util.LinkedHashSet<>(revenue.keySet());
         ids.addAll(cogs.keySet());
         ids.addAll(postSale.keySet());

@@ -16,6 +16,7 @@ import com.inventoryerp.inventory.application.StockService.GlReceiptContext;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -31,7 +32,6 @@ import com.inventoryerp.procurement.domain.PurchaseOrder;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -211,7 +211,7 @@ public class GoodsReceiptsService {
         for (Object o : lines) {
             checkLine(o);
         }
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         String receiptNumber = sequence.next("grn:" + year, "GRN-" + year + "-", 5);
         Map<String, Object> grn = tx.execute(st -> {
             String id = UUID.randomUUID().toString();
@@ -625,10 +625,6 @@ public class GoodsReceiptsService {
                 stockPosting.postReceiptVoucher((String) po.get("partnerId"), receiptNet, receiptTax, date,
                         "goods_receipt", id, "Goods received " + grn.get("receiptNumber") + " · PO " + po.get("orderNumber"),
                         null, (String) po.get("currencyCode"), rate);
-                if ("cash".equals(po.get("paymentType"))) {
-                    purchaseOrders.settleCashReceipt((String) po.get("id"), receiptNet.add(receiptTax), id,
-                            (String) grn.get("receiptNumber"), date);
-                }
             }
             return updated;
         });

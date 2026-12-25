@@ -8,16 +8,16 @@ import { useFleetLookups } from '@/features/fleet/api';
 import { useReliability, type ReliabilityReport } from '@/features/fleet/maintenance-api';
 import { num } from '../fleet-format';
 import { unitLabel } from './maint-ui';
+import { dayFromToday, localDay } from '@/lib/dates';
 
 type Row = ReliabilityReport['rows'][number];
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Availability %, MTBF and MTTR per vehicle or class over a period (fleet 1.6). */
 export function ReliabilityPage() {
   const lookups = useFleetLookups();
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 29 * 86_400_000)));
-  const [to, setTo] = useState(iso(new Date()));
+  const [from, setFrom] = useState(dayFromToday(-29));
+  const [to, setTo] = useState(localDay());
   const [groupBy, setGroupBy] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const { data, isLoading, isError } = useReliability({ from, to, groupBy: groupBy || undefined, categoryId: categoryId || undefined });

@@ -16,13 +16,15 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useTheme } from '@/components/theme-provider';
 import { usePartnerStats } from '@/features/partners/api';
 import { useProducts } from '@/features/products/api';
+import { REPORT_TIMEOUT } from '@/features/sales/report-center-api';
 import { LedgerFindingsBanner } from '@/features/accounting/LedgerFindingsBanner';
 import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/lib/api';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, dateAs } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useSalesByHour, useSalesSummary, useTopItems, useItemsByGroup } from '@/pages/pos/api';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 
 /* ──────────────────────────────────────────────────────────────────────────
    Chart colours: the validated reference palette (dataviz skill), fixed order, own dark steps.
@@ -59,7 +61,7 @@ const RANGES: { id: RangeId; label: string }[] = [
 ];
 
 function resolveRange(id: RangeId) {
-  const today = new Date();
+  const today = companyClock();
   switch (id) {
     case 'today': return { from: localIso(today), to: localIso(today), days: 1 };
     case '7d': return { from: localIso(addDays(today, -6)), to: localIso(today), days: 7 };
@@ -113,10 +115,13 @@ interface ActivityItem { id: string; type: string; description: string; amount?:
 interface ReorderRow { productId: string; code: string; name: string; onHand: number; par: number; belowPar: boolean; suggestedOrderQty: number }
 /** `GET /sales/analytics/dashboard` (net invoiced revenue, ADR-S011 S10). */
 interface SalesDash {
-  revenueThisMonth: number; revenueLastMonth: number; growthPercent: number | null;
+  revenueThisMonth: number; revenueLastMonth: number;
+  /** Last month up to the same day, which `growthPercent` compares with; absent from an older API, which compared with all of it. */
+  revenueLastMonthToDate?: number; growthPercent: number | null;
   quotationsPending: { count: number; total: number }; ordersToDeliver: { count: number; total: number };
   ordersToInvoice: number; overdueReceivables: { customers: number; total: number };
-  chart: Array<{ month: string; revenue: number; margin: number }>;
+  /** `margin` is absent for a user who may not see cost. */
+  chart: Array<{ month: string; revenue: number; margin?: number }>;
   /** This month (Sales Analytics). */
   topCustomers: Array<{ partnerId: string; name: string; revenue: number }>;
   /** The chart's 12 months (this panel); absent from an older API, which falls back to this month. */
@@ -161,7 +166,7 @@ export function DashboardPage() {
   /* ── ERP sales (invoiced revenue, quotations, deliveries, receivables). Branch-scoped users get 403: hide. ── */
   const sales = useQuery<SalesDash>({
     queryKey: ['sales', 'analytics', 'dashboard'],
-    queryFn: async () => (await api.get<SalesDash>('/sales/analytics/dashboard')).data,
+    queryFn: async () => (await api.get<SalesDash>('/sales/analytics/dashboard', { timeout: REPORT_TIMEOUT, silentForbidden: true } as object)).data,
     enabled: canSales,
     retry: false,
     refetchInterval: 5 * 60_000,
@@ -197,8 +202,9 @@ export function DashboardPage() {
     enabled: canInventory,
     staleTime: 5 * 60_000,
   });
-  const partners = usePartnerStats();
-  // W4: the product count is asked only of users who may list products (a cashier's home page made a refused call).
+  // W4: a count is asked only of users who may list the records (a cashier's or an employee's home page made a refused call).
+  const canPartners = hasPermission(PERMISSIONS.partner.read);
+  const partners = usePartnerStats(canPartners);
   const products = useProducts({ page: 1, pageSize: 1 }, hasPermission(PERMISSIONS.product.read));
 
   const totals = summary.data?.totals;
@@ -237,14 +243,15 @@ export function DashboardPage() {
     const d = sales.data;
     kpis.push(
       { key: 'rev', label: tx('Revenue this month'), value: d ? compactMoney(num(d.revenueThisMonth), currency) : undefined,
-        sub: d ? `${tx('Last month')} ${compactMoney(num(d.revenueLastMonth), currency)}` : undefined, change: d?.growthPercent ?? null,
+        sub: d ? (d.revenueLastMonthToDate === undefined ? `${tx('Last month')} ${compactMoney(num(d.revenueLastMonth), currency)}`
+          : `${tx('Same days last month')} ${compactMoney(num(d.revenueLastMonthToDate), currency)}`) : undefined, change: d?.growthPercent ?? null,
         icon: TrendingUp, href: '/sales/analytics', spark: chart.map((c) => c.revenue), tone: 'blue' },
       ...(seesMargin ? [{ key: 'margin', label: tx('Gross margin'), value: thisMonth ? compactMoney(num(thisMonth.margin), currency) : undefined,
         sub: marginPct != null ? `${marginPct.toFixed(1)}% ${tx('of revenue')}` : tx('This month'), icon: CircleDollarSign, href: '/sales/analytics', tone: 'aqua' as const }] : []),
       { key: 'quotes', label: tx('Open quotations'), value: d ? String(d.quotationsPending.count) : undefined,
         sub: d ? `${compactMoney(num(d.quotationsPending.total), currency)} ${tx('in play')}` : undefined, icon: ClipboardList, href: '/sales/quotations', tone: 'yellow' },
       { key: 'deliver', label: tx('Orders to deliver'), value: d ? String(d.ordersToDeliver.count) : undefined,
-        sub: d ? `${compactMoney(num(d.ordersToDeliver.total), currency)} · ${d.ordersToInvoice} ${tx('to invoice')}` : undefined, icon: Truck, href: '/sales/orders', tone: 'orange' },
+        sub: d ? `${compactMoney(num(d.ordersToDeliver.total), currency)} · ${d.ordersToInvoice} ${tx('to invoice')}` : undefined, icon: Truck, href: '/sales/reports/orders?r=pending-deliveries', tone: 'orange' },
       { key: 'overdue', label: tx('Overdue receivables'), value: d ? compactMoney(num(d.overdueReceivables.total), currency) : undefined,
         sub: d ? `${d.overdueReceivables.customers} ${tx('customers')}` : undefined, icon: AlertCircle, href: '/ar-aging', tone: 'magenta' },
     );
@@ -271,7 +278,7 @@ export function DashboardPage() {
   const kpisLoading = (canSales && sales.isLoading) || (canAccounting && kpi.isLoading) || (!salesOk && canPosReports && summary.isLoading);
 
   const greeting = (() => {
-    const h = new Date().getHours();
+    const h = companyClock().getHours();
     if (h < 12) return tx('Good morning');
     if (h < 18) return tx('Good afternoon');
     return tx('Good evening');
@@ -311,7 +318,7 @@ export function DashboardPage() {
               </div>
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/75">
-                  {new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                  {companyClock().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                 </div>
                 <h1 className="truncate text-2xl font-bold tracking-tight md:text-[28px]">{greeting}, {user?.firstName}</h1>
                 <div className="truncate text-sm text-white/85">{org?.name} · {tx('Business overview')}</div>
@@ -362,7 +369,7 @@ export function DashboardPage() {
             </Panel>
 
             <Panel delay={120} icon={Users} title={tx('Top customers')} subtitle={tx('By revenue, last 12 months')}
-              action={<Link to="/partners" className="text-xs font-semibold text-primary hover:underline">{tx('Customers')}</Link>}>
+              action={<Link to="/customers" className="text-xs font-semibold text-primary hover:underline">{tx('Customers')}</Link>}>
               {sales.isLoading ? <Skeleton className="h-72 w-full" /> : !topCustomers.length ? (
                 <EmptyState icon={Users} label={tx('No customer revenue yet.')} />
               ) : (
@@ -372,7 +379,7 @@ export function DashboardPage() {
                     return (
                       <li key={c.partnerId} className="group">
                         <div className="flex items-baseline justify-between gap-2 text-sm">
-                          <Link to={`/partners/${c.partnerId}`} className="flex min-w-0 items-center gap-2 hover:underline">
+                          <Link to={`/customers/${c.partnerId}`} className="flex min-w-0 items-center gap-2 hover:underline">
                             <span className="w-4 shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">{i + 1}</span>
                             <span className="truncate font-medium">{c.name}</span>
                           </Link>
@@ -413,7 +420,7 @@ export function DashboardPage() {
                       <div className="min-w-0 flex-1">
                         <Link to={a.href} className="block truncate text-sm hover:underline" title={a.description}>{a.description}</Link>
                         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                          <span>{new Date(a.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span>{dateAs(a.at, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                           {a.amount != null && <span className="font-semibold tabular-nums text-foreground">{formatMoney(a.amount, currency)}</span>}
                         </div>
                       </div>
@@ -560,25 +567,27 @@ export function DashboardPage() {
               </div>
             </Panel>
           )}
-          <Panel delay={360} icon={Boxes} title={tx('Records')} subtitle={tx('Master data at a glance')} className={actions.length ? '' : 'lg:col-span-3'}>
-            <div className="grid grid-cols-2 gap-2">
-              <CountTile label={tx('Partners')} value={partners.data?.meta?.total} href="/partners" icon={Users} />
-              {hasPermission(PERMISSIONS.product.read) && <CountTile label={tx('Products')} value={products.data?.meta?.total} href="/products" icon={Package} />}
-              {canAccounting && <CountTile label={tx('Open invoices')} value={kpi.data?.openInvoices} href="/invoices" icon={FileText} />}
-              {canAccounting && <CountTile label={tx('Overdue invoices')} value={kpi.data?.overdueInvoices} href="/ar-aging" icon={AlertCircle} />}
-            </div>
-          </Panel>
+          {(canPartners || hasPermission(PERMISSIONS.product.read) || canAccounting) && (
+            <Panel delay={360} icon={Boxes} title={tx('Records')} subtitle={tx('Master data at a glance')} className={actions.length ? '' : 'lg:col-span-3'}>
+              <div className="grid grid-cols-2 gap-2">
+                {canPartners && <CountTile label={tx('Partners')} value={partners.data?.meta?.total} href="/partners" icon={Users} />}
+                {hasPermission(PERMISSIONS.product.read) && <CountTile label={tx('Products')} value={products.data?.meta?.total} href="/products" icon={Package} />}
+                {canAccounting && <CountTile label={tx('Open invoices')} value={kpi.data?.openInvoices} href="/invoices" icon={FileText} />}
+                {canAccounting && <CountTile label={tx('Overdue invoices')} value={kpi.data?.overdueInvoices} href="/ar-aging" icon={AlertCircle} />}
+              </div>
+            </Panel>
+          )}
         </div>
 
         {/* ── Status bar ── */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-card px-4 py-2.5 text-xs text-muted-foreground shadow-sm">
-          <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />{tx('Business date')} <strong className="text-foreground">{new Date().toLocaleDateString()}</strong></span>
+          <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />{tx('Business date')} <strong className="text-foreground">{companyClock().toLocaleDateString()}</strong></span>
           <span className="flex items-center gap-1.5">
             <span className={cn('h-2 w-2 rounded-full', kpi.isError || sales.isError ? 'bg-amber-500' : 'bg-emerald-500')} />
             {tx('Data')} <strong className="text-foreground">{kpi.isError || sales.isError ? tx('Partly unavailable') : tx('Live')}</strong>
           </span>
           <span className="flex items-center gap-1.5"><RefreshCw className="h-3.5 w-3.5" />{tx('Updated')}
-            <strong className="text-foreground">{updatedAt ? new Date(updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong></span>
+            <strong className="text-foreground">{updatedAt ? dateAs(updatedAt, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong></span>
           <Link to={salesOk ? '/sales/analytics' : '/pos/reports'} className="ml-auto inline-flex items-center gap-1 font-semibold text-primary hover:underline">
             {tx('Full reports')}<ArrowRight className="h-3.5 w-3.5" />
           </Link>

@@ -2,6 +2,7 @@ package com.inventoryerp.projects.application;
 
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -479,7 +480,7 @@ public class ProjectService {
         if (lines == null || lines.isEmpty()) {
             throw ApiException.badRequest("lines should not be empty");
         }
-        String d = day(asOf) == null ? java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString() : day(asOf);
+        String d = day(asOf) == null ? BusinessZone.today().toString() : day(asOf);
         for (ForecastLineInput l : lines) {
             wbs(projectId, l.wbsId());
             element(l.costElement());
@@ -553,7 +554,7 @@ public class ProjectService {
             return null;
         }
         try {
-            return java.time.LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v).toString();
+            return BusinessZone.date(v).toString();
         } catch (java.time.format.DateTimeParseException e) {
             throw ApiException.badRequest("Dates must be valid ISO 8601 date strings");
         }

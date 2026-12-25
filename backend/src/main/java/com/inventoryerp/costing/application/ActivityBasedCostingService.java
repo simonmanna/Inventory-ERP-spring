@@ -8,6 +8,7 @@ import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import java.math.BigDecimal;
@@ -262,7 +263,9 @@ public class ActivityBasedCostingService {
         return sum.multiply(SqlRows.dec(a, "poolPercent")).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
     }
 
-    private static final String POSTED = " d.status::text NOT IN ('draft', 'cancelled', 'rejected')";
+    /** In force and of this company: a balance taken over from other books took no work and earned nothing here. */
+    private static final String POSTED = " d.status::text NOT IN ('draft', 'cancelled', 'rejected') AND "
+            + OpeningDocument.not("d");
 
     /** Driver volume per cost object in the period. */
     Map<String, BigDecimal> volumes(String object, String driver, Timestamp start, Timestamp end) {

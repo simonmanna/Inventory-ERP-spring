@@ -4,7 +4,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { tx } from '@/lib/i18n/tx';
+import { currentLang, tx } from '@/lib/i18n/tx';
 
 /** Page numbers to render, with `null` marking an ellipsis gap. */
 function pageWindow(page: number, totalPages: number): Array<number | null> {
@@ -49,7 +49,9 @@ export function DataTablePagination({
       <div className="flex items-center gap-3 text-muted-foreground">
         <span>
           {tx('Showing')} <span className="font-medium text-foreground">{first.toLocaleString()}–{last.toLocaleString()}</span> {tx('of')}{' '}
-          <span className="font-medium text-foreground">{total.toLocaleString()}</span> {noun}{total === 1 ? '' : 's'}
+          <span className="font-medium text-foreground">{total.toLocaleString()}</span>
+          {/* the noun and its plural are English words */}
+          {currentLang() === 'en' && ` ${noun}${total === 1 ? '' : 's'}`}
         </span>
         {onPageSizeChange && (
           <div className="hidden items-center gap-1.5 sm:flex">
@@ -66,10 +68,10 @@ export function DataTablePagination({
 
       <nav className="flex items-center gap-1" aria-label={tx('Pagination')}>
         <Button variant="ghost" size="icon" className="h-8 w-8" disabled={page <= 1} onClick={() => onPageChange(1)} aria-label={tx('First page')}>
-          <ChevronsLeft className="h-4 w-4" />
+          <ChevronsLeft className="h-4 w-4 rtl:rotate-180" />
         </Button>
         <Button variant="ghost" size="icon" className="h-8 w-8" disabled={page <= 1} onClick={() => onPageChange(page - 1)} aria-label={tx('Previous page')}>
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
         </Button>
         {pageWindow(page, pages).map((p, i) =>
           p === null ? (
@@ -88,10 +90,10 @@ export function DataTablePagination({
           ),
         )}
         <Button variant="ghost" size="icon" className="h-8 w-8" disabled={page >= pages} onClick={() => onPageChange(page + 1)} aria-label={tx('Next page')}>
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="h-4 w-4 rtl:rotate-180" />
         </Button>
         <Button variant="ghost" size="icon" className="h-8 w-8" disabled={page >= pages} onClick={() => onPageChange(pages)} aria-label={tx('Last page')}>
-          <ChevronsRight className="h-4 w-4" />
+          <ChevronsRight className="h-4 w-4 rtl:rotate-180" />
         </Button>
       </nav>
     </div>

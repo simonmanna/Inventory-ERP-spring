@@ -59,7 +59,7 @@ public class LpReportService {
 
     /** The period of a query: the last 30 days unless from and to say otherwise. */
     static Period period(ReportQuery q) {
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         LocalDate to = LpScope.has(q.to()) ? day(q.to(), "to") : today;
         LocalDate from = LpScope.has(q.from()) ? day(q.from(), "from") : to.minusDays(29);
         if (to.isBefore(from)) {
@@ -106,7 +106,7 @@ public class LpReportService {
                 + " \"oldestOpenedAt\" FROM \"LpCase\" c" + open).params(params));
         List<Object> trendParams = new ArrayList<>();
         String trendWhere = scope.caseWhere("c", trendParams) + " AND c.\"businessDate\" >= ?";
-        trendParams.add(java.sql.Date.valueOf(LocalDate.now(BusinessZone.get()).minusDays(29)));
+        trendParams.add(java.sql.Date.valueOf(BusinessZone.today().minusDays(29)));
         return Obj.of("totals", totals,
                 "byEngine", group("c.engine, count(*) AS cases", open, params, "GROUP BY c.engine ORDER BY cases DESC"),
                 "bySeverity", group("c.severity, count(*) AS cases", open, params,

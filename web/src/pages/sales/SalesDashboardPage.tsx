@@ -1,19 +1,23 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import {
   AlertCircle, AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, CheckCircle2, CircleDollarSign, ClipboardList, FileText, Info,
   Loader2, PauseCircle, RefreshCw, ShieldCheck, Truck, type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { money } from '@/lib/format';
+import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { companyClock } from '@/lib/dates';
 import { cn } from '@/lib/utils';
 import { useSalesSummary } from '@/features/sales/api';
 import { useReportCatalog, useReportDashboard, useReportLookups, type DashboardTop, type ReportParams } from '@/features/sales/report-center-api';
 import { useAuthStore } from '@/stores/auth.store';
 import { ReportChart } from './reports/ReportChart';
 import { REPORT_PAGES, reportHref } from './reports/report-pages';
-import { PERIODS, requestParams } from './reports/report-period';
+import { drillState, listOf, PERIOD_AND_BRANCH, reportRequest } from './reports/report-filters';
+import { periodOf, REPORT_PERIODS } from './reports/report-period';
+import { Figures } from './reports/ReportStatus';
+import { useAddress } from './reports/use-address';
 import { buildInsights, type InsightTone } from './dashboard/insights';
 import { compactMoney, displayLabel, useCountUp } from './dashboard/utils';
 import { CategoryTreemap, ChannelDonut, HeroTrend, Leaderboard, Panel, Reveal } from './dashboard/widgets';
@@ -22,7 +26,7 @@ const PERIOD_PILLS = ['this_month', 'this_quarter', 'this_year', 'last_12_months
 const hairline = 'color-mix(in srgb, var(--sb-text) 16%, transparent)';
 
 function greeting(): string {
-  const h = new Date().getHours();
+  const h = companyClock().getHours();
   return h < 12 ? tx('Good morning') : h < 18 ? tx('Good afternoon') : tx('Good evening');
 }
 
@@ -37,7 +41,7 @@ const TONE: Record<InsightTone, { icon: LucideIcon; label: string; className: st
 
 function HeroStat({ label, value, sub, title, to, children }: { label: string; value: string; sub?: string; title?: string; to: string; children?: ReactNode }) {
   return (
-    <Link to={to} title={title} className="flex items-center justify-between gap-2 rounded-xl border p-3 transition-colors hover:bg-[var(--sb-hover)]" style={{ borderColor: hairline }}>
+    <Link to={to} title={title} className="flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors hover:bg-[var(--sb-hover)]" style={{ borderColor: hairline }}>
       <span className="min-w-0">
         <span className="block truncate text-xs" style={{ color: 'var(--sb-text)' }}>{label}</span>
         <span className="mt-0.5 block truncate text-lg font-semibold tabular-nums">{value}</span>
@@ -52,7 +56,7 @@ function Ring({ percent }: { percent: number }) {
   const r = 17;
   const c = 2 * Math.PI * r;
   return (
-    <svg viewBox="0 0 44 44" className="h-11 w-11 shrink-0 -rotate-90" aria-hidden>
+    <svg viewBox="0 0 44 44" className="h-11 w-11 shrink-0 -rotate-90 self-center" aria-hidden>
       <circle cx="22" cy="22" r={r} fill="none" stroke="var(--sb-text)" strokeOpacity={0.16} strokeWidth="5" />
       <circle cx="22" cy="22" r={r} fill="none" stroke="var(--sb-active-bar)" strokeWidth="5" strokeLinecap="round" strokeDasharray={`${(Math.min(100, Math.max(0, percent)) / 100) * c} ${c}`} className="transition-[stroke-dasharray] duration-700" />
     </svg>
@@ -78,9 +82,9 @@ function FlowStage({ step, icon: Icon, title, value, sub, to, foot }: { step: nu
 
 /** Sales → Dashboard: one screen for anyone from a new hire to the general manager; every number opens its report. */
 export function SalesDashboardPage() {
-  const [search, setSearch] = useSearchParams();
-  const state: ReportParams = useMemo(() => ({ period: search.get('period') ?? 'this_year', branchId: search.get('branchId') ?? '' }), [search]);
-  const params = useMemo(() => requestParams(state), [state]);
+  const { state: address, change } = useAddress();
+  const state = useMemo(() => ({ ...address, period: periodOf(address), branchId: address.branchId ?? '' }), [address]);
+  const params = useMemo(() => reportRequest(PERIOD_AND_BRANCH, state), [state]);
   const dashQuery = useReportDashboard(params);
   const { data: summary } = useSalesSummary();
   const { data: catalog } = useReportCatalog();
@@ -88,28 +92,21 @@ export function SalesDashboardPage() {
   const user = useAuthStore((s) => s.user);
   const currency = useAuthStore((s) => s.organization?.currencyCode);
   const dash = dashQuery.data;
+  const stale = dashQuery.isPlaceholderData;
 
   const kpi = (key: string) => dash?.kpis.find((k) => k.key === key);
   const revenue = Number(kpi('revenue')?.value ?? 0);
   const counted = useCountUp(revenue);
 
-  const setFilter = (k: string, v: string) => {
-    const next = new URLSearchParams(search);
-    if (v) next.set(k, v); else next.delete(k);
-    setSearch(next, { replace: true });
-  };
-  const href = (key: string, extra: ReportParams = {}) => {
-    const p: ReportParams = { period: state.period };
-    if (state.branchId) p.branchId = state.branchId;
-    return reportHref(catalog, key, { ...p, ...extra });
-  };
+  const href = (key: string, extra: ReportParams = {}) => reportHref(catalog, key, drillState(state, extra));
   const drill = (r: DashboardTop) => (r._drill ? href(r._drill.report, r._drill.params) : undefined);
   const fmt = (v: unknown) => compactMoney(v, currency);
-  const periodLabel = PERIODS.find(([k]) => k === state.period)?.[1] ?? '';
+  const periodLabel = state.period === 'custom' ? `${date(params.from)} – ${date(params.to)}` : REPORT_PERIODS.find(([k]) => k === state.period)?.[1] ?? '';
 
   const delta = kpi('revenue')?.sub;
   const deltaN = delta == null ? null : Number(delta);
   const marginPct = kpi('margin')?.sub;
+  const seesProfit = !!dash?.trend.some((m) => m.margin !== undefined);
   const target = kpi('target');
   const q = summary?.quotations ?? {};
   const openQuoteKeys = ['draft', 'pending_approval', 'approved', 'sent'];
@@ -117,14 +114,18 @@ export function SalesDashboardPage() {
   const quoteValue = openQuoteKeys.reduce((s, k) => s + Number(q[k]?.total ?? 0), 0);
   const overdue = Number(kpi('overdue')?.value ?? 0);
 
+  // the summary has no branch filter
+  const company = state.branchId ? ` · ${tx('whole company')}` : '';
   const insights = dash ? buildInsights(dash, summary, fmt) : [];
   const attention = [
     { key: 'overdue', icon: AlertCircle, label: tx('Overdue invoices'), count: Number(kpi('overdue')?.sub ?? 0), note: overdue > 0 ? fmt(overdue) : undefined, bad: true, to: href('overdue-invoices') },
-    { key: 'hold', icon: PauseCircle, label: tx('Orders on hold'), count: summary?.onHold ?? 0, note: tx('credit or manual hold'), bad: false, to: '/sales/orders?tab=on_hold' },
-    { key: 'approvals', icon: ShieldCheck, label: tx('Waiting for approval'), count: summary?.pendingApprovals ?? 0, note: tx('quotes, orders, changes'), bad: false, to: '/approvals' },
+    ...(summary ? [
+      { key: 'hold', icon: PauseCircle, label: tx('Orders on hold'), count: summary.onHold, note: tx('credit or manual hold') + company, bad: false, to: '/sales/orders?tab=on_hold' },
+      { key: 'approvals', icon: ShieldCheck, label: tx('Waiting for approval'), count: summary.pendingApprovals, note: tx('quotes, orders, changes') + company, bad: false, to: '/approvals' },
+    ] : []),
     { key: 'pending', icon: ClipboardList, label: tx('Pending orders'), count: Number(kpi('pendingOrders')?.value ?? 0), note: tx('draft or awaiting approval'), bad: false, to: href('pending-orders') },
   ].sort((a, b) => Number(b.count > 0) - Number(a.count > 0));
-  const allClear = attention.every((a) => a.count === 0);
+  const allClear = !!summary && attention.every((a) => a.count === 0);
 
   const heroStyle: CSSProperties = {
     background: 'radial-gradient(90% 130% at 100% 0%, color-mix(in srgb, var(--sb-active-bar) 16%, transparent) 0%, transparent 60%), var(--sb-sidebar)',
@@ -148,16 +149,17 @@ export function SalesDashboardPage() {
                 {PERIOD_PILLS.map((k) => {
                   const on = state.period === k;
                   return (
-                    <button key={k} type="button" aria-pressed={on} onClick={() => setFilter('period', k)}
+                    <button key={k} type="button" aria-pressed={on} onClick={() => change({ period: k })}
                       className={cn('rounded-md px-2.5 py-1 text-xs font-medium transition-colors', !on && 'hover:bg-[var(--sb-hover)]')}
                       style={on ? { background: 'var(--sb-active-bar)', color: '#1f2023' } : { color: 'var(--sb-text)' }}>
-                      {PERIODS.find(([p]) => p === k)?.[1]}
+                      {REPORT_PERIODS.find(([p]) => p === k)?.[1]}
                     </button>
                   );
                 })}
               </div>
-              <select aria-label={tx('Branch')} className="h-8 rounded-lg border bg-transparent px-2 text-xs" style={{ borderColor: hairline, color: 'var(--sb-text)' }} value={state.branchId} onChange={(e) => setFilter('branchId', e.target.value)}>
+              <select aria-label={tx('Branch')} className="h-8 rounded-lg border bg-transparent px-2 text-xs" style={{ borderColor: hairline, color: 'var(--sb-text)' }} value={state.branchId} onChange={(e) => change({ branchId: e.target.value })}>
                 <option className="bg-card text-foreground" value="">{tx('All branches')}</option>
+                {state.branchId.includes(',') && <option className="bg-card text-foreground" value={state.branchId}>{tx('{{count}} selected', { count: listOf(state.branchId).length })}</option>}
                 {(lookups?.branches ?? []).map((b) => <option className="bg-card text-foreground" key={b.id} value={b.id}>{b.name}</option>)}
               </select>
             </div>
@@ -172,8 +174,8 @@ export function SalesDashboardPage() {
           ) : !dash ? (
             <div className="flex h-72 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>
           ) : (
-            <>
-              <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <Figures stale={stale} className="mt-6">
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
                 <div>
                   <p className="text-sm" style={{ color: 'var(--sb-text)' }}>{tx('Net sales')} · {periodLabel}</p>
                   <p className="mt-1 text-5xl font-bold tracking-tight tabular-nums md:text-6xl" title={money(revenue, currency)}>{fmt(counted)}</p>
@@ -194,7 +196,7 @@ export function SalesDashboardPage() {
                   <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--sb-text)' }}>
                     <span className="flex items-center gap-3">
                       <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: 'var(--sb-active-bar)' }} />{tx('Net sales')}</span>
-                      <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3.5" style={{ background: 'var(--sb-active)' }} />{tx('Gross profit')}</span>
+                      {seesProfit && <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-3.5" style={{ background: 'var(--sb-active)' }} />{tx('Gross profit')}</span>}
                     </span>
                     <Link to={href('sales-trend', { period: 'last_12_months' })} className="inline-flex items-center gap-1 hover:underline">{tx('12-month trend')}<ArrowRight className="h-3 w-3" /></Link>
                   </div>
@@ -202,20 +204,20 @@ export function SalesDashboardPage() {
                 </div>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <HeroStat label={tx('Gross profit')} value={fmt(kpi('margin')?.value)} title={money(Number(kpi('margin')?.value ?? 0), currency)} sub={marginPct != null ? `${marginPct}% ${tx('margin')}` : undefined} to={href('gross-profit')} />
+                {kpi('margin') && <HeroStat label={tx('Gross profit')} value={fmt(kpi('margin')?.value)} title={money(Number(kpi('margin')?.value ?? 0), currency)} sub={marginPct != null ? `${marginPct}% ${tx('margin')}` : undefined} to={href('gross-profit')} />}
                 <HeroStat label={tx('Sales orders')} value={String(kpi('orders')?.value ?? 0)} sub={periodLabel} to={href('order-register')} />
                 <HeroStat label={tx('Average order value')} value={fmt(kpi('aov')?.value)} title={money(Number(kpi('aov')?.value ?? 0), currency)} to={href('sales-summary')} />
                 <HeroStat label={tx('Sales target')} value={target?.value != null ? `${target.value}%` : '—'} sub={target?.value != null ? `${tx('of')} ${fmt(target.sub)}` : tx('No company target set')} to={href('target-vs-actual')}>
                   {target?.value != null && <Ring percent={Number(target.value)} />}
                 </HeroStat>
               </div>
-            </>
+            </Figures>
           )}
         </section>
       </Reveal>
 
       {dash && (
-        <>
+        <Figures stale={stale} className="space-y-5">
           <Reveal delay={80} className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <Panel title={tx('What the numbers say')} hint={`${periodLabel} · ${tx('in plain words')}`}>
               {insights.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{tx('Nothing to report yet.')}</p>}
@@ -232,7 +234,7 @@ export function SalesDashboardPage() {
                 })}
               </ul>
             </Panel>
-            <Panel title={tx('Needs attention')} hint={tx('Right now · whole company')}>
+            <Panel title={tx('Needs attention')} hint={company ? tx('Right now') : tx('Right now · whole company')}>
               {allClear && <p className="mb-3 flex items-center gap-2 rounded-lg bg-emerald-100 px-3 py-2 text-sm font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"><CheckCircle2 className="h-4 w-4" />{tx('All clear. Nothing is waiting.')}</p>}
               <ul className="divide-y">
                 {attention.map((a) => (
@@ -252,12 +254,12 @@ export function SalesDashboardPage() {
           </Reveal>
 
           <Reveal delay={140}>
-            <Panel title={tx('From quote to cash')} hint={tx('Where sales stand right now · whole company')}>
+            <Panel title={tx('From quote to cash')} hint={company ? tx('Where sales stand right now; what is to collect is the branch\'s') : tx('Where sales stand right now · whole company')}>
               <div data-tour="sales.flow" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-5">
-                <FlowStage step={1} icon={FileText} title={tx('Open quotations')} value={fmt(quoteValue)} sub={`${quoteCount} ${quoteCount === 1 ? tx('quotation') : tx('quotations')}`} to="/sales/quotations"
+                <FlowStage step={1} icon={FileText} title={tx('Open quotations')} value={summary ? fmt(quoteValue) : '—'} sub={summary ? `${quoteCount} ${quoteCount === 1 ? tx('quotation') : tx('quotations')}` : ''} to="/sales/quotations"
                   foot={summary ? `${summary.conversion.rate}% ${tx('converted, last 90 days')}` : undefined} />
-                <FlowStage step={2} icon={ClipboardList} title={tx('Open orders')} value={fmt(summary?.openOrders.total)} sub={orderCount(summary?.openOrders.count ?? 0)} to="/sales/orders?tab=confirmed" />
-                <FlowStage step={3} icon={Truck} title={tx('To deliver')} value={fmt(summary?.toFulfil.total)} sub={orderCount(summary?.toFulfil.count ?? 0)} to="/sales/orders?tab=to_fulfil" />
+                <FlowStage step={2} icon={ClipboardList} title={tx('Open orders')} value={summary ? fmt(summary.openOrders.total) : '—'} sub={summary ? orderCount(summary.openOrders.count) : ''} to={href('open-orders')} />
+                <FlowStage step={3} icon={Truck} title={tx('To deliver')} value={summary ? fmt(summary.toFulfil.total) : '—'} sub={summary ? orderCount(summary.toFulfil.count) : ''} to={href('pending-deliveries')} />
                 <FlowStage step={4} icon={CircleDollarSign} title={tx('To collect')} value={fmt(kpi('outstanding')?.value)} sub={tx('unpaid invoices')} to={href('outstanding-balances')}
                   foot={`${fmt(overdue)} ${tx('overdue')}`} />
               </div>
@@ -272,7 +274,7 @@ export function SalesDashboardPage() {
               <CategoryTreemap rows={dash.byCategory} currency={currency} />
             </Panel>
             <Panel title={tx('Sales by branch')} href={href('sales-by-branch')}>
-              <ReportChart spec={{ kind: 'hbar', x: 'label', stacked: false, series: [{ key: 'revenue', label: tx('Net sales'), kind: 'bar' }, { key: 'margin', label: tx('Gross profit'), kind: 'bar' }] }}
+              <ReportChart spec={{ kind: 'hbar', x: 'label', stacked: false, series: [{ key: 'revenue', label: 'Net sales', kind: 'bar' }, ...(seesProfit ? [{ key: 'margin', label: 'Gross profit', kind: 'bar' as const }] : [])] }}
                 rows={dash.byBranch.map((r) => ({ ...r, label: displayLabel(r.label) }))} columns={[{ key: 'revenue', label: 'Net sales', type: 'money' }, { key: 'margin', label: 'Gross profit', type: 'money' }]} height={240} />
             </Panel>
           </Reveal>
@@ -295,7 +297,7 @@ export function SalesDashboardPage() {
               </div>
             </Panel>
           </Reveal>
-        </>
+        </Figures>
       )}
     </div>
   );

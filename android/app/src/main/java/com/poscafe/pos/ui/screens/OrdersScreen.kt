@@ -35,6 +35,8 @@ import com.poscafe.pos.data.repo.AuthRepository
 import com.poscafe.pos.data.repo.CartEngine
 import com.poscafe.pos.data.repo.RefundRepository
 import com.poscafe.pos.data.repo.SaleRepository
+import com.poscafe.pos.data.repo.TillCurrencyEngine
+import com.poscafe.pos.data.repo.TillPayment
 import com.poscafe.pos.printing.ReceiptPrinter
 import com.poscafe.pos.ui.components.EmptyState
 import com.poscafe.pos.ui.components.KVRow
@@ -71,8 +73,12 @@ class OrdersViewModel @Inject constructor(
     val sales: StateFlow<List<LocalSaleEntity>> =
         saleDao.recent(100).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    data class ParsedTender(val method: String, val amount: Double)
-    data class ParsedSale(val lines: List<CartEngine.CartLine>, val tenders: List<ParsedTender>)
+    data class ParsedSale(
+        val lines: List<CartEngine.CartLine>,
+        val tenders: List<TillPayment.Stored>,
+        /** ADR-S106: the change by currency, when another one was part of the sale. */
+        val change: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
+    )
 
     /** A refund/void awaiting a manager PIN. kind = "refund" | "void". */
     data class PinPrompt(val sale: LocalSaleEntity, val kind: String)
@@ -84,6 +90,8 @@ class OrdersViewModel @Inject constructor(
     var refundable by mutableStateOf<List<RefundRepository.Refundable>>(emptyList()); private set
     var pinPrompt by mutableStateOf<PinPrompt?>(null); private set
     var actionMessage by mutableStateOf<String?>(null); private set
+    /** The PIN is being checked and the refund recorded: a second tap must not record it again. */
+    var refunding by mutableStateOf(false); private set
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -122,6 +130,8 @@ class OrdersViewModel @Inject constructor(
     fun confirmAction(reason: String, pin: String, quantities: Map<Int, Double>, disposition: String) {
         val prompt = pinPrompt ?: return
         val cashier = auth.current ?: return
+        if (refunding) return
+        refunding = true
         viewModelScope.launch {
             actionMessage = null
             if (reason.isBlank()) {
@@ -142,22 +152,23 @@ class OrdersViewModel @Inject constructor(
                         .map { (i, q) -> RefundRepository.RefundLine(i, q) }
                     refunds.refund(cashier.userId, prompt.sale.id, reason, override.userId, pin, lines, disposition)
                 }
-            }.onSuccess { refund ->
+            }.onSuccess { done ->
                 loadRefundable(prompt.sale.id)
                 pinPrompt = null
-                printMessage = if (prompt.kind == "void") "Sale voided — queued for sync" else "Refund queued for sync"
+                printMessage = listOfNotNull(
+                    RefundRepository.handBack(done, config.currencyCode),
+                    if (prompt.kind == "void") "Sale voided — queued for sync" else "Refund queued for sync",
+                ).joinToString(". ")
                 // Cash goes back through the drawer: open it once the refund is recorded. A printer that does not
                 // answer never undoes the record.
-                val paidCash = detail?.takeIf { it.first.id == prompt.sale.id }?.second?.tenders
-                    ?.any { it.method == "cash" && it.amount > 0 } == true
-                if (ReceiptPrinter.refundPaysCash(paidCash, refund.amount)) {
+                if (done.paysCash) {
                     config.printerTarget()?.let { target ->
                         runCatching { printer.kickDrawer(target) }
                             .onFailure { printMessage = "$printMessage — drawer did not open: ${it.message}" }
                     }
                 }
             }.onFailure { actionMessage = it.message ?: "Failed" }
-        }
+        }.invokeOnCompletion { refunding = false }
     }
 
     /** Rebuild cart lines from the stored checkout payload. Accompaniment
@@ -187,14 +198,7 @@ class OrdersViewModel @Inject constructor(
                 note = o["note"]?.jsonPrimitive?.content,
             )
         }
-        val tenders = json.parseToJsonElement(sale.tendersJson).jsonArray.map { el ->
-            val o = el.jsonObject
-            ParsedTender(
-                method = o["method"]?.jsonPrimitive?.content ?: "cash",
-                amount = o["amount"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-            )
-        }
-        return ParsedSale(lines, tenders)
+        return ParsedSale(lines, TillPayment.paidOf(sale.tendersJson, sale.total), TillPayment.changeOf(sale.changeJson))
     }
 
     fun reprint() {
@@ -205,8 +209,12 @@ class OrdersViewModel @Inject constructor(
             val completed = SaleRepository.CompletedSale(
                 localId = sale.id,
                 provisionalNumber = sale.provisionalNumber,
-                totals = CartEngine.totals(parsed.lines),
+                // The figures of the sale itself: its tax, service charge, order discount and rounding are not in the lines.
+                totals = CartEngine.totals(parsed.lines).copy(subtotal = sale.subtotal, taxTotal = sale.taxAmount, total = sale.total),
                 occurredAt = Instant.ofEpochMilli(sale.occurredAt),
+                rounding = sale.roundingAmount ?: 0.0,
+                changeLegs = parsed.change,
+                tip = TillPayment.tipOf(parsed.tenders),
             )
             runCatching {
                 printer.printReceipt(
@@ -214,7 +222,7 @@ class OrdersViewModel @Inject constructor(
                     header = config.receiptHeader(),
                     sale = completed,
                     lines = parsed.lines,
-                    tenders = parsed.tenders.map { SaleRepository.Tender(it.method, it.amount) },
+                    tenders = parsed.tenders.map { it.tender(config.currencyDecimals) },
                     cashierName = auth.current?.displayName ?: "",
                     offline = sale.finalInvoiceNumber == null && !config.standalone,
                     finalNumber = sale.finalInvoiceNumber,
@@ -341,7 +349,7 @@ fun OrdersScreen(onMenu: (() -> Unit)? = null, vm: OrdersViewModel = hiltViewMod
             printMessage = vm.printMessage,
             refunded = sale.id in vm.refundedSaleIds,
             partlyRefunded = vm.partlyRefunded,
-            canRefund = sale.syncStatus != "failed",
+            canRefund = sale.syncStatus != "failed" && sale.syncStatus != "discarded",
             onRefund = { vm.requestAction("refund") },
             onVoid = { vm.requestAction("void") },
             onReprint = { vm.reprint() },
@@ -353,7 +361,9 @@ fun OrdersScreen(onMenu: (() -> Unit)? = null, vm: OrdersViewModel = hiltViewMod
         OverridePinDialog(
             kind = prompt.kind,
             refundable = vm.refundable,
+            paidInOther = vm.detail?.second?.tenders.orEmpty().any { it.method == "cash" && it.currency != null },
             message = vm.actionMessage,
+            busy = vm.refunding,
             onConfirm = { reason, pin, qty, disposition -> vm.confirmAction(reason, pin, qty, disposition) },
             onDismiss = { vm.cancelPin() },
         )
@@ -508,9 +518,17 @@ private fun SaleDetailDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 KVRow("Subtotal", Money.format(sale.subtotal))
                 if (sale.taxAmount > 0) KVRow("Tax", Money.format(sale.taxAmount))
+                sale.roundingAmount?.takeIf { kotlin.math.abs(it) >= Money.minor / 2 }?.let { KVRow("Rounding", Money.format(it)) }
                 KVRow("Total", Money.format(sale.total), emphasize = true, valueColor = MaterialTheme.colorScheme.primary)
                 parsed.tenders.forEach { t ->
-                    KVRow(t.method.replace('_', ' ').replaceFirstChar { it.uppercase() }, Money.format(t.amount))
+                    KVRow(
+                        t.method.replace('_', ' ').replaceFirstChar { it.uppercase() } +
+                            if (t.currency != null && t.tenderAmount != null) " · ${TillCurrencyEngine.text(t.tenderAmount, t.currency)}" else "",
+                        Money.format(t.amount.toDouble()),
+                    )
+                }
+                if (parsed.change.isNotEmpty()) {
+                    KVRow("Change", parsed.change.joinToString(" + ") { TillCurrencyEngine.text(it.amount, it.currency) })
                 }
                 printMessage?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -568,7 +586,10 @@ private fun SaleDetailDialog(
 private fun OverridePinDialog(
     kind: String,
     refundable: List<RefundRepository.Refundable>,
+    /** Part of the sale was paid with cash of another currency: it goes back in the company's. */
+    paidInOther: Boolean,
     message: String?,
+    busy: Boolean,
     onConfirm: (reason: String, pin: String, quantities: Map<Int, Double>, disposition: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -591,6 +612,12 @@ private fun OverridePinDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (paidInOther) {
+                    Text(
+                        "This sale was paid with money of another currency. The cash goes back in ${Money.code}, at the rate of the sale.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 if (!isVoid) {
                     refundable.filter { it.remaining > 0.0 }.forEach { line ->
                         val q = quantities[line.lineIndex] ?: 0.0
@@ -613,9 +640,15 @@ private fun OverridePinDialog(
                     }
                 }
                 Text("Returned goods", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // FlowRow: three chips don't fit one row in a phone-width dialog; a Row squeezed the last label to one letter per line.
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("restock" to "Back to stock", "waste" to "Waste", "no_return" to "Not returned").forEach { (v, label) ->
-                        FilterChip(selected = disposition == v, onClick = { disposition = v }, label = { Text(label) })
+                        FilterChip(
+                            selected = disposition == v,
+                            onClick = { disposition = v },
+                            label = { Text(label, maxLines = 1, softWrap = false) },
+                        )
                     }
                 }
                 OutlinedTextField(
@@ -642,7 +675,7 @@ private fun OverridePinDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(reason, pin, quantities.toMap(), disposition) },
-                enabled = pin.length >= 4 && anySelected,
+                enabled = !busy && pin.length >= 4 && anySelected,
                 shape = MaterialTheme.shapes.medium,
                 colors = if (isVoid) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
             ) { Text(if (isVoid) "Void" else "Refund") }

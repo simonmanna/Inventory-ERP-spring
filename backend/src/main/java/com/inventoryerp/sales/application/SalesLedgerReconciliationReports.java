@@ -14,7 +14,7 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.sales.application.SalesReportKit.Def;
 import com.inventoryerp.sales.application.SalesReportKit.Filter;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
-import com.inventoryerp.shared.web.ApiException;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -31,10 +31,11 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>R5a: each posted sales invoice and credit note — its revenue lines (product lines, and lines on a revenue
  *       account) against the revenue its own live journal posted.
- *   <li>R5b: each POS invoice and each POS refund or settled void against its {@code pos_invoice} /
- *       {@code pos_refund} journal.
+ *   <li>R5b: each POS invoice, each POS refund or settled void and each till return without a receipt against its
+ *       {@code pos_invoice}, {@code pos_refund} or {@code pos_no_receipt_return} journal.
  *   <li>R5c: the same documents' tax against the movement of the tax accounts in those journals.
- *   <li>R5d: each customer receipt, customer refund and deposit received against the tender account of its journal.
+ *   <li>R5d: each customer receipt, customer refund, deposit received and deposit paid back against its journal. A deposit
+ *       used to pay an invoice is no receipt.
  *   <li>R5e: each sales stock issue or return (invoice, delivery trip, return, POS) against the cost of
  *       sales its journal posted.
  *   <li>R5f: billing (M3) bridged to recognised revenue (M5): deferrals and releases,
@@ -53,8 +54,6 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
 
     static final BigDecimal TOLERANCE = new BigDecimal("0.01");
 
-    static final List<String> CHECKS = List.of("r5a", "r5b", "r5c", "r5d", "r5e", "r5g");
-
     /** Journal source of the period-end accrual of delivered, not invoiced sales (C7b), and of its reversal. */
     static final String UNBILLED_ACCRUAL = "sales_unbilled_accrual";
 
@@ -65,11 +64,12 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
     /** Stock ledger references of sales issues and their returns (M2); each posts its own journal. */
     static final List<String> COST_SOURCES = List.of("sales_invoice", "sales_invoice_cancel", "credit_note",
             "credit_note_cancel", "fleet_trip", "fleet_trip_return", "sales_return",
-            "pos_invoice", "pos_order", "menu_recipe", "pos_invoice_combo", "pos_invoice_extra", "pos_refund");
+            "pos_invoice", "pos_order", "menu_recipe", "pos_invoice_combo", "pos_invoice_extra", "pos_refund",
+            "pos_no_receipt_return");
 
     /** Journal sources of recognised revenue (M5). */
     static final List<String> REVENUE_SOURCES = List.of("invoice", "credit_note", "pos_invoice", "pos_refund",
-            "sales_revenue_deferral", "sales_revenue_release",
+            "pos_no_receipt_return", "sales_revenue_deferral", "sales_revenue_release",
             UNBILLED_ACCRUAL, UNBILLED_ACCRUAL_REVERSAL);
 
     private static final String ACCOUNTS = """
@@ -95,7 +95,10 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 this::bridgeReport));
         d.add(def("reconciliation-exceptions", CAT, "Reconciliation Differences", "Every document whose report"
                 + " amount and ledger amount differ by more than 0.01, for one check or all of them.",
-                Permissions.REPORT__ACCOUNTING, List.of("period", "status", "limit"), this::exceptions));
+                Permissions.REPORT__ACCOUNTING, List.of(SalesReportKit.PERIOD, SalesReportKit.STATUS, "limit"),
+                this::exceptions).set(SalesReportKit.STATUS, new SalesReportKit.Param("Check", null, SalesReportKit.options(
+                        "r5a|Invoice and credit-note revenue", "r5b|POS revenue", "r5c|Output VAT", "r5d|Receipts",
+                        "r5e|Cost of sales", "r5g|VAT on advances"), null)).limit("Rows", 500, SalesReportKit.FILE_ROWS));
         return d;
     }
 
@@ -105,18 +108,22 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         return f.to().plusDays(1);
     }
 
-    /** Posted sales invoices and credit notes dated in the period, with report and ledger revenue and tax. */
+    /**
+     * Posted sales invoices and credit notes dated in the period, with report and ledger revenue and tax. A balance
+     * taken over from other books is no invoice of this company: its journal has neither revenue nor tax.
+     */
     List<Map<String, Object>> documents(Filter f) {
         String sql = "WITH " + ACCOUNTS + """
                 ,
                      tax AS (SELECT DISTINCT "accountId" AS id FROM "Tax" WHERE "organizationId" = ? AND "accountId" IS NOT NULL),
                      docs AS (SELECT d.id, d."documentNumber" AS number, d."documentType"::text AS type,
-                                     d."issueDate"::date AS date, d."sourceKind" AS kind,
+                                     company_day(d."issueDate") AS date, d."sourceKind" AS kind,
                                      CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END AS sg,
                                      d."exchangeRate" AS rate
                                 FROM "Document" d
                                WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
-                                 AND d.status IN ('posted', 'paid') AND d."issueDate" >= ? AND d."issueDate" < ?),
+                                 AND d.status IN ('posted', 'paid') AND company_between(d."issueDate", ?, ?)
+                                 AND {own}),
                      rep AS (SELECT x.id,
                                     sum(x.sg * l.subtotal * x.rate)
                                         FILTER (WHERE l."accountId" IS NULL OR a.classification = 'revenue') AS revenue,
@@ -132,7 +139,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                                        FILTER (WHERE a.classification = 'revenue') AS revenue,
                                    sum(jl."baseCredit" - jl."baseDebit")
                                        FILTER (WHERE a.classification = 'revenue'
-                                                 AND (n."postingDate" < ? OR n."postingDate" >= ?)) AS outside,
+                                                 AND NOT company_between(n."postingDate", ?, ?)) AS outside,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE jl."accountId" IN (SELECT id FROM tax)) AS tax
                               FROM ent n JOIN "JournalLine" jl ON jl."journalEntryId" = n.entry
                               LEFT JOIN acc a ON a.id = jl."accountId"
@@ -143,80 +150,106 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                        COALESCE(g.tax, 0) AS "ledgerTax"
                   FROM docs x LEFT JOIN rep r ON r.id = x.id LEFT JOIN gl g ON g.doc = x.id
                  ORDER BY x.date, x.number
-                """;
+                """.replace("{own}", OpeningDocument.not("d"));
         return db.rows(SalesReportFacts.atCarryingRate(sql), List.of(org(), org(), org(), f.from(), end(f), f.from(),
                 end(f)));
     }
 
-    /** POS invoices dated in the period and POS refunds / settled voids made in it, with report and ledger amounts. */
+    /**
+     * POS invoices dated in the period, and POS refunds, settled voids and returns without a receipt made in it, with report
+     * and ledger amounts.
+     */
     List<Map<String, Object>> pos(Filter f) {
         String sql = "WITH " + ACCOUNTS + """
                 ,
                      tax AS (SELECT "accountId" AS id FROM "Tax" WHERE "organizationId" = ? AND "accountId" IS NOT NULL
                              UNION
                              SELECT "taxAccountId" FROM "InvoiceItem" WHERE "organizationId" = ? AND "taxAccountId" IS NOT NULL),
-                     pos AS (SELECT v.id, v."invoiceNumber" AS number, 'pos_invoice' AS type, v."issueDate"::date AS date,
-                                    COALESCE(sum(i.subtotal), 0) * v."exchangeRate" AS revenue,
+                     pos AS (SELECT v.id, v.id AS "saleId", v."invoiceNumber" AS number, 'pos_invoice' AS type,
+                                    company_day(v."issueDate") AS date,
+                                    COALESCE(sum(i.subtotal) FILTER (WHERE {sale}), 0) * v."exchangeRate" AS revenue,
                                     COALESCE(sum(COALESCE(i."taxAmount", 0)), 0) * v."exchangeRate" AS tax
                                FROM "Invoice" v LEFT JOIN "InvoiceItem" i ON i."invoiceId" = v.id
-                              WHERE v."organizationId" = ? AND v.status::text IN ('posted', 'paid', 'refunded')
-                                AND v."issueDate" >= ? AND v."issueDate" < ?
+                               LEFT JOIN acc ia ON ia.id = i."accountId"
+                              WHERE v."organizationId" = ? AND v.status IN ('posted', 'paid', 'refunded')
+                                AND company_between(v."issueDate", ?, ?)
                               GROUP BY v.id
                              UNION ALL
-                             SELECT r.id, v."invoiceNumber", 'pos_refund', r."createdAt"::date,
+                             SELECT r.id, v.id, v."invoiceNumber", 'pos_refund', company_day(r."createdAt"),
                                     -COALESCE((SELECT sum(COALESCE((e ->> 'subtotal')::numeric, 0))
-                                                 FROM jsonb_array_elements(r.items::jsonb) e), 0) * rr.rate,
+                                                 FROM jsonb_array_elements(r.items::jsonb) e
+                                                 JOIN "InvoiceItem" i ON i."invoiceId" = v.id AND i.id = e ->> 'lineId'
+                                                 LEFT JOIN acc ia ON ia.id = i."accountId" WHERE {sale}), 0) * rr.rate,
                                     -COALESCE((SELECT sum(COALESCE((e ->> 'taxAmount')::numeric, 0))
                                                  FROM jsonb_array_elements(r.items::jsonb) e), 0) * rr.rate
                                FROM "PosRefund" r JOIN "Invoice" v ON v.id = r."invoiceId"
                               CROSS JOIN LATERAL (SELECT {refundRate} AS rate) rr
-                              WHERE r."organizationId" = ? AND r."createdAt" >= ? AND r."createdAt" < ?),
+                              WHERE r."organizationId" = ? AND company_between(r."createdAt", ?, ?)
+                             UNION ALL
+                             SELECT n.id, NULL, n.number, 'pos_no_receipt_return', company_day(n."createdAt"), -n.subtotal,
+                                    -n."taxAmount"
+                               FROM "PosNoReceiptReturn" n
+                              WHERE n."organizationId" = ? AND company_between(n."createdAt", ?, ?)),
                      gl AS (SELECT x.id,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE a.classification = 'revenue') AS revenue,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE a.classification = 'revenue'
-                                       AND (e."postingDate" < ? OR e."postingDate" >= ?)) AS outside,
+                                       AND NOT company_between(e."postingDate", ?, ?)) AS outside,
                                    sum(jl."baseCredit" - jl."baseDebit") FILTER (WHERE jl."accountId" IN (SELECT id FROM tax)) AS tax
                               FROM pos x JOIN "JournalEntry" e ON e."sourceType" = x.type AND e."sourceId" = x.id
                                AND e."reversedEntryId" IS NULL
                               JOIN "JournalLine" jl ON jl."journalEntryId" = e.id
                               LEFT JOIN acc a ON a.id = jl."accountId"
                              GROUP BY 1)
-                SELECT x.id, x.number, x.type, x.date, 'pos' AS kind, x.revenue AS "reportRevenue", x.tax AS "reportTax",
+                SELECT x.id, x."saleId", x.number, x.type, x.date, 'pos' AS kind, x.revenue AS "reportRevenue",
+                       x.tax AS "reportTax",
                        COALESCE(g.revenue, 0) AS "ledgerRevenue",
                        COALESCE(g.outside, 0) AS "outsideRevenue", COALESCE(g.tax, 0) AS "ledgerTax"
                   FROM pos x LEFT JOIN gl g ON g.id = x.id
                  ORDER BY x.date, x.number
                 """;
-        return db.rows(SalesReportFacts.atCarryingRate(sql.replace("{refundRate}", SalesReportFacts.refundRate("r", "v")), "v",
-                SalesReportFacts.posRate("v")), List.of(org(), org(), org(),
-                org(), f.from(), end(f), org(), f.from(), end(f), f.from(), end(f)));
+        // a cash rounding line posts to an expense, so it is no sale
+        sql = sql.replace("{sale}", "i.\"accountId\" IS NULL OR ia.classification = 'revenue'")
+                .replace("{refundRate}", SalesReportFacts.refundRate("r", "v"));
+        return db.rows(SalesReportFacts.atCarryingRate(sql, "v", SalesReportFacts.posRate("v")), List.of(org(), org(), org(),
+                org(), f.from(), end(f), org(), f.from(), end(f), org(), f.from(), end(f), f.from(), end(f)));
     }
 
-    /** Customer receipts, customer refunds and deposits received in the period, with their tender-account movement. */
+    /**
+     * Customer receipts, customer refunds and deposits received in the period, with their tender-account movement, and
+     * deposits paid back, with what their journal took off the deposits held (the tender may differ by the exchange rate).
+     */
     List<Map<String, Object>> receipts(Filter f) {
         String sql = """
-                WITH r AS (SELECT p.id, p."paymentNumber" AS number,
-                                  CASE WHEN p.direction::text = 'inbound' THEN 'receipt' ELSE 'refund' END AS type,
-                                  p."paymentDate"::date AS date, p."paymentMethod"::text AS method,
-                                  CASE WHEN p.direction::text = 'inbound' THEN 1 ELSE -1 END
-                                      * (p.amount - COALESCE(p."withholdingAmount", 0)) * COALESCE(p."exchangeRate", 1) AS amount,
-                                  p."accountId", p."journalEntryId" AS entry
-                             FROM "Payment" p
-                            WHERE p."organizationId" = ? AND p.status::text = 'posted'
-                              AND (p.direction::text = 'inbound' OR p."refundOfId" IS NOT NULL)
-                              AND p."paymentDate" >= ? AND p."paymentDate" < ?
+                WITH r AS (SELECT pm.id, pm."paymentNumber" AS number,
+                                  CASE WHEN pm.direction = 'inbound' THEN 'receipt' ELSE 'refund' END AS type,
+                                  company_day(pm."paymentDate") AS date, pm."paymentMethod"::text AS method,
+                                  CASE WHEN pm.direction = 'inbound' THEN 1 ELSE -1 END
+                                      * (pm.amount - COALESCE(pm."withholdingAmount", 0)) * COALESCE(pm."exchangeRate", 1)
+                                      AS amount, pm."accountId", pm."journalEntryId" AS entry
+                             FROM "Payment" pm LEFT JOIN "Partner" p ON p.id = pm."partnerId"
+                            WHERE pm."organizationId" = ? AND pm.status::text = 'posted' AND ({receipt} OR ({refund}))
+                              AND company_between(pm."paymentDate", ?, ?)
                            UNION ALL
                            SELECT c.id, c.number, 'deposit', c."receivedDate", c."paymentMethod"::text,
                                   c.amount * COALESCE(c."exchangeRate", 1), c."accountId", c."journalEntryId"
                              FROM "CustomerDeposit" c
                             WHERE c."organizationId" = ? AND c.source::text = 'receipt'
-                              AND c.status::text <> 'void' AND c."receivedDate" >= ? AND c."receivedDate" < ?)
+                              AND c.status::text <> 'void' AND c."receivedDate" >= ? AND c."receivedDate" < ?
+                           UNION ALL
+                           SELECT da.id, c.number, 'deposit_refund', company_day(da."createdAt"), c."paymentMethod"::text,
+                                  -da.amount * COALESCE(c."exchangeRate", 1), NULL, da."paymentId"
+                             FROM "DepositApplication" da JOIN "CustomerDeposit" c ON c.id = da."depositId"
+                            WHERE da."organizationId" = ? AND {depositRefund} AND company_between(da."createdAt", ?, ?))
                 SELECT r.id, r.number, r.type, r.date, r.method AS kind, r.amount AS report,
                        COALESCE((SELECT sum(jl."baseDebit" - jl."baseCredit") FROM "JournalLine" jl
-                                  WHERE jl."journalEntryId" = r.entry AND jl."accountId" = r."accountId"), 0) AS ledger
+                                  WHERE jl."journalEntryId" = r.entry AND jl."accountId" = r."accountId"),
+                                (SELECT -sum(jl."baseDebit" - jl."baseCredit") FROM "JournalLine" jl
+                                  WHERE jl."journalEntryId" = r.entry AND r.type = 'deposit_refund'
+                                    AND jl."partnerId" IS NOT NULL), 0) AS ledger
                   FROM r ORDER BY r.date, r.number
-                """;
-        return db.rows(sql, List.of(org(), f.from(), end(f), org(), f.from(), end(f)));
+                """.replace("{receipt}", SalesBillingReports.CUSTOMER_RECEIPT).replace("{refund}",
+                        SalesBillingReports.CUSTOMER_REFUND).replace("{depositRefund}", SalesBillingReports.DEPOSIT_REFUND);
+        return db.rows(sql, List.of(org(), f.from(), end(f), org(), f.from(), end(f), org(), f.from(), end(f)));
     }
 
     /** Sales stock issues and returns with a movement in the period: ledger value against posted cost of sales. */
@@ -226,8 +259,8 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 ,
                      refs AS (SELECT DISTINCT il."referenceType" AS type, il."referenceId" AS id FROM "InventoryLedger" il
                                WHERE il."organizationId" = ? AND il."referenceType" IN (%1$s)
-                                 AND il."createdAt" >= ? AND il."createdAt" < ?),
-                     m AS (SELECT r.type, r.id, min(il."createdAt")::date AS date,
+                                 AND company_between(il."createdAt", ?, ?)),
+                     m AS (SELECT r.type, r.id, company_day(min(il."createdAt")) AS date,
                                   sum(CASE WHEN il."quantityChange" < 0 THEN il."totalValue" ELSE -il."totalValue" END) AS cost
                              FROM refs r JOIN "InventoryLedger" il ON il."referenceType" = r.type AND il."referenceId" = r.id
                             GROUP BY 1, 2),
@@ -256,9 +289,11 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
     List<Map<String, Object>> advanceVat(Filter f) {
         String sql = "WITH " + ACCOUNTS + """
                 ,
-                     sales AS (SELECT so.id, so.number, so."doneAt"::date AS date FROM "SalesOrder" so
+                     sales AS (SELECT so.id, so.number, company_day(so."doneAt") AS date,
+                                      CASE WHEN so."saleType" = 'direct' THEN 'direct_sale' ELSE 'sale' END AS type
+                                 FROM "SalesOrder" so
                                 WHERE so."organizationId" = ? AND so.status = 'done'
-                                  AND so."doneAt" >= ? AND so."doneAt" < ?),
+                                  AND company_between(so."doneAt", ?, ?)),
                      docs AS (SELECT s.id AS sale, d.id, CASE WHEN d."documentType" = 'credit_note' THEN -1 ELSE 1 END AS sg,
                                      d."exchangeRate" AS rate
                                 FROM sales s JOIN "Document" d ON d."sourceType" = 'sales_order' AND d."sourceId" = s.id
@@ -268,7 +303,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                                 FROM sales s JOIN "Document" d ON d."sourceType" = 'sales_order' AND d."sourceId" = s.id
                                 JOIN "Document" c ON c."reversedDocumentId" = d.id AND c."documentType" = 'credit_note'
                                  AND c.status IN ('posted', 'paid'))
-                SELECT s.id, s.number, 'sale' AS type, s.date, 'order' AS kind,
+                SELECT s.id, s.number, s.type, s.date, 'order' AS kind,
                        COALESCE(sum(x.sg * l."taxAmount" * x.rate) FILTER (WHERE x.sg * l."taxAmount" > 0), 0) AS report,
                        COALESCE(-sum(x.sg * l."taxAmount" * x.rate) FILTER (WHERE x.sg * l."taxAmount" < 0), 0) AS ledger
                   FROM sales s
@@ -291,16 +326,19 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                      e AS (SELECT e.id, e."sourceType" AS st, e."sourceId" AS sid, e."reversedEntryId" AS rev,
                                   o."sourceType" AS ost
                              FROM "JournalEntry" e LEFT JOIN "JournalEntry" o ON o.id = e."reversalOfId"
-                            WHERE e."organizationId" = ? AND e."postingDate" >= ? AND e."postingDate" < ?
+                            WHERE e."organizationId" = ? AND company_between(e."postingDate", ?, ?)
                               AND (e."sourceType" IN (%1$s) OR (e."sourceType" = 'reversal' AND o."sourceType" IN (%1$s)))),
                      cls AS (SELECT e.id, CASE
                                WHEN e.st IN ('invoice', 'credit_note') AND e.rev IS NULL AND d.id IS NOT NULL
-                                    THEN CASE WHEN d."issueDate" >= ? AND d."issueDate" < ? THEN 'doc_in' ELSE 'doc_out' END
+                                    THEN CASE WHEN company_between(d."issueDate", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
                                WHEN e.st = 'pos_invoice' AND e.rev IS NULL AND v.id IS NOT NULL
-                                    THEN CASE WHEN v."issueDate" >= ? AND v."issueDate" < ? THEN 'doc_in' ELSE 'doc_out' END
+                                    THEN CASE WHEN company_between(v."issueDate", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
                                WHEN e.st = 'pos_refund' AND e.rev IS NULL AND r.id IS NOT NULL
-                                    THEN CASE WHEN r."createdAt" >= ? AND r."createdAt" < ? THEN 'doc_in' ELSE 'doc_out' END
-                               WHEN COALESCE(e.ost, e.st) IN ('invoice', 'credit_note', 'pos_invoice', 'pos_refund') THEN 'other'
+                                    THEN CASE WHEN company_between(r."createdAt", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
+                               WHEN e.st = 'pos_no_receipt_return' AND e.rev IS NULL AND n.id IS NOT NULL
+                                    THEN CASE WHEN company_between(n."createdAt", ?, ?) THEN 'doc_in' ELSE 'doc_out' END
+                               WHEN COALESCE(e.ost, e.st) IN ('invoice', 'credit_note', 'pos_invoice', 'pos_refund',
+                                    'pos_no_receipt_return') THEN 'other'
                                WHEN COALESCE(e.ost, e.st) = 'sales_revenue_deferral' THEN 'deferral'
                                WHEN COALESCE(e.ost, e.st) = 'sales_revenue_release' THEN 'release'
                                ELSE 'unbilled_accrual' END AS grp
@@ -308,8 +346,9 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                               LEFT JOIN "Document" d ON e.st IN ('invoice', 'credit_note') AND d.id = e.sid
                                AND d.status IN ('posted', 'paid') AND d."documentType" IN ('sales_invoice', 'credit_note')
                               LEFT JOIN "Invoice" v ON e.st = 'pos_invoice' AND v.id = e.sid
-                               AND v.status::text IN ('posted', 'paid', 'refunded')
-                              LEFT JOIN "PosRefund" r ON e.st = 'pos_refund' AND r.id = e.sid)
+                               AND v.status IN ('posted', 'paid', 'refunded')
+                              LEFT JOIN "PosRefund" r ON e.st = 'pos_refund' AND r.id = e.sid
+                              LEFT JOIN "PosNoReceiptReturn" n ON e.st = 'pos_no_receipt_return' AND n.id = e.sid)
                 SELECT c.grp, sum(jl."baseCredit" - jl."baseDebit") AS revenue
                   FROM cls c JOIN "JournalLine" jl ON jl."journalEntryId" = c.id
                   JOIN acc a ON a.id = jl."accountId" AND a.classification = 'revenue'
@@ -318,7 +357,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         List<Object> p = new ArrayList<>(List.of(org(), org(), f.from(), end(f)));
         p.addAll(REVENUE_SOURCES);
         p.addAll(REVENUE_SOURCES);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             p.add(f.from());
             p.add(end(f));
         }
@@ -373,12 +412,12 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         out.put("r5a", new Check("r5a", "Invoice and credit-note revenue", "Revenue lines of posted sales invoices and"
                 + " credit notes = revenue their journals posted",
                 project(docs, "reportRevenue", "ledgerRevenue")));
-        out.put("r5b", new Check("r5b", "POS revenue", "POS invoices − refunds and settled voids = revenue of their"
-                + " pos_invoice / pos_refund journals", project(pos, "reportRevenue", "ledgerRevenue")));
+        out.put("r5b", new Check("r5b", "POS revenue", "POS invoices − refunds, settled voids and returns without a"
+                + " receipt = revenue their journals posted", project(pos, "reportRevenue", "ledgerRevenue")));
         out.put("r5c", new Check("r5c", "Output VAT", "Tax of the same invoices, credit notes and POS documents ="
                 + " movement of the tax accounts in their journals", tax));
-        out.put("r5d", new Check("r5d", "Receipts", "Customer receipts − refunds + deposits received = movement of"
-                + " their tender account", receipts(f)));
+        out.put("r5d", new Check("r5d", "Receipts", "Customer receipts − refunds + deposits received − deposits paid back"
+                + " = movement of their tender account", receipts(f)));
         out.put("r5e", new Check("r5e", "Cost of sales", "Value of sales stock issues − returns in the stock ledger ="
                 + " cost of sales their journals posted", costs(f)));
         out.put("r5g", new Check("r5g", "VAT on advances", "Completed orders: VAT charged on advances = VAT deducted or"
@@ -497,7 +536,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                 money(b.m5().subtract(b.expected()))));
         for (Map<String, Object> r : rows) {
             if ("per_document".equals(r.get("key")) && dec(r.get("amount")).signum() != 0) {
-                drill(r, "reconciliation-exceptions", "status", "r5a");
+                drill(r, "reconciliation-exceptions", "status", "r5a,r5b");
             }
         }
         Report rep = table(rows, "label|Line|text", "amount|Amount|money");
@@ -512,14 +551,10 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
     }
 
     Report exceptions(Filter f) {
-        String only = f.status();
-        if (only != null && !CHECKS.contains(only)) {
-            throw ApiException.badRequest("status must be one of: " + String.join(", ", CHECKS));
-        }
-        Map<String, Check> checks = checks(f);
+        List<String> only = f.pick(SalesReportKit.STATUS);
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Check c : checks.values()) {
-            if (only != null && !only.equals(c.key())) {
+        for (Check c : checks(f).values()) {
+            if (!only.isEmpty() && !only.contains(c.key())) {
                 continue;
             }
             for (Map<String, Object> r : c.exceptions()) {
@@ -529,32 +564,31 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                         r.get("date"), "number", r.get("number"), "type", SalesReportKit.label(str(r.get("type"))),
                         "kind", r.get("kind"), "report", money(rep), "ledger", money(led), "difference",
                         money(rep.subtract(led)));
-                String path = routeOf(str(r.get("type")), str(r.get("id")));
+                String path = routeOf(str(r.get("type")), str(r.get("id")), str(r.get("saleId")));
                 out.add(path == null ? m : route(m, path));
             }
         }
-        int limit = f.limit(500);
-        List<Map<String, Object>> shown = out.subList(0, Math.min(limit, out.size()));
-        Report rep = table(new ArrayList<>(shown), "check|Check|text", "date|Date|date", "number|Document|text",
+        Report rep = table(SalesReportKit.top(out, f.rows()), "check|Check|text", "date|Date|date", "number|Document|text",
                 "type|Type|text", "kind|Source|text", "report|Report|money", "ledger|Ledger|money",
-                "difference|Difference|money");
-        rep.sumTotals("report", "ledger", "difference");
-        rep.total("check", "Total");
-        rep.kpi("count", "Documents differing", out.size(), "count");
-        if (out.size() > limit) {
-            rep.note("Showing " + limit + " of " + out.size() + " documents; narrow the period or raise the limit.");
+                "difference|Difference|money").first(Math.min(f.rows(), out.size()), out.size());
+        if (only.size() == 1) {
+            // revenue, tax, receipts and costs are not one amount
+            rep.total("check", "Total").total("report", money(sum(out, "report"))).total("ledger", money(sum(out, "ledger")))
+                    .total("difference", money(sum(out, "difference")));
         }
-        return rep;
+        return rep.kpi("count", "Documents differing", out.size(), "count");
     }
 
     /** Where a document of a check opens, when it has a screen. */
-    static String routeOf(String type, String id) {
+    static String routeOf(String type, String id, String saleId) {
         return switch (type == null ? "" : type) {
             case "sales_invoice" -> "/invoices/" + id;
             case "credit_note" -> "/credit-notes/" + id;
-            case "pos_invoice", "pos_refund" -> "/pos/receipts";
+            case "pos_invoice" -> "/pos/receipts/" + id;
+            case "pos_refund" -> saleId == null ? null : "/pos/receipts/" + saleId;
             case "receipt", "refund" -> "/payments/" + id;
             case "sale" -> "/sales/orders/" + id;
+            case "direct_sale" -> "/sales/direct/" + id;
             default -> null;
         };
     }

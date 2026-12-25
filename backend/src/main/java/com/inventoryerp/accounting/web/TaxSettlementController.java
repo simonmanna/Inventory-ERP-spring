@@ -1,6 +1,7 @@
 package com.inventoryerp.accounting.web;
 
 import com.inventoryerp.accounting.application.TaxSettlementService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
@@ -8,7 +9,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -75,11 +75,11 @@ public class TaxSettlementController {
 
     private static Instant start(String day) {
         return day == null || day.isEmpty() ? null
-                : LocalDate.parse(day.substring(0, 10)).atStartOfDay(ZoneOffset.UTC).toInstant();
+                : BusinessZone.date(day).atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     private static Instant end(String day) {
         return day == null || day.isEmpty() ? null
-                : LocalDate.parse(day.substring(0, 10)).atTime(23, 59, 59, 999_000_000).toInstant(ZoneOffset.UTC);
+                : BusinessZone.date(day).atTime(23, 59, 59, 999_000_000).toInstant(ZoneOffset.UTC);
     }
 }

@@ -1,6 +1,7 @@
 package com.inventoryerp.documents.application;
 
 import com.inventoryerp.documents.application.LabelRenderer.Label;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.validation.OneOf;
@@ -120,7 +121,7 @@ public class LabelService {
      */
     static String[] prepLines(LabelRequest in) {
         java.time.LocalDate prepDate = in.prepDate() != null ? in.prepDate()
-                : java.time.LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get());
+                : BusinessZone.today();
         java.time.LocalDate useBy = in.useBy() != null ? in.useBy()
                 : in.useByDays() != null ? prepDate.plusDays(in.useByDays()) : null;
         if (useBy == null) {

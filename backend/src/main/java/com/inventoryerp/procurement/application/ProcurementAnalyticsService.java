@@ -2,6 +2,7 @@ package com.inventoryerp.procurement.application;
 
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -74,8 +75,8 @@ public class ProcurementAnalyticsService {
             + " count(DISTINCT o.id) AS orders, COALESCE(SUM(o.\"totalAmount\"), 0) AS spend,"
             + " count(DISTINCT o.id) FILTER (WHERE g.first IS NOT NULL) AS delivered,"
             // h04-F7: measured against the first promised date, so a re-confirmed later date does not hide lateness.
-            + " count(DISTINCT o.id) FILTER (WHERE g.first IS NOT NULL AND g.first::date <= COALESCE(o.\"firstPromisedDate\","
-            + " o.\"promisedDate\", o.\"expectedDeliveryDate\"::date, g.first::date)) AS \"onTime\","
+            + " count(DISTINCT o.id) FILTER (WHERE g.first IS NOT NULL AND company_day(g.first) <= COALESCE(o.\"firstPromisedDate\","
+            + " o.\"promisedDate\", company_day(o.\"expectedDeliveryDate\"), company_day(g.first))) AS \"onTime\","
             + " count(DISTINCT o.id) FILTER (WHERE o.status::text IN ('received', 'closed', 'billed')"
             + " AND NOT EXISTS (SELECT 1 FROM \"PurchaseOrderLine\" x WHERE x.\"purchaseOrderId\" = o.id AND"
             + " x.\"receivedQuantity\" < x.quantity)) AS \"inFull\","
@@ -94,7 +95,7 @@ public class ProcurementAnalyticsService {
             + " FROM \"PurchaseOrder\" o JOIN \"Partner\" p ON p.id = o.\"partnerId\" LEFT JOIN LATERAL (SELECT"
             + " MIN(n.\"receivedAt\") AS first FROM \"GoodsReceiptNote\" n WHERE n.\"purchaseOrderId\" = o.id AND n.status ="
             + " 'posted' AND n.\"deletedAt\" IS NULL) g ON true WHERE o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL"
-            + " AND o.status::text NOT IN ('draft', 'cancelled') AND o.\"orderDate\" >= ? AND o.\"orderDate\" < ?";
+            + " AND o.status::text NOT IN ('draft', 'cancelled') AND company_between(o.\"orderDate\", ?, ?)";
 
     private static Map<String, Object> card(Map<String, Object> r) {
         long orders = ((Number) r.get("orders")).longValue();
@@ -173,7 +174,7 @@ public class ProcurementAnalyticsService {
     private List<BigDecimal> history(String orgId, String productId, String partnerId) {
         // h04-F6: prices of a still-sealed tender stay out of the anomaly average.
         return jdbc.sql("SELECT \"unitPrice\" FROM \"SupplierPrice\" sp WHERE \"organizationId\" = ? AND \"productId\" = ?"
-                        + " AND (?::text IS NULL OR \"partnerId\" = ?) AND \"validFrom\" >= current_date - 365"
+                        + " AND (?::text IS NULL OR \"partnerId\" = ?) AND \"validFrom\" >= company_today() - 365"
                         + SupplierService.NOT_SEALED + " ORDER BY \"validFrom\" DESC LIMIT 200")
                 .params(orgId, productId, partnerId, partnerId).query(BigDecimal.class).list();
     }
@@ -189,7 +190,7 @@ public class ProcurementAnalyticsService {
             case "supplier" -> "COALESCE(p.name, '—')";
             case "category" -> "COALESCE(c.name, 'Uncategorised')";
             case "branch" -> "COALESCE(b.name, 'No branch')";
-            default -> "to_char(o.\"orderDate\", 'YYYY-MM')";
+            default -> "to_char(company_day(o.\"orderDate\"), 'YYYY-MM')";
         };
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT " + key + " AS label, count(DISTINCT o.id) AS"
                 + " orders, SUM(l.quantity * l.\"unitPrice\" * CASE WHEN o.\"currencyCode\" = org.\"currencyCode\" THEN 1"
@@ -199,8 +200,9 @@ public class ProcurementAnalyticsService {
                 + " JOIN \"Organization\" org ON org.id = o.\"organizationId\" LEFT JOIN \"Partner\" p ON p.id = o.\"partnerId\""
                 + " LEFT JOIN \"Product\" pr ON pr.id = l.\"productId\" LEFT JOIN \"ProductCategory\" c ON c.id ="
                 + " pr.\"categoryId\" LEFT JOIN \"Branch\" b ON b.id = o.\"branchId\" WHERE o.\"organizationId\" = ? AND"
-                + " o.\"deletedAt\" IS NULL AND o.status::text NOT IN ('draft', 'cancelled') AND o.\"orderDate\" >= ? AND"
-                + " o.\"orderDate\" < ? GROUP BY 1 ORDER BY " + ("month".equals(g) ? "1" : "3 DESC") + " LIMIT 100")
+                + " o.\"deletedAt\" IS NULL AND o.status::text NOT IN ('draft', 'cancelled') AND"
+                + " company_between(o.\"orderDate\", ?, ?) GROUP BY 1 ORDER BY " + ("month".equals(g) ? "1" : "3"
+                + " DESC") + " LIMIT 100")
                 .params(org(), w[0], w[1].plusDays(1)));
         BigDecimal total = BigDecimal.ZERO;
         for (Map<String, Object> r : rows) {
@@ -223,14 +225,16 @@ public class ProcurementAnalyticsService {
             throw ApiException.badRequest("productId is required");
         }
         Map<String, BigDecimal> byMonth = new LinkedHashMap<>();
-        YearMonth start = YearMonth.now().minusMonths(11);
+        YearMonth thisMonth = YearMonth.from(BusinessZone.today());
+        YearMonth start = thisMonth.minusMonths(11);
         for (int i = 0; i < 12; i++) {
             byMonth.put(start.plusMonths(i).toString(), BigDecimal.ZERO);
         }
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(\"createdAt\", 'YYYY-MM') AS m,"
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(company_day(\"createdAt\"), 'YYYY-MM') AS m,"
                         + " -SUM(\"quantityChange\") AS q FROM \"InventoryLedger\" WHERE \"organizationId\" = ? AND \"productId\""
                         + " = ? AND (?::text IS NULL OR \"locationId\" = ?) AND \"quantityChange\" < 0 AND type::text NOT IN"
-                        + " ('transfer_out', 'reversal_out', 'return_to_supplier') AND \"createdAt\" >= ? GROUP BY 1")
+                        + " ('transfer_out', 'reversal_out', 'return_to_supplier') AND"
+                        + " company_day(\"createdAt\") >= ? GROUP BY 1")
                 .params(org(), productId, locationId, locationId, start.atDay(1)))) {
             byMonth.computeIfPresent((String) r.get("m"), (k, v) -> Money.dec(r.get("q")));
         }
@@ -244,7 +248,7 @@ public class ProcurementAnalyticsService {
         }
         BigDecimal total = byMonth.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         return Obj.of("productId", productId, "method", "exponential_smoothing", "alpha", "0.3", "history", series,
-                "nextPeriod", YearMonth.now().plusMonths(1).toString(), "forecast",
+                "nextPeriod", thisMonth.plusMonths(1).toString(), "forecast",
                 JsNumbers.dec(Money.round(level == null ? BigDecimal.ZERO : level, 4)), "averageMonthly",
                 JsNumbers.dec(Money.round(total.divide(BigDecimal.valueOf(12), 6, RoundingMode.HALF_UP), 4)));
     }
@@ -256,7 +260,7 @@ public class ProcurementAnalyticsService {
         long late = jdbc.sql("SELECT count(DISTINCT o.id) FROM \"PurchaseOrder\" o JOIN \"PurchaseOrderLine\" l ON"
                 + " l.\"purchaseOrderId\" = o.id WHERE o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND"
                 + " o.status::text IN ('active', 'partially_received') AND COALESCE(o.\"promisedDate\","
-                + " o.\"expectedDeliveryDate\"::date) < current_date AND l.quantity > l.\"receivedQuantity\" +"
+                + " company_day(o.\"expectedDeliveryDate\")) < company_today() AND l.quantity > l.\"receivedQuantity\" +"
                 + " l.\"cancelledQuantity\"").param(orgId).query(Long.class).single();
         if (late > 0) {
             out.add(alert("late_deliveries", "warning", late + " order(s) are past their delivery date",
@@ -271,13 +275,13 @@ public class ProcurementAnalyticsService {
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT pr.name, SUM(l.quantity * l.\"unitPrice\") AS v FROM"
                 + " \"PurchaseOrderLine\" l JOIN \"PurchaseOrder\" o ON o.id = l.\"purchaseOrderId\" JOIN \"Product\" pr ON"
                 + " pr.id = l.\"productId\" WHERE o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND o.status::text NOT"
-                + " IN ('draft', 'cancelled') AND o.\"orderDate\" >= current_date - 365 GROUP BY pr.id, pr.name HAVING"
+                + " IN ('draft', 'cancelled') AND company_day(o.\"orderDate\") >= company_today() - 365 GROUP BY pr.id, pr.name HAVING"
                 + " count(DISTINCT o.\"partnerId\") = 1 AND count(DISTINCT o.id) >= 3 ORDER BY 2 DESC LIMIT 5").param(orgId))) {
             out.add(alert("single_source", "info", r.get("name") + " is bought from a single supplier — consider a second"
                     + " source", "/procurement/rfqs"));
         }
         long expiring = jdbc.sql("SELECT count(*) FROM \"SupplierCertificate\" WHERE \"organizationId\" = ? AND \"validTo\""
-                + " BETWEEN current_date AND current_date + 30 AND \"deletedAt\" IS NULL").param(orgId).query(Long.class).single();
+                + " BETWEEN company_today() AND company_today() + 30 AND \"deletedAt\" IS NULL").param(orgId).query(Long.class).single();
         if (expiring > 0) {
             out.add(alert("certificates_expiring", "warning", expiring + " supplier certificate(s) expire within 30 days",
                     "/procurement/suppliers"));
@@ -290,8 +294,8 @@ public class ProcurementAnalyticsService {
     }
 
     private static LocalDate[] window(String from, String to) {
-        LocalDate t = to == null || to.isBlank() ? LocalDate.now() : LocalDate.parse(to.substring(0, 10));
-        LocalDate f = from == null || from.isBlank() ? t.minusMonths(12) : LocalDate.parse(from.substring(0, 10));
+        LocalDate t = to == null || to.isBlank() ? BusinessZone.today() : BusinessZone.date(to);
+        LocalDate f = from == null || from.isBlank() ? t.minusMonths(12) : BusinessZone.date(from);
         if (f.isAfter(t)) {
             throw ApiException.badRequest("from must be on or before to");
         }

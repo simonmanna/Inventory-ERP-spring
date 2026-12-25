@@ -13,8 +13,9 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { api } from '@/lib/api';
-import { money, useOrgCurrency } from '@/lib/format';
+import { money, useOrgCurrency, date } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
 import {
   useDetailedAccountingReport,
@@ -24,7 +25,7 @@ import {
   useBaseCurrencyDecimals,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
-import { localDayOf } from '@/lib/dates';
+import { companyClock, localDayOf } from '@/lib/dates';
 
 const ANY = '__any__';
 
@@ -46,7 +47,7 @@ const CLASSIFICATIONS = ACCOUNT_CLASSIFICATIONS.map((value) => ({
 
 /** First and last day of the current month, as yyyy-mm-dd. */
 function defaultRange() {
-  const now = new Date();
+  const now = companyClock();
   const first = new Date(now.getFullYear(), now.getMonth(), 1);
   const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
   const iso = (d: Date) =>
@@ -142,6 +143,9 @@ export function DetailedAccountingReportPage() {
         account.credit,
         account.closing,
       ]);
+      if (account.oldBalances) {
+        rows.push(['OLD BALANCES', account.code, tx('Old balances entered in this period'), '', '', '', '', account.oldBalances, '', '', '']);
+      }
       for (const line of account.lines) {
         rows.push([
           'LINE',
@@ -270,7 +274,7 @@ export function DetailedAccountingReportPage() {
       {data && (
         <div className="grid gap-3 sm:grid-cols-4">
           {[
-            { label: tx('Opening'), value: data.totals.opening },
+            { label: tx('Opening'), value: data.totals.opening, note: ofWhichOld(data.totals.oldBalances, (v) => money(v, currency, decimals)) },
             { label: tx('Period Debit'), value: data.totals.debit },
             { label: tx('Period Credit'), value: data.totals.credit },
             { label: tx('Closing'), value: data.totals.closing },
@@ -278,6 +282,7 @@ export function DetailedAccountingReportPage() {
             <div key={tile.label} className="rounded-lg border bg-card p-3">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{tile.label}</p>
               <p className="text-lg font-semibold tabular-nums">{money(tile.value, currency, decimals)}</p>
+              {tile.note && <p className="text-xs text-muted-foreground">{tile.note}</p>}
             </div>
           ))}
         </div>
@@ -337,6 +342,11 @@ export function DetailedAccountingReportPage() {
                                 {account.lineCount} {tx('line')}{account.lineCount === 1 ? '' : 's'}
                               </span>
                             )}
+                            {account.oldBalances && (
+                              <span className="block text-xs text-muted-foreground">
+                                {ofWhichOld(signed(account.oldBalances, account.normalBalance), (v) => money(v, currency, decimals))}
+                              </span>
+                            )}
                           </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums">
                             {money(signed(account.opening, account.normalBalance), currency, decimals)}
@@ -367,7 +377,7 @@ export function DetailedAccountingReportPage() {
                                   {account.lines.map((line) => (
                                     <TableRow key={line.id}>
                                       <TableCell className="py-1 text-xs">
-                                        {new Date(line.date).toLocaleDateString()}
+                                        {date(line.date)}
                                       </TableCell>
                                       <TableCell className="py-1 font-mono text-xs">{line.entryNumber}</TableCell>
                                       <TableCell className="py-1 text-xs">{line.journalCode ?? '—'}</TableCell>

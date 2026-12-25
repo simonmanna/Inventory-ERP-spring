@@ -21,11 +21,6 @@ repositories {
     mavenCentral()
 }
 
-// Security patch levels over the Spring Boot BOM (Trivy findings, P8). Drop each line once Boot ships the fix.
-extra["tomcat.version"] = "11.0.25" // CVE fixes in tomcat-embed-core 11.0.24 (CRITICAL)
-extra["jackson-bom.version"] = "3.1.7" // tools.jackson DoS fixes (CVE-2026-89407, -89425, -68497, -91776, -91777)
-extra["jackson-2-bom.version"] = "2.21.7" // com.fasterxml.jackson 2.x (transitive) — same fixes
-
 dependencyManagement {
     imports {
         mavenBom("org.springframework.modulith:spring-modulith-bom:${libs.versions.spring.modulith.get()}")
@@ -64,6 +59,8 @@ dependencies {
 
     // Messaging / documents
     implementation("org.springframework.boot:spring-boot-starter-mail")
+    // The mail library of the starter: its reply codes tell a refused address from a refused sender (ADR-S109).
+    compileOnly("org.eclipse.angus:angus-mail")
     implementation("org.springframework.boot:spring-boot-starter-thymeleaf")
     implementation(libs.openpdf)
     implementation(libs.zxing)

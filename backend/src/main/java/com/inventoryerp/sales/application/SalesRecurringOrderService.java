@@ -48,7 +48,7 @@ public class SalesRecurringOrderService {
         if (f == null || !FREQUENCIES.contains(f)) {
             throw ApiException.badRequest("frequency must be one of: monthly, quarterly, weekly, yearly");
         }
-        LocalDate next = in.get("nextRunDate") == null ? advance(LocalDate.now(BusinessZone.get()), f) : SalesDb.date(str(in.get("nextRunDate")));
+        LocalDate next = in.get("nextRunDate") == null ? advance(BusinessZone.today(), f) : SalesDb.date(str(in.get("nextRunDate")));
         return db.insert("SalesRecurringOrder", Obj.of("sourceOrderId", orderId, "frequency", f, "nextRunDate", next, "endDate",
                 SalesDb.date(str(in.get("endDate"))), "createdById", user()));
     }

@@ -230,11 +230,11 @@ interface RefundDao {
     @Query("SELECT * FROM local_refunds WHERE saleLocalId = :saleLocalId")
     suspend fun forSale(saleLocalId: String): List<LocalRefundEntity>
 
-    /** Sum of refunds/voids on a session — drawer cash that left for refunds. */
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM local_refunds WHERE cashSessionLocalId = :sessionLocalId")
+    /** Sum of refunds/voids on a session, however they were paid out (discarded ones excluded). */
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM local_refunds WHERE cashSessionLocalId = :sessionLocalId AND syncStatus != 'discarded'")
     suspend fun sessionRefundTotal(sessionLocalId: String): Double
 
-    @Query("SELECT * FROM local_refunds WHERE cashSessionLocalId = :sessionLocalId")
+    @Query("SELECT * FROM local_refunds WHERE cashSessionLocalId = :sessionLocalId AND syncStatus != 'discarded'")
     suspend fun forSession(sessionLocalId: String): List<LocalRefundEntity>
 
     @Query("SELECT * FROM local_refunds WHERE occurredAt >= :from AND occurredAt < :until AND syncStatus != 'discarded'")
@@ -260,8 +260,19 @@ interface CashSessionDao {
     @Query("SELECT * FROM local_cash_sessions WHERE id = :id")
     suspend fun byId(id: String): LocalCashSessionEntity?
 
-    @Query("UPDATE local_cash_sessions SET status = 'closed', closedAt = :closedAt, closingCounted = :counted, varianceReason = :reason, closingAccountsJson = :closingAccountsJson WHERE id = :id")
-    suspend fun close(id: String, closedAt: Long, counted: Double, reason: String?, closingAccountsJson: String? = null)
+    /** The shift closed last on a register. */
+    @Query("SELECT * FROM local_cash_sessions WHERE cashRegisterId = :cashRegisterId AND status = 'closed' ORDER BY closedAt DESC LIMIT 1")
+    suspend fun lastClosed(cashRegisterId: String): LocalCashSessionEntity?
+
+    @Query("UPDATE local_cash_sessions SET status = 'closed', closedAt = :closedAt, closingCounted = :counted, varianceReason = :reason, closingAccountsJson = :closingAccountsJson, closingCurrenciesJson = :closingCurrenciesJson WHERE id = :id")
+    suspend fun close(
+        id: String,
+        closedAt: Long,
+        counted: Double,
+        reason: String?,
+        closingAccountsJson: String? = null,
+        closingCurrenciesJson: String? = null,
+    )
 
     @Query("UPDATE local_cash_sessions SET syncStatus = :status, serverId = :serverId WHERE id = :id")
     suspend fun markSync(id: String, status: String, serverId: String?)
@@ -271,11 +282,19 @@ interface CashSessionDao {
 
     @Insert suspend fun insertMovement(movement: LocalCashMovementEntity)
 
-    @Query("SELECT * FROM local_cash_movements WHERE sessionLocalId = :sessionLocalId ORDER BY occurredAt")
+    /** The shift's drawer movements (discarded ones excluded). */
+    @Query("SELECT * FROM local_cash_movements WHERE sessionLocalId = :sessionLocalId AND syncStatus != 'discarded' ORDER BY occurredAt")
     suspend fun movements(sessionLocalId: String): List<LocalCashMovementEntity>
 
-    @Query("SELECT * FROM local_cash_movements WHERE occurredAt >= :since ORDER BY occurredAt DESC")
+    @Query("SELECT * FROM local_cash_movements WHERE occurredAt >= :since AND syncStatus != 'discarded' ORDER BY occurredAt DESC")
     suspend fun movementsSince(since: Long): List<LocalCashMovementEntity>
+
+    /**
+     * The server never took the op of [rowId]: the movement it recorded, or the tip that came (or went back) with that
+     * sale or refund, is not in the books. [tipReason] finds the tip of a sale from before it was tied to it by its id.
+     */
+    @Query("UPDATE local_cash_movements SET syncStatus = 'discarded' WHERE id = :rowId OR id = :rowId || '${LocalCashMovementEntity.TIP}' OR (syncStatus = 'with_sale' AND movementType = 'pay_in' AND reason = :tipReason)")
+    suspend fun discardMovements(rowId: String, tipReason: String?)
 
     /** Shifts that were open at any point in [from, until). */
     @Query("SELECT * FROM local_cash_sessions WHERE openedAt < :until AND (closedAt IS NULL OR closedAt >= :from) ORDER BY openedAt DESC")
@@ -363,6 +382,10 @@ interface ExpenseDao {
 
     @Query("SELECT * FROM expenses WHERE occurredAt >= :since")
     suspend fun since(since: Long): List<ExpenseEntity>
+
+    /** Expenses dated in [from, until), less the ones the server refused and a manager discarded. */
+    @Query("SELECT * FROM expenses WHERE occurredAt >= :from AND occurredAt < :until AND syncStatus != 'discarded'")
+    suspend fun between(from: Long, until: Long): List<ExpenseEntity>
 
     @Insert suspend fun insert(row: ExpenseEntity)
     @Query("DELETE FROM expenses WHERE id = :id") suspend fun delete(id: String)
@@ -507,9 +530,16 @@ interface TabDao {
     @Query("DELETE FROM local_tabs WHERE tableId = :tableId") suspend fun delete(tableId: String)
 }
 
+/** A sale's checkout op: its id is the sale's local id; the payload names the customer (`partnerId`). */
+data class SaleCheckoutPayload(val opId: String, val payloadJson: String)
+
 @Dao
 interface OpQueueDao {
     @Insert suspend fun enqueue(op: OpQueueEntity)
+
+    /** POS report: checkout payloads in [from, until), to put customer names on receipts (ops are never pruned). */
+    @Query("SELECT opId, payloadJson FROM op_queue WHERE type = 'sale.checkout' AND occurredAt >= :from AND occurredAt < :until")
+    suspend fun saleCheckouts(from: Long, until: Long): List<SaleCheckoutPayload>
 
     @Query("SELECT * FROM op_queue WHERE status = 'queued' ORDER BY deviceSeq LIMIT :limit")
     suspend fun nextBatch(limit: Int = 100): List<OpQueueEntity>
@@ -532,6 +562,10 @@ interface OpQueueDao {
 
     @Query("SELECT COUNT(*) FROM op_queue WHERE status = 'queued'")
     suspend fun queuedNow(): Int
+
+    /** Queued ops the server was still working on when it last answered. */
+    @Query("SELECT COUNT(*) FROM op_queue WHERE status = 'queued' AND failureCode = 'OPERATION_PENDING'")
+    suspend fun busyAtServer(): Int
 
     @Query("SELECT * FROM op_queue WHERE status IN ('queued', 'failed')")
     suspend fun unpushed(): List<OpQueueEntity>

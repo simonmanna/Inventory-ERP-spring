@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
 import com.inventoryerp.TestApprovers;
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +60,7 @@ class ProcurementControlsGapsIT extends ApiTestSupport {
         String reqLine = ok(200, "GET", "/procurement/purchase-requests/" + prId, null).get("lines").get(0).get("id")
                 .asString();
         JsonNode rfq = ok(201, "POST", "/procurement/rfqs", Map.of("title", "Gaps " + suffix(), "requestLineIds",
-                List.of(reqLine), "supplierIds", suppliers, "deadline", LocalDate.now().plusDays(3).toString()));
+                List.of(reqLine), "supplierIds", suppliers, "deadline", demoToday().plusDays(3).toString()));
         ok(200, "POST", "/procurement/rfqs/" + rfq.get("id").asString() + "/send", null);
         return rfq;
     }
@@ -209,8 +208,8 @@ class ProcurementControlsGapsIT extends ApiTestSupport {
     String budget(String branch, Object amount) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", "Gaps budget " + suffix());
-        body.put("startDate", LocalDate.now().toString());
-        body.put("endDate", LocalDate.now().toString());
+        body.put("startDate", demoToday().toString());
+        body.put("endDate", demoToday().toString());
         body.put("branchId", branch);
         body.put("amount", amount);
         body.put("controlMode", "block");
@@ -371,7 +370,7 @@ class ProcurementControlsGapsIT extends ApiTestSupport {
     @DisplayName("h-04 F5: a bill without purchaseOrderIds is still held while its goods are under inspection")
     void billHoldByLines() {
         String[] x = inspected();
-        String bill = ok(200, "POST", "/vendor-bills", Map.of("partnerId", x[2], "issueDate", LocalDate.now().toString(),
+        String bill = ok(200, "POST", "/vendor-bills", Map.of("partnerId", x[2], "issueDate", demoToday().toString(),
                 "branchId", x[4], "lines", List.of(Map.of("productId", x[3], "description", "Cement", "quantity", 10,
                         "unitPrice", 30000)))).get("id").asString();
         Res held = as("POST", "/vendor-bills/" + bill + "/post", Map.of());
@@ -405,17 +404,17 @@ class ProcurementControlsGapsIT extends ApiTestSupport {
                 Map.of());
         assertThat(bad.status()).as(bad.raw().body()).isEqualTo(400);
 
-        String first = LocalDate.now().plusDays(5).toString();
+        String first = demoToday().plusDays(5).toString();
         Res confirmed = call("POST", "/supplier-portal/" + token + "/confirm", Map.of("supplierReference", "SO-1",
                 "promisedDate", first), Map.of());
         assertThat(confirmed.status()).as(confirmed.raw().body()).isEqualTo(200);
         Res again = call("POST", "/supplier-portal/" + token + "/confirm", Map.of("supplierReference", "SO-1",
-                "promisedDate", LocalDate.now().plusDays(20).toString()), Map.of());
+                "promisedDate", demoToday().plusDays(20).toString()), Map.of());
         assertThat(again.status()).as(again.raw().body()).isEqualTo(400);
         assertThat(again.body().get("message").asString()).startsWith("This order is already confirmed");
 
         // The buyer records a later date: the order moves, the first promise stays for the on-time KPI.
-        String later = LocalDate.now().plusDays(9).toString();
+        String later = demoToday().plusDays(9).toString();
         ok(200, "POST", "/procurement/purchase-orders/" + poId + "/acknowledge", Map.of("supplierReference", "SO-1",
                 "promisedDate", later));
         Map<String, Object> row = jdbc.sql("SELECT \"promisedDate\"::text AS p, \"firstPromisedDate\"::text AS f FROM"

@@ -4,8 +4,8 @@ import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.sql.Date;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +14,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Open receivables and payables per partner, aged by due date (issue date when there is none), with the branch and
- * partner filters the AR / AP aging reports do not take. Same document set as those reports.
+ * partner filters the AR / AP aging reports do not take. Same document set as those reports. An old balance without a
+ * due date is never overdue ({@link OpeningDocument#due}).
  */
 @Component
 public class OpenItems {
@@ -29,7 +30,7 @@ public class OpenItems {
             """;
 
     private static final String RECEIVABLES = """
-            SELECT d."partnerId", d."branchId", COALESCE(d."dueDate", d."issueDate") AS due,
+            SELECT d."partnerId", d."branchId", {due} AS due,
                    d."amountResidual" AS residual
               FROM "Document" d
              WHERE d."organizationId" = ? AND d."documentType"::text = 'sales_invoice'
@@ -37,14 +38,16 @@ public class OpenItems {
             UNION ALL
             SELECT i."partnerId", i."branchId", COALESCE(i."dueDate", i."issueDate"), i."amountResidual"
               FROM "Invoice" i
-             WHERE i."organizationId" = ? AND i.status::text IN ('posted', 'paid') AND i."amountResidual" > 0""";
+             WHERE i."organizationId" = ? AND i.status::text IN ('posted', 'paid') AND i."amountResidual" > 0"""
+            .replace("{due}", OpeningDocument.due("d"));
 
     private static final String PAYABLES = """
-            SELECT d."partnerId", d."branchId", COALESCE(d."dueDate", d."issueDate") AS due,
+            SELECT d."partnerId", d."branchId", {due} AS due,
                    d."amountResidual" AS residual
               FROM "Document" d
              WHERE d."organizationId" = ? AND d."documentType"::text = 'vendor_bill'
-               AND d.status::text IN ('posted', 'paid') AND d."amountResidual" > 0""";
+               AND d.status::text IN ('posted', 'paid') AND d."amountResidual" > 0"""
+            .replace("{due}", OpeningDocument.due("d"));
 
     private final JdbcClient jdbc;
 
@@ -65,13 +68,13 @@ public class OpenItems {
 
     private List<Map<String, Object>> aged(String items, List<Object> itemParams, AnalyticsView v, String partnerId) {
         List<Object> params = new ArrayList<>();
-        params.add(Date.valueOf(LocalDate.now(BusinessZone.get())));
+        params.add(Date.valueOf(BusinessZone.today()));
         params.addAll(itemParams);
         StringBuilder where = new StringBuilder(" WHERE true");
         v.branch(where, params, "x.\"branchId\"");
         AnalyticsView.equal(where, params, "x.\"partnerId\"", partnerId);
         return SqlRows.list(jdbc.sql("SELECT x.\"partnerId\", COALESCE(pa.name, 'Walk-in') AS \"partnerName\", "
-                + BUCKETS + " FROM (SELECT y.*, (?::date - y.due::date) AS overdue FROM (" + items + ") y) x"
+                + BUCKETS + " FROM (SELECT y.*, COALESCE(?::date - y.due::date, 0) AS overdue FROM (" + items + ") y) x"
                 + " LEFT JOIN \"Partner\" pa ON pa.id = x.\"partnerId\"" + where
                 + " GROUP BY x.\"partnerId\", pa.name ORDER BY total DESC").params(params));
     }

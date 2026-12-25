@@ -1,6 +1,7 @@
 package com.inventoryerp.invoicing.application;
 
 import com.inventoryerp.accounting.application.ApOpenItemsSql;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -64,14 +65,15 @@ public class ApAgingService {
         // payments as a credit per partner, so the total ties to the payable control accounts (the A5 tie-out measure).
         // Accounting Wave D1: plus the unpaid part of suppliers' credit expenses, which the same accounts carry.
         Map<String, Map<String, Object>> buckets = new LinkedHashMap<>();
-        for (Map<String, Object> bill : SqlRows.list(jdbc.sql("SELECT b.\"partnerId\", b.\"partnerName\", b.\"dueDate\","
-                + " b.\"issueDate\", b.base AS \"amountResidual\" FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
-                + " SELECT v.\"partnerId\", v.\"partnerName\", v.\"dueDate\", v.\"issueDate\", round(v.\"amountResidual\" *"
+        for (Map<String, Object> bill : SqlRows.list(jdbc.sql("SELECT b.\"partnerId\", b.\"partnerName\", b.due,"
+                + " b.base AS \"amountResidual\" FROM (" + ApOpenItemsSql.OPEN_BILLS + ") b UNION ALL"
+                + " SELECT v.\"partnerId\", v.\"partnerName\", v.\"dueDate\", round(v.\"amountResidual\" *"
                 + " v.rate, 2) FROM (" + ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES + ") v UNION ALL SELECT x.\"partnerId\","
-                + " x.\"partnerName\", x.\"dueDate\", x.\"issueDate\", x.base FROM (" + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES
-                + ") x").params(org, org, org, org))) {
-            Instant due = (Instant) (bill.get("dueDate") != null ? bill.get("dueDate") : bill.get("issueDate"));
-            long days = Math.max(0, (long) Math.floor((requested.toEpochMilli() - due.toEpochMilli()) / 86_400_000.0));
+                + " x.\"partnerName\", coalesce(x.\"dueDate\", x.\"issueDate\"), x.base FROM ("
+                + ApOpenItemsSql.OPEN_EXPENSE_PAYABLES + ") x").params(org, org, org, org))) {
+            // an old balance without a due date is due on no known day
+            Instant due = (Instant) bill.get("due");
+            long days = due == null ? 0 : Math.max(0, BusinessZone.daysBetween(due, requested));
             String bucket = days <= 0 ? "current" : days <= 30 ? "b1_30" : days <= 60 ? "b31_60" : days <= 90 ? "b61_90"
                     : "b90p";
             BigDecimal residual = Money.dec(bill.get("amountResidual"));

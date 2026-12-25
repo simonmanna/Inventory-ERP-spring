@@ -10,9 +10,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Timestamp;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -39,6 +37,14 @@ public class SupplierPerformanceService {
     /** Each 1 % paid over the ordered price costs 10 points of the price measure. */
     private static final BigDecimal PRICE_PENALTY = BigDecimal.TEN;
 
+    /** Posted receipts ({@code r}) with their order ({@code po}); needs {@code :org}. */
+    static final String RECEIPTS = " FROM \"GoodsReceiptNote\" r JOIN \"PurchaseOrder\" po ON po.id = r.\"purchaseOrderId\""
+            + " AND po.\"organizationId\" = r.\"organizationId\" WHERE r.\"organizationId\" = :org"
+            + " AND r.status::text = 'posted' AND r.\"deletedAt\" IS NULL";
+    static final String DATED = "count(*) FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL)";
+    static final String ON_TIME = "count(*) FILTER (WHERE company_day(r.\"receivedAt\") <="
+            + " company_day(po.\"expectedDeliveryDate\"))";
+
     private final JdbcClient jdbc;
 
     public SupplierPerformanceService(JdbcClient jdbc) {
@@ -57,35 +63,30 @@ public class SupplierPerformanceService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> report(String fromRaw, String toRaw, String partnerId, String[] branchIds) {
-        ZoneId zone = BusinessZone.get();
-        LocalDate to = parseDate(toRaw) != null ? parseDate(toRaw) : LocalDate.now(zone);
+        LocalDate to = parseDate(toRaw) != null ? parseDate(toRaw) : BusinessZone.today();
         LocalDate from = parseDate(fromRaw) != null ? parseDate(fromRaw) : to.minusDays(90);
         if (from.isAfter(to)) {
             throw ApiException.badRequest("from must not be after to");
         }
-        Timestamp start = SqlRows.ts(from.atStartOfDay(zone).toInstant());
-        Timestamp end = SqlRows.ts(to.plusDays(1).atStartOfDay(zone).toInstant());
+        LocalDate start = from;
+        LocalDate end = to.plusDays(1);
         Map<String, Map<String, Object>> byPartner = new LinkedHashMap<>();
 
         for (Map<String, Object> r : query("SELECT po.\"partnerId\", count(*) AS orders,"
                 + " COALESCE(SUM(po.\"totalAmount\" * po.\"exchangeRate\"), 0) AS spend FROM \"PurchaseOrder\" po"
                 + " WHERE po.\"organizationId\" = ? AND po.\"deletedAt\" IS NULL"
-                + " AND po.status::text NOT IN ('draft', 'cancelled') AND po.\"orderDate\" >= ? AND po.\"orderDate\" "
-                + "< ?",
+                + " AND po.status::text NOT IN ('draft', 'cancelled') AND company_between(po.\"orderDate\", ?, ?)",
                 "po.\"partnerId\"", partnerId, start, end, branchIds)) {
             Map<String, Object> row = row(byPartner, r);
             row.put("orders", ((Number) r.get("orders")).longValue());
             row.put("spend", Money.dec(r.get("spend")));
         }
         for (Map<String, Object> r : query("SELECT po.\"partnerId\", count(*) AS receipts,"
-                + " count(*) FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL) AS dated,"
-                + " count(*) FILTER (WHERE r.\"receivedAt\"::date <= po.\"expectedDeliveryDate\"::date) AS \"onTime\","
-                + " COALESCE(AVG(GREATEST(r.\"receivedAt\"::date - po.\"expectedDeliveryDate\"::date, 0))"
-                + " FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL), 0) AS \"avgDaysLate\""
-                + " FROM \"GoodsReceiptNote\" r JOIN \"PurchaseOrder\" po ON po.id = r.\"purchaseOrderId\""
-                + " AND po.\"organizationId\" = r.\"organizationId\" WHERE r.\"organizationId\" = ?"
-                + " AND r.status::text = 'posted' AND r.\"deletedAt\" IS NULL AND r.\"receivedAt\" >= ?"
-                + " AND r.\"receivedAt\" < ?", "po.\"partnerId\"", partnerId, start, end, branchIds)) {
+                + " " + DATED + " AS dated, " + ON_TIME + " AS \"onTime\","
+                + " COALESCE(AVG(GREATEST(company_day(r.\"receivedAt\") - company_day(po.\"expectedDeliveryDate\"), 0))"
+                + " FILTER (WHERE po.\"expectedDeliveryDate\" IS NOT NULL), 0) AS \"avgDaysLate\"" + RECEIPTS.replace(":org",
+                        "?") + " AND company_between(r.\"receivedAt\", ?, ?)", "po.\"partnerId\"", partnerId, start, end,
+                branchIds)) {
             Map<String, Object> row = row(byPartner, r);
             long dated = ((Number) r.get("dated")).longValue();
             row.put("receipts", ((Number) r.get("receipts")).longValue());
@@ -96,7 +97,7 @@ public class SupplierPerformanceService {
                 + " l.quantity)), 0) AS received, COALESCE(SUM(l.quantity), 0) AS ordered FROM \"PurchaseOrderLine\" l"
                 + " JOIN \"PurchaseOrder\" po ON po.id = l.\"purchaseOrderId\" WHERE po.\"organizationId\" = ?"
                 + " AND po.\"deletedAt\" IS NULL AND po.status::text NOT IN ('draft', 'cancelled')"
-                + " AND po.\"orderDate\" >= ? AND po.\"orderDate\" < ?", "po.\"partnerId\"", partnerId, start, end,
+                + " AND company_between(po.\"orderDate\", ?, ?)", "po.\"partnerId\"", partnerId, start, end,
                 branchIds)) {
             BigDecimal ordered = Money.dec(r.get("ordered"));
             row(byPartner, r).put("fillRate", ordered.signum() == 0 ? null : Money.dec(r.get("received"))
@@ -108,7 +109,7 @@ public class SupplierPerformanceService {
                 + " count(*) FILTER (WHERE l.result = 'pass') AS passed,"
                 + " COALESCE(SUM(l.\"rejectedQty\"), 0) AS \"rejectedQty\" FROM \"QualityInspectionLot\" l"
                 + " WHERE l.\"organizationId\" = ? AND l.status <> 'cancelled' AND l.\"supplierPartnerId\" IS NOT NULL"
-                + " AND l.\"createdAt\" >= ? AND l.\"createdAt\" < ?", "l.\"supplierPartnerId\"", partnerId, start,
+                + " AND company_between(l.\"createdAt\", ?, ?)", "l.\"supplierPartnerId\"", partnerId, start,
                 end, null)) {
             Map<String, Object> row = row(byPartner, r);
             row.put("inspectionLots", ((Number) r.get("lots")).longValue());
@@ -121,7 +122,7 @@ public class SupplierPerformanceService {
                 + "m.\"billedQuantity\"), 0)"
                 + " AS base FROM \"ThreeWayMatch\" m JOIN \"PurchaseOrder\" po ON po.id = m.\"purchaseOrderId\""
                 + " WHERE m.\"organizationId\" = ? AND m.\"billedUnitPrice\" IS NOT NULL AND po.\"deletedAt\" IS NULL"
-                + " AND po.\"orderDate\" >= ? AND po.\"orderDate\" < ?", "po.\"partnerId\"", partnerId, start, end,
+                + " AND company_between(po.\"orderDate\", ?, ?)", "po.\"partnerId\"", partnerId, start, end,
                 branchIds)) {
             BigDecimal base = Money.dec(r.get("base"));
             BigDecimal variance = Money.dec(r.get("variance"));
@@ -146,8 +147,8 @@ public class SupplierPerformanceService {
                 Obj.of("suppliers", rows.size(), "spend", JsNumbers.dec(spend)));
     }
 
-    private List<Map<String, Object>> query(String sql, String partnerColumn, String partnerId, Timestamp start,
-            Timestamp end, String[] branchIds) {
+    private List<Map<String, Object>> query(String sql, String partnerColumn, String partnerId, LocalDate start,
+            LocalDate end, String[] branchIds) {
         List<Object> params = new ArrayList<>(List.of(org(), start, end));
         StringBuilder full = new StringBuilder(sql);
         if (partnerId != null && !partnerId.isEmpty()) {
@@ -207,7 +208,7 @@ public class SupplierPerformanceService {
             return null;
         }
         try {
-            return LocalDate.parse(raw.length() > 10 ? raw.substring(0, 10) : raw);
+            return BusinessZone.date(raw);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("Invalid date: " + raw);
         }

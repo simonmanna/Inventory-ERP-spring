@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Scale, History, Play, Save, CheckCircle2, XCircle, Search, Plus, Trash2, ShieldCheck } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,7 +9,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { api } from '@/lib/api';
+import { useStockLocations } from '@/features/inventory/locations';
 import { notify } from '@/lib/notify';
 import { dateTime } from '@/lib/format';
 import { useProducts, type Product } from '@/features/products/api';
@@ -22,7 +21,6 @@ import { bevConfigFromProduct, computeLine, type BevConfig, type Confidence } fr
 import { useScale } from '@/features/beverage/use-scale';
 import { tx } from '@/lib/i18n/tx';
 
-interface Location { id: string; code: string; name: string }
 type LineEdit = {
   sealed: string; readings: { g: string; bottleNumber: string }[]; reason: string; reasonCode: BottleReasonCode | '';
 };
@@ -61,10 +59,7 @@ export function BottleCountPage() {
   const submit = useSubmitBottleCount();
   const cancel = useCancelBottleCount();
 
-  const locations = useQuery<Location[]>({
-    queryKey: ['inventory-locations'],
-    queryFn: async () => (await api.get<{ data: Location[] }>('/inventory/locations')).data.data ?? [],
-  });
+  const { locations } = useStockLocations();
 
   // Beverage product config (conversion factor, tare, pour, tolerance) for live math.
   const products = useProducts({ page: 1, pageSize: 500 });
@@ -224,7 +219,7 @@ export function BottleCountPage() {
                 <Select value={locationId} onValueChange={setLocationId}>
                   <SelectTrigger><SelectValue placeholder={tx('Active warehouse (default)')} /></SelectTrigger>
                   <SelectContent>
-                    {locations.data?.map((l) => (
+                    {locations?.map((l) => (
                       <SelectItem key={l.id} value={l.id}>{l.code} — {l.name}</SelectItem>
                     ))}
                   </SelectContent>

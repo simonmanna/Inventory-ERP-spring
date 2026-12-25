@@ -52,6 +52,13 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Attendance days,
+  leave, contracts and reminders use the company's day.
+- **Employees, departments and teams ([ADR-S104](../adr/ADR-S104-performance-goals.md) PR 1, approved 2026-12-19).** See
+  "Organisation teams and the attendance check list" below. `GET /hr/employees` also takes `page` and `pageSize` (the
+  web sent `pageSize` and got 50 people), `branchId`, `supervisorId` and `employmentStatus`, and finds a full name
+  ("first last"). `POST/PATCH /hr/employees` check the branch and the line manager.
+
 1. HP-0 (owner-approved plan, 2026-11-02): `POST /hr/payroll/runs` and `POST /hr/payroll/runs/:id/calculate` answer
    400 `Payroll period is locked` when the period status is `LOCKED`; Nest ignored the period status. Maker-checker
    and lock-on-approval apply only after an organisation saves payroll settings.
@@ -186,7 +193,20 @@ Jobs (`HrPayrollJobs`): base-salary sync 01:30 daily; leave accrual 02:00 on the
 gratuity provision 23:00 on the last day of the month. Permissions `hr:compensation_approve`, `hr:separation`,
 `hr:talent`. Screens: `/hr/compensation`, `/hr/payroll/operations`, `/hr/leave/policies`, `/hr/time/review`,
 `/hr/separations`, `/hr/requests`, `/hr/me/requests`, `/hr/talent`, `/hr/analytics`.
-Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`.
+Tests: `HrPayrollEngineTest`, `HrPayrollV2IT`, `HrPeopleOpsIT`, `HrAppraisalOwnershipIT`.
+
+Appraisal scores belong to the appraisal (owner decision 2026-12-19). `POST /hr/talent/appraisals/{id}/submit` and
+`POST /hr/me/appraisals/{id}/submit` answer 400 "Scores can only be given for the goals of this appraisal" or "… for the
+competencies of this review cycle" for any other id, and write nothing. A goal of the same employee and cycle that was
+cancelled or deleted after a draft was saved is left out. `POST /hr/talent/goals` and `/cycles/{id}/peers` answer 404
+"Employee not found" for an employee outside the company.
+
+**Goal score from closed scorecards** (ADR-S104 PR 4, V868, [performance.md](performance.md) section 14). A review cycle has
+two new optional fields: `goalScoreSource` (`manager`, the default and the behaviour of every existing cycle, or
+`performance`) and `goalPeriodType` (`week`, `month`, `quarter` or `year`, required with `performance`). In a `performance`
+cycle the goal score of the self and manager appraisal comes from the employee's closed scorecards and cannot be typed.
+`GET /hr/talent/appraisals/{id}` answers one new field, `performance`, with the scorecards counted, their average, the rating
+and the score; it is null in a `manager` cycle and for a peer. The appraisal keeps the results it was scored with.
 
 ### Accounting Wave D4: payroll payments cannot post twice (2026-12-14, branch `phase/D-acct-d4`)
 
@@ -250,6 +270,40 @@ on 2026-12-18 to refuse the reversal instead of reversing the payments with it.
 
 Tests: `HrPayrollV2IT.paidRunIsNotReversed` (bank file sent, payslip paid, NSSF remitted: each refused, nothing undone)
 and `engineV2Uganda` (a settled and remitted run is refused; before D12 its test reversed it as clean-up).
+
+### Organisation teams and the attendance check list (ADR-S104 PR 1, 2026-12-20, V865)
+
+Rules: [`performance.md`](performance.md), sections 3 and 7. No NestJS counterpart.
+
+- **Teams** (`HrTeam`, `HrTeamMember`): any department can have teams with a leader, members and their first and last
+  day. `GET /hr/teams[/{id}]` (`hr:read`); `POST/PUT/DELETE /hr/teams`, `…/{id}/members[/{memberId}]` (`hr:employee`).
+  Sales teams are still edited on the Sales Teams screen; their organisation team follows in the same transaction
+  (`HrSalesTeamLink`) and is read-only here. Screen: Human Resource → Teams.
+- **Attendance check list**: `GET /hr/attendance/performance-summary` lists every employee of a period with working
+  days, leave, off days, expected, present, absent and late days and what needs HR's attention;
+  `…/performance-summary/{employeeId}` shows the same day by day. `GET/PUT /hr/attendance/performance-rules` holds the
+  company's two answers (is a day without a record an absence; are shifts used) with who confirmed them. All
+  `hr:attendance`. Screen: Attendance & Leave → Attendance Check. `GET /hr/attendance/summary` is unchanged.
+- **Employee form**: line manager and branch can be chosen. Refused: yourself as line manager, somebody who already
+  reports to you, an unknown person or branch. A transfer can change the branch.
+- **Departments**: the list shows the manager, and the form chooses one from all employees.
+- **Lists**: screens that offer a list of employees show up to 200 people (the server's limit for one page) instead of
+  50. The new employee picker searches all of them.
+- Tests: `HrAttendanceFiguresTest` (the examples of ATT-6, ATT-7, ATT-9, ATT-14), `HrAttendanceCheckIT`, `HrTeamsIT`.
+
+## Side menu (2026-12-24)
+
+Section **HR & Payroll**, one parent per job (sub-headings in brackets). Before, everything was in one list of 33 pages.
+
+| Parent | Pages |
+|---|---|
+| Human Resource | HR Dashboard, My HR, My Pay & Requests, My Team; [Employees] Employees, Contracts, Documents, Employee Requests, Separations; [Reporting] HR Reports, Workforce Analytics; [Configuration] Departments, Teams, Positions |
+| Attendance & Leave | Shifts, Attendance, Attendance Check, Timesheets, Leave, Holidays, Time Review; [Configuration] Leave Policies |
+| Payroll | Payroll, Payslips, Advances & Loans, Payroll Operations, Compensation; [Configuration] Payroll Settings |
+| Recruitment & Talent | Recruitment, Onboarding, Training, Performance Reviews, Performance Cycles |
+| Performance & Goals | see `performance.md` |
+
+`VITE_ENABLE_HR` hides the first four. `menu-guard.test.ts` guards the grouping.
 
 ## Status
 

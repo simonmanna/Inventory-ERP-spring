@@ -1,5 +1,6 @@
 package com.inventoryerp.documents.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -245,7 +246,7 @@ public final class DmsSnapshot {
     }
 
     private static String date(Object v) {
-        return v == null || v.toString().isEmpty() ? "" : jsIso(instant(v)).substring(0, 10);
+        return v == null || v.toString().isEmpty() ? "" : BusinessZone.day(instant(v)).toString();
     }
 
     /** {@code {{#each lines}}…{{/each}}} blocks, then {@code {{key}}} scalars; unknown placeholders stay. */

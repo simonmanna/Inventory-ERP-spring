@@ -21,7 +21,6 @@ import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -53,9 +52,12 @@ public class SalesOrderChangeService {
     private final AuditService audit;
     private final CreditService credit;
     private final SalesAtpService atp;
+    private final SalesAccess access;
 
     public SalesOrderChangeService(SalesDb db, SalesOrderService orders, DocumentBuilderService builder,
-            SequenceService sequence, AuditService audit, CreditService credit, SalesAtpService atp) {
+            SequenceService sequence, AuditService audit, CreditService credit, SalesAtpService atp,
+            SalesAccess access) {
+        this.access = access;
         this.atp = atp;
         this.credit = credit;
         this.db = db;
@@ -100,8 +102,9 @@ public class SalesOrderChangeService {
             throw ApiException.conflict("Another change request is waiting for approval on this order");
         }
         Map<String, Object> changes = in.get("changes") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        assertWarehouses(o, changes);
         Map<String, Object> impact = impact(o, changes);
-        int year = LocalDate.now(BusinessZone.get()).getYear();
+        int year = BusinessZone.today().getYear();
         String id = SalesDb.newId();
         String number = sequence.next("sales_order_change:" + year, "CR-" + year + "-", 5);
         db.update("INSERT INTO \"SalesOrderChangeRequest\" (id, \"organizationId\", \"orderId\", number, status, reason,"
@@ -220,6 +223,26 @@ public class SalesOrderChangeService {
                 .filter(p -> p != null && !had.contains(p)).distinct().toList());
     }
 
+    /**
+     * A warehouse asked for in the change must be inside the requester's data access, as on a draft order (INV-prod
+     * A3); one the order already uses may stay.
+     */
+    @SuppressWarnings("unchecked")
+    private void assertWarehouses(Map<String, Object> o, Map<String, Object> changes) {
+        Set<String> used = new java.util.HashSet<>();
+        used.add(str(o.get("locationId")));
+        db.rows("SELECT DISTINCT \"sourceLocationId\" FROM \"SalesOrderLine\" WHERE \"orderId\" = ? AND \"organizationId\""
+                + " = ?", o.get("id"), org()).forEach(r -> used.add(str(r.get("sourceLocationId"))));
+        List<String> asked = new ArrayList<>();
+        if (changes.get("header") instanceof Map<?, ?> h) {
+            asked.add(str(h.get("locationId")));
+        }
+        if (changes.get("addLines") instanceof List<?> l) {
+            ((List<Map<String, Object>>) l).forEach(a -> asked.add(str(a.get("sourceLocationId"))));
+        }
+        asked.stream().filter(w -> !blank(w) && !used.contains(w)).forEach(access::assertWarehouse);
+    }
+
     private Map<String, Object> impact(Map<String, Object> o, Map<String, Object> changes) {
         String orderId = str(o.get("id"));
         Map<String, Object> header = changes.get("header") instanceof Map<?, ?> h ? (Map<String, Object>) h : Map.of();
@@ -303,7 +326,7 @@ public class SalesOrderChangeService {
             }
         }
         for (Map<String, Object> a : add) {
-            Map<String, Object> m = orders.line(str(o.get("partnerId")), str(o.get("agreementId")), LocalDate.now(BusinessZone.get()), a, str(o.get("locationId")),
+            Map<String, Object> m = orders.line(str(o.get("partnerId")), str(o.get("agreementId")), BusinessZone.today(), a, str(o.get("locationId")),
                     SalesOrderService.PriceScope.of(o));
             valueAfter = valueAfter.add(net(dec(m.get("quantity")), dec(m.get("unitPrice")), dec(m.get(
                     "discountPercent"))));
@@ -399,7 +422,7 @@ public class SalesOrderChangeService {
         List<Map<String, Object>> add = changes.get("addLines") instanceof List<?> l ? (List<Map<String, Object>>) l
                 : List.of();
         for (Map<String, Object> a : add) {
-            newLines.add(orders.line(str(o.get("partnerId")), str(o.get("agreementId")), LocalDate.now(BusinessZone.get()), a, str(o.get("locationId")),
+            newLines.add(orders.line(str(o.get("partnerId")), str(o.get("agreementId")), BusinessZone.today(), a, str(o.get("locationId")),
                     SalesOrderService.PriceScope.of(o)));
         }
         List<String> ids = orders.insertLines(orderId, newLines, sort);

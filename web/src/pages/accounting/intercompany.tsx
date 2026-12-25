@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { OldBalancesBlock } from '@/components/accounting/old-balances';
 import { isPostingAccount, useAccounts } from '@/features/accounting/api';
 import {
   type CompanyGroup,
@@ -30,7 +31,7 @@ import {
 import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
-import { localDay } from '@/lib/dates';
+import { localDay, localDayOf } from '@/lib/dates';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
@@ -464,7 +465,7 @@ function JournalsTab({ group }: { group: CompanyGroup }) {
                 {(data?.data ?? []).map((j) => (
                   <TableRow key={j.id}>
                     <TableCell>{j.number}</TableCell>
-                    <TableCell>{String(j.postingDate).slice(0, 10)}</TableCell>
+                    <TableCell>{localDayOf(j.postingDate)}</TableCell>
                     <TableCell>{j.sourceCompanyName}</TableCell>
                     <TableCell>{j.targetCompanyName}</TableCell>
                     <TableCell>{j.description}</TableCell>
@@ -584,6 +585,28 @@ function ConsolidationTab({ group }: { group: CompanyGroup }) {
               })}
             </TableBody>
           </Table>
+        )}
+        {data?.oldBalances && (
+          <div className="mt-4">
+            <OldBalancesBlock>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{tx('Account')}</TableHead>
+                    {group.members.map((m) => <TableHead key={m.organizationId} className="text-right">{m.code}</TableHead>)}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {data.oldBalances.map((r) => (
+                    <TableRow key={r.code}>
+                      <TableCell>{r.code} — {r.name}</TableCell>
+                      {group.members.map((m) => <TableCell key={m.organizationId} className="text-right">{money(r.byCompany[m.organizationId] ?? '0')}</TableCell>)}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </OldBalancesBlock>
+          </div>
         )}
         {data && (
           <div className="mt-4 grid gap-2 text-sm md:grid-cols-3">

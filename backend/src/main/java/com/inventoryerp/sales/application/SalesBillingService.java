@@ -22,7 +22,6 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -207,7 +206,7 @@ public class SalesBillingService {
         }
         assertTaxRules(o);
         String mode = blank(str(in.get("mode"))) ? "regular" : str(in.get("mode"));
-        String issue = blank(str(in.get("issueDate"))) ? LocalDate.now(BusinessZone.get()).toString() : str(in.get("issueDate"));
+        String issue = blank(str(in.get("issueDate"))) ? BusinessZone.today().toString() : str(in.get("issueDate"));
         String number = str(o.get("number"));
         Map<String, Object> doc;
         if ("down_payment".equals(mode)) {
@@ -546,8 +545,8 @@ public class SalesBillingService {
                 continue;
             }
             String account = deferrals.revenueAccount(str(inv.get("documentLineId")));
-            Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(o.get("partnerId")), LocalDate.now(
-                    BusinessZone.get()).toString(), null, str(o.get("number")), "Not delivered: "
+            Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(o.get("partnerId")), BusinessZone
+                    .today().toString(), null, str(o.get("number")), "Not delivered: "
                             + qty.stripTrailingZeros().toPlainString() + " of " + l.get("description") + " invoiced on "
                             + inv.get("documentNumber") + ", sales order " + o.get("number") + " (" + reason.trim()
                             + "). The line carries no product, so posting does not move stock.", str(inv.get("id")),
@@ -812,7 +811,7 @@ public class SalesBillingService {
         }
         String account = l.get("incomeAccountId") != null ? str(l.get("incomeAccountId"))
                 : str(settings.settings().get("salesReturnsAccountId"));
-        Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(o.get("partnerId")), LocalDate.now(BusinessZone.get())
+        Map<String, Object> cn = creditNotes.create(new CreditNoteInput(str(o.get("partnerId")), BusinessZone.today()
                 .toString(), null, str(x.get("code")), "Delivery " + ("weight".equals(x.get("kind")) ? "weight variance"
                         : "shortage") + " " + x.get("code") + " confirmed after invoice " + inv.get("documentNumber")
                         + " of sales order " + o.get("number") + ". The goods did not arrive: the line carries no"
@@ -845,6 +844,22 @@ public class SalesBillingService {
                 applyDeposits(orderId, documentId);
             }
         }
+    }
+
+    /**
+     * Lock order (IPR LK-3, ADR-S094 C2b): takes the sale of an invoice, or of the invoice a credit note credits,
+     * before the document, its number and the ledger. What a post books last (its fiscal document) references the sale:
+     * without this it waited there for an event reaction that held the sale and was waiting for a number the post had
+     * taken.
+     */
+    void lockSaleOf(String documentId) {
+        db.rows("""
+                SELECT o.id FROM "SalesOrder" o
+                 WHERE o."organizationId" = ?
+                   AND o.id = (SELECT i."sourceId" FROM "Document" d
+                                 JOIN "Document" i ON i.id = COALESCE(d."reversedDocumentId", d.id)
+                                WHERE d.id = ? AND d."organizationId" = ? AND i."sourceType" = 'sales_order')
+                   FOR UPDATE""", org(), documentId, org());
     }
 
     /**

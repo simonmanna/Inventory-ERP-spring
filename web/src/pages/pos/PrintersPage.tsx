@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 import { useBranchOptions } from '@/features/finance/api';
 import {
   usePrinters, useSavePrinter, useDeletePrinter, usePrintHealth, type PrinterFE, type PrinterInput,
@@ -186,7 +187,7 @@ const PrintersPage: React.FC = () => {
                   {branchName(p.branchId)}
                   {p.connection && <> · <span className="font-mono">{p.connection}</span></>}
                   {p.deliveryMode === 'relay' && <> · {tx('relay')}: {deviceName(p.relayDeviceId)}</>}
-                  {p.lastSeenAt && <> · {tx('last used {{when}}', { when: new Date(p.lastSeenAt).toLocaleString() })}</>}
+                  {p.lastSeenAt && <> · {tx('last used {{when}}', { when: dateTime(p.lastSeenAt) })}</>}
                 </div>
               </div>
               {canEdit && (

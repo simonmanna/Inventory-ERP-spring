@@ -21,7 +21,8 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>Numbers compare as decimals whenever both sides parse as numbers, everything else compares as case-insensitive
  * text. A field missing from the snapshot fails every positive test and passes {@code neq}, {@code not_in} and
- * {@code is_empty}.
+ * {@code is_empty}. A tree that is not {@link #readable} counts as met, so the rule or stage it belongs to applies and
+ * the engine blocks the document, instead of a broken condition switching the rule off.
  */
 public final class ApprovalConditions {
 
@@ -38,10 +39,22 @@ public final class ApprovalConditions {
 
     /** Whether the tree holds for the values {@code resolve} returns ({@code null} = field absent). */
     public static boolean matches(JsonNode tree, Function<String, Object> resolve) {
-        if (isEmpty(tree)) {
+        if (isEmpty(tree) || !readable(tree)) {
             return true;
         }
         return group(tree, resolve);
+    }
+
+    /**
+     * Whether the tree is well formed. Saving a rule already refuses a malformed tree; this catches one that reached
+     * the table another way.
+     */
+    public static boolean readable(JsonNode tree) {
+        List<String> errors = new ArrayList<>();
+        if (!isEmpty(tree)) {
+            check(tree, "conditions", 1, errors, new int[1]);
+        }
+        return errors.isEmpty();
     }
 
     /** {@code true} for {@code null}, JSON null, or a group with no rules. */

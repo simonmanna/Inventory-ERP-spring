@@ -18,9 +18,11 @@ import { Link } from 'react-router';
 import { Check, Minus, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { useCashAccounts } from '@/features/accounting/api';
 import { usePaymentAccounts } from '@/features/pos/payment-accounts';
-import { useSessionReconciliation, type ReconAccount } from '@/features/pos/session-reconciliation';
+import { useSessionReconciliation, type ReconAccount, type ReconCurrency } from '@/features/pos/session-reconciliation';
+import { ccyAmount } from '@/features/pos/till-currency';
 import type { CashSession } from '../types';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 import { orgCur } from '@/features/pos/currency';
 const num = (v: unknown) => {
@@ -92,6 +94,13 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
     return map;
   }, [recon]);
 
+  // ADR-S106: the shift's drawers of other currencies, by account. Each is stated in its own currency.
+  const currencyDrawers = React.useMemo(() => {
+    const map = new Map<string, ReconCurrency>();
+    for (const c of (((recon as any)?.currencies ?? []) as ReconCurrency[])) if (c.accountId) map.set(c.accountId, c);
+    return map;
+  }, [recon]);
+
   // Stable identity: a fresh `?? {}` each render would rebuild `rows` every time.
   const openingAccounts = React.useMemo(
     () => (((session as any)?.openingAccounts ?? {}) as Record<string, number | string>),
@@ -118,6 +127,25 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
       return String(a.code).localeCompare(String(b.code));
     });
     return list.map((acc) => {
+      const own = currencyDrawers.get(acc.id);
+      if (own) {
+        // Change, cash in and out and banking are in the expected figure, as for the company's drawer.
+        return {
+          acc,
+          isDrawer: true,
+          inPos: posIds.has(acc.id),
+          opening: num(own.openingFloat),
+          openingKnown: own.openingFloat != null,
+          received: num(own.cashCollected),
+          refunds: num(own.cashRefunds),
+          expected: num(own.expectedCash),
+          hidden: own.expectedCash == null,
+          pendingSettlement: 0,
+          touched: true,
+          fmt: (v: unknown) => ccyAmount(num(v), own.currency, own.decimals),
+          ledger: own.ledgerBalance as string | null | undefined,
+        };
+      }
       const isDrawer = acc.id === drawerAccountId;
       const r = reconByAccount.get(acc.id);
       const opening = isDrawer ? num(session?.openingFloat) : num(openingAccounts[acc.id]);
@@ -142,11 +170,17 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
         // cash settles itself the moment it lands in the drawer.
         pendingSettlement: SETTLES.has(acc.accountType) ? num(r?.pendingSettlement) : 0,
         touched: !!r || (isDrawer && !!session),
+        fmt: money as (v: unknown) => string,
+        ledger: undefined as string | null | undefined,
       };
     });
-  }, [cashAccounts, posIds, reconByAccount, drawerAccountId, session, openingAccounts, totals]);
+  }, [cashAccounts, posIds, reconByAccount, drawerAccountId, session, openingAccounts, totals, currencyDrawers]);
 
   const posCount = rows.filter((r) => r.inPos).length;
+  // Blind close: the server blanks the shift's sales and the cash among its payments.
+  const salesHidden = !!totals && totals.salesTotal == null;
+  const cashHidden = !!totals && totals.cashCollected == null;
+  const hiddenText = tx('Hidden until the count');
   const salesTotal = num(totals?.salesTotal);
   // Split the tender take from the payments themselves. Deriving non-cash as
   // (sales − cash collected) is wrong whenever the drawer holds cash from a
@@ -155,7 +189,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
   const cashSales = byMethod.filter((m) => m.method === 'cash').reduce((s, m) => s + num(m.total), 0);
   const nonCashSales = byMethod.filter((m) => m.method !== 'cash').reduce((s, m) => s + num(m.total), 0);
   const tenderTotal = cashSales + nonCashSales;
-  const pct = (part: number) => (tenderTotal > 0 ? `${Math.round((part / tenderTotal) * 100)}% of tenders taken` : '—');
+  const pct = (part: number) => (!cashHidden && tenderTotal > 0 ? `${Math.round((part / tenderTotal) * 100)}% of tenders taken` : '—');
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white">
@@ -188,18 +222,18 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
           <Tile
             label={tx('Opening float')}
             value={`${orgCur()} ${money(session.openingFloat)}`}
-            sub={`Open since ${session.openedAt ? new Date(session.openedAt).toLocaleTimeString() : '—'}`}
+            sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
             icon={<span className="text-lg leading-none">💵</span>}
           />
           <Tile
             label={tx('Total sales')}
-            value={`${orgCur()} ${money(salesTotal)}`}
-            sub={`${num(totals?.saleCount)} transactions · ${orgCur()} ${money(tenderTotal)} tendered`}
+            value={salesHidden ? hiddenText : `${orgCur()} ${money(salesTotal)}`}
+            sub={salesHidden || cashHidden ? tx('{{n}} sales', { n: num(totals?.saleCount) }) : tx('{{count}} transactions · {{amount}} tendered', { count: num(totals?.saleCount), amount: `${orgCur()} ${money(tenderTotal)}` })}
             icon={<span className="text-lg leading-none">🧾</span>}
           />
           <Tile
             label={tx('Cash sales')}
-            value={`${orgCur()} ${money(cashSales)}`}
+            value={cashHidden ? hiddenText : `${orgCur()} ${money(cashSales)}`}
             sub={pct(cashSales)}
             tone="emerald"
             icon={<span className="text-lg leading-none">🟢</span>}
@@ -294,7 +328,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-700">
                       {session ? (
                         row.openingKnown ? (
-                          money(row.opening)
+                          <span dir="ltr">{row.fmt(row.opening)}</span>
                         ) : (
                           <span className="text-slate-300">{tx('not recorded')}</span>
                         )
@@ -303,11 +337,11 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-700">
-                      {session && row.touched ? money(row.received) : <span className="text-slate-300">—</span>}
+                      {session && row.touched ? <span dir="ltr">{row.fmt(row.received)}</span> : <span className="text-slate-300">—</span>}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-rose-600">
                       {session && row.touched && row.refunds > 0 ? (
-                        `-${money(row.refunds)}`
+                        <span dir="ltr">{`-${row.fmt(row.refunds)}`}</span>
                       ) : (
                         <span className="text-slate-300">—</span>
                       )}
@@ -318,7 +352,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
                       {row.hidden ? (
                         <span className="font-sans text-xs font-normal text-slate-500">{tx('Hidden until the count')}</span>
                       ) : session && (row.touched || row.openingKnown) ? (
-                        money(row.expected)
+                        <span dir="ltr">{row.fmt(row.expected)}</span>
                       ) : (
                         <span className="font-normal text-slate-300">{tx('no activity')}</span>
                       )}
@@ -329,7 +363,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
                       ) : null}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-500">
-                      {money(row.acc.balance)}
+                      {row.ledger != null ? <span dir="ltr">{row.fmt(row.ledger)}</span> : money(row.acc.balance)}
                     </td>
                   </tr>
                 );

@@ -1,4 +1,5 @@
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 /** Formatting / date helpers of the dispatch screens (fleet 1.3). */
 
@@ -15,8 +16,7 @@ export function carrierText(t: {
 }
 
 export const todayIso = () => {
-  const d = new Date();
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return localDay();
 };
 
 export const addDays = (iso: string, n: number) => {

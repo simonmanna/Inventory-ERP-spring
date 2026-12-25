@@ -2,7 +2,7 @@
  * POS terminals readiness W3: safe drop and bank deposit from the till, for both terminals.
  *
  *  - Safe drop: drawer cash moved to a safe (a cash account that is no register's drawer). It is a pay-out, so the
- *    server asks for a manager's approval (e-mail + PIN), as for every cash-out.
+ *    server asks for a manager's approval (their PIN), as for every cash-out.
  *  - Bank deposit: drawer cash banked from the open shift. The server lets the shift's cashier do it alone.
  *
  * The accounts come from `/cash-sessions/{id}/drop-targets`: a cashier holds no `account:read`, so the till cannot
@@ -22,6 +22,8 @@ import { tx } from '@/lib/i18n/tx';
 import { useDropTargets, useRecordBankDeposit, useRecordMovement, type DropTarget } from '../api';
 import type { MoreAction } from '../OrderPanel';
 import { CashInOutButton, NoSaleButton } from './CashRegistersPage';
+import { OverrideDialog } from '../OverrideDialog';
+import { DrawerCurrencyChips, heldIn } from './DrawerCurrencyChips';
 
 const selectClass = 'w-full h-10 rounded-md border border-slate-200 bg-white px-3 text-sm';
 
@@ -54,28 +56,35 @@ const AccountSelect: React.FC<{
 export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenChange, onDone }) => {
   const targets = useDropTargets(sessionId, open);
   const record = useRecordMovement();
-  const safes = useMemo(() => targets.data?.safes ?? [], [targets.data]);
+  // ADR-S106: a drawer of another currency drops into a safe held in that currency.
+  const [ccy, setCcy] = useState('');
+  const safes = useMemo(
+    () => (targets.data?.safes ?? []).filter((s) => heldIn(s.currencyId) === ccy),
+    [targets.data, ccy],
+  );
   const [amount, setAmount] = useState('');
   const [safeId, setSafeId] = useState('');
   const [note, setNote] = useState('');
-  const [approverEmail, setApproverEmail] = useState('');
-  const [managerPin, setManagerPin] = useState('');
+  const [asking, setAsking] = useState(false);
 
   useEffect(() => {
-    if (!open) { setAmount(''); setSafeId(''); setNote(''); setApproverEmail(''); setManagerPin(''); }
+    if (!open) { setAmount(''); setSafeId(''); setNote(''); setCcy(''); setAsking(false); }
   }, [open]);
   // One safe: nothing to choose.
   useEffect(() => { if (open && safes.length === 1) setSafeId(safes[0].id); }, [open, safes]);
 
-  const submit = async () => {
+  const submit = () => {
     const problem = cashAmountProblem(amount);
     if (problem) { toast.error(problem); return; }
     if (!safeId) { toast.error(tx('Choose the safe')); return; }
-    if (!approverEmail.trim() || !managerPin) { toast.error(tx('A manager must approve a safe drop: enter their e-mail and PIN.')); return; }
+    setAsking(true);
+  };
+  const save = async (approval: { managerId: string; pin: string }) => {
     try {
       await record.mutateAsync({
         sessionId, movementType: 'pay_out', amount: Number(amount), reason: dropReason(note),
-        counterpartAccountId: safeId, approverEmail: approverEmail.trim(), managerPin,
+        currency: ccy || undefined,
+        counterpartAccountId: safeId, approvedById: approval.managerId, managerPin: approval.pin,
       });
       toast.success(tx('Safe drop recorded'));
       onOpenChange(false);
@@ -93,26 +102,18 @@ export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenC
           <DialogDescription>{tx('Move cash from the drawer to the safe. The shift\'s expected cash goes down by this amount.')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
+          <DrawerCurrencyChips currencies={targets.data?.currencies} value={ccy} onChange={(c) => { setCcy(c); setSafeId(''); }} />
           <div>
-            <Label>{tx('Amount (')}{orgCur()})</Label>
+            <Label>{tx('Amount (')}{ccy || orgCur()})</Label>
             <Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} className="text-right font-mono" autoFocus />
           </div>
           <AccountSelect label={tx('Safe')} accounts={safes} value={safeId} onChange={setSafeId} loading={targets.isLoading}
             empty={targets.isError ? apiErrorMessage(targets.error, tx('The safe accounts could not be loaded.'))
+              : ccy ? tx('No safe account is held in {{ccy}}. Add a cash account in {{ccy}} under Accounting → Cash & bank accounts.', { ccy })
               : tx('No safe account is set up. Add a cash account under Accounting → Cash & bank accounts.')} />
           <div>
             <Label>{tx('Note')} <span className="font-normal text-slate-400">{tx('(optional)')}</span></Label>
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={tx('e.g. Midday drop, bag 14')} />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <Label>{tx('Manager e-mail')}</Label>
-              <Input type="email" autoComplete="off" value={approverEmail} onChange={(e) => setApproverEmail(e.target.value)} />
-            </div>
-            <div>
-              <Label>{tx('Manager PIN')}</Label>
-              <Input type="password" autoComplete="off" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} />
-            </div>
           </div>
         </div>
         <DialogFooter>
@@ -122,6 +123,9 @@ export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenC
           </Button>
         </DialogFooter>
       </DialogContent>
+      <OverrideDialog open={asking} kind="cash_out" title={tx('Manager approval: safe drop {{amount}}', { amount: `${ccy || orgCur()} ${Number(amount || 0).toLocaleString()}` })}
+        onClose={() => setAsking(false)}
+        onVerified={(result) => { setAsking(false); if (result) void save(result); }} />
     </Dialog>
   );
 };
@@ -130,31 +134,43 @@ export const SafeDropDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenC
 export const TillBankDepositDialog: React.FC<DialogProps> = ({ sessionId, open, onOpenChange, onDone }) => {
   const targets = useDropTargets(sessionId, open);
   const deposit = useRecordBankDeposit();
-  const banks = useMemo(() => targets.data?.banks ?? [], [targets.data]);
+  // ADR-S106: a drawer of another currency is banked into an account held in that currency (a plain move) or into
+  // one in the company's currency (an exchange: the amount the bank credited is stated).
+  const [ccy, setCcy] = useState('');
+  const [receivedAmount, setReceivedAmount] = useState('');
+  const banks = useMemo(
+    () => (targets.data?.banks ?? []).filter((b) => (ccy ? ['', ccy].includes(heldIn(b.currencyId)) : true)),
+    [targets.data, ccy],
+  );
   const [amount, setAmount] = useState('');
   const [bankId, setBankId] = useState('');
   const [reference, setReference] = useState('');
   const [exchangeRate, setExchangeRate] = useState('');
 
   useEffect(() => {
-    if (!open) { setAmount(''); setBankId(''); setReference(''); setExchangeRate(''); }
+    if (!open) { setAmount(''); setBankId(''); setReference(''); setExchangeRate(''); setCcy(''); setReceivedAmount(''); }
   }, [open]);
   useEffect(() => { if (open && banks.length === 1) setBankId(banks[0].id); }, [open, banks]);
 
   const base = orgCur().toUpperCase();
   const bank = banks.find((b) => b.id === bankId);
   const bankCurrency = (bank?.currencyId ?? '').toString().toUpperCase();
-  const foreignBank = !!bankCurrency && bankCurrency !== base;
+  const foreignBank = !ccy && !!bankCurrency && bankCurrency !== base;
+  /** Cash of another currency into a bank in the company's currency: an exchange. */
+  const exchanged = !!ccy && !!bank && heldIn(bank.currencyId) === '';
 
   const submit = async () => {
     const problem = cashAmountProblem(amount);
     if (problem) { toast.error(problem); return; }
     if (!bank) { toast.error(tx('Choose the bank account')); return; }
+    if (exchanged && !(Number(receivedAmount) > 0)) { toast.error(tx('Enter what the bank credited in {{ccy}}', { ccy: base })); return; }
     try {
       await deposit.mutateAsync({
         sessionId, amount: Number(amount), destinationAccountId: bank.id, bankName: bank.bankName || bank.name,
         reference: reference.trim() || undefined,
         exchangeRate: foreignBank && Number(exchangeRate) > 0 ? Number(exchangeRate) : undefined,
+        currency: ccy || undefined,
+        receivedAmount: exchanged ? Number(receivedAmount) : undefined,
       });
       toast.success(tx('Deposit recorded'));
       onOpenChange(false);
@@ -172,13 +188,21 @@ export const TillBankDepositDialog: React.FC<DialogProps> = ({ sessionId, open, 
           <DialogDescription>{tx('Bank cash from the drawer of this shift. The shift\'s expected cash goes down by this amount.')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
+          <DrawerCurrencyChips currencies={targets.data?.currencies} value={ccy} onChange={(c) => { setCcy(c); setBankId(''); setReceivedAmount(''); }} />
           <div>
-            <Label>{tx('Amount (')}{orgCur()})</Label>
+            <Label>{tx('Amount (')}{ccy || orgCur()})</Label>
             <Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} className="text-right font-mono" autoFocus />
           </div>
           <AccountSelect label={tx('Bank account')} accounts={banks} value={bankId} onChange={setBankId} loading={targets.isLoading}
             empty={targets.isError ? apiErrorMessage(targets.error, tx('The bank accounts could not be loaded.'))
               : tx('No bank account is set up. Add one under Accounting → Cash & bank accounts.')} />
+          {exchanged && (
+            <div>
+              <Label>{tx('Amount the bank credited ({{ccy}})', { ccy: base })}</Label>
+              <Input type="number" min={0} step="any" value={receivedAmount} onChange={(e) => setReceivedAmount(e.target.value)} className="text-right font-mono" />
+              <p className="mt-1 text-xs text-slate-500">{tx('The bank exchanged the {{ccy}}. Enter the amount on the deposit slip.', { ccy })}</p>
+            </div>
+          )}
           {foreignBank && (
             <div>
               <Label>{tx('Exchange rate (optional)')} <span className="font-normal text-slate-400">1 {bankCurrency} = ? {base}</span></Label>

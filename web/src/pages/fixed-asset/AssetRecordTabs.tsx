@@ -12,6 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { notify } from '@/lib/notify';
 import { formatCurrency } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { date as fmtDate } from '@/lib/format';
 import {
   useAssetCheckInOuts, useAssetInspections, useAssetInsurance, useAssetRepairs, useAssetRevaluations, useCreateAssetRecord,
   useCreateRevaluation, useReverseRevaluation, useUpdateAssetRecord,
@@ -19,7 +20,7 @@ import {
 import type { AssetBook } from '@/features/fixed-asset/types';
 import { errorText, movementLabel, todayIso } from './fa-ui';
 
-const date = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString() : '-');
+const date = (d: string | null | undefined) => (d ? fmtDate(d) : '-');
 const amount = (v: string | null | undefined) => (v != null && Number(v) !== 0 ? formatCurrency(v) : '');
 /** Numbers from an optional text input: '' is left out of the request. */
 const num = (v: string) => (v === '' ? undefined : Number(v));

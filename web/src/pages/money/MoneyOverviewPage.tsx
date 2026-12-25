@@ -11,10 +11,11 @@ import { useMoneyOverview } from '@/features/money/api';
 import { usePosPaymentMethodConfig } from '@/features/accounting/api';
 import { MoneyActivityList } from '@/components/money/MoneyActivityList';
 import { MoneyOperationDialog, type MoneyOperationMode } from '@/components/money/MoneyOperationDialog';
-import { AccountTypeIcon, LoadError, MoneyAmount, MoneyPage, StatCard } from '@/components/money/money-ui';
+import { AccountTypeIcon, LoadError, MoneyAmount, MoneyPage, StatCard, formatAmount } from '@/components/money/money-ui';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 const FLOW_KEY = 'money-overview:flow-open';
 
@@ -100,7 +101,7 @@ export function MoneyOverviewPage() {
   const currency = data?.baseCurrency ?? null;
 
   const actions = canMove ? (
-    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
+    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap md:justify-end xl:flex-nowrap">
       <Button variant="outline" className="min-h-[44px]" onClick={() => setOp('in')}><ArrowDownLeft className="mr-2 h-4 w-4" aria-hidden /> <span className="sm:hidden">{tx('Money in')}</span><span className="hidden sm:inline">{tx('Record other money in')}</span></Button>
       <Button variant="outline" className="min-h-[44px]" onClick={() => setOp('out')}><ArrowUpRight className="mr-2 h-4 w-4" aria-hidden /> <span className="sm:hidden">{tx('Money out')}</span><span className="hidden sm:inline">{tx('Record other money out')}</span></Button>
       <Button className="col-span-2 min-h-[44px]" onClick={() => setOp('transfer')}><ArrowLeftRight className="mr-2 h-4 w-4" aria-hidden /> {tx('Transfer between accounts')}</Button>
@@ -119,7 +120,7 @@ export function MoneyOverviewPage() {
     : null;
 
   return (
-    <MoneyPage title={tx('Money & Accounts')} description={tx('See where your money is, what changed today, and what needs attention.')} actions={actions}>
+    <MoneyPage description={tx('See where your money is, what changed today, and what needs attention.')} actions={actions}>
       {isLoading ? (
         <div className="flex h-48 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>
       ) : isError || !data ? (
@@ -148,12 +149,12 @@ export function MoneyOverviewPage() {
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <RefreshCw className={cn('h-3.5 w-3.5', isFetching && 'animate-spin')} aria-hidden />
-                  {tx('Updated')} {new Date(dataUpdatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                  {tx('Updated')} {dateAs(dataUpdatedAt, { hour: '2-digit', minute: '2-digit' })}
                 </button>
               </div>
               {data.foreignCurrencyAccounts.length ? (
                 <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
-                  {tx('Not included (different currency):')} {data.foreignCurrencyAccounts.map((a) => `${a.name} (${a.currencyId})`).join(', ')}.
+                  {tx('Not included (different currency):')} {data.foreignCurrencyAccounts.map((a) => (a.foreignBalance != null ? `${a.name} (${formatAmount(a.foreignBalance, a.currencyId)})` : `${a.name} (${a.currencyId})`)).join(', ')}.
                 </p>
               ) : null}
             </div>
@@ -224,7 +225,7 @@ export function MoneyOverviewPage() {
                     <li key={r.sessionId} className="flex items-center justify-between gap-3 p-3 text-sm">
                       <div>
                         <p className="font-medium text-foreground">{r.registerName}</p>
-                        <p className="text-xs text-muted-foreground">{tx('Open ·')} {r.cashierName ?? tx('Unknown cashier')} {tx('· since')} {new Date(r.openedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</p>
+                        <p className="text-xs text-muted-foreground">{tx('Open ·')} {r.cashierName ?? tx('Unknown cashier')} {tx('· since')} {dateAs(r.openedAt, { hour: '2-digit', minute: '2-digit' })}</p>
                       </div>
                       <div className="text-right">
                         <MoneyAmount value={r.expectedCash} currency={currency} className="font-semibold" />

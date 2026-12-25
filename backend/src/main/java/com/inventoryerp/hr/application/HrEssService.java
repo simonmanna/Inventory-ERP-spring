@@ -6,13 +6,13 @@ import static com.inventoryerp.hr.application.HrRows.str;
 import static com.inventoryerp.hr.application.HrRows.user;
 
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.sequence.SequenceService;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -189,9 +189,9 @@ public class HrEssService {
         }
         LocalDate date = HrRows.date(dto.get("claimDate"));
         if (date == null) {
-            date = LocalDate.now(ZoneOffset.UTC);
+            date = BusinessZone.today();
         }
-        if (date.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+        if (date.isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("claimDate cannot be in the future");
         }
         LocalDate d = date;

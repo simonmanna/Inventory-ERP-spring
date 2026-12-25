@@ -16,6 +16,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { PERMISSIONS } from '@erp/shared';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface InventoryException {
   id: string;
@@ -84,7 +85,7 @@ function useLocationNames() {
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
-      const res = await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations');
+      const res = await api.get<{ data: { id: string; code: string; name: string }[] }>('/inventory/locations', { params: { pageSize: 1000 } });
       return new Map((res.data?.data ?? []).map((l) => [l.id, l.name || l.code]));
     },
   });
@@ -327,7 +328,7 @@ export function PostingMonitorPage() {
                         <span className="font-medium">{ex.description ?? ex.productId ?? ex.menuItemId ?? 'line'}</span>
                         <span className="text-muted-foreground">× {Number(ex.quantity)}</span>
                       </CardTitle>
-                      <span className="text-xs text-muted-foreground">{new Date(ex.createdAt).toLocaleString()}</span>
+                      <span className="text-xs text-muted-foreground">{dateTime(ex.createdAt)}</span>
                     </div>
                     <CardDescription className="text-rose-400">{ex.reason}</CardDescription>
                   </CardHeader>
@@ -378,7 +379,7 @@ export function PostingMonitorPage() {
                     ) : (
                       <p className="text-xs text-muted-foreground">
                         <span className="font-medium capitalize">{ex.status}</span>
-                        {ex.resolvedAt ? ` on ${new Date(ex.resolvedAt).toLocaleString()}` : ''}
+                        {ex.resolvedAt ? ` on ${dateTime(ex.resolvedAt)}` : ''}
                         {ex.resolutionNote ? ` — "${ex.resolutionNote}"` : ''}
                       </p>
                     )}
@@ -417,7 +418,7 @@ export function PostingMonitorPage() {
                         )}
                         <span className="text-xs text-muted-foreground">{tx('attempt')} {job.attempts}/{job.maxAttempts}</span>
                       </CardTitle>
-                      <span className="text-xs text-muted-foreground">{new Date(job.createdAt).toLocaleString()}</span>
+                      <span className="text-xs text-muted-foreground">{dateTime(job.createdAt)}</span>
                     </div>
                     {job.lastError && <CardDescription className="text-amber-500">{job.lastError}</CardDescription>}
                   </CardHeader>

@@ -11,7 +11,6 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -121,7 +120,7 @@ public class SalesMobileMoneyService {
         String paymentId = null;
         String depositId = null;
         String ref = r.get("provider") + " " + r.get("providerRef");
-        String today = LocalDate.now(BusinessZone.get()).toString();
+        String today = BusinessZone.today().toString();
         switch ((String) r.get("purpose")) {
             case "deposit" -> depositId = (String) deposits.receive(new DepositInput(partnerId, (String) r.get(
                     "salesOrderId"), amount, "mobile_money", null, today, ref, null)).get("id");

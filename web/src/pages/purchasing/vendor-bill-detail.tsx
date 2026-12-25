@@ -37,6 +37,7 @@ import {
 import { isPostingAccount, isReceivablePayableControl, useAccounts, useCashAccounts } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
+import { localDay } from '@/lib/dates';
 
 const selectClass = 'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm';
 
@@ -164,7 +165,7 @@ export function VendorBillDetailPage() {
     try {
       await paySupplier.mutateAsync({
         partnerId: bill.partnerId,
-        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentDate: localDay(),
         amount: Number(amount),
         paymentMethod: method,
         accountId: accountId || undefined,

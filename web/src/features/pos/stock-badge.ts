@@ -25,6 +25,33 @@ export function productStockIndex(levels: StockLevelsLike | undefined): Map<stri
   return out;
 }
 
+/**
+ * The cart lines that ask for more than there is, with what is left (all lines of one product or size together). The sale
+ * is not stopped: the shelf may hold more than the books. The cashier sees it before the customer has paid.
+ */
+export function shortLines(
+  lines: ReadonlyArray<{ lineId: string; productId?: string; variantId?: string; quantity: number }>,
+  levels: StockLevelsLike | undefined,
+): Map<string, number> {
+  const key = (productId: string, variantId?: string | null) => `${productId}|${variantId ?? ''}`;
+  const left = new Map<string, number>();
+  for (const row of levels?.products ?? []) {
+    const n = Number(row.available);
+    if (Number.isFinite(n)) left.set(key(row.productId, row.variantId), n);
+  }
+  const asked = new Map<string, number>();
+  for (const l of lines) {
+    if (l.productId) asked.set(key(l.productId, l.variantId), (asked.get(key(l.productId, l.variantId)) ?? 0) + (Number(l.quantity) || 0));
+  }
+  const out = new Map<string, number>();
+  for (const l of lines) {
+    if (!l.productId) continue;
+    const available = left.get(key(l.productId, l.variantId));
+    if (available !== undefined && (asked.get(key(l.productId, l.variantId)) ?? 0) > available) out.set(l.lineId, Math.max(0, available));
+  }
+  return out;
+}
+
 /** Whole servings each inventory-tracked menu item can still make. */
 export function menuStockIndex(levels: StockLevelsLike | undefined): Map<string, number> {
   const out = new Map<string, number>();

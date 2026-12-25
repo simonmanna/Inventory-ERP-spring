@@ -10,7 +10,6 @@ import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,7 +32,7 @@ import tools.jackson.databind.JsonNode;
 class QuarryRehabMovementsIT extends ApiTestSupport {
 
     String sfx = UUID.randomUUID().toString().substring(0, 6);
-    String today = LocalDate.now(ZoneOffset.UTC).toString();
+    String today = demoToday().toString();
     String rom;
     String employee;
     String checkerToken;

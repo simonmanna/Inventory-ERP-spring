@@ -10,6 +10,7 @@ import type { Workspace } from '@/features/projects/api';
 import { shortDate } from '@/features/projects/ui';
 import { conditionLabel, contractApi, opt, useContractMutation, useRetentions, type Retention } from '@/features/projects/contract-api';
 import { Empty, Field, FormDialog, Money, Section, StatusPill, Table, isAmount, num, td, tdRight, type ContractPerms } from './shared';
+import { localDay } from '@/lib/dates';
 
 const CLASSIFICATION = (): Record<string, string> => ({
   contract_asset: tx('Contract asset'), receivable: tx('Receivable'), payable: tx('Payable'),
@@ -30,7 +31,7 @@ export function RetentionsSection({ ws, perms }: { ws: Workspace; perms: Contrac
   const open = (r: Retention) => num(r.amount) - num(r.backCharged);
   const partner = (r: Retention) => (r.side === 'customer' ? ws.customerName : suppliers.find((s) => s.id === r.partnerId)?.name) ?? r.partnerId.slice(0, 8);
   const needsEvidence = (r: Retention) => r.releaseCondition !== 'date_only';
-  const notYet = (r: Retention) => r.releaseCondition === 'date_only' && !!r.releaseDate && r.releaseDate > new Date().toISOString().slice(0, 10);
+  const notYet = (r: Retention) => r.releaseCondition === 'date_only' && !!r.releaseDate && r.releaseDate > localDay();
   const bcValid = !!charging && isAmount(bc.amount) && num(bc.amount) > 0 && num(bc.amount) <= open(charging);
 
   return (

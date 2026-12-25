@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Lock, Plus } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
@@ -10,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuthStore } from '@/stores/auth.store';
-import { api } from '@/lib/api';
+import { useStockLocations } from '@/features/inventory/locations';
 import { useAccounts } from '@/features/accounting/api';
 import { useProducts } from '@/features/products/api';
 import {
@@ -28,6 +27,7 @@ import {
 import { notify } from '@/lib/notify';
 import { date, money } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const UNIT_FIELDS: Array<[string, string]> = [
   ['openingUnits', tx('Opening WIP units')],
@@ -108,8 +108,8 @@ export function ProcessCostingPage() {
 function ProcessDetail({ processId, periodId, setPeriodId, canManage }: { processId: string; periodId?: string; setPeriodId: (id?: string) => void; canManage: boolean }) {
   const { data: proc } = useCostProcess(processId);
   const open = useOpenProcessPeriod();
-  const [from, setFrom] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(firstOfMonth());
+  const [to, setTo] = useState(localDay());
   if (!proc) return null;
   const openPeriod = proc.periods?.find((p: any) => p.status === 'open');
   return (
@@ -148,10 +148,7 @@ function PeriodPanel({ periodId, canManage, setPeriodId }: { periodId: string; c
   const action = useProcessPeriodAction();
   const { data: accounts } = useAccounts();
   const products = useProducts({ page: 1, pageSize: 500 } as any);
-  const locations = useQuery({
-    queryKey: ['inventory-locations', 'process'],
-    queryFn: async () => (await api.get<any>('/inventory/locations')).data?.data ?? [],
-  });
+  const { locations } = useStockLocations();
   const [units, setUnits] = useState<Record<string, string>>({});
   const [mat, setMat] = useState({ productId: '', locationId: '', quantity: '' });
   const [cost, setCost] = useState({ element: 'labour', amount: '', creditAccountId: '', journalEntryId: '', description: '' });
@@ -221,7 +218,7 @@ function PeriodPanel({ periodId, canManage, setPeriodId }: { periodId: string; c
                 </select>
                 <select className="rounded-md border p-2" value={mat.locationId} onChange={(e) => setMat({ ...mat, locationId: e.target.value })}>
                   <option value="">{tx('From…')}</option>
-                  {(locations.data ?? []).map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  {(locations ?? []).map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
                 <Input type="number" min="0" placeholder={tx('Qty')} value={mat.quantity} onChange={(e) => setMat({ ...mat, quantity: e.target.value })} />
                 <Button className="col-span-4" size="sm" variant="outline" disabled={!mat.productId || !mat.locationId || !Number(mat.quantity)}
@@ -300,10 +297,7 @@ function ProcessDialog({ value, processes, onClose }: { value: any; processes: a
   const products = useProducts({ page: 1, pageSize: 500 } as any);
   const { data: tree = [] } = useCostCenterTree();
   const centers = useMemo(() => flattenTree(tree), [tree]);
-  const locations = useQuery({
-    queryKey: ['inventory-locations', 'process'],
-    queryFn: async () => (await api.get<any>('/inventory/locations')).data?.data ?? [],
-  });
+  const { locations } = useStockLocations();
   const [f, setF] = useState<any>(value);
 
   const submit = async () => {
@@ -352,7 +346,7 @@ function ProcessDialog({ value, processes, onClose }: { value: any; processes: a
             <Label>{tx('Output location')}</Label>
             <select className="w-full rounded-md border p-2 text-sm" value={f.outputLocationId ?? ''} onChange={(e) => setF({ ...f, outputLocationId: e.target.value })}>
               <option value="">{tx('None')}</option>
-              {(locations.data ?? []).map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              {(locations ?? []).map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
           </div>
           <div className="col-span-2 space-y-1">

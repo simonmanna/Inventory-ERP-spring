@@ -91,8 +91,7 @@ class ApprovalControlsIT extends ApiTestSupport {
     }
 
     JsonNode request(User u, String entityType, Map<String, Object> snapshot) {
-        return okAs(u, 201, "POST", "/approvals/request", Map.of("entityType", entityType, "entityId",
-                UUID.randomUUID().toString(), "snapshot", snapshot));
+        return fileApproval(otherOrg, u.id(), entityType, snapshot);
     }
 
     @Test
@@ -151,8 +150,7 @@ class ApprovalControlsIT extends ApiTestSupport {
         onlyLogistics.put("departmentId", "logistics");
         workflow(other, Map.of(), onlyLogistics);
         // No step applies to this department, so nothing needs approval.
-        call("POST", "/approvals/request", Map.of("entityType", other, "entityId", UUID.randomUUID().toString(),
-                "snapshot", Map.of("amount", 5, "departmentId", "stores")), maker.token());
+        assertThat(request(maker, other, Map.of("amount", 5, "departmentId", "stores"))).isNull();
         assertThat(jdbc.sql("SELECT count(*) FROM \"ApprovalRequest\" WHERE \"organizationId\" = ? AND"
                 + " \"entityType\" = ?").params(otherOrg, other).query(Long.class).single()).isZero();
         assertThat(request(maker, other, Map.of("amount", 5, "departmentId", "logistics")).get("status").asString())
@@ -225,8 +223,8 @@ class ApprovalControlsIT extends ApiTestSupport {
         JsonNode rules = okAs(senior, 200, "GET", "/approval-controls/sod-rules", null);
         // + supplier_claim_settlement, stock_write_off, inventory_valuation, landed_cost_approval, sales_return;
         // Wave C (C5): + journal_reversal, vat_settlement, bank_statement_signoff; Wave D (D6): + pos_write_off,
-        // stored_value_write_off; Wave D13: + cash_session_reconcile
-        assertThat(rules).hasSize(18);
+        // stored_value_write_off; Wave D13: + cash_session_reconcile; ADR-S108: + opening_balance
+        assertThat(rules).hasSize(19);
         Res off = call("PUT", "/approval-controls/sod-rules/" + SegregationOfDutiesService.WEIGHBRIDGE_EXCEPTION,
                 Map.of("isActive", false), senior.token());
         assertThat(off.status()).isEqualTo(400);

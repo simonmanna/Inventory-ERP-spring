@@ -35,12 +35,11 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.workflow.WorkflowService;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -174,18 +173,16 @@ public class InvoiceService {
             ip.add(f.status());
         }
         if (notBlank(f.dateFrom())) {
-            dw.append(" AND \"issueDate\" >= ?");
-            iw.append(" AND \"issueDate\" >= ?");
-            dp.add(ts(f.dateFrom()));
-            ip.add(ts(f.dateFrom()));
+            dw.append(" AND company_day(\"issueDate\") >= ?");
+            iw.append(" AND company_day(\"issueDate\") >= ?");
+            dp.add(BusinessZone.date(f.dateFrom()));
+            ip.add(BusinessZone.date(f.dateFrom()));
         }
         if (notBlank(f.dateTo())) {
-            Instant end = LocalDateTime.of(EntityPatch.toInstant(f.dateTo()).atZone(BusinessZone.get()).toLocalDate(),
-                    LocalTime.of(23, 59, 59, 999_000_000)).atZone(BusinessZone.get()).toInstant();
-            dw.append(" AND \"issueDate\" <= ?");
-            iw.append(" AND \"issueDate\" <= ?");
-            dp.add(SqlRows.ts(end));
-            ip.add(SqlRows.ts(end));
+            dw.append(" AND company_day(\"issueDate\") <= ?");
+            iw.append(" AND company_day(\"issueDate\") <= ?");
+            dp.add(BusinessZone.date(f.dateTo()));
+            ip.add(BusinessZone.date(f.dateTo()));
         }
         if (notBlank(search)) {
             String like = "%" + BaseCrudService.escapeLike(search) + "%";
@@ -251,6 +248,7 @@ public class InvoiceService {
                 d.put("settlementStatus", settlementView(payment));
                 rows.put((String) d.get("id"), d);
             }
+            withOldInvoice(docs);
         }
         if (!invIds.isEmpty()) {
             List<Map<String, Object>> invs = SqlRows.list(Invoice.class, jdbc.sql("SELECT * FROM \"Invoice\" WHERE"
@@ -291,6 +289,27 @@ public class InvoiceService {
         long total = jdbc.sql("SELECT count(*) FROM \"Document\" WHERE" + dw).params(dp).query(Long.class).single()
                 + jdbc.sql("SELECT count(*) FROM \"Invoice\" WHERE" + iw).params(ip).query(Long.class).single();
         return PageResult.of(out, page, pageSize, total);
+    }
+
+    /**
+     * {@code oldNumber} and {@code oldDate} of the invoice behind a balance from other books (ADR-S108), where known.
+     */
+    private void withOldInvoice(List<Map<String, Object>> docs) {
+        Map<String, Map<String, Object>> old = new HashMap<>();
+        docs.stream().filter(d -> OpeningDocument.SOURCE.equals(d.get("sourceType"))).forEach(d ->
+                old.put((String) d.get("id"), d));
+        if (old.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT d.id, " + OpeningDocument.oldNumber("d")
+                + " AS \"oldNumber\", "
+                + OpeningDocument.oldDate("d")
+                + " AS \"oldDate\" FROM \"Document\" d WHERE d.\"organizationId\" = :org AND d.id IN (:ids)")
+                .param("org", org()).param("ids", List.copyOf(old.keySet())))) {
+            Map<String, Object> d = old.get((String) r.get("id"));
+            d.put("oldNumber", r.get("oldNumber"));
+            d.put("oldDate", r.get("oldDate"));
+        }
     }
 
     /** The list's payment status of a back-office document, in the POS invoice vocabulary the screen shows. */
@@ -378,6 +397,7 @@ public class InvoiceService {
                         + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(l.get("taxId"), org())));
             }
             doc.put("lines", lines);
+            withOldInvoice(List.of(doc));
             if ("cancelled".equals(String.valueOf(doc.get("status")))) {
                 withReversal(doc, id);
             }
@@ -468,14 +488,15 @@ public class InvoiceService {
     private static HeaderInput header(InvoiceInput dto, Term term, Names names, String branchId) {
         return new HeaderInput(dto.partnerId(), dto.issueDate(), term.dueDate(), term.paymentTermId(),
                 term.paymentTermName(), dto.paymentMode(), dto.fiscalPositionId(), names.fiscalPositionName(),
-                dto.invoicingJournalId(), names.invoicingJournalName(), dto.salespersonId(), names.salespersonName(),
+                dto.invoicingJournalId(), names.invoicingJournalName(), names.salespersonId(), names.salespersonName(),
                 dto.deliveryDate(), dto.deliveryAddress(), dto.incoterm(), dto.incotermLocation(), dto.sourceDocument(),
                 dto.currencyId(), dto.exchangeRate(), dto.reference(), dto.notes(), null, null, branchId);
     }
 
     record Term(String paymentTermId, String paymentTermName, String dueDate) {}
 
-    record Names(String fiscalPositionName, String invoicingJournalName, String salespersonName) {}
+    /** Names to keep on the document, and the salesperson as a user id where they have a login. */
+    record Names(String fiscalPositionName, String invoicingJournalName, String salespersonId, String salespersonName) {}
 
     /** Term id + name snapshot; derives the due date from the term when none was given. */
     Term resolveTerm(String paymentTermIdIn, String dueDateIn, String issueDate) {
@@ -499,6 +520,11 @@ public class InvoiceService {
         return new Term(paymentTermId, name, due == null ? null : com.inventoryerp.kernel.web.JsonConfig.toJsIso(due));
     }
 
+    /**
+     * Deviation (ADR-S104, PR 1): sales orders and every sales report know a salesperson by their login, while the
+     * invoice form sent an employee id, so such an invoice was missing from the salesperson's figures. An employee with
+     * a login is stored as that login. One without a login keeps the employee id, which the reports also name.
+     */
     Names resolveNames(String fiscalPositionId, String invoicingJournalId, String salespersonId) {
         String fp = fiscalPositionId == null ? null : jdbc.sql("SELECT name FROM \"FiscalPosition\" WHERE id = ?"
                 + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(fiscalPositionId, org())
@@ -506,21 +532,17 @@ public class InvoiceService {
         String journal = invoicingJournalId == null ? null : jdbc.sql("SELECT name FROM \"Journal\" WHERE id = ?"
                 + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(invoicingJournalId, org())
                 .query(String.class).optional().orElse(null);
-        String sp = null;
-        if (salespersonId != null) {
-            Map<String, Object> e = SqlRows.one(jdbc.sql("SELECT \"firstName\", \"lastName\" FROM \"HrEmployee\" WHERE id = ?"
-                    + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(salespersonId, org()));
-            if (e != null) {
-                List<String> parts = new ArrayList<>();
-                for (String k : List.of("firstName", "lastName")) {
-                    if (e.get(k) != null && !String.valueOf(e.get(k)).isEmpty()) {
-                        parts.add(String.valueOf(e.get(k)));
-                    }
-                }
-                sp = String.join(" ", parts);
-            }
-        }
-        return new Names(fp, journal, sp);
+        Map<String, Object> sp = salespersonId == null ? null : SqlRows.one(jdbc.sql("""
+                SELECT COALESCE(e."userId", e.id) AS id, concat_ws(' ', NULLIF(e."firstName", ''), NULLIF(e."lastName", ''))
+                       AS name
+                  FROM "HrEmployee" e
+                 WHERE (e.id = :id OR e."userId" = :id) AND e."organizationId" = :org AND e."deletedAt" IS NULL
+                UNION ALL
+                SELECT u.id, concat_ws(' ', NULLIF(u."firstName", ''), NULLIF(u."lastName", ''))
+                  FROM "User" u WHERE u.id = :id AND u."organizationId" = :org AND u."deletedAt" IS NULL
+                 LIMIT 1""").param("id", salespersonId).param("org", org()));
+        return sp == null ? new Names(fp, journal, salespersonId, null)
+                : new Names(fp, journal, SqlRows.str(sp, "id"), SqlRows.str(sp, "name"));
     }
 
     /**
@@ -531,7 +553,7 @@ public class InvoiceService {
         if (dto.lines() == null) {
             return null;
         }
-        java.time.LocalDate on = dto.issueDate() == null ? java.time.LocalDate.now(BusinessZone.get())
+        java.time.LocalDate on = dto.issueDate() == null ? BusinessZone.today()
                 : EntityPatch.toInstant(dto.issueDate()).atZone(BusinessZone.get()).toLocalDate();
         List<LineInput> out = new ArrayList<>();
         for (LineInput l : dto.lines()) {
@@ -625,7 +647,7 @@ public class InvoiceService {
                         + " WHERE id = ? AND \"organizationId\" = ? AND status = 'draft'")
                 .params(dto.partnerId(), ts(dto.issueDate()), ts(term.dueDate()), term.paymentTermId(),
                         term.paymentTermName(), dto.paymentMode(), dto.fiscalPositionId(), names.fiscalPositionName(),
-                        dto.invoicingJournalId(), names.invoicingJournalName(), dto.salespersonId(),
+                        dto.invoicingJournalId(), names.invoicingJournalName(), names.salespersonId(),
                         names.salespersonName(), ts(dto.deliveryDate()), dto.deliveryAddress(), dto.incoterm(),
                         dto.incotermLocation(), dto.sourceDocument(), dto.currencyId(),
                         dto.exchangeRate() != null ? dto.exchangeRate() : BigDecimal.ONE, dto.reference(), dto.notes(),
@@ -658,9 +680,16 @@ public class InvoiceService {
         return doc;
     }
 
+    private void lockSource(String id) {
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.lockSource(id));
+        }
+    }
+
     /** Post (stock issue for tracked lines + AR / revenue / tax entry). */
     @Transactional
     public Map<String, Object> post(String id) {
+        lockSource(id);
         Map<String, Object> doc = builder.document(id, "sales_invoice");
         if (doc == null) {
             throw ApiException.notFound("Invoice not found");
@@ -870,13 +899,21 @@ public class InvoiceService {
             reversals.assertSeparated("Document", id, java.util.Arrays.asList((String) doc.get("createdBy"),
                     (String) doc.get("postedBy")));
         }
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.beforeCancelLocks(id));
+        }
         // Owner request 2026-11-29: customer deposits applied to the invoice go back to their deposits (the application
-        // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel.
+        // payment is voided, the amount re-opens on the deposit) instead of blocking the cancel. The sale is locked
+        // before them.
+        lockSource(id);
         List<Map<String, Object>> released = releaseDepositApplications(id, (String) doc.get("documentNumber"), reason);
         // Lock before reading what is settled against it: a payment allocation or credit note locks the invoice too.
         jdbc.sql("SELECT id FROM \"Document\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE").params(id, org())
                 .query().listOfRows();
         assertNothingSettled(id, (String) doc.get("documentNumber"));
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(g -> g.beforeCancel(id));
+        }
         voidDownPaymentDeposit(id, (String) doc.get("documentNumber"), reason);
         // ADR-S094 C1b: the down payments this invoice deducted become available again.
         deposits.getObject().releaseConsumption(id);
@@ -951,7 +988,8 @@ public class InvoiceService {
         return released;
     }
 
-    private void assertNothingSettled(String id, String number) {
+    /** Also asked before an old invoice (ADR-S108) is reversed. */
+    void assertNothingSettled(String id, String number) {
         List<Map<String, Object>> paid = reversals.appliedPayments(id);
         BigDecimal amountPaid = jdbc.sql("SELECT \"amountPaid\" FROM \"Document\" WHERE id = ? AND \"organizationId\" = ?").params(id, org())
                 .query(BigDecimal.class).optional().orElse(BigDecimal.ZERO);

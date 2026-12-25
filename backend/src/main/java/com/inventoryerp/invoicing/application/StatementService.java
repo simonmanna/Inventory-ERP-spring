@@ -4,12 +4,14 @@ import com.inventoryerp.accounting.application.AccountingDay;
 import com.inventoryerp.accounting.application.ApOpenItemsSql;
 import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.accounting.application.PostingService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.files.FilesService;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.notifications.NotificationsService.Attachment;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -26,6 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
  * Customer / supplier statements (ADR-S005), built from the GL: posted lines on the partner's AR (or AP) control
  * accounts that carry the partner, with the balance brought forward, a running balance and the closing balance,
  * plus aging of the partner's open documents. Rendered as JSON, A4 PDF, or e-mailed as a PDF attachment.
+ *
+ * <p>An old balance entered in the period (ADR-S108) is no new invoice: it is part of the balance brought forward, and
+ * the old invoices behind it are listed there ({@code oldBalances}, only when there are any).
  */
 @Service
 public class StatementService {
@@ -67,9 +72,7 @@ public class StatementService {
         List<String> accounts = jdbc.sql("SELECT id FROM \"Account\" WHERE \"organizationId\" = ? AND"
                         + " (\"controlAccountType\"::text = ? OR id = ?)")
                 .params(org(), side, own == null ? "" : own).query(String.class).list();
-        if (accounts.isEmpty()) {
-            accounts = List.of("");
-        }
+        List<String> control = accounts.isEmpty() ? List.of("") : accounts;
         String base = " FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\" WHERE"
                 + " l.\"organizationId\" = :org AND l.\"partnerId\" = :partner AND l.\"accountId\" IN (:accounts)"
                 + " AND e.status::text IN ('posted', 'reversed')";
@@ -77,38 +80,36 @@ public class StatementService {
         if (from != null) {
             Map<String, Object> o = SqlRows.one(jdbc.sql("SELECT COALESCE(sum(l.\"baseDebit\"), 0) AS d,"
                             + " COALESCE(sum(l.\"baseCredit\"), 0) AS c" + base + " AND e.\"postingDate\" < :from")
-                    .param("org", org()).param("partner", partnerId).param("accounts", accounts)
+                    .param("org", org()).param("partner", partnerId).param("accounts", control)
                     .param("from", SqlRows.ts(from)));
             opening = signed(ar, SqlRows.dec(o, "d"), SqlRows.dec(o, "c"));
         }
+        String period = (from == null ? "" : " AND e.\"postingDate\" >= :from") + (to == null ? ""
+                : " AND e.\"postingDate\" <= :to");
+        java.util.function.Function<String, JdbcClient.StatementSpec> read = q -> {
+            JdbcClient.StatementSpec s = jdbc.sql(q).param("org", org()).param("partner", partnerId)
+                    .param("accounts", control);
+            s = from == null ? s : s.param("from", SqlRows.ts(from));
+            return to == null ? s : s.param("to", SqlRows.ts(to));
+        };
+        OldBalances old = oldBalances(ar, read, base + period);
+        opening = opening.add(old.total());
         StringBuilder sql = new StringBuilder("SELECT e.id AS \"entryId\", e.\"entryNumber\", e.\"postingDate\","
                 + " e.description AS \"entryDescription\", e.\"sourceType\", e.\"sourceId\", l.description,"
                 + " l.\"baseDebit\" AS debit, l.\"baseCredit\" AS credit, coalesce(d.\"documentNumber\","
                 + " x.\"expenseCode\") AS \"documentNumber\", coalesce(d.\"dueDate\", CASE WHEN e.\"sourceType\" ="
-                + " 'expense_accrual' THEN x.\"dueDate\" END) AS \"dueDate\"" + base
+                + " 'expense_accrual' THEN x.\"dueDate\" END) AS \"dueDate\", " + OpeningDocument.oldNumber("d")
+                + " AS \"oldNumber\"" + base
                 // Wave D1: an expense's accrual and payments carry the expense code, as a bill's lines its number
                 .replace("WHERE", "LEFT JOIN \"Document\" d ON d.id = e.\"sourceId\" LEFT JOIN \"Expense\" x ON x.id ="
                         + " e.\"sourceId\" AND e.\"sourceType\" IN ('expense_accrual', 'expense_payment') WHERE"));
-        if (from != null) {
-            sql.append(" AND e.\"postingDate\" >= :from");
-        }
-        if (to != null) {
-            sql.append(" AND e.\"postingDate\" <= :to");
-        }
-        sql.append(" ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"");
-        JdbcClient.StatementSpec spec = jdbc.sql(sql.toString()).param("org", org()).param("partner", partnerId)
-                .param("accounts", accounts);
-        if (from != null) {
-            spec = spec.param("from", SqlRows.ts(from));
-        }
-        if (to != null) {
-            spec = spec.param("to", SqlRows.ts(to));
-        }
+        sql.append(LedgerQueries.MOVEMENTS).append(period)
+                .append(" ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"");
         BigDecimal running = opening;
         BigDecimal totalDebit = BigDecimal.ZERO;
         BigDecimal totalCredit = BigDecimal.ZERO;
         List<Map<String, Object>> lines = new ArrayList<>();
-        for (Map<String, Object> r : SqlRows.list(spec)) {
+        for (Map<String, Object> r : SqlRows.list(read.apply(sql.toString()))) {
             BigDecimal d = SqlRows.dec(r, "debit");
             BigDecimal c = SqlRows.dec(r, "credit");
             running = running.add(signed(ar, d, c));
@@ -116,10 +117,14 @@ public class StatementService {
             totalCredit = totalCredit.add(c);
             Object ref = r.get("documentNumber") != null ? r.get("documentNumber") : r.get("entryNumber");
             Object desc = r.get("description") != null ? r.get("description") : r.get("entryDescription");
-            lines.add(Obj.of("date", r.get("postingDate"), "entryId", r.get("entryId"), "entryNumber",
+            Map<String, Object> line = Obj.of("date", r.get("postingDate"), "entryId", r.get("entryId"), "entryNumber",
                     r.get("entryNumber"), "reference", ref, "type", typeOf((String) r.get("sourceType")),
                     "description", desc, "dueDate", r.get("dueDate"), "debit", plain(d), "credit", plain(c),
-                    "balance", plain(running)));
+                    "balance", plain(running));
+            if (r.get("oldNumber") != null) {
+                line.put("oldNumber", r.get("oldNumber"));
+            }
+            lines.add(line);
         }
         Map<String, Object> aging = aging(ar, partnerId, to != null ? to : Instant.now());
         Map<String, Object> org = SqlRows.one(jdbc.sql("SELECT name, \"currencyCode\", \"receiptHeader\" FROM"
@@ -131,6 +136,7 @@ public class StatementService {
                 Instant.now(), "from", fromRaw, "to", toRaw, "openingBalance", plain(opening),
                 "totalDebit", plain(totalDebit), "totalCredit", plain(totalCredit), "closingBalance", plain(running),
                 "lines", lines, "aging", aging);
+        old.addTo(out);
         if (ar) {
             Deposits deposits = deposits(partnerId, from, to);
             out.put("deposits", deposits.json());
@@ -139,12 +145,62 @@ public class StatementService {
         return out;
     }
 
-    /** Deposit section of a customer statement: what was held on account at both ends of the period and why. */
+    /** Old balances entered in a period: what they add to its opening balance, and one line per old invoice or bill. */
+    public record OldBalances(BigDecimal total, List<Map<String, Object>> lines) {
+
+        /** Adds {@code oldBalances} to a statement, only when there are any. */
+        public void addTo(Map<String, Object> statement) {
+            if (!lines.isEmpty()) {
+                statement.put("oldBalances", Obj.of("total", plain(total), "lines", lines));
+            }
+        }
+    }
+
+    /**
+     * The old balances among the lines {@code from} selects ({@code FROM … WHERE …} over line {@code l} and entry
+     * {@code e}, bound by {@code read}), in the order they were entered. One that was reversed in the same period is
+     * gone; one reversed later shows as a deduction in that later period.
+     */
+    public static OldBalances oldBalances(boolean ar,
+            java.util.function.Function<String, JdbcClient.StatementSpec> read, String from) {
+        Map<Object, Map<String, Object>> out = new LinkedHashMap<>();
+        for (Map<String, Object> r : SqlRows.list(read.apply("SELECT e.id AS \"entryId\", e.\"entryNumber\","
+                + " e.\"postingDate\", coalesce(l.description, e.description) AS description, l.\"baseDebit\" AS debit,"
+                + " l.\"baseCredit\" AS credit, coalesce(o.\"sourceId\", e.\"sourceId\", e.id) AS source,"
+                + " d.\"documentNumber\", d.\"dueDate\", " + OpeningDocument.oldNumber("d") + " AS \"oldNumber\", "
+                + OpeningDocument.oldDate("d") + " AS \"oldDate\"" + from.replace("WHERE",
+                "LEFT JOIN \"JournalEntry\" o ON"
+                + " o.id = e.\"reversalOfId\" LEFT JOIN \"Document\" d ON d.id = coalesce(o.\"sourceId\","
+                + " e.\"sourceId\") WHERE") + LedgerQueries.OLD_BALANCES
+                + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\""))) {
+            Map<String, Object> row = out.computeIfAbsent(r.get("source"), k -> Obj.of("date", r.get("postingDate"),
+                    "entryId", r.get("entryId"), "entryNumber", r.get("entryNumber"), "reference",
+                    r.get("documentNumber") != null ? r.get("documentNumber") : r.get("entryNumber"), "description",
+                    r.get("description"), "oldNumber", r.get("oldNumber"), "oldDate", r.get("oldDate"), "dueDate",
+                    r.get("dueDate"), "amount", BigDecimal.ZERO));
+            row.put("amount", SqlRows.dec(row, "amount").add(signed(ar, SqlRows.dec(r, "debit"),
+                    SqlRows.dec(r, "credit"))));
+        }
+        List<Map<String, Object>> lines = out.values().stream().filter(r -> SqlRows.dec(r, "amount").signum() != 0)
+                .toList();
+        BigDecimal total = lines.stream().map(r -> SqlRows.dec(r, "amount")).reduce(BigDecimal.ZERO, BigDecimal::add);
+        lines.forEach(r -> r.put("amount", plain(SqlRows.dec(r, "amount"))));
+        return new OldBalances(total, lines);
+    }
+
+    /**
+     * Deposit section of a customer statement: what was held on account at both ends of the period and why. {@code old}
+     * are the advances from other books entered in the period: held from the start, not received in it.
+     */
     private record Deposits(BigDecimal opening, BigDecimal closing, BigDecimal received, BigDecimal used,
-            List<Map<String, Object>> lines) {
+            List<Map<String, Object>> lines, List<Map<String, Object>> old) {
         Map<String, Object> json() {
-            return Obj.of("openingBalance", plain(opening), "totalReceived", plain(received), "totalUsed", plain(used),
-                    "closingBalance", plain(closing), "lines", lines);
+            Map<String, Object> m = Obj.of("openingBalance", plain(opening), "totalReceived", plain(received),
+                    "totalUsed", plain(used), "closingBalance", plain(closing), "lines", lines);
+            if (!old.isEmpty()) {
+                m.put("oldBalances", old);
+            }
+            return m;
         }
     }
 
@@ -160,14 +216,20 @@ public class StatementService {
     }
 
     private record Movement(Instant at, int order, String reference, String description, BigDecimal received,
-            BigDecimal used) {}
+            BigDecimal used, boolean old) {
+
+        Movement(Instant at, int order, String reference, String description, BigDecimal received, BigDecimal used) {
+            this(at, order, reference, description, received, used, false);
+        }
+    }
 
     /**
      * Customer deposits / advances from the deposit subledger ({@code CustomerDeposit}, {@code DepositApplication}).
      * They sit on the customer-deposit liability, not on AR, so they never appear among the AR lines: a receipt adds
      * to the amount held, an application to an invoice or a refund uses it, and a reversed application gives it back.
      * Void deposits are left out (their receipt was reversed). Receipts are dated by their received day in the
-     * organization's time zone; applications, refunds and reversals by when they happened.
+     * organization's time zone; applications, refunds and reversals by when they happened. An advance from other books
+     * was not received here: it is held from the start of the period it was entered in.
      */
     private Deposits deposits(String partnerId, Instant from, Instant to) {
         java.time.ZoneId zone = AccountingDay.zone(jdbc);
@@ -176,15 +238,17 @@ public class StatementService {
                 + " \"currencyCode\", \"exchangeRate\", round(amount * \"exchangeRate\", 6) AS \"baseAmount\" FROM \"CustomerDeposit\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND status <> 'void'")
                 .params(org(), partnerId))) {
             Object day = d.get("receivedDate");
-            java.time.LocalDate date = day instanceof java.time.LocalDate l ? l : java.time.LocalDate.parse(
-                    String.valueOf(day).substring(0, 10));
+            java.time.LocalDate date = day instanceof java.time.LocalDate l ? l : BusinessZone.date(String.valueOf(day));
+            boolean old = OpeningBalanceService.SOURCE.equals(d.get("source"));
             String what = switch (String.valueOf(d.get("source"))) {
+                case OpeningBalanceService.SOURCE -> "Advance from the old books " + (d.get("reference") == null ? ""
+                        : d.get("reference"));
                 case "down_payment_invoice" -> "Down payment invoice " + (d.get("reference") == null ? "" : d.get(
                         "reference"));
                 default -> "Advance received";
             };
             moves.add(new Movement(AccountingDay.start(date, zone), 0, (String) d.get("number"), what.strip()
-                    + fxNote(d, SqlRows.dec(d, "amount")), SqlRows.dec(d, "baseAmount"), BigDecimal.ZERO));
+                    + fxNote(d, SqlRows.dec(d, "amount")), SqlRows.dec(d, "baseAmount"), BigDecimal.ZERO, old));
         }
         for (Map<String, Object> a : SqlRows.list(jdbc.sql("SELECT a.kind, a.amount, a.\"createdAt\", a.\"reversedAt\","
                 + " d.number, doc.\"documentNumber\", d.\"currencyCode\", d.\"exchangeRate\" FROM \"DepositApplication\" a JOIN \"CustomerDeposit\" d ON d.id ="
@@ -208,30 +272,40 @@ public class StatementService {
                         BigDecimal.ZERO));
             }
         }
+        moves.removeIf(m -> to != null && m.at().isAfter(to));
         moves.sort(java.util.Comparator.comparing(Movement::at).thenComparingInt(Movement::order));
         BigDecimal opening = BigDecimal.ZERO;
+        List<Movement> period = new ArrayList<>();
+        List<Map<String, Object>> old = new ArrayList<>();
+        for (Movement m : moves) {
+            boolean before = from != null && m.at().isBefore(from);
+            if (before || m.old()) {
+                opening = opening.add(m.received().subtract(m.used()));
+            } else {
+                period.add(m);
+            }
+            if (m.old() && !before) {
+                old.add(Obj.of("date", m.at(), "reference", m.reference(), "description", m.description(), "amount",
+                        plain(m.received())));
+            }
+        }
         BigDecimal received = BigDecimal.ZERO;
         BigDecimal used = BigDecimal.ZERO;
-        BigDecimal running = BigDecimal.ZERO;
+        BigDecimal running = opening;
         List<Map<String, Object>> lines = new ArrayList<>();
-        for (Movement m : moves) {
-            if (to != null && m.at().isAfter(to)) {
-                continue;
-            }
-            BigDecimal delta = m.received().subtract(m.used());
-            if (from != null && m.at().isBefore(from)) {
-                opening = opening.add(delta);
-                running = running.add(delta);
-                continue;
-            }
-            running = running.add(delta);
+        for (Movement m : period) {
+            running = running.add(m.received().subtract(m.used()));
             received = received.add(m.received());
             used = used.add(m.used());
             lines.add(Obj.of("date", m.at(), "reference", m.reference(), "description", m.description(), "received",
                     plain(m.received()), "used", plain(m.used()), "balance", plain(running)));
         }
-        return new Deposits(opening, running, received, used, lines);
+        return new Deposits(opening, running, received, used, lines, old);
     }
+
+    /** What an open document {@code d} from other books adds to its row. */
+    private static final String OLD_COLUMNS = ", " + OpeningDocument.is("d") + " AS old, "
+            + OpeningDocument.oldNumber("d") + " AS \"oldNumber\", " + OpeningDocument.oldDate("d") + " AS \"oldDate\"";
 
     private static BigDecimal signed(boolean ar, BigDecimal debit, BigDecimal credit) {
         return ar ? debit.subtract(credit) : credit.subtract(debit);
@@ -264,19 +338,23 @@ public class StatementService {
      * Open documents bucketed by days past due ({@code current}, 1-30, 31-60, 61-90, 90+). A supplier's open items use
      * the one AP measure ({@link ApOpenItemsSql}, STMT-1): open bills at their carrying rate plus receipts not billed
      * yet and unpaid credit expenses (Wave D1), less unapplied payments ({@code unapplied}), so {@code totalOpen}
-     * equals the supplier's AP aging row.
+     * equals the supplier's AP aging row. A balance from other books keeps the number and date of the old invoice, and
+     * without a due date it is never overdue.
      */
     private Map<String, Object> aging(boolean ar, String partnerId, Instant asOf) {
         List<Map<String, Object>> open = new ArrayList<>();
         BigDecimal unapplied = BigDecimal.ZERO;
         if (ar) {
-            open.addAll(SqlRows.list(jdbc.sql("SELECT \"documentNumber\", \"issueDate\", \"dueDate\","
-                    + " \"totalAmount\", \"amountResidual\" FROM \"Document\" WHERE \"organizationId\" = ? AND"
-                    + " \"partnerId\" = ? AND \"documentType\"::text = 'sales_invoice' AND status::text IN ('posted',"
-                    + " 'paid') AND \"amountResidual\" > 0 ORDER BY \"dueDate\" NULLS LAST").params(org(), partnerId)));
+            open.addAll(SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", d.\"issueDate\", d.\"dueDate\","
+                    + " d.\"totalAmount\", d.\"amountResidual\"" + OLD_COLUMNS + " FROM \"Document\" d WHERE"
+                    + " d.\"organizationId\" = ? AND d.\"partnerId\" = ? AND d.\"documentType\"::text ="
+                    + " 'sales_invoice' AND d.status::text IN ('posted', 'paid') AND d.\"amountResidual\" > 0"
+                    + " ORDER BY d.\"dueDate\" NULLS LAST")
+                    .params(org(), partnerId)));
         } else {
             open.addAll(SqlRows.list(jdbc.sql("SELECT d.\"documentNumber\", b.\"issueDate\", b.\"dueDate\","
-                    + " round(d.\"totalAmount\" * b.rate, 2) AS \"totalAmount\", b.base AS \"amountResidual\" FROM ("
+                    + " round(d.\"totalAmount\" * b.rate, 2) AS \"totalAmount\", b.base AS \"amountResidual\""
+                    + OLD_COLUMNS + " FROM ("
                     + ApOpenItemsSql.OPEN_BILLS + ") b JOIN \"Document\" d ON d.id = b.id WHERE b.\"partnerId\" = ?"
                     + " ORDER BY b.\"dueDate\" NULLS LAST").params(org(), partnerId)));
             open.addAll(SqlRows.list(jdbc.sql("SELECT v.\"orderNumber\" || ' (received, not billed)' AS"
@@ -305,16 +383,23 @@ public class StatementService {
         BigDecimal total = BigDecimal.ZERO;
         List<Map<String, Object>> docs = new ArrayList<>();
         for (Map<String, Object> d : open) {
-            Instant due = (Instant) (d.get("dueDate") != null ? d.get("dueDate") : d.get("issueDate"));
-            long days = (long) Math.floor((asOf.toEpochMilli() - due.toEpochMilli()) / 86_400_000.0);
+            Instant due = (Instant) (d.get("dueDate") != null || Boolean.TRUE.equals(d.get("old")) ? d.get("dueDate")
+                    : d.get("issueDate"));
+            long days = due == null ? 0 : BusinessZone.daysBetween(due, asOf);
             String bucket = days <= 0 ? "current" : days <= 30 ? "d1_30" : days <= 60 ? "d31_60" : days <= 90
                     ? "d61_90" : "d90_plus";
             BigDecimal residual = SqlRows.dec(d, "amountResidual");
             buckets.merge(bucket, residual, BigDecimal::add);
             total = total.add(residual);
-            docs.add(Obj.of("documentNumber", d.get("documentNumber"), "issueDate", d.get("issueDate"), "dueDate",
-                    d.get("dueDate"), "total", plain(SqlRows.dec(d, "totalAmount")), "residual", plain(residual),
-                    "daysOverdue", Math.max(0, days), "bucket", bucket));
+            Map<String, Object> doc = Obj.of("documentNumber", d.get("documentNumber"), "issueDate", d.get("issueDate"),
+                    "dueDate", d.get("dueDate"), "total", plain(SqlRows.dec(d, "totalAmount")), "residual",
+                    plain(residual), "daysOverdue", Math.max(0, days), "bucket", bucket);
+            for (String k : List.of("oldNumber", "oldDate")) {
+                if (d.get(k) != null) {
+                    doc.put(k, d.get(k));
+                }
+            }
+            docs.add(doc);
         }
         Map<String, Object> b = new LinkedHashMap<>();
         buckets.forEach((k, v) -> b.put(k, plain(v)));

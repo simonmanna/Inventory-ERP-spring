@@ -46,7 +46,7 @@ public class AlertEventService {
 
     private static LocalDate day(String v, String field) {
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be an ISO date (YYYY-MM-DD)");
         }

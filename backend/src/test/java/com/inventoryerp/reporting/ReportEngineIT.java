@@ -90,7 +90,7 @@ class ReportEngineIT extends ApiTestSupport {
         String code = "fr0-" + UUID.randomUUID().toString().substring(0, 8);
         Res boot = call("POST", "/organizations/bootstrap", Map.of("organizationCode", code, "organizationName",
                 "Report Co", "adminEmail", "owner@" + code + ".test", "adminFirstName", "Owner", "adminPassword",
-                "Owner@12345"), (String) null);
+                "Owner@12345", "timezone", "UTC"), (String) null);
         assertThat(boot.status()).as(boot.raw().body()).isEqualTo(201);
         String org = boot.body().get("organization").get("id").asString();
         String token = login(code, "owner@" + code + ".test", "Owner@12345");
@@ -137,7 +137,7 @@ class ReportEngineIT extends ApiTestSupport {
 
         // library: categories in order, engine reports visible, catalogue links present
         JsonNode lib = call("GET", "/reports/library", null, token).body();
-        assertThat(lib).hasSize(15);
+        assertThat(lib).hasSize(16); // the last one, performance, comes with its module
         assertThat(lib.get(0).get("title").asString()).isEqualTo("Financial Statements");
         assertThat(lib.get(0).get("reports").toString()).contains("fs.profit-and-loss", "fs.balance-sheet",
                 "legacy.trial-balance");

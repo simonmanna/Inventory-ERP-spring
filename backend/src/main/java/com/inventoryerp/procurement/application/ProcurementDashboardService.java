@@ -2,10 +2,12 @@ package com.inventoryerp.procurement.application;
 
 import static com.inventoryerp.procurement.application.ProcurementSql.org;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -77,8 +79,10 @@ public class ProcurementDashboardService {
             + " org.\"currencyCode\" THEN 1 ELSE COALESCE(NULLIF(p.\"exchangeRate\", 0), 1) END";
     private static final String LIVE_PO = " o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND o.status::text NOT"
             + " IN ('draft', 'cancelled') AND (?::text IS NULL OR o.\"branchId\" = ?)";
+    /** Billed to the company; a balance taken over from other books was billed before. */
     private static final String BILL = " d.\"organizationId\" = ? AND d.\"documentType\"::text = 'vendor_bill' AND"
-            + " d.status::text IN ('posted', 'paid') AND (?::text IS NULL OR d.\"branchId\" = ?)";
+            + " d.status::text IN ('posted', 'paid') AND (?::text IS NULL OR d.\"branchId\" = ?) AND "
+            + OpeningDocument.not("d");
 
     /** The dashboard for {@code period} (default this_year), optionally one branch. */
     @Transactional(readOnly = true)
@@ -86,7 +90,7 @@ public class ProcurementDashboardService {
         String p = period == null || period.isBlank() ? "this_year" : period;
         String branch = branchId == null || branchId.isBlank() ? null : branchId;
         String orgId = org();
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessZone.today();
         LocalDate[] w = window(p, today);
         LocalDate[] prev = previous(w);
 
@@ -123,23 +127,23 @@ public class ProcurementDashboardService {
         Map<String, Object> po = SqlRows.one(jdbc.sql("SELECT COALESCE(SUM(o.subtotal * " + PO_FX + "), 0) AS spend,"
                         + " count(*) AS orders, count(DISTINCT o.\"partnerId\") AS suppliers FROM \"PurchaseOrder\" o JOIN"
                         + " \"Organization\" org ON org.id = o.\"organizationId\" WHERE" + LIVE_PO
-                        + " AND o.\"orderDate\" >= ? AND o.\"orderDate\" < ?")
+                        + " AND company_between(o.\"orderDate\", ?, ?)")
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)));
         BigDecimal received = jdbc.sql("SELECT COALESCE(SUM(l.quantity * l.\"unitCost\" * " + GRN_FX + "), 0) FROM"
                         + " \"GoodsReceiptLine\" l JOIN \"GoodsReceiptNote\" g ON g.id = l.\"goodsReceiptId\" JOIN"
                         + " \"Organization\" org ON org.id = g.\"organizationId\" WHERE g.\"organizationId\" = ? AND"
                         + " g.status = 'posted' AND g.\"deletedAt\" IS NULL AND (?::text IS NULL OR g.\"branchId\" = ?)"
-                        + " AND g.\"receivedAt\" >= ? AND g.\"receivedAt\" < ?")
+                        + " AND company_between(g.\"receivedAt\", ?, ?)")
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)).query(BigDecimal.class).single();
         BigDecimal billed = jdbc.sql("SELECT COALESCE(SUM(d.\"totalAmount\" * " + DOC_FX + "), 0) FROM \"Document\" d"
                         + " JOIN \"Organization\" org ON org.id = d.\"organizationId\" WHERE" + BILL
-                        + " AND d.\"issueDate\" >= ? AND d.\"issueDate\" < ?")
+                        + " AND company_between(d.\"issueDate\", ?, ?)")
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)).query(BigDecimal.class).single();
         BigDecimal paid = jdbc.sql("SELECT COALESCE(SUM(p.amount * " + PAY_FX + "), 0) FROM \"Payment\" p JOIN"
                         + " \"Organization\" org ON org.id = p.\"organizationId\" JOIN \"Partner\" s ON s.id = p.\"partnerId\""
                         + " WHERE p.\"organizationId\" = ? AND p.direction::text = 'outbound' AND p.status::text = 'posted'"
                         + " AND p.\"refundOfId\" IS NULL AND s.\"isSupplier\" AND (?::text IS NULL OR p.\"branchId\" = ?)"
-                        + " AND p.\"paymentDate\" >= ? AND p.\"paymentDate\" < ?")
+                        + " AND company_between(p.\"paymentDate\", ?, ?) AND " + OpeningDocument.paid("p"))
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)).query(BigDecimal.class).single();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("spend", Money.dec(po.get("spend")));
@@ -154,8 +158,8 @@ public class ProcurementDashboardService {
     /** On-time (first promised date) and in-full delivery, and lead time, of the period's orders. */
     private Map<String, Object> delivery(String orgId, String branch, LocalDate[] w) {
         Map<String, Object> r = SqlRows.one(jdbc.sql("SELECT count(*) FILTER (WHERE g.first IS NOT NULL) AS delivered,"
-                        + " count(*) FILTER (WHERE g.first IS NOT NULL AND g.first::date <= COALESCE(o.\"firstPromisedDate\","
-                        + " o.\"promisedDate\", o.\"expectedDeliveryDate\"::date, g.first::date)) AS \"onTime\","
+                        + " count(*) FILTER (WHERE g.first IS NOT NULL AND company_day(g.first) <= COALESCE(o.\"firstPromisedDate\","
+                        + " o.\"promisedDate\", company_day(o.\"expectedDeliveryDate\"), company_day(g.first))) AS \"onTime\","
                         + " count(*) FILTER (WHERE o.status::text IN ('received', 'closed', 'billed')) AS finished,"
                         + " count(*) FILTER (WHERE o.status::text IN ('received', 'closed', 'billed') AND NOT EXISTS (SELECT 1"
                         + " FROM \"PurchaseOrderLine\" x WHERE x.\"purchaseOrderId\" = o.id AND x.\"receivedQuantity\" <"
@@ -164,7 +168,7 @@ public class ProcurementDashboardService {
                         + " FROM \"PurchaseOrder\" o LEFT JOIN LATERAL (SELECT MIN(n.\"receivedAt\") AS first FROM"
                         + " \"GoodsReceiptNote\" n WHERE n.\"purchaseOrderId\" = o.id AND n.status = 'posted' AND"
                         + " n.\"deletedAt\" IS NULL) g ON true WHERE" + LIVE_PO
-                        + " AND o.\"orderDate\" >= ? AND o.\"orderDate\" < ?")
+                        + " AND company_between(o.\"orderDate\", ?, ?)")
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)));
         long delivered = ((Number) r.get("delivered")).longValue();
         long finished = ((Number) r.get("finished")).longValue();
@@ -187,18 +191,20 @@ public class ProcurementDashboardService {
         }
         LocalDate from = first.atDay(1);
         LocalDate to = last.plusMonths(1).atDay(1);
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(o.\"orderDate\", 'YYYY-MM') AS m,"
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(company_day(o.\"orderDate\"), 'YYYY-MM') AS m,"
                         + " SUM(o.subtotal * " + PO_FX + ") AS v FROM \"PurchaseOrder\" o JOIN \"Organization\" org ON org.id ="
-                        + " o.\"organizationId\" WHERE" + LIVE_PO + " AND o.\"orderDate\" >= ? AND o.\"orderDate\" < ? GROUP BY 1")
+                        + " o.\"organizationId\" WHERE" + LIVE_PO + " AND company_between(o.\"orderDate\", ?, ?)"
+                        + " GROUP BY 1")
                 .params(orgId, branch, branch, from, to))) {
             BigDecimal[] slot = months.get((String) r.get("m"));
             if (slot != null) {
                 slot[0] = Money.dec(r.get("v"));
             }
         }
-        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(d.\"issueDate\", 'YYYY-MM') AS m,"
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT to_char(company_day(d.\"issueDate\"), 'YYYY-MM') AS m,"
                         + " SUM(d.\"totalAmount\" * " + DOC_FX + ") AS v FROM \"Document\" d JOIN \"Organization\" org ON org.id"
-                        + " = d.\"organizationId\" WHERE" + BILL + " AND d.\"issueDate\" >= ? AND d.\"issueDate\" < ? GROUP BY 1")
+                        + " = d.\"organizationId\" WHERE" + BILL + " AND company_between(d.\"issueDate\", ?, ?) GROUP"
+                        + " BY 1")
                 .params(orgId, branch, branch, from, to))) {
             BigDecimal[] slot = months.get((String) r.get("m"));
             if (slot != null) {
@@ -226,7 +232,7 @@ public class ProcurementDashboardService {
                 .params(orgId, branch, branch));
         Map<String, Object> open = SqlRows.one(jdbc.sql("SELECT count(DISTINCT o.id) AS n, COALESCE(SUM(GREATEST(l.quantity"
                         + " - l.\"receivedQuantity\" - l.\"cancelledQuantity\", 0) * l.\"unitPrice\" * " + PO_FX + "), 0) AS v,"
-                        + " count(DISTINCT o.id) FILTER (WHERE COALESCE(o.\"promisedDate\", o.\"expectedDeliveryDate\"::date) <"
+                        + " count(DISTINCT o.id) FILTER (WHERE COALESCE(o.\"promisedDate\", company_day(o.\"expectedDeliveryDate\")) <"
                         + " ? AND l.quantity > l.\"receivedQuantity\" + l.\"cancelledQuantity\") AS late FROM \"PurchaseOrder\" o"
                         + " JOIN \"Organization\" org ON org.id = o.\"organizationId\" JOIN \"PurchaseOrderLine\" l ON"
                         + " l.\"purchaseOrderId\" = o.id WHERE o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND"
@@ -240,10 +246,12 @@ public class ProcurementDashboardService {
                         + " l.\"billedQuantity\" AND (?::text IS NULL OR g.\"branchId\" = ?)")
                 .params(orgId, branch, branch));
         Map<String, Object> toPay = SqlRows.one(jdbc.sql("SELECT count(*) AS n, COALESCE(SUM(d.\"amountResidual\" * "
-                        + DOC_FX + "), 0) AS v, count(*) FILTER (WHERE d.\"dueDate\" < ?) AS \"overdueN\","
-                        + " COALESCE(SUM(d.\"amountResidual\" * " + DOC_FX + ") FILTER (WHERE d.\"dueDate\" < ?), 0) AS overdue,"
-                        + " COALESCE(SUM(d.\"amountResidual\" * " + DOC_FX + ") FILTER (WHERE d.\"dueDate\" >= ? AND"
-                        + " d.\"dueDate\" < ?), 0) AS \"dueSoon\" FROM \"Document\" d JOIN \"Organization\" org ON org.id ="
+                        + DOC_FX + "), 0) AS v, count(*) FILTER (WHERE company_day(d.\"dueDate\") < ?) AS \"overdueN\","
+                        + " COALESCE(SUM(d.\"amountResidual\" * " + DOC_FX + ") FILTER (WHERE"
+                        + " company_day(d.\"dueDate\") < ?), 0) AS overdue,"
+                        + " COALESCE(SUM(d.\"amountResidual\" * " + DOC_FX + ") FILTER (WHERE"
+                        + " company_between(d.\"dueDate\", ?, ?)), 0) AS \"dueSoon\" FROM \"Document\" d JOIN"
+                        + " \"Organization\" org ON org.id ="
                         + " d.\"organizationId\" WHERE d.\"organizationId\" = ? AND d.\"documentType\"::text = 'vendor_bill' AND"
                         + " d.status::text = 'posted' AND d.\"amountResidual\" > 0 AND (?::text IS NULL OR d.\"branchId\" = ?)")
                 .params(today, today, today, today.plusDays(8), orgId, branch, branch));
@@ -263,12 +271,12 @@ public class ProcurementDashboardService {
         long late = jdbc.sql("SELECT count(DISTINCT o.id) FROM \"PurchaseOrder\" o JOIN \"PurchaseOrderLine\" l ON"
                         + " l.\"purchaseOrderId\" = o.id WHERE o.\"organizationId\" = ? AND o.\"deletedAt\" IS NULL AND"
                         + " o.status::text IN ('active', 'partially_received') AND COALESCE(o.\"promisedDate\","
-                        + " o.\"expectedDeliveryDate\"::date) < ? AND l.quantity > l.\"receivedQuantity\" +"
+                        + " company_day(o.\"expectedDeliveryDate\")) < ? AND l.quantity > l.\"receivedQuantity\" +"
                         + " l.\"cancelledQuantity\" AND (?::text IS NULL OR o.\"branchId\" = ?)")
                 .params(orgId, today, branch, branch).query(Long.class).single();
         long overdue = jdbc.sql("SELECT count(*) FROM \"Document\" d WHERE d.\"organizationId\" = ? AND"
                         + " d.\"documentType\"::text = 'vendor_bill' AND d.status::text = 'posted' AND d.\"amountResidual\" > 0"
-                        + " AND d.\"dueDate\" < ? AND (?::text IS NULL OR d.\"branchId\" = ?)")
+                        + " AND company_day(d.\"dueDate\") < ? AND (?::text IS NULL OR d.\"branchId\" = ?)")
                 .params(orgId, today, branch, branch).query(Long.class).single();
         long drafts = jdbc.sql("SELECT count(*) FROM \"Document\" d WHERE d.\"organizationId\" = ? AND"
                         + " d.\"documentType\"::text = 'vendor_bill' AND d.status::text = 'draft' AND (?::text IS NULL OR"
@@ -298,7 +306,8 @@ public class ProcurementDashboardService {
                         + " l.\"purchaseOrderId\" JOIN \"Organization\" org ON org.id = o.\"organizationId\" LEFT JOIN"
                         + " \"Partner\" p ON p.id = o.\"partnerId\" LEFT JOIN \"Product\" pr ON pr.id = l.\"productId\" LEFT"
                         + " JOIN \"ProductCategory\" c ON c.id = pr.\"categoryId\" LEFT JOIN \"Branch\" b ON b.id ="
-                        + " o.\"branchId\" WHERE" + LIVE_PO + " AND o.\"orderDate\" >= ? AND o.\"orderDate\" < ? GROUP BY 1, 2"
+                        + " o.\"branchId\" WHERE" + LIVE_PO + " AND company_between(o.\"orderDate\", ?, ?) GROUP BY"
+                        + " 1, 2"
                         + " ORDER BY 4 DESC NULLS LAST LIMIT " + limit)
                 .params(orgId, branch, branch, w[0], w[1].plusDays(1)));
         List<Map<String, Object>> out = new ArrayList<>();

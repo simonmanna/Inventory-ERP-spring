@@ -10,6 +10,7 @@ import com.inventoryerp.accounting.application.CurrencyService;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -24,7 +25,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,7 +66,7 @@ public class RfqService {
     private static final List<String> CRITERIA = List.of("price", "quality", "delivery", "terms", "performance");
 
     /** h04-F7: an order's due date for on-time measures: the first promise, else the latest, else the expected date. */
-    static final String DUE = "COALESCE(o.\"firstPromisedDate\", o.\"promisedDate\", o.\"expectedDeliveryDate\"::date)";
+    static final String DUE = "COALESCE(o.\"firstPromisedDate\", o.\"promisedDate\", company_day(o.\"expectedDeliveryDate\"))";
 
     private final JdbcClient jdbc;
     private final SequenceService seq;
@@ -113,7 +113,7 @@ public class RfqService {
         String weights = weightsJson(in.weights());
         String orgId = org();
         String id = UUID.randomUUID().toString();
-        int year = Instant.now().atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.today().getYear();
         tx.executeWithoutResult(st -> {
             String number = seq.next("rfq:" + year, "RFQ-" + year + "-", 5);
             jdbc.sql("INSERT INTO \"Rfq\" (id, \"organizationId\", \"rfqNumber\", title, deadline, \"branchId\","
@@ -186,7 +186,7 @@ public class RfqService {
             throw ApiException.notFound("Supplier not found");
         }
         SupplierService.Eligibility e = suppliers.eligibility(partnerId, ProcurementPolicyService.PolicyContext.ORG,
-                LocalDate.now());
+                BusinessZone.today());
         if ("blacklisted".equals(e.lifecycleStatus()) || "suspended".equals(e.lifecycleStatus())) {
             throw ApiException.badRequest("Cannot invite a supplier that is " + e.lifecycleStatus());
         }
@@ -306,7 +306,7 @@ public class RfqService {
                         q.quantity(), q.leadTimeDays(), q.taxRate() == null ? Money.ZERO : q.taxRate(), q.alternative(),
                         q.notes()).update();
                 suppliers.recordPrice(in.partnerId(), (String) rl.get("productId"), (String) rl.get("uomId"), currency,
-                        q.unitPrice(), q.quantity() != null ? q.quantity() : Money.dec(rl.get("quantity")), LocalDate.now(),
+                        q.unitPrice(), q.quantity() != null ? q.quantity() : Money.dec(rl.get("quantity")), BusinessZone.today(),
                         validUntil, "quotation", id);
             }
             jdbc.sql("UPDATE \"RfqSupplier\" SET status = 'responded', \"respondedAt\" = " + NOW + " WHERE \"rfqId\" = ?"
@@ -542,13 +542,13 @@ public class RfqService {
      */
     private double onTimeRate(String partnerId) {
         Map<String, Object> r = SqlRows.one(jdbc.sql("SELECT count(*) AS total, count(*) FILTER (WHERE l.\"receivedQuantity\""
-                + " >= l.quantity AND (SELECT MAX(g.\"receivedAt\") FROM \"GoodsReceiptLine\" gl JOIN \"GoodsReceiptNote\" g ON"
-                + " g.id = gl.\"goodsReceiptId\" WHERE gl.\"purchaseOrderLineId\" = l.id AND g.status = 'posted')::date <="
+                + " >= l.quantity AND company_day((SELECT MAX(g.\"receivedAt\") FROM \"GoodsReceiptLine\" gl JOIN \"GoodsReceiptNote\" g ON"
+                + " g.id = gl.\"goodsReceiptId\" WHERE gl.\"purchaseOrderLineId\" = l.id AND g.status = 'posted')) <="
                 + " " + DUE + ") AS \"onTime\" FROM \"PurchaseOrderLine\" l"
                 + " JOIN \"PurchaseOrder\" o ON o.id = l.\"purchaseOrderId\" WHERE o.\"organizationId\" = ? AND o.\"partnerId\""
                 + " = ? AND " + DUE + " IS NOT NULL AND"
-                + " " + DUE + " < CURRENT_DATE AND o.\"orderDate\" >="
-                + " CURRENT_DATE - 365 AND o.status <> 'cancelled'").params(org(), partnerId));
+                + " " + DUE + " < company_today() AND o.\"orderDate\" >="
+                + " company_today() - 365 AND o.status <> 'cancelled'").params(org(), partnerId));
         long total = ((Number) r.get("total")).longValue();
         return total == 0 ? 70 : 100.0 * ((Number) r.get("onTime")).longValue() / total;
     }
@@ -947,7 +947,8 @@ public class RfqService {
             return null;
         }
         try {
-            return SqlRows.ts(Instant.parse(iso.length() == 10 ? iso + "T23:59:59Z" : iso));
+            return SqlRows.ts(iso.length() == 10 ? BusinessZone.end(LocalDate.parse(iso)).minusSeconds(1)
+                    : Instant.parse(iso));
         } catch (java.time.format.DateTimeParseException e) {
             // h04-F7: a malformed date is the client's mistake (400), not a server error.
             throw ApiException.badRequest("deadline must be a valid ISO 8601 date string");

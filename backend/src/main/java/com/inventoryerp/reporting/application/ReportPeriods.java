@@ -1,5 +1,6 @@
 package com.inventoryerp.reporting.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.reporting.spi.FilterKey;
 import com.inventoryerp.reporting.spi.ReportDefinition;
 import com.inventoryerp.reporting.spi.ReportPeriod;
@@ -163,7 +164,7 @@ public final class ReportPeriods {
             return null;
         }
         try {
-            return LocalDate.parse(v.trim().length() > 10 ? v.trim().substring(0, 10) : v.trim());
+            return BusinessZone.date(v.trim());
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest("Invalid `" + label + "` date: " + v);
         }

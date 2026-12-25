@@ -15,6 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { useInventoryGlTieOut } from '@/features/accounting/api';
 import { useStockLocations } from '@/features/inventory/locations';
@@ -214,7 +215,7 @@ export function InventoryIntegrityPage() {
             <>
               <p className="text-xs text-muted-foreground">
                 {tx('Checked {{at}}; at most {{n}} rows per check.', {
-                  at: new Date(report.data.checkedAt).toLocaleString(), n: report.data.rowLimit.toLocaleString() })}
+                  at: dateTime(report.data.checkedAt), n: report.data.rowLimit.toLocaleString() })}
               </p>
               <ChecksCard
                 title={tx('Integrity checks')}

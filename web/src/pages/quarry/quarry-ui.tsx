@@ -5,13 +5,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { StatusPill, type Tone } from '@/components/list';
 import { notify, apiMessage } from '@/lib/notify';
-import { money } from '@/lib/format';
+import { money, localDateTimeInput } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { Field, OptionalSelect, RemotePicker } from '@/pages/fleet/fleet-ui';
 import {
   BLAST_STATUS_LABEL, ISSUE_STATUS_LABEL, LOG_STATUS_LABEL, useEmployeeSearch, usePartnerSearch, useProductSearch,
   type BlastStatus, type IssueStatus, type JournalEntry, type LogStatus, type Variance,
 } from '@/features/quarry/api';
+import { companyInstant } from '@/lib/dates';
 
 /** Shared bits of the quarry screens (ADR-S012): status pills, stat tiles, pickers, a field-driven form dialog. */
 
@@ -177,7 +178,7 @@ export function initialValues(fields: FieldSpec[], row?: object | null, defaults
     const v = r[f.name];
     if (f.type === 'checkbox') out[f.name] = v === undefined || v === null ? (defaults[f.name] ?? false) : Boolean(v);
     else if (v === undefined || v === null) out[f.name] = defaults[f.name] ?? '';
-    else if (f.type === 'datetime') out[f.name] = String(v).slice(0, 16);
+    else if (f.type === 'datetime') out[f.name] = localDateTimeInput(new Date(String(v)));
     else if (f.type === 'date') out[f.name] = String(v).slice(0, 10);
     else out[f.name] = String(v);
   }
@@ -193,7 +194,7 @@ export function bodyOf(fields: FieldSpec[], values: FormValues): Record<string, 
     if (f.type === 'checkbox') body[f.name] = Boolean(v);
     else if (v === '' || v === undefined) body[f.name] = null;
     else if (f.type === 'number') body[f.name] = Number(v);
-    else if (f.type === 'datetime') body[f.name] = new Date(String(v)).toISOString();
+    else if (f.type === 'datetime') body[f.name] = companyInstant(String(v));
     else body[f.name] = typeof v === 'string' ? v.trim() : v;
   }
   return body;

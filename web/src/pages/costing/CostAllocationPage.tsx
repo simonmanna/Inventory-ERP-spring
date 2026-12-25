@@ -20,10 +20,9 @@ import { api } from '@/lib/api';
 import { money } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { firstOfMonth, localDay } from '@/lib/dates';
 
 const SELECT = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
-const today = new Date().toISOString().slice(0, 10);
-const monthStart = `${today.slice(0, 8)}01`;
 const BASES = ['equal', 'posted_cost', 'revenue', 'tonnage', 'distance_km', 'tonne_km', 'statistical_key', 'labour_hours', 'machine_hours', 'operating_hours', 'headcount', 'floor_area'];
 
 interface CostCentre { id: string; code: string; name: string }
@@ -43,7 +42,7 @@ export function CostAllocationPage() {
   const preview = useAllocationPreview();
   const runIt = useRunAllocation();
   const reverse = useReverseAllocationRun();
-  const [period, setPeriod] = useState({ from: monthStart, to: today });
+  const [period, setPeriod] = useState({ from: firstOfMonth(), to: localDay() });
   const [form, setForm] = useState({ code: '', name: '', postingMode: 'financial', sender: '', receivers: [] as string[], basis: 'equal', keyId: '' });
   const [shown, setShown] = useState<AllocationRun | null>(null);
   const label = (id: string) => centreList.find((c) => c.id === id)?.code ?? id.slice(0, 8);

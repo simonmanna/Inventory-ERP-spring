@@ -13,6 +13,7 @@ import {
 } from '@/features/pos/hw-scanner';
 import type { SerialScannerStatus } from './use-serial-scanner';
 import { tx } from '@/lib/i18n/tx';
+import { dateAs } from '@/lib/format';
 
 export interface LastScan {
   code: string;
@@ -68,7 +69,7 @@ export function ScannerMenu({
             <>
               <div className="font-mono text-base font-semibold break-all">{lastScan.code}</div>
               <div className="text-xs text-muted-foreground">
-                {SOURCE_LABEL[lastScan.source]()} · {new Date(lastScan.at).toLocaleTimeString()}
+                {SOURCE_LABEL[lastScan.source]()} · {dateAs(lastScan.at, { timeStyle: 'medium' })}
                 {lastScan.test ? ` · ${tx('test — not added')}` : ''}
               </div>
             </>

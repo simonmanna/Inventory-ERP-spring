@@ -222,6 +222,7 @@ class PosRetailExtrasIT extends ApiTestSupport {
         String stocked = ok(201, "POST", "/products", Map.of("code", "RXS-" + suffix, "name", "Stocked " + suffix,
                 "productType", "stockable", "trackInventory", true, "salesPrice", 3000, "costPrice", 1000))
                 .get("id").asString();
+        BigDecimal before = cogsVariance();
         JsonNode ret = money(200, "POST", "/pos/returns/no-receipt", Map.of("cashSessionId", sessionId, "reason",
                 "Found on shelf", "lines", List.of(Map.of("productId", stocked, "quantity", 2)), "refundTo",
                 "store_credit", "partnerId", customerId, "stockDisposition", "restock", "overrideById", adminId,
@@ -229,6 +230,41 @@ class PosRetailExtrasIT extends ApiTestSupport {
         assertThat(jdbc.sql("SELECT coalesce(sum(\"quantityChange\"), 0) FROM \"InventoryLedger\" WHERE \"productId\" = ?"
                 + " AND \"referenceId\" = ?").params(stocked, ret.get("id").asString()).query(BigDecimal.class).single())
                 .isEqualByComparingTo("2");
+        // The report "POS against the ledger": the goods are back in stock and out of the cost of sales, so both sides moved.
+        BigDecimal after = cogsVariance();
+        assertThat(jdbc.sql("SELECT coalesce(sum(\"totalValue\"), 0) FROM \"InventoryLedger\" WHERE \"referenceId\" = ?")
+                .param(ret.get("id").asString()).query(BigDecimal.class).single()).as("the goods have a value").isPositive();
+        assertThat(after).as("a return without a receipt is no cost difference").isEqualByComparingTo(before);
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("a tax without an account of its own posts to the mapped one, and the report against the ledger reads it there")
+    void taxWithoutOwnAccount() {
+        String tax = ok(201, "POST", "/taxes", Map.of("name", "Bare tax " + suffix, "code", "RXV-" + suffix, "rate", 18,
+                "type", "vat", "isInclusive", true)).get("id").asString();
+        assertThat(jdbc.sql("SELECT count(*) FROM \"Tax\" WHERE id = ? AND \"accountId\" IS NULL").param(tax)
+                .query(Long.class).single()).as("the tax has no account").isEqualTo(1);
+        String taxed = ok(201, "POST", "/products", Map.of("code", "RXV-" + suffix, "name", "Taxed " + suffix,
+                "productType", "service", "salesPrice", 11800, "taxId", tax)).get("id").asString();
+        JsonNode before = posGlReport();
+        money(200, "POST", "/pos/checkout", sale(List.of(line(taxed, 1, 11800)), List.of(Map.of("method", "cash",
+                "amount", 11800))));
+        JsonNode after = posGlReport();
+        assertThat(decimal(after, "pos", "tax").subtract(decimal(before, "pos", "tax"))).isEqualByComparingTo("1800");
+        assertThat(decimal(after, "gl", "tax").subtract(decimal(before, "gl", "tax"))).isEqualByComparingTo("1800");
+    }
+
+    private JsonNode posGlReport() {
+        return ok(200, "GET", "/reports/accounting/pos-gl-reconciliation", null);
+    }
+
+    private static BigDecimal decimal(JsonNode report, String side, String field) {
+        return new BigDecimal(report.get(side).get(field).asString());
+    }
+
+    private BigDecimal cogsVariance() {
+        return decimal(posGlReport(), "inventory", "cogsVariance");
     }
 
     @Test

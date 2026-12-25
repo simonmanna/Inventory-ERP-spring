@@ -577,6 +577,9 @@ public class CreditNoteService {
         if (cn == null) {
             throw ApiException.notFound("Credit note not found");
         }
+        if (postGuards != null) {
+            postGuards.orderedStream().forEach(guard -> guard.lockSource(id));
+        }
         // Review N1 / audit A-1: lock the credited invoice, then the credit note (the invoice cancel locks the invoice
         // first as well), and read both states under the locks: two concurrent posts never both restock and journal,
         // and a credit note never posts against an invoice that was cancelled meanwhile.
@@ -634,8 +637,10 @@ public class CreditNoteService {
         }
         Grouped g = builder.groupForPosting(partnerId, lines, "sales", null);
         List<Line> post = new ArrayList<>();
-        g.itemLines().forEach(it -> post.add(new Line(it.accountId(), JsNumbers.dec(it.amount()), null, partnerId,
-                "Revenue (credit)", null, it.costCenterId(), it.glDimensions())));
+        // as on the invoice: an account to which only items given away went gets no journal line (one of 0 is refused)
+        g.itemLines().stream().filter(it -> it.amount().signum() != 0).forEach(it -> post.add(new Line(it.accountId(),
+                JsNumbers.dec(it.amount()), null, partnerId, "Revenue (credit)", null, it.costCenterId(),
+                it.glDimensions())));
         g.taxByAccount().forEach((acc, amt) -> post.add(Line.debit(acc, JsNumbers.dec(amt), "Tax (credit)")));
         BigDecimal total = Money.dec(cn.get("totalAmount"));
         post.add(new Line(g.counterAccount(), null, JsNumbers.dec(total), partnerId,

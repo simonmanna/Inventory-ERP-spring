@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
 import { apiMessage, notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 // =============================================================================
 // Types
@@ -77,7 +78,7 @@ const KIND_LABELS: Partial<Record<BackupKind, string>> = { full: tx('Database'),
 const CLOUD: DestinationType[] = ['onedrive', 'google_drive', 'dropbox', 's3', 'azure', 'ftp', 'sftp'];
 const MASK = '********';
 
-function fmtTime(iso: string) { return new Date(iso).toLocaleString(); }
+function fmtTime(iso: string) { return dateTime(iso); }
 function fmtSize(b?: number) { if (!b) return '\u2014'; if (b < 1024) return `${b} B`; if (b < 1048576) return `${(b / 1024).toFixed(1)} KB`; if (b < 1073741824) return `${(b / 1048576).toFixed(1)} MB`; return `${(b / 1073741824).toFixed(2)} GB`; }
 function fmtDuration(ms: number) { const s = Math.round(ms / 1000); if (s < 60) return `${s}s`; return `${Math.floor(s / 60)}m ${s % 60}s`; }
 

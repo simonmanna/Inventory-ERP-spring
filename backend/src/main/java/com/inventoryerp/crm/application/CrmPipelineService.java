@@ -52,6 +52,8 @@ public class CrmPipelineService {
                 "2"});
         GROUPS.put("source", new String[] {"d.\"sourceId\"", "gs.name",
                 " LEFT JOIN \"CrmSource\" gs ON gs.id = d.\"sourceId\"", "2"});
+        GROUPS.put("campaign", new String[] {"d.\"campaignId\"", "gm.name",
+                " LEFT JOIN \"CrmCampaign\" gm ON gm.id = d.\"campaignId\"", "2"});
         GROUPS.put("lostReason", new String[] {"d.\"lostReasonId\"", "gl.name",
                 " LEFT JOIN \"CrmLostReason\" gl ON gl.id = d.\"lostReasonId\"", "2"});
         GROUPS.put("partner", new String[] {"d.\"partnerId\"", "COALESCE(p.name, d.\"companyName\")", "", "2"});
@@ -62,11 +64,11 @@ public class CrmPipelineService {
         GROUPS.put("kind", new String[] {"d.kind", "d.kind", "", "2"});
         GROUPS.put("status", new String[] {"d.status", "d.status", "", "2"});
         GROUPS.put("priority", new String[] {"d.priority::text", "d.priority::text", "", "1 DESC"});
-        GROUPS.put("createdMonth", new String[] {"to_char(d.\"createdAt\", 'YYYY-MM')",
-                "to_char(d.\"createdAt\", 'YYYY-MM')", "", "1"});
-        GROUPS.put("closeMonth", new String[] {"to_char(d.\"expectedClose\", 'YYYY-MM')",
-                "to_char(d.\"expectedClose\", 'YYYY-MM')", "", "1"});
-        GROUPS.put("wonMonth", new String[] {"to_char(d.\"wonAt\", 'YYYY-MM')", "to_char(d.\"wonAt\", 'YYYY-MM')", "",
+        GROUPS.put("createdMonth", new String[] {"to_char(company_day(d.\"createdAt\"), 'YYYY-MM')",
+                "to_char(company_day(d.\"createdAt\"), 'YYYY-MM')", "", "1"});
+        GROUPS.put("closeMonth", new String[] {"to_char(company_day(d.\"expectedClose\"), 'YYYY-MM')",
+                "to_char(company_day(d.\"expectedClose\"), 'YYYY-MM')", "", "1"});
+        GROUPS.put("wonMonth", new String[] {"to_char(company_day(d.\"wonAt\"), 'YYYY-MM')", "to_char(company_day(d.\"wonAt\"), 'YYYY-MM')", "",
                 "1"});
     }
 
@@ -815,6 +817,13 @@ public class CrmPipelineService {
                 throw ApiException.notFound("Source not found");
             }
             d.put("sourceId", blank(s) ? null : s);
+        }
+        if (in.containsKey("campaignId")) {
+            String c = str(in.get("campaignId"));
+            if (!blank(c) && !db.exists("CrmCampaign", c)) {
+                throw ApiException.notFound(CrmCampaignService.NOT_FOUND);
+            }
+            d.put("campaignId", blank(c) ? null : c);
         }
         if (in.containsKey("stageId") && !blank(str(in.get("stageId")))) {
             db.require("CrmStage", str(in.get("stageId")), "Stage not found");

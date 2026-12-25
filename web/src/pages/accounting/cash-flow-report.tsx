@@ -47,6 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { cn } from '@/lib/utils';
 import { date as fmtDate, money, useOrgCurrency } from '@/lib/format';
 import { exportCSV } from '@/lib/export-csv';
@@ -59,7 +60,7 @@ import {
   useBaseCurrencyDecimals,
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
-import { localDay } from '@/lib/dates';
+import { companyClock, localDay } from '@/lib/dates';
 
 const PAGE_SIZE = 50;
 
@@ -73,7 +74,7 @@ const ACCOUNT_TYPE_LABELS: Record<string, string> = {
 /** Named ranges — the ones a café manager actually asks for. */
 function presetRange(key: string): { from: string; to: string } {
   const iso = (d: Date) => localDay(d);
-  const now = new Date();
+  const now = companyClock();
   const y = now.getFullYear();
   const m = now.getMonth();
   switch (key) {
@@ -442,6 +443,7 @@ export function CashFlowReportPage() {
           value={summary?.openingBalance}
           currency={currency}
           icon={Wallet}
+          sub={ofWhichOld(summary?.oldBalances, (v) => money(v, currency, decimals))}
           loading={isLoading}
         />
         <SummaryCard

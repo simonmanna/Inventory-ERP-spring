@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
+import { dateTime } from '@/lib/format';
 
 interface Discrepancy {
   id: string; kind: string; status: string; description: string; reason: string | null; quantity: number | null;
@@ -77,7 +78,7 @@ export function OfflineDiscrepanciesPage() {
             <tbody>
               {(q.data ?? []).map((d) => (
                 <tr key={d.id} className="border-t align-top">
-                  <td className="p-2 whitespace-nowrap">{new Date(d.occurredAt ?? d.createdAt).toLocaleString()}</td>
+                  <td className="p-2 whitespace-nowrap">{dateTime(d.occurredAt ?? d.createdAt)}</td>
                   <td className="p-2">{tx(KINDS[d.kind] ?? d.kind)}</td>
                   <td className="p-2">{d.documentCode ?? d.documentType ?? '—'}</td>
                   <td className="p-2">{d.locationName ?? '—'}{d.productName ? ` · ${d.productName}` : ''}

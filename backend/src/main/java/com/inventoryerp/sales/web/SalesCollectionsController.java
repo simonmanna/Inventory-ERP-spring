@@ -36,7 +36,7 @@ public class SalesCollectionsController {
 
     private static LocalDate date(Map<String, Object> b, String k) {
         Object v = body(b).get(k);
-        return v == null || v.toString().isBlank() ? null : LocalDate.parse(v.toString().substring(0, 10));
+        return v == null || v.toString().isBlank() ? null : BusinessZone.date(v.toString());
     }
 
     @GetMapping("/worklist")
@@ -118,7 +118,7 @@ public class SalesCollectionsController {
     @RequirePermissions(Permissions.SALES__COLLECTIONS_MANAGE)
     public Map<String, Object> settle(@RequestBody(required = false) Map<String, Object> b) {
         LocalDate asOf = date(b, "asOf");
-        return Map.of("settled", svc.expirePromises(asOf == null ? LocalDate.now(BusinessZone.get()) : asOf));
+        return Map.of("settled", svc.expirePromises(asOf == null ? BusinessZone.today() : asOf));
     }
 
     @PostMapping("/statements")

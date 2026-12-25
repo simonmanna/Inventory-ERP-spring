@@ -25,6 +25,7 @@ import {
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
+import { localDay } from '@/lib/dates';
 
 const errorText = (e: any) => {
   const m = e?.response?.data?.message;
@@ -56,7 +57,7 @@ export default function RecurringEntriesPage() {
   const [editing, setEditing] = useState<RecurringTemplate | null>(null);
   const [name, setName] = useState('');
   const [frequency, setFrequency] = useState<Frequency>('monthly');
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(localDay());
   const [endDate, setEndDate] = useState('');
   const [mode, setMode] = useState<'post' | 'draft'>('post');
   const [lines, setLines] = useState<LineForm[]>([blankLine(), blankLine()]);
@@ -68,7 +69,7 @@ export default function RecurringEntriesPage() {
     setEditing(t);
     setName(t?.name ?? '');
     setFrequency(t?.frequency ?? 'monthly');
-    setStartDate(t?.startDate ?? new Date().toISOString().slice(0, 10));
+    setStartDate(t?.startDate ?? localDay());
     setEndDate(t?.endDate ?? '');
     setMode(t?.mode ?? 'post');
     setLines(t ? t.lines.map((l) => ({ accountId: l.accountId, debit: l.debit ? String(l.debit) : '', credit: l.credit ? String(l.credit) : '', description: l.description ?? '' })) : [blankLine(), blankLine()]);

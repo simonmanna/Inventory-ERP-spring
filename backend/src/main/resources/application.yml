@@ -147,6 +147,18 @@ app:
   timezone: ${APP_TIMEZONE:UTC}
   throttle:
     enabled: ${THROTTLE_ENABLED:true}
+  pos:
+    # ADR-S106: tills that take payment in other currencies. Off until the reconciliation gate of the ADR has passed
+    # on this installation; while off, till currencies cannot be set up and tills are told of none.
+    multi-currency:
+      enabled: ${POS_MULTI_CURRENCY_ENABLED:false}
+  # ADR-S108: the move from the old books. While migration is off no company can set a cut-off date, and opening balances
+  # are posted the direct way. The other two wait for a written approval (VAT already declared on old advances) and for
+  # the test with the tax authority (companies that send their invoices to EFRIS).
+  opening-balances:
+    migration-enabled: ${OPENING_BALANCE_MIGRATION_ENABLED:false}
+    declared-vat-enabled: ${OPENING_BALANCE_DECLARED_VAT_ENABLED:false}
+    efris-tested: ${OPENING_BALANCE_EFRIS_TESTED:false}
   storage:
     driver: ${STORAGE_DRIVER:local}
     local-dir: ${STORAGE_LOCAL_DIR:./var/uploads}
@@ -161,6 +173,8 @@ app:
     rental: ${ENABLE_RENTAL:false}
     repair: ${ENABLE_REPAIR:false}
     hr: ${ENABLE_HR:false}
+    # Performance & Goals (ADR-S104): an add-on of HR, deployed with it unless ENABLE_PERFORMANCE says otherwise.
+    performance: ${ENABLE_PERFORMANCE:${ENABLE_HR:false}}
     orders: ${ENABLE_ORDERS:false}
     communication: ${ENABLE_COMMUNICATION:false}
     fleet: ${ENABLE_FLEET:false}
@@ -168,6 +182,8 @@ app:
     portal: ${ENABLE_PORTAL:false}
     alerts: ${ENABLE_ALERTS:false}
     lossprevention: ${ENABLE_LOSS_PREVENTION:false}
+    # Decision Center (ADR-S107): business intelligence, simulation and predictive planning. Off until switched on.
+    decision: ${ENABLE_DECISION_CENTER:false}
   # Notification routing (ADR-S065): tell the responsible people when a catalogued event happens. false keeps the
   # settings editable and sends nothing.
   notification-routing:

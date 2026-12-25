@@ -1,5 +1,6 @@
 package com.inventoryerp.rental.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.pos.application.PosDb;
 import com.inventoryerp.pos.application.PosSql;
@@ -33,12 +34,13 @@ public class RentalReportsService {
     }
 
     private static Instant from(Map<String, String> q) {
-        return q.get("from") != null ? RentalRows.valid(RentalRows.date(q.get("from")))
+        return q.get("from") != null ? BusinessZone.from(RentalRows.valid(RentalRows.date(q.get("from"))))
                 : Instant.now().truncatedTo(ChronoUnit.MILLIS).minus(Duration.ofDays(30));
     }
 
     private static Instant to(Map<String, String> q) {
-        return q.get("to") != null ? RentalRows.valid(RentalRows.date(q.get("to"))) : Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        return q.get("to") != null ? BusinessZone.until(RentalRows.valid(RentalRows.date(q.get("to"))))
+                : Instant.now().truncatedTo(ChronoUnit.MILLIS);
     }
 
     @Transactional(readOnly = true)

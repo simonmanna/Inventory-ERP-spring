@@ -1,5 +1,6 @@
 package com.inventoryerp.invoicing.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.core.application.UomConversionService.UnitRole;
 import com.inventoryerp.core.application.UomConversionService.LineUnit;
@@ -28,7 +29,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -610,10 +610,8 @@ public class DocumentBuilderService implements RecurringDocumentWriter, Counterp
             return current;
         }
         Object issue = d.get("issueDate");
-        // issueDate holds the calendar date at midnight UTC, so its UTC year is the date's own year.
-        int year = issue == null ? java.time.LocalDate.now(com.inventoryerp.kernel.common.BusinessZone.get()).getYear()
-                : (issue instanceof java.time.Instant i ? i : EntityPatch.toInstant(String.valueOf(issue)))
-                        .atOffset(ZoneOffset.UTC).getYear();
+        int year = (issue == null ? BusinessZone.today() : issue instanceof java.time.Instant i ? BusinessZone.day(i)
+                : BusinessZone.date(String.valueOf(issue))).getYear();
         boolean credit = "credit_note".equals(d.get("type"));
         String number = gapless.next((credit ? "creditnote:" : "invoice:") + year, (credit ? "CN-" : "INV-") + year + "-",
                 6);
@@ -728,7 +726,7 @@ public class DocumentBuilderService implements RecurringDocumentWriter, Counterp
         }
         Totals totals = prepareLines(lines, "vendor_bill".equals(documentType) ? UnitRole.PURCHASE : UnitRole.SALES,
                 fiscalTaxMap(h.fiscalPositionId(), h.partnerId()));
-        int year = EntityPatch.toInstant(h.issueDate()).atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.date(h.issueDate()).getYear();
         String key;
         String prefix;
         switch (documentType) {
@@ -751,8 +749,9 @@ public class DocumentBuilderService implements RecurringDocumentWriter, Counterp
         }
         String id = UUID.randomUUID().toString();
         // Sales readiness INV-11 (owner decision 2026-11-26): a sales invoice or credit note is a draft reference until
-        // it is posted; the legal, gap-free number is taken then ({@link #numberAtPost}).
-        String number = GAPLESS_TYPES.contains(documentType)
+        // it is posted; the legal, gap-free number is taken then ({@link #numberAtPost}). An old balance never takes one:
+        // it gets the number of its opening balance entry (ADR-S108).
+        String number = GAPLESS_TYPES.contains(documentType) || source instanceof SourceRef.OpeningBalance
                 ? DRAFT_PREFIX + ("credit_note".equals(documentType) ? "CN-" : "INV-") + id.substring(0, 8).toUpperCase()
                 : sequence.next(key, prefix, 6);
         jdbc.sql("INSERT INTO \"Document\" (id, \"organizationId\", \"documentNumber\", \"documentType\", \"documentTypeId\","

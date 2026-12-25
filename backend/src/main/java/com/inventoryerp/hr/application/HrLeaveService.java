@@ -11,6 +11,7 @@ import com.inventoryerp.hr.domain.HrLeaveBalance;
 import com.inventoryerp.hr.domain.HrLeaveRequest;
 import com.inventoryerp.hr.domain.HrLeaveType;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
@@ -47,14 +48,13 @@ public class HrLeaveService {
         this.events = events;
     }
 
-    /** JS {@code new Date(y, m, d)} of the (UTC) calendar day of {@code d}. */
+    /** The company's calendar day of {@code d} as a date without a time (midnight UTC). */
     static Instant dayStart(Object d) {
-        Instant dt = HrDb.jsDate(d);
-        return dt.atOffset(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+        return BusinessZone.day(HrDb.jsDate(d)).atStartOfDay(ZoneOffset.UTC).toInstant();
     }
 
     static int year(Object instant) {
-        return ((Instant) instant).atOffset(ZoneOffset.UTC).getYear();
+        return BusinessZone.day((Instant) instant).getYear();
     }
 
     /** decimal.js {@code valueOf()} of a Prisma Decimal. */
@@ -141,7 +141,7 @@ public class HrLeaveService {
         if (!truthy(dto.get("employeeId")) || !truthy(dto.get("leaveTypeId"))) {
             throw ApiException.badRequest("employeeId and leaveTypeId are required");
         }
-        Object year = nz(dto.get("year"), LocalDate.now(ZoneOffset.UTC).getYear());
+        Object year = nz(dto.get("year"), BusinessZone.today().getYear());
         return hr.inTx(() -> {
             Map<String, Object> balance = ensureBalance(dto.get("employeeId"), dto.get("leaveTypeId"), year);
             Object delta = nz(dto.get("adjustedDays"), 0);

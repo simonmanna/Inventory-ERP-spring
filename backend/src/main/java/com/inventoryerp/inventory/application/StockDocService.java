@@ -21,6 +21,7 @@ import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -193,10 +194,7 @@ public class StockDocService {
      * for a caller who does not hold {@code inventory_valuation:read}.
      */
     private static <T> T costGuarded(T read) {
-        if (!CostVisibility.seesCost()) {
-            CostVisibility.hideCostDeep(read, CostVisibility.DOCUMENT_COST_KEYS);
-        }
-        return read;
+        return CostVisibility.guarded(read);
     }
 
     /** Who made a stock document (separation of duties): its performer / reporter and its creator. */
@@ -583,11 +581,11 @@ public class StockDocService {
         }
         if (q.from() != null) {
             sb.append(" AND ").append(a).append("\"").append(dateField).append("\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.from())));
+            params.add(SqlRows.ts(BusinessZone.from(EntityPatch.toInstant(q.from()))));
         }
         if (q.to() != null) {
-            Instant to = q.to().length() <= 10 ? EntityPatch.toInstant(q.to()).plusMillis(86_400_000L)
-                    : EntityPatch.toInstant(q.to());
+            Instant at = EntityPatch.toInstant(q.to());
+            Instant to = q.to().length() <= 10 ? BusinessZone.end(BusinessZone.day(at)) : at;
             sb.append(" AND ").append(a).append("\"").append(dateField).append("\" < ?");
             params.add(SqlRows.ts(to));
         }
@@ -649,6 +647,7 @@ public class StockDocService {
             if (pre == null) {
                 throw ApiException.notFound("Adjustment not found");
             }
+            scope.assertAllowed(str(pre, "locationId")); // before the gate: it would raise an approval request
             BigDecimal magnitude = BigDecimal.ZERO;
             List<Map<String, Object>> preItems = items("StockAdjustmentItem", StockAdjustmentItem.class, "adjId", id);
             for (Map<String, Object> it : preItems) {
@@ -669,9 +668,6 @@ public class StockDocService {
         Map<String, Object> doc = adjustment(id);
         if (doc == null) {
             throw ApiException.notFound("Adjustment not found");
-        }
-        if (!embedded) {
-            scope.assertAllowed(str(doc, "locationId"));
         }
         if (doc.get("postedAt") != null) {
             throw ApiException.badRequest("Document already posted");
@@ -1332,8 +1328,9 @@ public class StockDocService {
         String reason = in.lossReason() == null ? "" : in.lossReason().trim();
         if (reason.isEmpty()) {
             throw ApiException.badRequest("Give a reason (lossReason) for the damaged or short goods of " + code
-                    + ": their value " + JsNumbers.dec(Money.round(cumulative, 2)) + " is above the approval threshold "
-                    + JsNumbers.dec(threshold));
+                    + (CostVisibility.seesCost() ? ": their value " + JsNumbers.dec(Money.round(cumulative, 2))
+                            + " is above the approval threshold " + JsNumbers.dec(threshold)
+                            : ": their value is above the approval threshold"));
         }
         String id = str(doc, "id");
         Map<String, Object> snapshot = Obj.of("amount", JsNumbers.js(Money.round(cumulative, 2)), "receiptAmount",

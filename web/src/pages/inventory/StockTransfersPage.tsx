@@ -32,10 +32,12 @@ import {
 import { useAuthStore } from '@/stores/auth.store';
 import { tx } from '@/lib/i18n/tx';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
+import { scanInto } from '@/features/inventory/scan-lines';
+import { LotField } from '@/features/inventory/lot-field';
 import { VariantSelect } from '@/features/products/variant-select';
 import { GatePassPanel } from '@/features/gate-pass/GatePassPanel';
 
-interface Product { id: string; code: string; name: string }
+interface Product { id: string; code: string; name: string; batchTracking?: boolean }
 
 interface TransferLine {
   /** Stable row identity: React keys must survive removing a line above. */
@@ -46,6 +48,8 @@ interface TransferLine {
   productName: string;
   quantity: number;
   distStrategy: string;
+  /** The lot to take, with the Manual strategy. */
+  batchNumber: string;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -72,7 +76,7 @@ const outstanding = (it: StockTransfer['items'][number]) =>
 type ReceiveRow = { itemId: string; productName: string; open: number; received: string; damaged: string; short: string };
 
 let lineSeq = 0;
-const newLine = (): TransferLine => ({ uid: `line-${++lineSeq}`, productId: '', productName: '', quantity: 1, distStrategy: 'FEFO' });
+const newLine = (): TransferLine => ({ uid: `line-${++lineSeq}`, productId: '', productName: '', quantity: 1, distStrategy: 'FEFO', batchNumber: '' });
 
 const STATUS_FILTERS = ['pending', 'approved', 'in_transit', 'partially_received', 'completed', 'cancelled', 'reversed'];
 
@@ -155,17 +159,12 @@ export function StockTransfersPage() {
   const pickProduct = (uid: string, productId: string) => {
     const p = products.get(productId);
     if (!p) return;
-    updateLine(uid, { productId, variantId: null, productName: p.name });
+    updateLine(uid, { productId, variantId: null, productName: p.name, batchNumber: '' });
   };
 
-  /** IIP E4: a scanned product fills the first empty line, or a new one. */
-  const addScanned = (hit: ScannedProduct) => {
-    const patch = { productId: hit.productId, variantId: hit.variantId ?? null,
-      productName: hit.product?.name ?? hit.productId };
-    const open = lines.find((l) => !l.productId);
-    if (open) updateLine(open.uid, patch);
-    else setLines((cur) => [...cur, { ...newLine(), ...patch }]);
-  };
+  /** IIP E4: a scanned product fills the first empty line, or a new one; a pack barcode brings its pack quantity. */
+  const addScanned = (hit: ScannedProduct) =>
+    setLines((cur) => scanInto(cur, hit, newLine, { productName: hit.product?.name ?? hit.productId, batchNumber: '' }));
 
   const confirmTransfer = () => {
     if (!confirming) return;
@@ -182,6 +181,7 @@ export function StockTransfersPage() {
         ...(l.variantId ? { variantId: l.variantId } : {}),
         qtyRequested: l.quantity,
         distStrategy: l.distStrategy,
+        ...(l.distStrategy === 'MANUAL' && l.batchNumber ? { batchNumber: l.batchNumber } : {}),
       }));
     createTransfer.mutate(
       { fromLocationId: fromLocId, toLocationId: toLocId, responsibleById: responsibleId, approvedById: approvedId, mode, items, notes: notes || undefined },
@@ -366,7 +366,10 @@ export function StockTransfersPage() {
                 <label className="text-sm font-medium">{tx('From Location')}</label>
                 <SearchableSelect
                   value={fromLocId}
-                  onValueChange={setFromLocId}
+                  onValueChange={(v) => {
+                    setFromLocId(v);
+                    setLines((cur) => cur.map((l) => ({ ...l, batchNumber: '' }))); // a lot belongs to its location
+                  }}
                   options={locationOptions}
                   footer={locations.footer}
                   placeholder={tx('Select source')}
@@ -452,12 +455,12 @@ export function StockTransfersPage() {
                           <VariantSelect
                             productId={ln.productId || null}
                             value={ln.variantId}
-                            onChange={(v) => updateLine(ln.uid, { variantId: v })}
+                            onChange={(v) => updateLine(ln.uid, { variantId: v, batchNumber: '' })}
                           />
                         </td>
                         <td className="px-2 py-1">
                           <Input
-                            type="number" min="1" className="h-7 w-24 text-right"
+                            type="number" min="0" step="any" inputMode="decimal" className="h-7 w-24 text-right"
                             value={ln.quantity}
                             onChange={(e) => updateLine(ln.uid, { quantity: Number(e.target.value) })}
                           />
@@ -471,6 +474,10 @@ export function StockTransfersPage() {
                               <SelectItem value="MANUAL">{tx('Manual')}</SelectItem>
                             </SelectContent>
                           </Select>
+                          {ln.distStrategy === 'MANUAL' && ln.productId && fromLocId && (
+                            <LotField className="mt-1 h-7" productId={ln.productId} variantId={ln.variantId} locationId={fromLocId}
+                              value={ln.batchNumber} onChange={(batchNumber) => updateLine(ln.uid, { batchNumber })} />
+                          )}
                         </td>
                         <td className="px-2 py-1">
                           <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setLines(lines.filter((x) => x.uid !== ln.uid))}>

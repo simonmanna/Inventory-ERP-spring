@@ -61,7 +61,7 @@ public class QualityCapaService {
     }
 
     private static LocalDate today() {
-        return LocalDate.now(BusinessZone.get());
+        return BusinessZone.today();
     }
 
     private static final String SELECT = """

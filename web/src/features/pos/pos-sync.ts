@@ -11,6 +11,8 @@ import type { SyncOp } from '@/lib/offline/types';
 import { syncEngineFor } from '@/lib/offline/web';
 import { useAuthStore } from '@/stores/auth.store';
 import { OfflineSessions } from '@/lib/offline/session';
+import { dateAs } from '@/lib/format';
+import { tx } from '@/lib/i18n/tx';
 import { usePosAuthStore, type PosAuthUser } from './pos-auth.store';
 import {
   NeedsConnectionError, openOfflineShifts, opFor, RecordedOfflineError, recordOffline, resolveForRest,
@@ -61,13 +63,12 @@ export async function offlineStaff(): Promise<Array<{ id: string; firstName: str
     .sort((a, b) => a.firstName.localeCompare(b.firstName));
 }
 
-const LOGIN_MESSAGES: Record<string, string> = {
-  wrong_pin: 'Invalid PIN',
-  locked: 'Too many wrong PINs on this device. Try again later.',
-  inactive: 'This user cannot use the POS.',
-  no_pin: 'This user has no POS PIN.',
-  unknown_user: 'This user is not on this device yet. Connect to sync.',
-};
+const loginMessage = (reason: string): string => ({
+  locked: tx('Too many wrong PINs on this device. Try again later.'),
+  inactive: tx('This user cannot use the POS.'),
+  no_pin: tx('This user has no POS PIN.'),
+  unknown_user: tx('This user is not on this device yet. Connect to sync.'),
+})[reason] ?? tx('Invalid PIN');
 
 /** PIN login against the synced staff list (ADR-S083 S2/C4). `message` null = not a registered device. */
 export async function offlinePinLogin(userId: string, pin: string):
@@ -76,8 +77,8 @@ export async function offlinePinLogin(userId: string, pin: string):
   if (!engine) return { ok: false, message: null };
   const r = await sessionsFor(engine).login(userId, pin);
   if (!r.ok) {
-    const until = r.reason === 'locked' && r.lockedUntil ? ` (until ${new Date(r.lockedUntil).toLocaleTimeString()})` : '';
-    return { ok: false, message: (LOGIN_MESSAGES[r.reason] ?? 'Invalid PIN') + until };
+    const until = r.reason === 'locked' && r.lockedUntil ? ` (${tx('until {{time}}', { time: dateAs(r.lockedUntil, { timeStyle: 'medium' }) })})` : '';
+    return { ok: false, message: loginMessage(r.reason) + until };
   }
   const staff = await engine.store.getRow<{ firstName?: string; lastName?: string | null; email?: string }>('staff', userId);
   return { ok: true, user: { userId, firstName: staff?.firstName ?? r.session.displayName, lastName: staff?.lastName ?? null,
@@ -91,7 +92,7 @@ async function requireLiveOfflineSession(engine: SyncEngine): Promise<void> {
   const s = sessionsFor(engine);
   if (!(await s.active())) {
     usePosAuthStore.setState({ user: null, error: null });
-    throw asRejection(new NeedsConnectionError('Your offline session timed out. Sign in with your PIN again.'));
+    throw asRejection(new NeedsConnectionError(tx('Your offline session timed out. Sign in with your PIN again.')));
   }
   await s.touch();
 }
@@ -112,10 +113,10 @@ export async function routePosWrite(endpoint: string, body: Record<string, unkno
   if (!serverUnreachable() && resolved) return resolved;
   if (!opFor(endpoint, body)) {
     if (resolved) return resolved; // no offline form: REST fails as it always did
-    throw asRejection(new NeedsConnectionError('This uses work recorded offline that has not synced yet. Sync first.'));
+    throw asRejection(new NeedsConnectionError(tx('This uses work recorded offline that has not synced yet. Sync first.')));
   }
   const actor = posActorId();
-  if (!actor) throw asRejection(new NeedsConnectionError('Sign in before recording offline.'));
+  if (!actor) throw asRejection(new NeedsConnectionError(tx('Sign in before recording offline.')));
   await requireLiveOfflineSession(engine);
   let op: SyncOp;
   try {

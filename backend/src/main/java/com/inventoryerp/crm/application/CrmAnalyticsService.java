@@ -6,11 +6,11 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
-import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -82,11 +82,11 @@ public class CrmAnalyticsService {
                 + " ('won', 'lost')");
         if (from != null && !from.isEmpty()) {
             where.append(" AND \"updatedAt\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(from)));
+            params.add(SqlRows.ts(BusinessZone.from(EntityPatch.toInstant(from))));
         }
         if (to != null && !to.isEmpty()) {
             where.append(" AND \"updatedAt\" <= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(to)));
+            params.add(SqlRows.ts(BusinessZone.until(EntityPatch.toInstant(to))));
         }
         where.append(CrmDealQuery.visibleSql(DEAL, params));
         long won = 0;
@@ -113,25 +113,24 @@ public class CrmAnalyticsService {
     public List<Map<String, Object>> getForecast(Double months) {
         double m = months == null ? 3 : months;
         double limit = Double.isNaN(m) ? Double.NaN : Math.min(12, Math.max(1, m));
-        ZonedDateTime now = ZonedDateTime.now(BusinessZone.get());
-        Instant nowInstant = now.toInstant();
-        Instant horizon = Double.isNaN(limit) ? null : now.withDayOfMonth(1).toLocalDate()
-                .plusMonths((long) Math.floor(limit)).atStartOfDay(BusinessZone.get()).toInstant();
+        LocalDate today = BusinessZone.today();
+        LocalDate horizon = Double.isNaN(limit) ? null : today.withDayOfMonth(1).plusMonths((long) Math.floor(limit));
         Map<String, BigDecimal> buckets = new LinkedHashMap<>();
         for (int i = 0; i < limit; i++) {
-            buckets.put(now.getYear() + "-" + pad(now.getMonthValue() + i), BigDecimal.ZERO);
+            buckets.put(today.getYear() + "-" + pad(today.getMonthValue() + i), BigDecimal.ZERO);
         }
         List<Object> params = new ArrayList<>(List.of(org()));
         String vis = CrmDealQuery.visibleSql(DEAL, params);
         for (Map<String, Object> d : jdbc.sql("SELECT amount, \"expectedClose\" FROM \"Deal\" WHERE \"organizationId\" = ?"
                 + " AND \"deletedAt\" IS NULL AND " + OPEN + " AND \"expectedClose\" IS NOT NULL" + vis).params(params)
                 .query().listOfRows()) {
-            Instant close = ((Timestamp) d.get("expectedClose")).toLocalDateTime().toInstant(ZoneOffset.UTC);
-            if (close.isBefore(nowInstant) || (horizon != null && !close.isBefore(horizon))) {
+            // a deal expected to close today is still open all day
+            LocalDate close = BusinessZone.day(((Timestamp) d.get("expectedClose")).toLocalDateTime()
+                    .toInstant(ZoneOffset.UTC));
+            if (close.isBefore(today) || (horizon != null && !close.isBefore(horizon))) {
                 continue;
             }
-            ZonedDateTime local = close.atZone(BusinessZone.get());
-            String key = local.getYear() + "-" + pad(local.getMonthValue());
+            String key = close.getYear() + "-" + pad(close.getMonthValue());
             buckets.put(key, buckets.getOrDefault(key, BigDecimal.ZERO).add(num(d.get("amount"))));
         }
         List<Map<String, Object>> out = new ArrayList<>();
@@ -173,8 +172,8 @@ public class CrmAnalyticsService {
     public Map<String, Object> getPartner360(String partnerId) {
         Map<String, Object> completed = jdbc.sql("SELECT count(*) AS n, SUM(\"totalAmount\") AS total, MAX(\"issueDate\")"
                 + " AS last FROM \"Document\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? AND status::text IN"
-                + " ('posted', 'paid') AND \"documentType\"::text IN ('sales_invoice', 'proforma_invoice')")
-                .params(org(), partnerId).query().singleRow();
+                + " ('posted', 'paid') AND \"documentType\"::text IN ('sales_invoice', 'proforma_invoice') AND "
+                + OpeningDocument.not("\"Document\"")).params(org(), partnerId).query().singleRow();
         Object receivable = jdbc.sql("SELECT SUM(\"amountResidual\") AS total FROM \"Document\" WHERE \"organizationId\" = ? AND"
                 + " \"partnerId\" = ? AND status = 'posted' AND \"paymentStatus\"::text IN ('not_paid', 'partial')")
                 .params(org(), partnerId).query().listOfRows().getFirst().get("total");

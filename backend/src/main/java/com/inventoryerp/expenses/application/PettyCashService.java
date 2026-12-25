@@ -2,6 +2,7 @@ package com.inventoryerp.expenses.application;
 
 import com.inventoryerp.accounting.application.AccountResolverService;
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.accounting.application.LedgerQueries;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
@@ -158,7 +159,8 @@ public class PettyCashService {
 
     /**
      * Ledger statement of a fund between two dates (inclusive, default the current month): opening balance, one row
-     * per journal line with its running balance, closing balance.
+     * per journal line with its running balance, closing balance. What the fund held at the cut-off date (ADR-S108) is
+     * part of the opening balance, also when it was entered in the period; {@code oldBalances} then says how much.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> statement(String id, String from, String to) {
@@ -175,12 +177,18 @@ public class PettyCashService {
         String ccy = held != null ? held.currency() : null;
         String units = ccy == null ? "l.\"baseDebit\" - l.\"baseCredit\""
                 : "CASE WHEN upper(l.\"currencyId\") = :ccy THEN l.debit - l.credit ELSE 0 END";
-        BigDecimal[] opening = jdbc.sql("SELECT COALESCE(SUM(" + units + "), 0) AS u, COALESCE(SUM(l.\"baseDebit\" -"
+        String sums = "SELECT COALESCE(SUM(" + units + "), 0) AS u, COALESCE(SUM(l.\"baseDebit\" -"
                 + " l.\"baseCredit\"), 0) AS b FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id = l.\"journalEntryId\""
                 + " WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acc AND e.status IN ('posted', 'reversed') AND"
-                + " e.\"postingDate\" < :s").param("org", org()).param("acc", acc).param("s", s)
+                + " e.\"postingDate\"";
+        BigDecimal[] before = jdbc.sql(sums + " < :s").param("org", org()).param("acc", acc).param("s", s)
                 .params(ccy == null ? Map.of() : Map.of("ccy", ccy))
                 .query((rs, n) -> new BigDecimal[] {rs.getBigDecimal("u"), rs.getBigDecimal("b")}).single();
+        BigDecimal[] old = jdbc.sql(sums + " >= :s AND e.\"postingDate\" < :e" + LedgerQueries.OLD_BALANCES)
+                .param("org", org()).param("acc", acc).param("s", s).param("e", e)
+                .params(ccy == null ? Map.of() : Map.of("ccy", ccy))
+                .query((rs, n) -> new BigDecimal[] {rs.getBigDecimal("u"), rs.getBigDecimal("b")}).single();
+        BigDecimal[] opening = {before[0].add(old[0]), before[1].add(old[1])};
         BigDecimal running = opening[0];
         BigDecimal runningBase = opening[1];
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -188,8 +196,10 @@ public class PettyCashService {
                 + " e.\"sourceType\", e.\"sourceId\", l.debit, l.credit, l.\"baseDebit\", l.\"baseCredit\","
                 + " upper(l.\"currencyId\") AS ccy FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
                 + " l.\"journalEntryId\" WHERE l.\"organizationId\" = :org AND l.\"accountId\" = :acc AND e.status IN"
-                + " ('posted', 'reversed') AND e.\"postingDate\" >= :s AND e.\"postingDate\" < :e ORDER BY"
-                + " e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"").param("org", org()).param("acc", acc)
+                + " ('posted', 'reversed') AND e.\"postingDate\" >= :s AND e.\"postingDate\" < :e"
+                + LedgerQueries.MOVEMENTS
+                + " ORDER BY e.\"postingDate\", e.\"createdAt\", l.\"lineNumber\"").param("org", org())
+                .param("acc", acc)
                 .param("s", s).param("e", e))) {
             BigDecimal bd = Money.dec(l.get("baseDebit"));
             BigDecimal bc = Money.dec(l.get("baseCredit"));
@@ -224,6 +234,9 @@ public class PettyCashService {
         Map<String, Object> out = Obj.of("fundId", id, "name", f.get("name"), "from", start.toString(), "to",
                 end.toString(), "currencyCode", ccy != null ? ccy : posting.baseCurrency(), "openingBalance",
                 JsNumbers.js(opening[0]), "lines", rows, "closingBalance", JsNumbers.js(running));
+        if (old[0].signum() != 0 || old[1].signum() != 0) {
+            out.put("oldBalances", JsNumbers.js(old[0]));
+        }
         out.put("openingBaseBalance", JsNumbers.js(opening[1]));
         out.put("closingBaseBalance", JsNumbers.js(runningBase));
         return out;

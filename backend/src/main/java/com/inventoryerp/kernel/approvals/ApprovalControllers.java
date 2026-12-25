@@ -1,12 +1,17 @@
 package com.inventoryerp.kernel.approvals;
 
+import com.inventoryerp.kernel.approvals.ApprovalDelegationService.DelegationInput;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.shared.validation.OneOf;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +44,7 @@ public final class ApprovalControllers {
             BigDecimal maxAmount,
             String branchId,
             String departmentId,
-            @OneOf({"permission", "department_manager", "user", "role"}) String approverScope,
+            @OneOf({"permission", "department_manager", "line_manager", "user", "role"}) String approverScope,
             Map<String, Object> conditions,
             List<String> approverUserIds,
             List<String> approverRoleIds) {
@@ -91,23 +96,33 @@ public final class ApprovalControllers {
             Map<String, Object> snapshot,
             String requesterId) {}
 
-    /** {@code RequestApprovalDto}. */
-    public record RequestApprovalRequest(
-            @NotNull(message = "must be a string") String entityType,
-            @NotNull(message = "must be a string") String entityId,
-            Map<String, Object> snapshot,
-            String policyId) {}
+    /** Body of {@code POST /approvals/delegations}; without {@code userId} the caller delegates their own approvals. */
+    public record DelegationRequest(
+            String userId,
+            @NotBlank(message = "should not be empty") String delegateId,
+            @NotNull(message = "must be a date") LocalDate startDate,
+            @NotNull(message = "must be a date") LocalDate endDate,
+            @NotEmpty(message = "should not be empty") List<@NotBlank(message = "should not be empty") String> entityTypes,
+            @NotBlank(message = "should not be empty") @Size(max = 500, message = "must be shorter than or equal to 500"
+                    + " characters") String reason) {}
 
+    /**
+     * The approval hub. There is no route to file a request (deviation from Nest, owner decision 2026-12-20): a document
+     * files its own through {@link ApprovalsService#requestApproval}, with the figures it really has.
+     */
     @RestController
     @RequestMapping("/approvals")
     @Validated
     public static class ApprovalsController {
         private final ApprovalsService approvals;
         private final ApprovalHubService hub;
+        private final ApprovalDelegationService delegations;
 
-        public ApprovalsController(ApprovalsService approvals, ApprovalHubService hub) {
+        public ApprovalsController(ApprovalsService approvals, ApprovalHubService hub,
+                ApprovalDelegationService delegations) {
             this.approvals = approvals;
             this.hub = hub;
+            this.delegations = delegations;
         }
 
         /** Approval hub inbox (ADR-S061); {@code scope=all} needs approvals:read. */
@@ -127,34 +142,58 @@ public final class ApprovalControllers {
             return hub.summary();
         }
 
-        /** One request with every stage, assignees, decisions and document details. */
+        /** One request with every stage, assignees, decisions and document details; 404 unless the caller may read it. */
         @GetMapping("/{id}/timeline")
         public Map<String, Object> timeline(@PathVariable String id) {
             return hub.timeline(id);
         }
 
+        /** The newest requests the caller may read. */
         @GetMapping
         public List<Map<String, Object>> list(
                 @RequestParam(required = false) @OneOf({"pending", "approved", "rejected", "cancelled"}) String status,
                 @RequestParam(required = false) String entityType) {
-            return approvals.list(status, entityType);
+            return hub.list(status, entityType);
         }
 
         @GetMapping("/{id}")
         public Map<String, Object> findOne(@PathVariable String id) {
-            return approvals.findOne(id);
-        }
-
-        @PostMapping("/request")
-        @ResponseStatus(HttpStatus.CREATED)
-        public Map<String, Object> request(@Valid @RequestBody RequestApprovalRequest dto) {
-            return approvals.requestApproval(dto.entityType(), dto.entityId(), dto.snapshot(), dto.policyId());
+            return hub.findOne(id);
         }
 
         @PostMapping("/{id}/decide")
         @ResponseStatus(HttpStatus.CREATED)
         public Map<String, Object> decide(@PathVariable String id, @Valid @RequestBody DecideRequest dto) {
             return approvals.decide(id, dto.status(), dto.comment());
+        }
+
+        /**
+         * Delegations (ADR-S104, APR-8) the caller gave and received; {@code scope=all} needs approvals:manage. People
+         * delegate their own approvals; the service asks for approvals:manage when it is about somebody else.
+         */
+        @GetMapping("/delegations")
+        public List<Map<String, Object>> delegations(
+                @RequestParam(required = false) @OneOf({"mine", "all"}) String scope) {
+            return delegations.list("all".equals(scope));
+        }
+
+        /** Document types that can be delegated, and the people to choose from. */
+        @GetMapping("/delegations/options")
+        public Map<String, Object> delegationOptions(@RequestParam(required = false) String search) {
+            return delegations.options(search);
+        }
+
+        @PostMapping("/delegations")
+        @ResponseStatus(HttpStatus.CREATED)
+        public Map<String, Object> delegate(@Valid @RequestBody DelegationRequest dto) {
+            return delegations.create(new DelegationInput(dto.userId(), dto.delegateId(), dto.startDate(), dto.endDate(),
+                    dto.entityTypes(), dto.reason()));
+        }
+
+        @PostMapping("/delegations/{id}/end")
+        @ResponseStatus(HttpStatus.OK)
+        public Map<String, Object> endDelegation(@PathVariable String id) {
+            return delegations.end(id);
         }
     }
 

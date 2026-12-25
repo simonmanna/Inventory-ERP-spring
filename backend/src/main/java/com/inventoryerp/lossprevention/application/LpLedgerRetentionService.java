@@ -1,9 +1,9 @@
 package com.inventoryerp.lossprevention.application;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,7 +41,7 @@ public class LpLedgerRetentionService {
         this.tx = new TransactionTemplate(txm);
     }
 
-    /** For tests: the clock that decides today. */
+    /** For tests: the clock that decides today (in the company's zone, like the business date of an event). */
     void useClock(Clock clock) {
         this.clock = clock;
     }
@@ -52,7 +52,7 @@ public class LpLedgerRetentionService {
     }
 
     private LocalDate today() {
-        return LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        return LocalDate.now(clock.withZone(BusinessZone.get()));
     }
 
     /** The first business date kept for a branch of the current organization ({@code null}: everything). */

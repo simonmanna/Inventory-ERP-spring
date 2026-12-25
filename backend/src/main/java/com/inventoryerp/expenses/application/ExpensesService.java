@@ -13,6 +13,7 @@ import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Money;
 import com.inventoryerp.kernel.common.Obj;
@@ -273,12 +274,12 @@ public class ExpensesService {
             params.add(q.get("paymentType"));
         }
         if (notBlank(q.get("dateFrom"))) {
-            where.append(" AND \"expenseDate\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.get("dateFrom"))));
+            where.append(" AND company_day(\"expenseDate\") >= ?");
+            params.add(BusinessZone.date(q.get("dateFrom")));
         }
         if (notBlank(q.get("dateTo"))) {
-            where.append(" AND \"expenseDate\" <= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(q.get("dateTo") + "T23:59:59.999Z")));
+            where.append(" AND company_day(\"expenseDate\") <= ?");
+            params.add(BusinessZone.date(q.get("dateTo")));
         }
         if (notBlank(q.get("search"))) {
             String like = "%" + BaseCrudService.escapeLike(q.get("search")) + "%";
@@ -341,12 +342,12 @@ public class ExpensesService {
         StringBuilder where = new StringBuilder(" \"organizationId\" = ? AND \"deletedAt\" IS NULL"
                 + " AND status NOT IN ('VOID', 'CANCELLED', 'REJECTED')");
         if (notBlank(dateFrom)) {
-            where.append(" AND \"expenseDate\" >= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(dateFrom)));
+            where.append(" AND company_day(\"expenseDate\") >= ?");
+            params.add(BusinessZone.date(dateFrom));
         }
         if (notBlank(dateTo)) {
-            where.append(" AND \"expenseDate\" <= ?");
-            params.add(SqlRows.ts(EntityPatch.toInstant(dateTo + "T23:59:59.999Z")));
+            where.append(" AND company_day(\"expenseDate\") <= ?");
+            params.add(BusinessZone.date(dateTo));
         }
         // EXP-R5: money summed as BigDecimal (was double)
         BigDecimal grand = BigDecimal.ZERO;
@@ -612,7 +613,7 @@ public class ExpensesService {
     /** Inserts the expense row (+ audit); returns {@code [id, expenseCode]}. */
     private String[] insertExpense(CreateInput dto, String actorId, boolean isCash, String approvedById,
             Map<String, Object> category) {
-        int year = EntityPatch.toInstant(dto.expenseDate()).atOffset(ZoneOffset.UTC).getYear();
+        int year = BusinessZone.date(dto.expenseDate()).getYear();
         String code = sequence.next("expense:" + year, "EXP-", 5);
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Expense\" (id, \"organizationId\", \"expenseCode\", title, description, amount, status,"
@@ -1662,7 +1663,7 @@ public class ExpensesService {
         }
         if (EntityPatch.present("prepaidStart", d.prepaidStart())) {
             set.put("prepaidStart", blankToNull(d.prepaidStart()) == null ? null
-                    : java.sql.Date.valueOf(java.time.LocalDate.parse(d.prepaidStart().substring(0, 10))));
+                    : java.sql.Date.valueOf(BusinessZone.date(d.prepaidStart())));
         }
         if (EntityPatch.present("exchangeRate", d.exchangeRate())) {
             set.put("exchangeRate", d.exchangeRate());

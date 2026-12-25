@@ -2,10 +2,12 @@ package com.inventoryerp.inventory.application;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
 import com.inventoryerp.accounting.application.InventoryValuationService;
+import com.inventoryerp.accounting.application.OpeningEntries;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingRequest.Line;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.accounting.application.TenderAccount;
+import com.inventoryerp.accounting.application.TreasuryGuards;
 import com.inventoryerp.inventory.application.CostResolver.Layer;
 import com.inventoryerp.inventory.application.CostResolver.ProductCost;
 import com.inventoryerp.inventory.application.CostResolver.Quant;
@@ -278,33 +280,50 @@ public class StockPostingService {
                 postingKey != null ? postingKey : "receipt_voucher:" + sourceType + ":" + sourceId, lines));
     }
 
-    /** Settle a purchase against cash/bank: Dr AP / Cr Cash|Bank. */
-    public Map<String, Object> postPurchasePayment(String cashSessionId, String partnerId, BigDecimal amount,
-            String method, Instant date, String sourceType, String sourceId, String description, String postingKey) {
-        return postPurchasePayment(cashSessionId, partnerId, amount, method, date, sourceType, sourceId, description,
-                postingKey, null, null);
-    }
-
     /**
-     * As above; a foreign PO's payment tags its AP line with the PO currency and the amount paid in it, so it settles
-     * the currency balance the receipt voucher raised and FX revaluation sees it as paid (review 2026-11-15, G-1 / P-4).
+     * The account a purchase payment leaves: the drawer of the register shift for cash, else {@code accountId}, else the
+     * account mapped for the method. Outside a shift it is never a register's drawer, as for a supplier payment.
      */
-    public Map<String, Object> postPurchasePayment(String cashSessionId, String partnerId, BigDecimal amount,
-            String method, Instant date, String sourceType, String sourceId, String description, String postingKey,
-            String currencyCode, BigDecimal foreignAmount) {
-        if (amount.signum() <= 0) {
-            return null;
+    public String purchasePaymentAccount(String method, String accountId, String cashSessionId) {
+        String org = TenantContext.organizationId();
+        String funds = TenderAccount.resolve(jdbc, determination, org, method, accountId, cashSessionId).accountId();
+        if (cashSessionId == null) {
+            TreasuryGuards.assertNotDrawerAccount(jdbc, org, funds, "A supplier payment");
         }
-        return postPurchasePayment(cashSessionId, partnerId, amount, method, date, sourceType, sourceId, description,
-                postingKey, currencyCode, foreignAmount, amount, null);
+        return funds;
     }
 
     /**
-     * FX-3: as above, the AP line relieving {@code amount} (carrying value) and the functional funds paying
-     * {@code cashAmount} (payment-date value); the difference is realised FX on the designated FX accounts and the rate
-     * is snapshotted on the entry.
+     * The bank accounts and mobile-money wallets {@link #purchasePaymentAccount} accepts by name, for the picker of the
+     * payment screen: id, code, name, accountType ({@code bank} serves transfers and cheques) and isDefault (used when
+     * no account is named). In the company's currency; no AR / AP control account and no register drawer.
      */
-    public Map<String, Object> postPurchasePayment(String cashSessionId, String partnerId, BigDecimal amount,
+    public List<Map<String, Object>> purchasePaymentAccounts() {
+        String org = TenantContext.organizationId();
+        List<Map<String, Object>> accounts = SqlRows.list(jdbc.sql("SELECT a.id, a.code, a.name, c.key AS \"accountType\""
+                + " FROM \"Account\" a JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" JOIN \"Organization\" o"
+                + " ON o.id = a.\"organizationId\" WHERE a.\"organizationId\" = ? AND c.key IN ('bank', 'mobile_money')"
+                + " AND a.\"isPostable\" AND a.\"isActive\" AND a.\"deletedAt\" IS NULL AND a.\"deprecatedAt\" IS NULL"
+                + " AND coalesce(a.\"controlAccountType\"::text, '') NOT IN ('ar', 'ap') AND (a.\"currencyId\" IS NULL"
+                + " OR a.\"currencyId\" = o.\"currencyCode\") AND NOT EXISTS (SELECT 1 FROM \"CashRegister\" r WHERE"
+                + " r.\"organizationId\" = a.\"organizationId\" AND r.\"defaultAccountId\" = a.id AND r.\"deletedAt\" IS"
+                + " NULL) ORDER BY a.\"sortOrder\", a.code").param(org));
+        String bank = determination.mappedOptional("default_bank");
+        String wallet = determination.mappedOptional("mobile_money");
+        for (Map<String, Object> a : accounts) {
+            a.put("isDefault", a.get("id").equals("bank".equals(a.get("accountType")) ? bank : wallet));
+        }
+        return accounts;
+    }
+
+    /**
+     * Settle a purchase: Dr AP / Cr {@code funds} (from {@link #purchasePaymentAccount}). A foreign PO's payment tags its
+     * AP line with the PO currency and the amount paid in it, so it settles the currency balance the receipt voucher
+     * raised and FX revaluation sees it as paid (review 2026-11-15, G-1 / P-4). FX-3: the AP line relieves
+     * {@code amount} (carrying value) and the functional funds pay {@code cashAmount} (payment-date value); the
+     * difference is realised FX on the designated FX accounts and the rate is snapshotted on the entry.
+     */
+    public Map<String, Object> postPurchasePayment(String funds, String partnerId, BigDecimal amount,
             String method, Instant date, String sourceType, String sourceId, String description, String postingKey,
             String currencyCode, BigDecimal foreignAmount, BigDecimal cashAmount,
             com.inventoryerp.accounting.application.CurrencyService.Resolution rate) {
@@ -312,8 +331,6 @@ public class StockPostingService {
             return null;
         }
         String apAccount = determination.payableAccount(partnerPayable(partnerId));
-        String funds = TenderAccount.resolve(jdbc, determination, TenantContext.organizationId(), method, null,
-                cashSessionId).accountId();
         String label = description != null ? description : "Purchase payment";
         String v = JsNumbers.dec(amount);
         Line ap = new Line(apAccount, v, null, partnerId, label, null, null, null);
@@ -561,9 +578,16 @@ public class StockPostingService {
         if (delta.signum() == 0 || totalValue.signum() <= 0) {
             return;
         }
-        List<Line> lines = stamp(adjustmentLines(productId, delta.signum() > 0, totalValue, opening, reason),
-                productId, locationId);
-        post("ADJ", date, description != null ? description : "Stock adjustment", sourceType, sourceId, null, lines);
+        boolean gain = delta.signum() > 0;
+        List<Line> lines = adjustmentLines(productId, gain, totalValue, opening ? null : reason);
+        String text = description != null ? description : "Stock adjustment";
+        if (!opening) {
+            post("ADJ", date, text, sourceType, sourceId, null, stamp(lines, productId, locationId));
+            return;
+        }
+        OpeningEntries.Target target = openings.target("ADJ");
+        openings.post(target, PostingRequest.of(target.journalCode(), date, text, sourceType, sourceId, null,
+                stamp(openingLines(lines, gain, target.equityAccountId()), productId, locationId)));
     }
 
     /**
@@ -586,9 +610,8 @@ public class StockPostingService {
         };
     }
 
-    /** The journal lines of a count / adjustment variance (rule, else mappings; reason account; opening: equity). */
-    private List<Line> adjustmentLines(String productId, boolean gain, BigDecimal totalValue, boolean opening,
-            String reason) {
+    /** The journal lines of a count / adjustment variance (rule, else mappings; reason account). */
+    private List<Line> adjustmentLines(String productId, boolean gain, BigDecimal totalValue, String reason) {
         List<Line> lines = resolveLines(gain ? "ADJUSTMENT_GAIN" : "ADJUSTMENT_LOSS", productId, totalValue);
         if (lines == null) {
             String sv = determination.mapped("stock_valuation");
@@ -599,26 +622,33 @@ public class StockPostingService {
                     : List.of(Line.debit(determination.mapped("stock_adjustment_expense"), v, "Stock variance loss"),
                             Line.credit(sv, v, "Stock variance loss"));
         }
-        if (opening) {
-            // The inventory side keeps its account; the gain (credit) / loss (debit) side moves to opening equity.
-            String equity = determination.mapped("retained_earnings");
+        // K2 (IPR S13): the gain (credit) / loss (debit) side moves to the reason's own account when it is mapped;
+        // unmapped, the rule / default account stays (an existing organisation posts exactly as before).
+        String key = reasonAccountKey(reason, gain);
+        String own = key == null ? null : determination.mappedOptional(key);
+        if (own != null) {
             lines = lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
-                    ? new Line(equity, l.debit(), l.credit(), l.partnerId(), "Opening stock", l.branchId(),
+                    ? new Line(own, l.debit(), l.credit(), l.partnerId(), l.description(), l.branchId(),
                             l.costCenterId(), l.dimensions())
                     : l).toList();
-        } else {
-            // K2 (IPR S13): the gain (credit) / loss (debit) side moves to the reason's own account when it is mapped;
-            // unmapped, the rule / default account stays (an existing organisation posts exactly as before).
-            String key = reasonAccountKey(reason, gain);
-            String own = key == null ? null : determination.mappedOptional(key);
-            if (own != null) {
-                lines = lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
-                        ? new Line(own, l.debit(), l.credit(), l.partnerId(), l.description(), l.branchId(),
-                                l.costCenterId(), l.dimensions())
-                        : l).toList();
-            }
         }
         return lines;
+    }
+
+    /** The inventory side keeps its account; the gain (credit) / loss (debit) side moves to opening equity. */
+    private static List<Line> openingLines(List<Line> lines, boolean gain, String equity) {
+        return lines.stream().map(l -> (gain ? l.credit() != null : l.debit() != null)
+                ? new Line(equity, l.debit(), l.credit(), l.partnerId(), "Opening stock", l.branchId(),
+                        l.costCenterId(), l.dimensions())
+                : l).toList();
+    }
+
+    private OpeningEntries openings;
+
+    /** ADR-S108: where the other side of opening stock goes (setter: keeps the constructor). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOpenings(OpeningEntries openings) {
+        this.openings = openings;
     }
 
     private com.inventoryerp.accounting.application.AccountResolverService accounts;
@@ -645,7 +675,11 @@ public class StockPostingService {
             return null;
         }
         try {
-            List<Line> lines = adjustmentLines(productId, delta.signum() > 0, BigDecimal.ONE, opening, reason);
+            boolean gain = delta.signum() > 0;
+            List<Line> lines = adjustmentLines(productId, gain, BigDecimal.ONE, opening ? null : reason);
+            if (opening) {
+                lines = openingLines(lines, gain, openings.target("ADJ").equityAccountId());
+            }
             if (accounts != null) {
                 java.util.Set<String> ids = new java.util.LinkedHashSet<>();
                 lines.forEach(l -> ids.add(l.accountId()));

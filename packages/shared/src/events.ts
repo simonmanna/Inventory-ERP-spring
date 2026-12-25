@@ -24,6 +24,8 @@ export const EVENTS = {
   InvoicePosted: 'invoice.posted',
   InvoicePaid: 'invoice.paid',
   InvoiceCancelled: 'invoice.cancelled',
+  // ADR-S108: an opening balance entry was approved and posted (its documents raise no invoice events)
+  OpeningBalancePosted: 'opening_balance.posted',
   CreditNoteIssued: 'creditnote.issued',
   CreditNoteReversed: 'creditnote.reversed',
   PaymentReceived: 'payment.received',
@@ -336,6 +338,14 @@ export const EVENTS = {
   ManufacturingOrderCompleted: 'manufacturing.order.completed',
   ManufacturingOrderCancelled: 'manufacturing.order.cancelled',
   TaskAssigned: 'task.assigned',
+  // performance and goals (ADR-S104, OPS-4)
+  PerformanceScorecardDecided: 'performance.scorecard.decided',
+  PerformanceGoalBehind: 'performance.goal.behind',
+  PerformanceEntryMissing: 'performance.entry.missing',
+  PerformanceEvaluationDue: 'performance.evaluation.due',
+  PerformanceEvaluationOverdue: 'performance.evaluation.overdue',
+  PerformanceActionDue: 'performance.action.due',
+  PerformanceActionOverdue: 'performance.action.overdue',
   CrmDealAssigned: 'crm.deal.assigned',
   QualityCapaCreated: 'quality.capa.created',
   // Quality control (ADR-S087).
@@ -511,6 +521,14 @@ export interface DomainEventMap {
   'manufacturing.order.completed': { organizationId: string; orderId: string; orderCode: string; status: 'completed' | 'qc_hold'; producedQty: string | null; reason: null };
   'manufacturing.order.cancelled': { organizationId: string; orderId: string; orderCode: string; status: 'cancelled'; producedQty: string | null; reason: string | null };
   'task.assigned': { organizationId: string; taskId: string; title: string; assignedToId: string };
+  // performance and goals: `reference` names the owner and the period
+  'performance.scorecard.decided': { v: 1; organizationId: string; scorecardId: string; kind: 'targets' | 'target_change' | 'evaluation'; document: string; outcome: 'approved' | 'rejected'; comment: string | null; reference: string; responsibleUserId: string };
+  'performance.goal.behind': { v: 1; organizationId: string; goalId: string; reference: string };
+  'performance.entry.missing': { v: 1; organizationId: string; goalId: string; reference: string };
+  'performance.evaluation.due': { v: 1; organizationId: string; scorecardId: string; reference: string };
+  'performance.evaluation.overdue': { v: 1; organizationId: string; scorecardId: string; reference: string; approverIds: string[] };
+  'performance.action.due': { v: 1; organizationId: string; actionId: string; dueDate: string };
+  'performance.action.overdue': { v: 1; organizationId: string; actionId: string; dueDate: string };
   'crm.deal.assigned': { organizationId: string; dealId: string; ownerId: string };
   'quality.capa.created': { organizationId: string; capaId: string; capaNumber: string; ownerUserId: string | null };
   'quality_control.check.done': QualityControlCheckPayload;
@@ -537,6 +555,7 @@ export interface DomainEventMap {
   'invoice.posted': DocumentEventPayload;
   'invoice.paid': DocumentEventPayload;
   'invoice.cancelled': DocumentEventPayload;
+  'opening_balance.posted': { organizationId: string; entryId: string; number: string };
   'creditnote.issued': DocumentEventPayload;
   'creditnote.reversed': DocumentEventPayload;
   'payment.received': PaymentEventPayload;

@@ -13,8 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { ReportFilterOptions } from './types';
-import { isoLocal, todayIso, weekStartFromDay, monthStart, humanise } from './report-utils';
+import { todayIso, weekStartFromDay, monthStart, humanise } from './report-utils';
 import { tx } from '@/lib/i18n/tx';
+import { dayFromToday } from '@/lib/dates';
 
 /** Every filter the report suite understands. Tabs opt in by name. */
 export interface ReportFilterState {
@@ -51,10 +52,10 @@ export const emptyFilters = (): ReportFilterState => ({ fromDate: todayIso(), to
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-200';
 
-const SESSION_STATUSES = [
-  { id: 'open', name: 'Open' },
-  { id: 'closed', name: 'Closed' },
-  { id: 'reconciled', name: 'Reconciled' },
+const sessionStatuses = () => [
+  { id: 'open', name: tx('Open') },
+  { id: 'closed', name: tx('Closed') },
+  { id: 'reconciled', name: tx('Reconciled') },
 ];
 
 /**
@@ -86,21 +87,24 @@ interface Props {
   itemOptions?: Array<{ key: string; name: string }>;
   onRefresh?: () => void;
   isFetching?: boolean;
+  /** A shop: whoever sold is a cashier, not a waiter, and sells items, not dishes. */
+  retail?: boolean;
   /** Rows currently rendered — shown so an empty table reads as data, not error. */
   resultCount?: number;
 }
 
-const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, itemOptions, onRefresh, isFetching, resultCount }) => {
+const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, itemOptions, onRefresh, isFetching, resultCount, retail = false }) => {
   const has = (f: ReportFilterField) => fields.includes(f);
   const set = (patch: Partial<ReportFilterState>) => onChange({ ...state, ...patch });
+  const person = has('cashier') ? tx('Cashier') : retail ? tx('Sold by') : tx('Waiter');
 
   const presets = [
     { label: tx('Today'), get: () => ({ f: todayIso(), t: todayIso() }) },
-    { label: tx('Yesterday'), get: () => { const d = new Date(); d.setDate(d.getDate() - 1); const s = isoLocal(d); return { f: s, t: s }; } },
+    { label: tx('Yesterday'), get: () => ({ f: dayFromToday(-1), t: dayFromToday(-1) }) },
     { label: tx('This Week'), get: () => ({ f: weekStartFromDay(todayIso()), t: todayIso() }) },
-    { label: tx('Last 7 Days'), get: () => { const d = new Date(); d.setDate(d.getDate() - 6); return { f: isoLocal(d), t: todayIso() }; } },
+    { label: tx('Last 7 Days'), get: () => ({ f: dayFromToday(-6), t: todayIso() }) },
     { label: tx('This Month'), get: () => ({ f: monthStart(todayIso().slice(0, 7)), t: todayIso() }) },
-    { label: tx('Last 30 Days'), get: () => { const d = new Date(); d.setDate(d.getDate() - 29); return { f: isoLocal(d), t: todayIso() }; } },
+    { label: tx('Last 30 Days'), get: () => ({ f: dayFromToday(-29), t: todayIso() }) },
     { label: tx('This Year'), get: () => ({ f: todayIso().slice(0, 4) + '-01-01', t: todayIso() }) },
   ];
 
@@ -110,7 +114,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
   const nameOf = (list: Array<{ id: string; name: string }> | undefined, id?: string) =>
     list?.find((o) => o.id === id)?.name ?? humanise(id);
   if (state.waiterId && (has('waiter') || has('cashier'))) {
-    chips.push({ key: 'waiterId', label: `${has('cashier') ? 'Cashier' : 'Waiter'}: ${nameOf(options?.waiters, state.waiterId)}`, clear: { waiterId: undefined } });
+    chips.push({ key: 'waiterId', label: `${person}: ${nameOf(options?.waiters, state.waiterId)}`, clear: { waiterId: undefined } });
   }
   if (state.categoryId && has('category')) chips.push({ key: 'categoryId', label: tx('Category: {{v1}}', { v1: nameOf(options?.categories, state.categoryId) }), clear: { categoryId: undefined } });
   if (state.paymentMethod && has('payment')) chips.push({ key: 'paymentMethod', label: tx('Tender: {{v1}}', { v1: humanise(state.paymentMethod) }), clear: { paymentMethod: undefined } });
@@ -129,7 +133,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="no-print flex flex-wrap items-end gap-2">
         <div>
           <Label>{tx('From')}</Label>
           <Input type="date" value={state.fromDate} max={state.toDate || undefined} onChange={(e) => set({ fromDate: e.target.value })} />
@@ -141,9 +145,9 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
 
         {(has('waiter') || has('cashier')) && (
           <div className="min-w-[170px]">
-            <Label>{has('cashier') ? tx('Cashier') : tx('Waiter')}</Label>
+            <Label>{person}</Label>
             <select className={SELECT_CLASS} value={state.waiterId ?? ''} onChange={(e) => set({ waiterId: e.target.value || undefined })}>
-              <option value="">{tx('All')} {has('cashier') ? 'cashiers' : 'waiters'}</option>
+              <option value="">{has('cashier') || retail ? tx('All cashiers') : tx('All waiters')}</option>
               {(options?.waiters ?? []).map((w) => (
                 <option key={w.id} value={w.id}>{w.name}</option>
               ))}
@@ -206,7 +210,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
             <Label>{tx('Shift status')}</Label>
             <select className={SELECT_CLASS} value={state.status ?? ''} onChange={(e) => set({ status: e.target.value || undefined })}>
               <option value="">{tx('All shifts')}</option>
-              {SESSION_STATUSES.map((s) => (
+              {sessionStatuses().map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
@@ -227,7 +231,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
 
         {has('item') && (
           <div className="min-w-[190px]">
-            <Label>{tx('Menu item')}</Label>
+            <Label>{retail ? tx('Item') : tx('Menu item')}</Label>
             <select className={SELECT_CLASS} value={state.itemKey ?? ''} onChange={(e) => set({ itemKey: e.target.value || undefined })}>
               <option value="">{tx('All items')}</option>
               {(itemOptions ?? []).map((i) => (
@@ -252,7 +256,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
           <div className="min-w-[170px]">
             <Label>{tx('Item name')}</Label>
             <Input
-              placeholder={tx('e.g. latte')}
+              placeholder={retail ? tx('Part of the name') : tx('e.g. latte')}
               value={state.itemSearch ?? ''}
               onChange={(e) => set({ itemSearch: e.target.value || undefined })}
             />
@@ -279,7 +283,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="no-print flex flex-wrap items-center gap-1.5">
         {presets.map((p) => {
           const { f, t } = p.get();
           const active = state.fromDate === f && state.toDate === t;
@@ -311,17 +315,17 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
               title={tx('Remove this filter')}
             >
               {c.label}
-              <X className="h-3.5 w-3.5" />
+              <X className="no-print h-3.5 w-3.5" />
             </button>
           ))}
           {chips.length > 0 ? (
-            <button className="text-slate-500 underline hover:text-slate-700" onClick={clearAll}>
+            <button className="no-print text-slate-500 underline hover:text-slate-700" onClick={clearAll}>
               {tx('Clear all filters')}
             </button>
           ) : null}
           {typeof resultCount === 'number' ? (
             <span className="ml-auto text-slate-500">
-              {resultCount} {tx('row')}{resultCount === 1 ? '' : 's'}
+              {resultCount === 1 ? tx('1 row') : tx('{{n}} rows', { n: resultCount })}
               {chips.length > 0 ? tx(' (filtered)') : ''}
             </span>
           ) : null}

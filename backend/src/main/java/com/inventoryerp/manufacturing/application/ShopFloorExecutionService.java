@@ -2,6 +2,7 @@ package com.inventoryerp.manufacturing.application;
 
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
@@ -645,12 +646,12 @@ public class ShopFloorExecutionService {
         void range(String col, String from, String to) {
             if (from != null && !from.isBlank()) {
                 where.append(" AND ").append(alias).append(".\"").append(col).append("\" >= ?");
-                params.add(MfgDb.param(EntityPatch.toInstant(from)));
+                params.add(MfgDb.param(BusinessZone.from(EntityPatch.toInstant(from))));
             }
             if (to != null && !to.isBlank()) {
                 Instant t = EntityPatch.toInstant(to);
                 where.append(" AND ").append(alias).append(".\"").append(col).append("\" < ?");
-                params.add(MfgDb.param(to.length() <= 10 ? t.plus(1, ChronoUnit.DAYS) : t));
+                params.add(MfgDb.param(to.length() <= 10 ? BusinessZone.end(BusinessZone.day(t)) : t));
             }
         }
 

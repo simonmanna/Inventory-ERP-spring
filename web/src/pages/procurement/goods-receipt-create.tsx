@@ -22,6 +22,7 @@ import { VariantSelect } from '@/features/products/variant-select';
 import { parseSerials, repeatedSerial } from '@/features/procurement/grn-serials';
 import { useProductSearch } from '@/features/products/product-search';
 import { useSupplierPicker } from '@/features/procurement/supplier-picker';
+import { payPageAfterReceipt } from '@/features/procurement/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { locationOption, useStockLocations } from '@/features/inventory/locations';
 import { useUomCode } from '@/features/uom/api';
@@ -180,8 +181,10 @@ export function GoodsReceiptCreatePage() {
         return { data, postError: describeApiError(e, tx('Posting failed')) };
       }
     },
-    onSuccess: ({ data, postError }) => {
+    onSuccess: async ({ data, postError }) => {
       qc.invalidateQueries({ queryKey: ['goods-receipts'] });
+      qc.invalidateQueries({ queryKey: ['purchase-order'] });
+      qc.invalidateQueries({ queryKey: ['purchase-orders'] });
       if (postError) {
         // Go to the saved draft (post it from there) instead of leaving this form submittable for a duplicate.
         notify.error(tx('Saved as a draft, but posting failed: {{error}}', { error: postError }));
@@ -189,7 +192,10 @@ export function GoodsReceiptCreatePage() {
         return;
       }
       notify.success(tx('GRN {{receiptNumber}} posted', { receiptNumber: data.receiptNumber }));
-      navigate(`/procurement/goods-receipts/${data.id}`);
+      const payPage = await payPageAfterReceipt(poId);
+      // Replaces this form: going back from the payment must not offer the same receipt again.
+      if (payPage) navigate(payPage, { replace: true });
+      else navigate(`/procurement/goods-receipts/${data.id}`);
     },
     onError: (e) => notifyApiError(e, tx('Could not create the goods receipt')),
   });

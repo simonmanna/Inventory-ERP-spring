@@ -2,6 +2,7 @@ package com.inventoryerp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.kernel.auth.PasswordService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.Public;
@@ -74,6 +75,9 @@ public abstract class ApiTestSupport {
     protected com.inventoryerp.kernel.settings.SettingResolverService settingResolver;
 
     @Autowired
+    protected com.inventoryerp.kernel.approvals.ApprovalsService approvalEngine;
+
+    @Autowired
     @Qualifier("requestMappingHandlerMapping")
     protected RequestMappingHandlerMapping mappings;
 
@@ -85,6 +89,24 @@ public abstract class ApiTestSupport {
     protected String otherToken;
 
     public record Res(int status, JsonNode body, HttpResponse<String> raw) {}
+
+    /**
+     * Today in the demo company, whose zone is Africa/Kampala. Between 21:00 and 24:00 UTC that is the day after
+     * {@code LocalDate.now()} on a server running on UTC, so a test that asks DEMO for "today" takes it from here.
+     */
+    protected static java.time.LocalDate demoToday() {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Africa/Kampala"));
+    }
+
+    /**
+     * The first day of a report that is to show what the tills of the demo company did in the last hour; its last day is
+     * {@link #demoToday()}. The day of a till starts at 06:00 ({@link OrgDates#tradingDate}): until then a sale belongs
+     * to the day before, and a report on the calendar day alone does not show it.
+     */
+    protected static java.time.LocalDate demoSalesFrom() {
+        return OrgDates.tradingDate(java.time.Instant.now().minus(java.time.Duration.ofHours(1)),
+                java.time.ZoneId.of("Africa/Kampala")).atOffset(java.time.ZoneOffset.UTC).toLocalDate();
+    }
 
     /**
      * Ships every outbox row written so far, however many earlier suites left behind (a demo seed leaves hundreds).
@@ -157,6 +179,17 @@ public abstract class ApiTestSupport {
         if (added > 0) {
             settingResolver.invalidate(demoOrg);
         }
+    }
+
+    /**
+     * Files an approval request the way a document does: through the engine, as {@code userId}. There is no route for it.
+     * {@code null} when the document needs no approval.
+     */
+    protected JsonNode fileApproval(String org, String userId, String entityType, java.util.Map<String, Object> snapshot) {
+        java.util.Map<String, Object> request = com.inventoryerp.kernel.tenancy.TenantContext.run(
+                com.inventoryerp.kernel.tenancy.TenantContext.TenantStore.user(org, userId),
+                () -> approvalEngine.requestApproval(entityType, UUID.randomUUID().toString(), snapshot, null));
+        return request == null ? null : mapper.valueToTree(request);
     }
 
     protected String createUser(String org, String email, String password, String roleId) {
@@ -638,5 +671,12 @@ public abstract class ApiTestSupport {
             Res r = call("PUT", "/approval-controls/sod-rules/" + pair, Map.of("isActive", false), token);
             assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
         }
+    }
+
+    /** A fresh bank account of the demo company with no history, so a test sees only its own rows on it. */
+    protected String freshBankAccount() {
+        String code = "TB" + java.util.UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        return ok(201, "POST", "/accounts/cash-flow", java.util.Map.of("code", code, "name", "Test bank " + code,
+                "accountType", "bank")).get("id").asString();
     }
 }

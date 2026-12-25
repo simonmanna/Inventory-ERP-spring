@@ -1,6 +1,7 @@
 package com.inventoryerp.costing.application;
 
 import com.inventoryerp.accounting.application.AccountingDay;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.shared.costing.AllocationCalculator;
 
 import com.inventoryerp.accounting.application.AccountDeterminationService;
@@ -30,7 +31,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
@@ -263,7 +263,7 @@ public class AbsorptionSettlementService {
             return out;
         }
         out.put("capacityId", cap.get("id"));
-        LocalDate reviewDue = LocalDate.parse(cap.get("reviewDue").toString().substring(0, 10));
+        LocalDate reviewDue = BusinessZone.date(cap.get("reviewDue").toString());
         if (reviewDue.isBefore(to)) {
             blockers.add("The normal capacity of " + wc.get("code") + " was due for review on " + reviewDue
                     + "; approve a reviewed capacity first");
@@ -719,7 +719,7 @@ public class AbsorptionSettlementService {
     }
 
     private static LocalDate today() {
-        return LocalDate.now(ZoneOffset.UTC);
+        return BusinessZone.today();
     }
 
     private static LocalDate day(String v, String field) {
@@ -727,7 +727,7 @@ public class AbsorptionSettlementService {
             throw ApiException.badRequest(field + " should not be empty");
         }
         try {
-            return LocalDate.parse(v.length() > 10 ? v.substring(0, 10) : v);
+            return BusinessZone.date(v);
         } catch (DateTimeParseException e) {
             throw ApiException.badRequest(field + " must be a valid ISO 8601 date string");
         }

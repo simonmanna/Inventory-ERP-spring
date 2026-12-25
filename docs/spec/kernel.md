@@ -125,6 +125,14 @@ Bug fixes where the Nest code could never work (owner-approved 2026-11-27):
    gauges keep their names (JVM heap/non-heap instead of Node RSS); `erp_node_info` becomes `erp_jvm_info`,
    followed by the Micrometer Prometheus registry (JVM, HTTP, Hikari). Actuator web endpoints are not exposed.
 
+Approval rules fail closed (owner decision 2026-12-19, [ADR-S061](../adr/ADR-S061-configurable-approval-rules.md),
+"Amendment 2026-12-19"):
+
+- **Deciders** (differs from Nest). A stage that names no approver permission asks for `approvals:decide`. Nobody can
+  approve when the rule or stage is gone, broken or resolves to nobody. The requester never decides their own request.
+- **Amount bands** (differs from Nest). Below the first band no approval is needed. Above the last one, or with a rule
+  that has no stage, a request is opened that waits for a repaired rule.
+
 SG-0 stabilization (2026-11-06), owner-approved 2026-11-27:
 
 - **Global search is scoped.** Nest returned every type to any signed-in user. `GET /search` now returns only types the
@@ -146,6 +154,12 @@ Idempotency lease and fencing (owner-approved deviation OD-14, 2026-11-28, [ADR-
   `OPERATION_PENDING` with a "took this operation over" message, or the winner's stored response. Completion, the
   `safeToRetry` cache, release and the sync `releaseStale` only touch the record of their own attempt, never one with
   commit evidence. Contract text: `docs/CONTRACT.md` §6. Tests: `IdempotencyLeaseIT` (IL-1…IL-10, TP-6).
+- **A lock or a check is no evidence** (2026-12-24). Settling a table or a saved order first locks it, and a payment is
+  checked before anything is written, each in a transaction of its own that commits. Both stamped `committedAttempt`, so
+  a refusal after them was kept as `OPERATION_PENDING` for good, where Nest answers `safeToRetry: true`. They run as
+  `RETRY_SAFE_TX` now (`PosService`, `PosInvoiceService.preflightPayment`); the sync ledger leaves them out as well, so
+  the same refusal of a synced sale is a `BUSINESS_RULE` that can be retried, not a `PARTIAL_COMMIT`. Test:
+  `PosRefusedSaleIT`.
 - **TA-6.** `VirtualLocationService.ensure` (find-or-create of system locations) runs its `REQUIRES_NEW` transaction as
   `RETRY_SAFE_TX`, so it neither holds a failed request's key nor passes through the fence. Saving the sales settings
   creates the default `SALES-QUARANTINE` location up front, so the first rejecting proof of delivery does not.
@@ -203,6 +217,21 @@ IPR Phase 4 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evid
   `documents.DocumentPermissionCatalog`). `GET /auth/permissions` appends groups `document_<type>`,
   `documents_<category>_category` and `documents_any_type` (school types accepted but not offered).
 
+### Company time zone (ADR-S105)
+
+Nest cuts days by the host's clock or by UTC. Here `Organization.timezone` cuts every business day
+([ADR-S105](../adr/ADR-S105-company-time-zone.md) lists all deviations and the limits).
+
+- **Java and SQL.** `BusinessZone` and the functions of V864 (`company_today`, `company_day`, `company_between`) are the
+  only way to take "today" or the day of a moment. `CompanyDayGuardTest` refuses others.
+- **Connections.** `TenantBindingDataSource` sets `app.time_zone` with `app.org_id`, in the same round trip.
+- **Settings.** The company's zone is picked from a list under Settings → Company → Organization; the zone of the
+  installation is `APP_TIMEZONE`. `PATCH /organizations/me/settings` answers 409 "The time zone cannot change to X: N
+  posted journal entries would move into or out of a closed period. Reopen the period first." (`TimeZoneLock`). A change
+  takes effect at once.
+- **New company.** `POST /organizations/bootstrap` without `timezone` stores the zone of the installation
+  (`APP_TIMEZONE`) instead of UTC.
+
 ## Status
 
 P1 done: 79/79 routes (+17 routes the generator missed). `/procurement/three-way-match/*` (3 routes) moved to P4.
@@ -212,7 +241,7 @@ P1 done: 79/79 routes (+17 routes the generator missed). `/procurement/three-way
 Status: built, not compiled, not run. Tests in `ApprovalControlsIT`.
 
 - **Conditions**: `ApprovalWorkflow` and `ApprovalStep` take `branchId` and `departmentId`, read from the snapshot keys of the same name. Without `departmentId` in the snapshot the requester's department is asked of `ApprovalOrgDirectory` (implemented by `hr`) and frozen on the snapshot. A conditioned workflow beats a general one, then `minAmount` decides as before.
-- **Hierarchy**: step `approverScope = department_manager`. See `docs/DECISIONS_FOR_OWNER.md` for the fallback.
+- **Hierarchy**: step `approverScope = department_manager`. Without a head who can decide, the permissions chosen on the step decide; without those the request is blocked (ADR-S061, amendment 2026-12-19).
 - **Limits**: `ApprovalLimitService`, `/approval-controls/limits`.
 - **Separation of duties**: `SegregationOfDutiesService`, `/approval-controls/sod-rules`. The pair key is also the approval entity type. `decide` refuses makers named in the snapshot key `makerIds` (comma separated) while the pair is enforced. Audit entity `SodCheck`.
 - **Hook for other modules**: `ControlledActionService.authorize(Action)` runs the approval gate, then separation of duties, and returns `Outcome`. Use `SegregationOfDutiesService.CREDIT_OVERRIDE` (lane C) and `SUPPLIER_BILL_APPROVAL` (lane D) as pair keys. The caller stops on `allowed == false` and reports `approvalRequestId`.
@@ -224,7 +253,12 @@ Status: built, not compiled, not run. Tests in `ApprovalControlsIT`.
 Status: built and compiled; `ApprovalConditionsTest` run; `ApprovalRulesIT` written, not yet run (needs Docker). Extension, no Nest counterpart, owner-approved 2026-11-27.
 
 - **Rule conditions**: `ApprovalWorkflow.conditions` is an AND/OR tree (`ApprovalConditions`) on snapshot fields; `precedence` orders rules before specificity; `priority` is stamped on requests (snapshot `priority` wins).
-- **Stage conditions and assignees**: `ApprovalStep.conditions` skips a stage when false; `approverScope` `user` / `role` with `approverUserIds` / `approverRoleIds`. Named scopes drop the requester and fall back to the stage permissions when nobody else resolves.
+- **Stage conditions and assignees**: `ApprovalStep.conditions` skips a stage when false; `approverScope` `user` / `role` with `approverUserIds` / `approverRoleIds`. Named scopes drop the requester and fall back to the permissions chosen on the stage; with none chosen the request is blocked (amendment 2026-12-19).
+- **Who files and reads a request** (deviation, owner-approved 2026-12-20): only a document files one, through `ApprovalsService.requestApproval`; Nest's `POST /approvals/request` is not offered. `GET /approvals`, `/approvals/{id}` and `/approvals/{id}/timeline` answer its requester, whoever decided on it or may decide on one of its stages, and holders of `approvals:read`, `approvals:decide` or `approvals:manage`. For anybody else the request does not exist. Tests: `ApprovalFailClosedIT`.
+- **Line managers, strict types and delegation** (ADR-S104, approved 2026-12-19; amendment of 2026-12-20 in ADR-S061):
+  stage scope `line_manager`; `StrictApprovals` names the document types whose submission is refused when nobody can
+  decide, whose rejection needs a reason, and whose approvals can be delegated (`/approvals/delegations`, V865). No
+  other document type changes. Tests: `StrictApprovalsIT`.
 - **Hub**: `ApprovalHubService` — `/approvals/inbox`, `/approvals/summary`, `/approvals/{id}/timeline`; builder helpers `/approval-workflows/meta`, `/approval-workflows/simulate`.
 - **Wire**: additive JSON fields on approval requests, workflows and steps (see ADR). Migration V421.
 

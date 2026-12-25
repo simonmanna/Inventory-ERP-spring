@@ -34,7 +34,6 @@ import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -318,7 +317,7 @@ public class FleetFreightBillService {
         if (lines.isEmpty()) {
             throw ApiException.badRequest("Freight bill " + code + " has no trips");
         }
-        if (in.supplierInvoiceDate().isAfter(LocalDate.now(BusinessZone.get()))) {
+        if (in.supplierInvoiceDate().isAfter(BusinessZone.today())) {
             throw ApiException.badRequest("The supplier invoice date cannot be in the future");
         }
         BigDecimal total = SqlRows.dec(b, "totalAmount");

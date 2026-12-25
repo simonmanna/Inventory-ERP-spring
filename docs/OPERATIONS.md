@@ -54,12 +54,42 @@ All configuration is environment variables (`.env.example` documents every key).
 Same variable names as POS-CAFE, plus `JDBC_DATABASE_URL`, `DB_USER`, `DB_PASSWORD`,
 `APP_ENCRYPTION_KEY`, S3/SMTP/Twilio/VAPID keys.
 
-Set `APP_TIMEZONE` to the shop's zone (e.g. `Africa/Kampala`). It plays the role of the Nest host's `TZ`:
-receipt/bill/KOT date and time, report "local" days and date-only filters. The JVM and the database session
-stay UTC (stored timestamps do not change). Default `UTC` = a Nest host without `TZ`.
+**Time zones** ([ADR-S105](adr/ADR-S105-company-time-zone.md)). Each company has its own time zone (Settings, stored in
+`Organization.timezone`). It decides "today", report days, weeks and months, due dates and receipts. Set `APP_TIMEZONE`
+to the zone of the installation (e.g. `Africa/Kampala`): a new company starts with it, work without a company uses it,
+and the time filter of the dashboards counts "today" by it (compose passes it on; native: `docs/integrations.md`). Use a
+name, never an offset. The JVM and the database session stay UTC; stored times do not change. Changing a company's zone
+is refused while it would move a posted entry into or out of a closed period.
+
+**Tills that take other currencies** ([ADR-S106](adr/ADR-S106-pos-multi-currency-tender.md)).
+`POS_MULTI_CURRENCY_ENABLED` is `false` by default: till currencies, their rates and drawer accounts cannot be set up
+(409 "Taking payment in other currencies is not switched on for this installation") and tills are told of no currency.
+The feature is built in phases; leave the variable off until the ADR's reconciliation gate (MC-3.5) has passed and the
+owner has signed it off. Switching it off again later stops new set-up and hides the currencies from the tills; rows
+already stored stay.
+
+**Opening balances with a cut-off date** ([ADR-S108](adr/ADR-S108-opening-balances-and-migration.md)). Three variables,
+all `false` by default; a change needs a restart.
+
+| Variable | While it is `false` |
+|---|---|
+| `OPENING_BALANCE_MIGRATION_ENABLED` | No company can set a cut-off date (409 "Moving old balances with a cut-off date is not switched on for this installation"); the Opening Balances page posts directly, as before |
+| `OPENING_BALANCE_DECLARED_VAT_ENABLED` | An old advance whose VAT was already declared is refused. Switch it on only with the written approval of a tax accountant |
+| `OPENING_BALANCE_EFRIS_TESTED` | A company that sends its invoices to EFRIS cannot set a cut-off date (409). Set it once the sandbox test of that connection has passed |
+
+Leave the first one off until the owner has released the feature: it is built in steps, and the reports and reminders
+learn about old balances in the steps after the first. Switched off again later, nothing new is entered; what was posted
+stays, and can still be reversed. Going back to an older version of the application does not undo posted balances.
 
 Optional modules load only when their flag is on (`ENABLE_BEVERAGE`, `ENABLE_HR`, ...; mirror with
 `VITE_ENABLE_*` for the web build) and are then gated per tenant by its `OrganizationModule` rows.
+Performance & Goals (ADR-S104) is an add-on of HR: it is on wherever `ENABLE_HR` is on and needs no variable of its own.
+`ENABLE_PERFORMANCE=false` leaves it out of an installation, and Settings → Modules switches it off for one company. Its
+job `performance-figures` runs at 20 minutes past every hour (`app.performance.figures-cron`) and calculates a company
+once, after that company's midnight. A run that fails is counted in the job metrics and tried again an hour later.
+Figures it could not read keep their last value and are marked on the scorecard.
+Deploying the release and setting a company up: [runbook](runbooks/performance-goals.md).
+
 Beverage control (bar bottle weighing) organization settings, all optional:
 
 | Setting key | Default | Effect |
@@ -98,6 +128,22 @@ Reverse proxy and CRM public routes (CRM production-readiness, 2026-11-22):
 | `SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES` | Tomcat default (loopback + private ranges) | Regex of the proxies trusted for `X-Forwarded-For`. Set it when nginx is on a public address. A direct client can never spoof its address. |
 | `APP_CRM_WEB_LEAD_ORG_DAILY_LIMIT` | `1000` | Website lead-form submissions per organization per rolling 24 h (each form also has its own `dailyLimit`, default 200). Over it the form answers 429. |
 | `APP_CRM_EMAIL_OUTBOX_DELAY_MS` | `30000` | How often the CRM e-mail outbox sends due rows (ShedLock `crm-email-outbox`). Without `SMTP_HOST` a CRM e-mail is recorded as "Not sent: outgoing email is not set up" and the sender is notified; nothing is reported as sent. |
+
+Marketing messages (ADR-S109). Accounts are not set here: each company connects its own under CRM & Marketing →
+Marketing Settings. Passwords and keys are stored encrypted with a key made from `JWT_ACCESS_SECRET` (or from
+`ENCRYPTION_KEY` when that is empty): after a change of that secret every company has to enter them again.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `APP_CRM_MARKETING_SENDING` | `true` | `false` stops every marketing message and follow-up of all companies. **Set it on every copy of a live database** (tests, drills, restores), or the copy writes to real customers. |
+| `APP_CRM_MARKETING_ALLOW_PRIVATE_SMTP` | `false` | `true` allows a mail server in the installation's own network. Everybody with `crm:configure` can then make the server open connections there. |
+| `APP_CRM_MARKETING_SEND_CRON` | `*/15 * * * * *` | How often waiting messages are sent (ShedLock `crm-marketing-send`). |
+| `APP_CRM_MARKETING_FOLLOW_UP_CRON` | `20 */15 * * * *` | How often follow-ups look for people who are due (ShedLock `crm-marketing-follow-ups`). |
+| `APP_CRM_MARKETING_WHATSAPP_BASE`, `…_AFRICASTALKING_BASE`, `…_AFRICASTALKING_SANDBOX`, `…_TWILIO_BASE` | the providers' addresses | Only for tests against a stand-in, or when a provider changes its version. |
+
+The provider reports deliveries and replies to addresses under `/api/v1/public/crm/marketing/callbacks/`, and links in
+messages open `/u/…` and `/api/v1/public/go/…`. All of them must be reachable from the internet over https. nginx needs no
+extra rule: they are part of the site.
 
 Grant `beverage:approve` only to supervisors: they approve flagged counts and unweighed exceptions and cannot
 approve a count they started.
@@ -140,6 +186,14 @@ docker compose run --rm api --spring.profiles.active=prod,seed   # fresh DB only
 docker compose up -d --build
 curl -fsS http://localhost:3001/api/v1/health/ready
 ```
+
+The `seed` profile is for demos: it creates the company `DEMO` with sample staff whose passwords and PINs are in this
+repository. For real customers leave it out and follow `docs/runbooks/inventory-production-server.md`.
+
+Creating a company (`POST /api/v1/organizations/bootstrap`) is a step for the server itself: nginx answers it with 404
+(the web image's `infra/docker/nginx.conf`, and the site snippet on the live test server since 2026-12-22). Call it on the
+server against `http://127.0.0.1:3001`, as the runbook's step 5 shows. The demo seeders in `tools/demo-data` already
+use that address.
 
 ## 4. Upgrade and rollback
 
@@ -370,7 +424,7 @@ WAL archiving and PITR are infrastructure tasks for the hosting environment. The
 | Stock not deducted after sales | `/pos/posting-monitor` → jobs/exceptions; retry; check `stock-posting-drain` lock |
 | Cannot close cash session | 409 `SYNC_DEAD_LETTERS_OPEN`: a money op of this shift was rejected by sync — resolve it in `/sync/dead-letters` (retry, recover, or discard with a note), or a supervisor with `pos:override` closes with `syncOverrideReason` (audited). Pending stock postings: posting monitor |
 | Device revoked or token expired with unsynced sales | its pushes are held as `DEVICE_REVOKED` / `DEVICE_TOKEN_EXPIRED` dead letters, never applied automatically. Check each against paper receipts, then `POST /sync/dead-letters/{id}/recover` with a note, in device-sequence order. A sequence gap (ops that never arrived) needs `acknowledgeGap: true`. Every recovery is audited |
-| Printer not printing | `pos.printerHost/Port` setting; `nc -vz host 9100`; reprint from receipts screen |
+| Printer not printing | `pos.printerHost/Port` setting; `nc -vz host 9100`; reprint from receipts screen. Without that setting (server in the cloud) the till's own computer prints: set the receipt printer as its default printer, paper 80 mm. Chrome started with `--kiosk-printing` prints without the print window. The cash drawer opens through the printer driver ("open drawer before printing") |
 | Login lockout | `POST /users/:id/unlock` (admin) |
 | Disk full | prune old backups (`/admin/backups/cleanup`), check `var/uploads` |
 | `/health/ready` says `degraded` | read `advisory.backup.error` — usually no encryption password, no second destination, or a stale/failed backup |
@@ -469,7 +523,7 @@ Inventory (`/settings`, key in brackets); defaults are those of `SettingRegistry
 | 4 | Separation of duties | New organisations are created with the `stock_adjustment`, `stock_write_off` and `inventory_valuation` pairs **active** (P15-6, `docs/spec/kernel.md` S2). Existing organisations are unchanged: switching them on is an owner decision. With a pair on, the maker cannot clear their own document; make sure every location has at least two people holding the checker permissions | Settings → Approval controls → SoD rules | owner |
 | 5 | Thresholds | `inventory.transitLossApprovalThreshold` (default 0: every transit loss with a value needs a reason, an approver and a PIN), `inventory.stockInApprovalNeeded` / `stockOutApprovalNeeded` (default on), the approval limits and workflows for stock-outs, waste and count submission, and the time limits `inventory.maxFutureEffectiveMinutes` (5) and `inventory.maxBackdateDays` (7) of ADR-S088 | Settings; Approval controls | owner + operations |
 | 6 | Tolerances | `inventory.glTieOut.enabled` (on) and `inventory.glTieOut.tolerance` (default 1, base currency; set the go-live value, 0.01 is the release-gate value), the stock reconciliation tolerance (`GET /inventory/reports/reconciliation?tolerance=`) and the landed-cost re-approval tolerances (`costing.landedCost.reapprovalTolerancePct` / `Amount`) | Settings | finance |
-| 7 | Opening stock | Load it with the **opening-stock import** (IPR R5, §8d: CSV upload, preview with the exact journal, approval bound to the preview token, one atomic batch per location). Only into locations with no ledger history. Never type opening stock as a count (owner decision D5: an `opening` count posts to retained earnings) or as direct stock-in | Opening-stock import (wave 3; screen and route land with it) | finance |
+| 7 | Opening stock | Load it with the **opening-stock import** (IPR R5, §8d: CSV upload, preview with the exact journal, approval bound to the preview token, one atomic batch per location). Only into locations with no ledger history. Never type opening stock as a count (owner decision D5: an `opening` count posts to retained earnings; to Opening Balance Equity in a migration, ADR-S108) or as direct stock-in | Opening-stock import (wave 3; screen and route land with it) | finance |
 | 8 | First integrity run | After the opening import: Inventory → Reporting → **Integrity & Reconciliation** (`/inventory/integrity`). Every integrity check passing, GL tie-out within tolerance, the opening-import reconciliation equal (Σ ledger value = journal = valuation delta). Report-only checks are read and explained (`feature_risk` lists the open P2s, row 10) | `/inventory/integrity` | finance |
 | 9 | Alert recipients | The daily monitors alert every active user holding the permission: integrity and Posting Monitor `inventory_valuation:read` and `pos:reports`, GL tie-out and ledger integrity `report:accounting`, approvals the approver roles. Name at least one person per permission in this organisation and confirm one test alert reached them (`alerts.yml` for Prometheus: `InventoryIntegrityFindingsOpen`, `InventoryIntegrityValueFindingsOpen`, `StockPostingJobsFailed`) | Roles and permissions; Grafana | operations |
 | 10 | Feature-usage re-check (**mandatory release step**) | Before go-live **and before every release**: open the feature table on `/inventory/integrity` (or `GET /inventory/reports/feature-usage`) for every organisation. Every P2 listed under "Open P2s on features in use" is a go-live blocker for that organisation (R6, gate G6) until it is fixed or the owner accepts it in writing. The daily job raises `integrity_feature_risk` when an organisation starts using such a feature | `/inventory/integrity`; `docs/spec/inventory-feature-risk-map.md` | integrator + owner |
@@ -490,7 +544,8 @@ Configuration → *Opening stock import* (`/inventory/opening-stock`); API: `/ap
    base unit; serials separated by `|`), fill it, upload it and **Preview** (`inventory_valuation:manage`). Fix every
    row error; check the journal (Dr stock / Cr opening equity) and the total.
 4. **Approve and import** (`inventory_valuation:post`). Each batch (at most 2,000 rows of one location) posts on its
-   own. For maker-checker, configure an approval workflow for entity type `opening_stock_import` (the approval is bound
+   own. A new company separates duties: whoever previewed the file first cannot import it; a second person opens the
+   same file, previews it and imports it. For a formal approval step as well, configure an approval workflow for entity type `opening_stock_import` (the approval is bound
    to the preview token).
 5. If the run is *partial* or *failed*, open it, read the batch error, fix the cause and **Retry** the batch (a stale
    batch shows its journal as it would post now; approve it again). The same file cannot be imported twice.

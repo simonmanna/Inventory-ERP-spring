@@ -2,6 +2,8 @@ package com.inventoryerp.pos.application;
 
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.credit.application.CreditService;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.web.JsonConfig;
@@ -26,9 +28,11 @@ import org.springframework.stereotype.Service;
 public class PosCustomerStatementService {
 
     private final JdbcClient jdbc;
+    private final CreditService credit;
 
-    public PosCustomerStatementService(PosDb db) {
+    public PosCustomerStatementService(PosDb db, CreditService credit) {
         this.jdbc = db.jdbc();
+        this.credit = credit;
     }
 
     private static Instant instant(Object v) {
@@ -112,7 +116,7 @@ public class PosCustomerStatementService {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("partner", partner);
-        out.putAll(creditStatus(partnerId));
+        out.putAll(creditStatus(partnerId, null));
         out.put("entries", rows);
         return out;
     }
@@ -134,9 +138,15 @@ public class PosCustomerStatementService {
         return m;
     }
 
-    /** Credit limit / outstanding / headroom / hold for one customer. */
-    public Map<String, Object> creditStatus(String partnerId) {
-        return CreditStatus.resolve(jdbc, org(), partnerId, false).toMap();
+    /**
+     * Credit limit / outstanding / headroom / hold for one customer.
+     *
+     * @param orderId the order about to be charged, which the till adds itself; null when there is none
+     */
+    public Map<String, Object> creditStatus(String partnerId, String orderId) {
+        Map<String, Object> out = CreditStatus.resolve(jdbc, credit, org(), partnerId, null, orderId, false).toMap();
+        out.put("allowUnlimited", CreditStatus.unlimitedAllowed(jdbc, org()));
+        return out;
     }
 
     /** Every open credit invoice, oldest first (the receivables worklist). */
@@ -209,6 +219,6 @@ public class PosCustomerStatementService {
     }
 
     private static long days(long now, Object d) {
-        return Math.max(0, Math.floorDiv(now - instant(d).toEpochMilli(), 86_400_000L));
+        return Math.max(0, BusinessZone.daysBetween(instant(d), Instant.ofEpochMilli(now)));
     }
 }

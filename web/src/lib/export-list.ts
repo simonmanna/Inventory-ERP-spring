@@ -1,5 +1,6 @@
 import { exportCSV } from './export-csv';
 import { exportPDF } from './export-pdf';
+import { localDay } from '@/lib/dates';
 
 /** One exported column: header text plus how to turn a row into a cell. */
 export interface ExportColumn<T> {
@@ -27,7 +28,7 @@ const cell = (v: string | number | null | undefined) => (v == null ? '' : String
 export function exportList<T>({ format, basename, title, subtitle, columns, rows, totals }: ExportListOptions<T>) {
   const headers = columns.map((c) => c.header);
   const body = rows.map((r) => columns.map((c) => cell(c.value(r))));
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = localDay();
   const foot = totals ? [totals.map(cell)] : undefined;
   if (format === 'csv') {
     exportCSV(`${basename}-${stamp}.csv`, headers, foot ? [...body, ...foot] : body);

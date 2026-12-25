@@ -40,6 +40,7 @@ import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { useApprovalTypes } from '@/features/opening-balances/api';
 import { entityTypeLabel } from '@/lib/approval-entity-types';
 import { isHeldForApproval, useBranchChoices, useDepartmentChoices } from '@/features/approval-controls/api';
 import { usePermissionCatalog } from '@/features/staff/api';
@@ -58,6 +59,7 @@ import {
   useBuilderMeta,
   useWorkflows,
 } from '@/features/approvals/api';
+import { blockText } from '@/features/approvals/blocks';
 import { PriorityBadge } from '@/pages/approvals';
 
 // ---- catalogue ---------------------------------------------------------------------------------------------------
@@ -75,7 +77,11 @@ const MODULES: { name: string; types: string[] }[] = [
   },
   { name: tx('Assets'), types: ['asset_acquisition', 'asset_disposal', 'asset_transfer', 'asset_revaluation', 'depreciation_run'] },
   { name: tx('Operations'), types: ['fleet_meter_correction', 'quarry_explosive_issue'] },
+  { name: tx('Cash and Banks'), types: ['bank_reconciliation_reopen'] },
+  { name: tx('Accounting'), types: ['opening_balance'] },
   { name: tx('POS'), types: ['pos_discount', 'pos_refund'] },
+  { name: tx('Performance & Goals'), types: ['performance_targets', 'performance_target_change', 'performance_evaluation'] },
+  { name: tx('Decision Center'), types: ['decision'] },
   { name: tx('Controls'), types: ['config_change'] },
 ];
 
@@ -110,10 +116,14 @@ const opsFor = (type: string | undefined) =>
 
 const SCOPE_LABEL: Record<ApproverScope, string> = {
   department_manager: tx('Dynamic Department Head'),
+  line_manager: tx("Submitter's line manager"),
   user: tx('Specific users'),
   role: tx('Role'),
   permission: tx('Permission holders'),
 };
+
+/** These scopes name exactly one person, so one approval is all a stage can ask for. */
+const onePerson = (scope: ApproverScope) => scope === 'department_manager' || scope === 'line_manager';
 
 const PRIORITIES: Priority[] = ['low', 'medium', 'high', 'critical'];
 
@@ -295,7 +305,9 @@ export function ApprovalWorkflowsPage() {
   }, [list.data]);
   const known = new Set(MODULES.flatMap((m) => m.types));
   const others = [...counts.keys()].filter((t) => !known.has(t));
-  const modules = others.length ? [...MODULES, { name: tx('Other'), types: others }] : MODULES;
+  const offered = useApprovalTypes([...counts.keys()]);
+  const listed = MODULES.map((m) => ({ ...m, types: m.types.filter(offered) })).filter((m) => m.types.length > 0);
+  const modules = others.length ? [...listed, { name: tx('Other'), types: others }] : listed;
   const moduleOf = modules.find((m) => m.types.includes(entityType))?.name ?? tx('Other');
   const rules = (list.data ?? [])
     .filter((w) => w.entityType === entityType)
@@ -447,6 +459,8 @@ function assigneeText(
   switch (s.approverScope) {
     case 'department_manager':
       return tx('Dynamic Department Head');
+    case 'line_manager':
+      return tx("Submitter's line manager");
     case 'user': {
       const names = (s.approverUserIds ?? []).map((id) => meta?.users.find((u) => u.id === id)?.name ?? id);
       return names.join(', ') || tx('No users');
@@ -546,7 +560,7 @@ function RuleCard({
                 <DropdownMenuItem
                   className="text-red-600"
                   onClick={() => {
-                    if (confirm(tx('Delete this rule?'))) remove.mutate();
+                    if (confirm(tx('Delete this rule? Requests waiting on it can then only be sent back.'))) remove.mutate();
                   }}
                 >
                   <Trash2 className="mr-2 h-4 w-4" /> {tx('Delete')}
@@ -1220,9 +1234,12 @@ function StageEditor({
         <select
           className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
           value={stage.approverScope}
-          onChange={(e) => onChange({ approverScope: e.target.value as ApproverScope })}
+          onChange={(e) => {
+            const approverScope = e.target.value as ApproverScope;
+            onChange(onePerson(approverScope) ? { approverScope, requiredCount: 1 } : { approverScope });
+          }}
         >
-          {(['department_manager', 'user', 'role', 'permission'] as ApproverScope[]).map((s) => (
+          {(['department_manager', 'line_manager', 'user', 'role', 'permission'] as ApproverScope[]).map((s) => (
             <option key={s} value={s}>
               {SCOPE_LABEL[s]}
             </option>
@@ -1242,6 +1259,12 @@ function StageEditor({
               <>
                 <div>{tx('Department')}</div>
                 <div className="text-muted-foreground">{tx('Dynamic Department Head')}</div>
+              </>
+            )}
+            {stage.approverScope === 'line_manager' && (
+              <>
+                <div>{tx('Line manager')}</div>
+                <div className="text-muted-foreground">{tx("Submitter's line manager")}</div>
               </>
             )}
             {stage.approverScope === 'user' && (
@@ -1291,13 +1314,11 @@ function StageEditor({
             onChange={(v) => onChange({ approverRoleIds: v })}
           />
         )}
-        {(stage.approverScope === 'permission' || stage.approverScope === 'department_manager') && (
-          <PermissionPicker
-            permissions={stage.approverPermissions}
-            onChange={(p) => onChange({ approverPermissions: p })}
-            fallback={stage.approverScope === 'department_manager'}
-          />
-        )}
+        <PermissionPicker
+          permissions={stage.approverPermissions}
+          onChange={(p) => onChange({ approverPermissions: p })}
+          fallback={stage.approverScope !== 'permission'}
+        />
 
         <div className="flex items-center justify-between gap-2">
           <Label className="text-xs text-muted-foreground">{tx('Approvals needed')}</Label>
@@ -1305,6 +1326,7 @@ function StageEditor({
             type="number"
             min={1}
             className="h-8 w-20"
+            disabled={onePerson(stage.approverScope)}
             value={stage.requiredCount}
             onChange={(e) => onChange({ requiredCount: Math.max(1, Number(e.target.value) || 1) })}
           />
@@ -1390,7 +1412,7 @@ function PermissionPicker({
     <div className="space-y-1">
       {fallback && (
         <p className="text-[11px] text-muted-foreground">
-          {tx('Fallback when no department head resolves:')}
+          {tx('Fallback when nobody above can decide:')}
         </p>
       )}
       <MultiPick
@@ -1399,6 +1421,11 @@ function PermissionPicker({
         placeholder={tx('Approver permissions…')}
         onChange={onChange}
       />
+      {fallback && permissions.length === 0 && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+          {tx('Without a fallback such a request is blocked until the rule is repaired.')}
+        </p>
+      )}
     </div>
   );
 }
@@ -1513,11 +1540,23 @@ function TestRule({ draft, meta }: { draft: RuleDraft; meta: BuilderMeta | undef
                     <li key={s.stepOrder} className={cn('flex items-center gap-2', !s.applies && 'text-muted-foreground line-through')}>
                       <span className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[11px]">{i + 1}</span>
                       <span className="font-medium">{s.name}</span>
-                      <span className="truncate text-xs text-muted-foreground">— {s.assignee.label}</span>
+                      <span
+                        className={cn(
+                          'truncate text-xs text-muted-foreground',
+                          s.applies && s.assignee.kind === 'nobody' && 'text-red-600 dark:text-red-400',
+                        )}
+                      >
+                        — {s.assignee.kind === 'nobody' ? blockText(s.assignee.reason) : s.assignee.label}
+                      </span>
                     </li>
                   ))}
                 </ol>
                 {!result.needsApproval && <p className="text-emerald-600">{tx('No stage applies: auto-approved.')}</p>}
+                {result.blocked && (
+                  <p className="font-medium text-red-600 dark:text-red-400">
+                    {tx('This document would be blocked:')} {blockText(result.blocked)}
+                  </p>
+                )}
               </>
             ) : (
               <p className="text-emerald-600">{tx('No rule matches: this document is auto-approved.')}</p>

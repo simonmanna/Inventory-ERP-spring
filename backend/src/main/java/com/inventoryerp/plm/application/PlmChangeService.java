@@ -2,6 +2,7 @@ package com.inventoryerp.plm.application;
 
 import static com.inventoryerp.kernel.crud.SqlRows.str;
 
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.sequence.SequenceService;
@@ -27,7 +28,6 @@ import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -1510,9 +1510,9 @@ public class PlmChangeService implements EngineeringChangeWorkflow {
             return d.toLocalDate();
         }
         if (v instanceof Instant i) {
-            return i.atZone(ZoneOffset.UTC).toLocalDate();
+            return BusinessZone.day(i);
         }
-        return LocalDate.parse(v.toString().substring(0, 10));
+        return BusinessZone.date(v.toString());
     }
 
     // ---- routings --------------------------------------------------------------------------------------------------

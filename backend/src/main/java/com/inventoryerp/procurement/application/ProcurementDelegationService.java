@@ -49,7 +49,7 @@ public class ProcurementDelegationService {
      * delegate used to skip their limit by leaving the branch out).
      */
     public void enforce(String branchId, BigDecimal orderAmount) {
-        String today = LocalDate.now(BusinessZone.get()).toString();
+        String today = BusinessZone.today().toString();
         if (branchId == null || branchId.isEmpty()) {
             long rules = jdbc.sql("SELECT count(*) FROM \"ProcurementDelegation\" WHERE \"organizationId\" = ? AND"
                     + " \"isActive\" = TRUE AND (\"validFrom\" IS NULL OR \"validFrom\" <= ?::date) AND (\"validTo\" IS"

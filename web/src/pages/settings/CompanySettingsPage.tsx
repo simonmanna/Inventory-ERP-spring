@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Save, Loader2, Landmark, BookOpen, ArrowLeftRight, Coins, Boxes, UserPlus, KeyRound, Mail, Check, Building2, Users, ReceiptText, Settings as SettingsIcon, ShieldCheck, ShoppingCart, Percent, DollarSign, FileText } from 'lucide-react';
+import { Save, Loader2, Landmark, BookOpen, ArrowLeftRight, Coins, Boxes, UserPlus, KeyRound, Mail, Building2, Users, ReceiptText, Settings as SettingsIcon, ShieldCheck, ShoppingCart, Percent, DollarSign, FileText } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,12 +12,14 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { SystemConfigSection, GroupCard } from './system-config';
 import TaxesPage from '@/pages/accounting/taxes';
 import { CurrencyPage } from '@/pages/accounting/currency';
+import { TimeZoneSelect } from '@/components/settings/TimeZoneSelect';
 import { tx } from '@/lib/i18n/tx';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -427,7 +429,7 @@ function BranchConfigSection() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="btz">{tx('Timezone')}</Label>
-              <Input id="btz" value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} placeholder={tx('e.g. Africa/Kampala')} />
+              <TimeZoneSelect id="btz" value={form.timezone} onValueChange={(timezone) => setForm({ ...form, timezone })} />
             </div>
           </div>
           <DialogFooter>
@@ -470,8 +472,6 @@ export function CompanySettingsPage() {
   const [inviteFirst, setInviteFirst] = useState('');
   const [inviteLast, setInviteLast] = useState('');
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const [oldPwd, setOldPwd] = useState('');
-  const [newPwd, setNewPwd] = useState('');
 
   const [invCosting, setInvCosting] = useState('');
   const [invPicking, setInvPicking] = useState('FEFO');
@@ -604,19 +604,6 @@ export function CompanySettingsPage() {
   const deactivate = useMutation({
     mutationFn: async (id: string) => await api.patch(`/organizations/users/${id}/deactivate`),
     onSuccess: () => { notify.success(tx('Deactivated')); qc.invalidateQueries({ queryKey: ['organization-users'] }); },
-  });
-
-  const changePwd = useMutation({
-    mutationFn: async () => (await api.post('/auth/change-password', { currentPassword: oldPwd, newPassword: newPwd })).data,
-    onSuccess: () => {
-      notify.success(tx('Password changed — please sign in again'));
-      setPasswordOpen(false);
-      setOldPwd('');
-      setNewPwd('');
-      auth.clear();
-      window.location.href = '/login';
-    },
-    onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Failed')),
   });
 
   // -- Derived --
@@ -966,11 +953,19 @@ export function CompanySettingsPage() {
                   </div>
                   {org.isLoading ? <Skeleton className="h-16 w-full" /> : (
                     <>
-                      <div>
-                        <label className="text-sm font-medium">{tx('Timezone')}</label>
-                        <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} className="mt-1" />
+                      <div className="max-w-md space-y-1.5">
+                        <Label htmlFor="company-timezone">{tx('Timezone')}</Label>
+                        <TimeZoneSelect id="company-timezone" value={timezone} onValueChange={setTimezone} />
+                        <p className="text-xs text-muted-foreground">
+                          {tx('Decides when a day, week and month begin and end in every report, due date and receipt. Amounts do not change; times are shown in the new zone.')}
+                        </p>
+                        {timezone !== '' && org.data && timezone !== org.data.timezone && (
+                          <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                            {tx('From {{from}} to {{to}} when you save. Refused only when a posted entry would move into or out of a closed period.', { from: org.data.timezone, to: timezone })}
+                          </p>
+                        )}
                       </div>
-                      <Button onClick={() => updateOrg.mutate()} disabled={updateOrg.isPending}>
+                      <Button onClick={() => updateOrg.mutate()} disabled={updateOrg.isPending || !timezone || timezone === org.data?.timezone}>
                         {updateOrg.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                         {tx('Save')}
                       </Button>
@@ -1083,27 +1078,7 @@ export function CompanySettingsPage() {
       </Dialog>
 
       {/* Change password dialog */}
-      <Dialog open={passwordOpen} onOpenChange={setPasswordOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{tx('Change password')}</DialogTitle></DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <label className="text-sm font-medium">{tx('Current password')}</label>
-              <Input type="password" value={oldPwd} onChange={(e) => setOldPwd(e.target.value)} className="mt-1" />
-            </div>
-            <div>
-              <label className="text-sm font-medium">{tx('New password (min 8 chars)')}</label>
-              <Input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} className="mt-1" />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPasswordOpen(false)}>{tx('Cancel')}</Button>
-            <Button onClick={() => changePwd.mutate()} disabled={!oldPwd || newPwd.length < 8 || changePwd.isPending}>
-              <Check className="mr-2 h-4 w-4" />{tx('Change')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <OwnPasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
     </div>
   );
 }

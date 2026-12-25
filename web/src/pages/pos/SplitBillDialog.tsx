@@ -22,6 +22,12 @@ import {
   type SplitBill,
 } from './api';
 import type { PaymentTender } from '@/features/pos/types';
+import type { ChangeLegInput } from './types';
+import { changeText } from '@/features/pos/till-currency';
+import { cashRuleFor, cashTotalFor } from '@/features/pos/retail-money';
+import { approvalAsked, namedIn, type ApprovalKind } from '@/features/pos/sale-approval';
+import { apiErrorMessage } from '@/lib/api-error';
+import { OverrideDialog, type OverrideResult } from './OverrideDialog';
 import { tx } from '@/lib/i18n/tx';
 
 const fmt = (n: number | string) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
@@ -31,6 +37,8 @@ interface Props {
   tableId: string | null;
   tableLabel?: string;
   cashSessionId?: string;
+  /** ADR-S106: the till's register, for the other currencies it takes. */
+  cashRegisterId?: string;
   onClose: () => void;
   /** Fired when the table fully closes (all bills paid) so the parent can reset. */
   onTableClosed?: () => void;
@@ -38,7 +46,7 @@ interface Props {
   tipsEnabled?: boolean;
 }
 
-export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, cashSessionId, onClose, onTableClosed, tipsEnabled = false }) => {
+export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, cashSessionId, cashRegisterId, onClose, onTableClosed, tipsEnabled = false }) => {
   const { data: state, isLoading, isFetching, refetch } = useSplitState(tableId ?? undefined, open);
   const addBills = useAddSplitBills();
   const assignItems = useAssignSplitItems();
@@ -55,6 +63,8 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
   const [qtyByLine, setQtyByLine] = useState<Record<string, number>>({});
   const [payingBill, setPayingBill] = useState<SplitBill | null>(null);
   const [receipt, setReceipt] = useState<{ invoiceId: string; invoiceNumber?: string; receiptHtml?: string } | null>(null);
+  /** The approval the server asked for while a bill was being paid (a line below cost, a discount over the limit). */
+  const [approval, setApproval] = useState<{ kinds: ApprovalKind[]; named: string; answer: (r: OverrideResult | null) => void } | null>(null);
 
   const bills = state?.bills ?? [];
   const lines = state?.lines ?? [];
@@ -74,7 +84,21 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
     setActiveBillId(openBills[0]?.id ?? null);
   }, [open, openBills, activeBillId]);
 
-  if (!tableId) return null;
+  // Paying the last bill closes the table, and with it this window; the receipt of that bill stays open.
+  const receiptWindow = receipt ? (
+    <ReceiptPreviewDialog
+      open
+      invoiceId={receipt.invoiceId}
+      invoiceNumber={receipt.invoiceNumber}
+      receiptHtml={receipt.receiptHtml}
+      onClose={() => setReceipt(null)}
+    />
+  ) : null;
+  if (!tableId) return receiptWindow;
+
+  /** What the bill being paid comes to in cash, and how the part of it paid in cash is rounded. */
+  const cashTotal = payingBill ? cashTotalFor(payingBill.totalAmount, payingBill.rounding, null, false) : undefined;
+  const cashRule = cashRuleFor(payingBill?.rounding, null, false);
 
   const busy = addBills.isPending || assignItems.isPending || unassignItems.isPending
     || mergeBills.isPending || deleteBill.isPending || cancelSplit.isPending || splitEqually.isPending;
@@ -133,13 +157,26 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
     } catch (e: any) { toast.error(e?.response?.data?.message || tx('Could not cancel the split')); }
   };
 
-  const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; tip?: TipInput }) => {
+  const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; tip?: TipInput }) => {
     if (!payingBill) return;
-    const res = await settleBill.mutateAsync({
-      billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, expectedTotal: payingBill.totalAmount,
-      tip: input.tip,
+    const pay = (given: OverrideResult | null) => settleBill.mutateAsync({
+      billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, change: input.change, expectedTotal: payingBill.totalAmount,
+      tip: input.tip, overrideById: given?.managerId, overridePin: given?.pin, belowCostReason: given?.reason,
     });
-    toast.success(tx('{{label}} paid — change {{v2}}', { label: payingBill.label, v2: fmt(res.change ?? 0) }));
+    // A refusal that wants a manager booked nothing: ask, and pay again. One answer covers everything asked so far.
+    const settle = async (given: OverrideResult | null, asked: ApprovalKind[]): ReturnType<typeof pay> => {
+      try { return await pay(given); } catch (e) {
+        const msg = apiErrorMessage(e, ''), kind = approvalAsked(msg);
+        if (!kind || asked.includes(kind)) throw e;
+        const kinds: ApprovalKind[] = kind === 'below_cost' ? [kind, ...asked] : [...asked, kind];
+        const answer = await new Promise<OverrideResult | null>((resolve) => setApproval({ kinds, named: kind === 'below_cost' ? namedIn(msg) : '', answer: resolve }));
+        setApproval(null);
+        if (!answer) throw e;
+        return settle(answer, kinds);
+      }
+    };
+    const res = await settle(null, []);
+    toast.success(tx('{{label}} paid — change {{v2}}', { label: payingBill.label, v2: changeText(res, fmt) }));
     setPayingBill(null);
     if (res.invoiceId) setTimeout(() => setReceipt({ invoiceId: res.invoiceId, invoiceNumber: res.invoiceNumber, receiptHtml: res.receiptHtml }), 100);
     if (res.tableClosed) {
@@ -333,20 +370,25 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
           onRequestOverride={async () => null}
           onClose={() => setPayingBill(null)}
           onSettle={onPaySettle}
+          cashTotal={cashTotal !== payingBill.totalAmount ? cashTotal : undefined}
+          cashRule={cashRule}
           tipsEnabled={tipsEnabled}
+          cashRegisterId={cashRegisterId}
+          cashSessionId={cashSessionId}
         />
       ) : null}
 
-      {/* Per-bill receipt */}
-      {receipt ? (
-        <ReceiptPreviewDialog
-          open
-          invoiceId={receipt.invoiceId}
-          invoiceNumber={receipt.invoiceNumber}
-          receiptHtml={receipt.receiptHtml}
-          onClose={() => setReceipt(null)}
-        />
-      ) : null}
+      <OverrideDialog
+        open={!!approval}
+        kind={approval?.kinds[0] ?? 'discount'}
+        alsoKinds={approval?.kinds.slice(1)}
+        title={approval?.kinds[0] === 'below_cost' ? tx('Manager approval: selling below cost') : undefined}
+        details={approval?.named ? [approval.named] : undefined}
+        onClose={() => approval?.answer(null)}
+        onVerified={(result) => approval?.answer(result)}
+      />
+
+      {receiptWindow}
     </>
   );
 };

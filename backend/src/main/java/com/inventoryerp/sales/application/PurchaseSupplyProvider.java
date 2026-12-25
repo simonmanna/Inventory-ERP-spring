@@ -33,7 +33,7 @@ public class PurchaseSupplyProvider implements SupplyProvider {
         List<Supply> out = new ArrayList<>();
         for (Map<String, Object> r : db.rows("""
                 SELECT l.id, o."orderNumber" AS number, GREATEST(l.quantity - l."receivedQuantity", 0)
-                       * COALESCE(l."uomFactor", 1) AS qty, o."expectedDeliveryDate"::date AS expected
+                       * COALESCE(l."uomFactor", 1) AS qty, company_day(o."expectedDeliveryDate") AS expected
                   FROM "PurchaseOrderLine" l JOIN "PurchaseOrder" o ON o.id = l."purchaseOrderId"
                  WHERE l."organizationId" = ? AND l."productId" = ? AND o."deletedAt" IS NULL
                    AND o.status IN ('draft', 'submitted', 'approved', 'active', 'sent', 'acknowledged', 'partially_received')

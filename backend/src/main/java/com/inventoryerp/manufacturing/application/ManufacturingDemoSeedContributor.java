@@ -285,7 +285,7 @@ public class ManufacturingDemoSeedContributor implements SeedContributor, Constr
         precastSetup.activateMixDesign(mixDraft);
 
         // The work, day by day.
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         int extractionLogs = 0;
         int crushingRuns = 0;
         int blockOrders = 0;

@@ -311,6 +311,23 @@ branch scope.
 
 ## Deviations
 
+- **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Report periods,
+  targets, commissions, agreements, quotation expiry and "overdue" use the company's day; an invoice is overdue from
+  the day after its due date.
+
+### INV-prod — direct sales, warehouses and branch access (2026-12-19)
+
+Spring-only. No route, path or JSON field changes.
+
+- A direct sale whose lines name different source warehouses makes one delivery per warehouse; services go with the
+  first one. Before, every line left the header warehouse.
+  Deliveries hold three decimals, so a quantity typed with more leaves that rest open on the sale, as before.
+- The warehouse of an order header or line must be inside the user's data access: 403 "This warehouse is outside your
+  data access". A warehouse already used on the order, or the default one, is not refused. Change requests and the
+  warehouse of a delivery follow the same rule. A duplicated order and the replacement order of a return leave a
+  warehouse outside the user's access empty instead of failing. An order sent by a field device with such a warehouse
+  is refused like any other and shows among the device's failed records.
+
 ### IIP J2 — sales returns and stock (2026-11-30, inventory integration program)
 
 Spring-only (the sales module has no Nest counterpart); no route, path or JSON field changes.
@@ -490,7 +507,8 @@ reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays 
   - Per sale line, A = max(D − R − W − N, 0) as of the end of the period-end day, valued at the net unit price and
     the sale's rate. Dr `unbilled_receivable` / Cr the invoice's revenue account, no VAT, dated the period end; the
     mirror entry is dated the next day. One posted accrual per organization and day; cancelling reverses both.
-  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice.
+  - Not accrued: services and lines without a product; deliveries billed by a historical Fleet goods invoice; and, since
+    2026-12-22, what can never be invoiced (damaged, missing or refused on delivery, or decided not to be billed).
     Refused while the revenue policy is `at_ownership_transfer` (cannot be switched on today).
   - No automatic month-end job: the accountant posts it from Sales → Reporting → Unbilled Revenue Accruals.
 - **Revenue invoiced before the goods leave is deferred** (ADR-S094 C2b, V734; AD-2 = contract liability, AD-16 =
@@ -522,7 +540,8 @@ reconcile needs `sales:invoice:create`. `GET /sales/orders/payment-modes` stays 
   - **M-27.** `POST /sales/orders/:id/reserve` runs in one transaction. It locks the sales order first, then each
     line's cell, so two concurrent reserves cannot both take the same free stock.
   - **LK-3.** The fulfilment rebuild, `recomputeInvoiced` and return receive/close lock the `SalesOrder` row before
-    its `SalesOrderLine` rows, the order every other sales path uses.
+    its `SalesOrderLine` rows, the order every other sales path uses. Posting or cancelling an invoice of the order, and
+    posting a credit note on it, lock the `SalesOrder` row before the document, its number and the ledger (2026-12-23).
   - **F5.** A cash-sale confirm, an invoice auto-issue or collection, and a fleet delivery that is not the sales
     order's own are refused when they would take stock reserved for sales orders ("Only X of P is free in L; Y is
     reserved for sales orders. Release or deliver those reservations first."). POS, stock documents, transfers,
@@ -662,7 +681,7 @@ Decisions and behaviour changes: [ADR-S059](../adr/ADR-S059-sales-gap-closure.md
 | SG-8 credit | `overLimitPolicy`, `cashBypassesCredit`; `/sales/credit-requests`; `/sales/customers/{id}/credit-by-branch`; policy `enforcePeriodAndReview` | `SalesCreditPolicyIT` |
 | SG-10 statements | `/sales/statements/{id}`, `/outstanding`, `/send-bulk`, `/log/{id}/confirm`, `/disputes` | `SalesStatementIT` |
 | SG-11 commissions | rule tiers, splits, product and customer scope; statement adjustments, disputes, paid, carry-forward, PDF | `SalesCommissionTargetIT` |
-| SG-12 targets | target `metric`, `periodType`, alerts job; `/sales/analytics/kpis` | `SalesCommissionTargetIT` |
+| SG-12 targets | target `metric`, `periodType`, alerts job; `/sales/analytics/kpis`; since 2026-12-22 each target carries `dueAmount` (its part to date) and `status` (`achieved`, `on_track`, `behind`, `missed`, `no_target`) | `SalesCommissionTargetIT` |
 
 Known limits:
 
@@ -745,6 +764,14 @@ Settings → Print templates stays separate and is not used by quotations).
   `quoteLayout.<key> must be at most <n> characters`, `quoteLayout.accentColor must be a hex colour like #1F2937`,
   `quoteLayout.paperSize must be one of: A4, A5, Letter`, `quoteLayout.orientation must be one of: landscape, portrait`,
   `quoteLayout must be an object`.
+- **Letterhead style (2026-12-25, owner request; no migration).** `template` (`classic` default, `letterhead`),
+  `bannerFileId` (an uploaded PNG / JPEG, blank = logo and company details) and `titleColor` (`#632423`). `letterhead`
+  renders `SalesQuotationFormPdf`: banner across the page, centred title, *Bill to* block (customer, company, TIN,
+  address, phone, email, agent, project = the agreement's project name, delivery location) beside number and dates, a
+  ruled table (S/N, description, type = variant, UOM, qty, unit price, total price; Disc % only when a line is
+  discounted) and subtotal / VAT / total. Prices print before tax, tax-inclusive ones converted, so the lines add up to
+  the subtotal; optional lines stay outside it. Errors: `quoteLayout.template must be one of: classic, letterhead`,
+  `quoteLayout.bannerFileId must be the id of an uploaded file`. Sales orders and proformas keep their own layout.
 - **Company name.** Quotations print the company settings name (`Organization.name`, Settings → Developer company
   settings) unless the layout's `companyName` overrides it. Before, they printed the POS receipt header's business name.
   Contact lines: organization settings `address` / `phone` / `email` / `taxNumber`, falling back to the receipt header;
@@ -1408,5 +1435,104 @@ the same rule as `ProductVariantService.resolve`.
   customer". The screen switches Payment to Cash and disables "On credit" while the walk-in is selected.
 - **Label.** The sidebar, list title and breadcrumb say "Sales Orders", and one order is a "Sales Order" (owner
   2026-12-14; the 2026-12-08 label "Sales" is gone). Direct sales are "Direct Sales" (`sales-direct.md`).
+- **Menu order.** Under Sales the sub-headings are Selling, Billing & Receipts, Delivery & Returns, Reporting,
+  Configuration (owner 2026-12-24; billing used to follow delivery).
 
 **Tests:** `SalesWalkInCustomerIT`.
+
+## Sales targets by measure, and the salesperson on invoices (2026-12-20, ADR-S104 PR 1, V865)
+
+Corrections of figures that were wrong. Approved with ADR-S104 (2026-12-19).
+
+| Where | Was | Is |
+|---|---|---|
+| Report centre: Sales Target vs Actual, Sales Target Achievement, Achievement by Salesperson, the target tile of the overview | Every target was compared with revenue, also "30 new customers". A target of a quarter or a year was compared with its first month | Each target is compared with its own measure over its own period, as on Commissions & Targets. New column "Measure" |
+| The same reports, totals | Money and numbers of customers were added up | Totals and chart cover one measure; with several, the revenue targets, and the report says so |
+| Sales Target Plan, Sales Budget vs Actual, forecast and monthly overviews | A target of any measure or period counted as the month's budget | Only monthly revenue targets are the month's budget; the plan shows every measure on its own line |
+| Gross-profit targets | Shown to everybody | Hidden from users who may not see cost |
+| Salesperson on an invoice and on a customer | The forms listed nobody (the list was read from the wrong field), and an employee sent through the API was stored with their employee id, which no sales report knows | The forms list logins, as on sales orders. An employee with a login is stored as that login; one without a login keeps the employee id and is shown by name |
+| Sales Analysis (AR), "by salesperson" | Found employees by their employee id only, so sales orders' salespeople were "No salesperson" | Finds the employee by login or id, else the user |
+
+V865 changes the salesperson of existing invoices and customers from an employee id to the employee's login. Commission
+and target figures of such a person go up by those sales. Check the number before deploying:
+
+```sql
+SELECT 'invoices' AS what, count(*) FROM "Document" d JOIN "HrEmployee" e ON e.id = d."salespersonId" AND e."userId" IS NOT NULL
+UNION ALL
+SELECT 'customers', count(*) FROM "Partner" p JOIN "HrEmployee" e ON e.id = p."salespersonId" AND e."userId" IS NOT NULL;
+```
+
+Tests: `SalesCommissionTargetIT` (`targetReportByMeasure`, `employeeAsSalesperson`), `SalesReportCenterIT`.
+
+## Delivery & Returns fixes (2026-12-20, no sales migration)
+
+- **Returns.** A replacement order keeps the returned variant. A return that holds one order line twice (two deliveries,
+  billed on two invoices) credits each invoice for its own part; `creditAmount` is the total of those credit notes
+  (`creditNoteId` stays the first one).
+- **Send again (SF-26).** `qtyRedeliver` counts as open quantity in availability, reservations, backorders and the open
+  order reports, and the order's reservations are re-planned at once.
+- **Data scope.** Complaints follow the branch of their order (one without an order: who recorded or handles it). Rejected
+  goods are released only into a location of the user's scope; the default quarantine belongs to no branch and stays
+  visible to all. Backorders show a branch user their own branch (it was 403). An unknown `assignedToId` is 404.
+- **Cost.** `unitCost` and `value` of rejected goods are sent only with `sales:cost:read`. `serialTracking` is added.
+- **Deliveries list.** `failed=true` ("Failed or short") includes deliveries where less arrived than was sent.
+- **Screens.** The delivery's own page uses the full confirmation dialog (reason, shortage, signature), can issue a
+  loading or weighed delivery, and a part rejection of serial-tracked goods asks which units came back. Closing a return
+  shows what is posted and how a refund is paid; approve, receive and inspect ask for confirmation. Complaints can be
+  recorded on their page. Pages that fail to load say so and offer a retry.
+- **Confirmation time.** The dialog's times are whole minutes. A default left unchanged is not sent and the server uses
+  its own clock; a delivery confirmed in the minute it was dispatched was refused ("before the dispatch time").
+
+## Site measurements (ADR-S111; no Nest counterpart, V887_2)
+
+[ADR](../adr/ADR-S111-field-measurements.md). Permissions `sales:measurement:read`, `:write`, `:assign`, `:quote`. Without
+`assign` or `quote` a user sees only the jobs assigned to them and their own unassigned ones, without quotations, and cannot
+set the customer, site or opportunity (403).
+
+| Route under `/sales/measurements` | Permission | Notes |
+|---|---|---|
+| GET list, `/{id}`, `/{id}/versions` | read | filters `status`, `technicianId`, `salespersonId`, `partnerId`, `unassigned`, `quoted`, `q` |
+| GET `/people` | write | technicians and salespeople to choose from |
+| POST `/parse` | write | `{text, unit?}`: groups, rows and `unread` lines; stores nothing |
+| POST, PUT `/{id}` | write | the client may send the `id`; PUT sends `revision` |
+| POST `/{id}/skirting-preview` | write | `{rowIds, width}`; stores nothing |
+| POST `/{id}/submit`, `/correct`, `/discard-correction`, `/cancel` | write | `correct` and `cancel` need a `reason` |
+| POST `/{id}/photos`, DELETE `/{id}/photos/{photoId}` | write | multipart `file` |
+| POST `/{id}/assign` | assign | `technicianId`, `salespersonId` |
+| POST `/{id}/customer`, GET `/{id}/customer-matches` | quote | possible matches by phone and name; nothing is linked by itself |
+| POST `/{id}/quotation` | quote | `Idempotency-Key`; every group has a product and `billBy` (`area`, `length`), or `skip` |
+
+- **Text.** `1.87 * 0.44 5pcs` with `*`, `x`, `×` or `by`, decimal point or comma; a line without a size starts a group. No
+  number of pieces is `inferred` 1 and must be confirmed.
+- **Checks.** `unusual_width` (1.5 times off the middle width of its group, rows with a note left out), `very_long` (over
+  3.5 m), `very_narrow` (under 5 cm), `repeated`. Each is accepted by a person before submitting.
+- **409 answers.** An old `revision`; `code: ALREADY_QUOTED` with `quotations` when a live quotation exists and
+  `alternative` and `alternativeName` are missing; `code: MEASUREMENTS_REMOVED` when a quotation is saved with another
+  customer or site and without `removeMeasurements`.
+- **Quotation.** `measurement` is on the JSON only when it was made from a sheet: sheet and version, a newer version,
+  differences between measured and quoted, other offers for the same sheet. It warns and does not block. PUT also takes
+  `measurementName` and `measurementPrintSizes`; `duplicate` takes `measurementName` and answers `measurementLink`.
+- **Quantity.** The line has the full group total. The quotation PDF (both styles, every quotation) and the size list print up
+  to four decimals, so quantity times price is the amount beside it; it was three.
+- **Saved lines without a size.** A saved quotation or order line of a product sold by size that has a plain quantity keeps it.
+  The editors used to fill in the product's default size on opening, which replaced the quantity.
+
+Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`.
+
+### Phones of field operators (V887_3)
+
+A phone sends `X-Field-Device` (a UUID it made) and `X-Field-Device-Secret` (32 characters or more), with `X-Device-Label` and
+`X-App-Version`, on `POST /auth/login` and `/auth/mfa-login`. The person needs `sales:measurement:write` (else 403). A phone of
+another person is a 409, a blocked one a 401 with `code: "FIELD_DEVICE_BLOCKED"`. The session only opens
+`/sales/measurements/**` and `/auth/me` (else 403).
+
+| Route under `/sales/field-devices` | Who | Notes |
+|---|---|---|
+| GET `` | `sales:field_device:manage` | Phones with person, last contact, unsent jobs, state |
+| POST `/{id}/revoke` | same | `reason`. Refused at the next call and refresh; final |
+| POST `/{id}/decide` | same | `decision` recover or wipe; wiping needs `confirm: true` |
+| GET `/recovered?all` | same | Jobs handed in by blocked phones, with photo links |
+| POST `/recovered/{id}/accept`, `/dismiss` | same | Accept makes a new draft sheet, never changes an old one |
+| POST `/self/check-in` | the phone (id and secret) | `unsentJobs` → `state`, `action` (recover, wipe or null), `offlineDays`, `serverTime` |
+| PUT `/self/recovery/{jobId}`, POST `/self/recovery/{jobId}/photos`, `/self/recovery-done` | the phone | Only after the office chose recover. Repeats are harmless; `recovery-done` names the number of jobs and is refused if some are missing |
+| POST `/self/wiped`, `/self/signed-out` | the phone | Last word after emptying; the number of lost jobs goes to the audit log |

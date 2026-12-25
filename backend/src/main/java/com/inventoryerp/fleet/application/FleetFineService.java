@@ -119,7 +119,7 @@ public class FleetFineService {
         FleetIncidentService.eq(where, params, "f.\"chargedTo\"", q.chargedTo());
         if (Boolean.TRUE.equals(q.overdue())) {
             where.append(" AND f.status IN ('open', 'disputed', 'charged') AND f.\"dueDate\" < ?");
-            params.add(java.sql.Date.valueOf(LocalDate.now(BusinessZone.get())));
+            params.add(java.sql.Date.valueOf(BusinessZone.today()));
         }
         long total = db.jdbc().sql("SELECT count(*) FROM \"FleetFine\" f JOIN \"FleetVehicle\" v ON v.id ="
                 + " f.\"vehicleId\"" + where).params(params).query(Long.class).single();
@@ -163,7 +163,7 @@ public class FleetFineService {
         f.put("deductionStatus", r.get("d_status"));
         LocalDate due = (LocalDate) f.get("dueDate");
         f.put("overdue", due != null && List.of("open", "disputed", "charged").contains(f.get("status"))
-                && due.isBefore(LocalDate.now(BusinessZone.get())));
+                && due.isBefore(BusinessZone.today()));
         return f;
     }
 
@@ -293,7 +293,7 @@ public class FleetFineService {
             Map<String, Object> expense = expenses.createFromSource(new ExpensesService.CreateInput(
                             title.length() > 200 ? title.substring(0, 200) : title,
                             f.get("noticeNumber") == null ? null : "Notice " + f.get("noticeNumber"),
-                            amount, null, LocalDate.now(BusinessZone.get()).toString(),
+                            amount, null, BusinessZone.today().toString(),
                             FleetVehicleService.trim(in.notes()), null, paymentType,
                             "CASH".equals(paymentType) ? in.paymentMethod() : null,
                             "CASH".equals(paymentType) ? in.accountId() : null,
@@ -463,7 +463,7 @@ public class FleetFineService {
         String name = "Traffic fine " + fineNumber + (offence == null ? "" : " · " + offence);
         Map<String, Object> input = payrollInputs.addDeduction((String) d.get("employeeId"),
                 name.length() > 120 ? name.substring(0, 120) : name, SqlRows.dec(d, "amount"),
-                LocalDate.now(BusinessZone.get()), fineDeductionsPayableAccount(), PAYROLL_SOURCE, (String) d.get("id"));
+                BusinessZone.today(), fineDeductionsPayableAccount(), PAYROLL_SOURCE, (String) d.get("id"));
         db.update(FleetFineDeduction.class, (String) d.get("id"), Obj.of("payrollInputId", input.get("id")));
     }
 

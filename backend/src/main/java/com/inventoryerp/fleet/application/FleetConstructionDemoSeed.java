@@ -224,7 +224,7 @@ public class FleetConstructionDemoSeed implements ConstructionDemoPart {
                 return;
             }
             Demo d = tx.execute(s -> setup(organizationId));
-            LocalDate today = LocalDate.now(BusinessZone.get());
+            LocalDate today = BusinessZone.today();
             for (int back = DAYS; back >= 1; back--) {
                 LocalDate day = today.minusDays(back);
                 if (day.getDayOfWeek() == DayOfWeek.SUNDAY) {
@@ -261,7 +261,7 @@ public class FleetConstructionDemoSeed implements ConstructionDemoPart {
     private Demo setup(String org) {
         Demo d = new Demo();
         d.org = org;
-        LocalDate today = LocalDate.now(BusinessZone.get());
+        LocalDate today = BusinessZone.today();
         categories.ensureDefaults();
         d.quarryBranch = id("Branch", "code", "QRY", org);
         d.depotBranch = id("Branch", "code", "KLA", org);
