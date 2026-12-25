@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * SF-13 (sales flow audit 2026-12-01): editable sales role templates every organization starts with, so the
  * order-to-cash steps can be split between people (separation of duties). V791 created the same templates for the
  * organizations that existed then; keep the two in step when a template changes. V879 added the permissions of the move
- * from the old books (ADR-S108) to the templates that carry them here.
+ * from the old books (ADR-S108) to the templates that carry them here, V887_2 those of site measurements (ADR-S111).
  */
 public final class RoleTemplates {
 
@@ -24,7 +24,9 @@ public final class RoleTemplates {
                     "sales:quotation:convert", "sales:customer:read", "sales:pricing:read", "sales:delivery:read",
                     "sales:return:read", "sales:return:write", "sales:complaint:read", "sales:complaint:write",
                     "sales:report:read", "sales:collections:read", "partner:read", "partner:create", "product:read",
-                    "inventory:read", "invoice:read", "payment:read", "crm:activity:read", "crm:activity:write")),
+                    "inventory:read", "invoice:read", "payment:read", "crm:activity:read", "crm:activity:write",
+                    "sales:measurement:read", "sales:measurement:write", "sales:measurement:assign",
+                    "sales:measurement:quote")),
             new Template("Sales Manager",
                     "Sales template: approves orders, changes, quotations and returns; closes short and cancels",
                     List.of("sales:order:read", "sales:order:read_all", "sales:order:write", "sales:order:confirm",
@@ -38,7 +40,8 @@ public final class RoleTemplates {
                     "sales:commission:read", "sales:target:manage", "sales:collections:read", "partner:read",
                     "partner:create", "partner:update", "product:read", "inventory:read", "invoice:read",
                     "payment:read", "credit_note:read", "crm:activity:read", "crm:activity:write",
-                    "opening_balance:create")),
+                    "opening_balance:create", "sales:measurement:read", "sales:measurement:write",
+                    "sales:measurement:assign", "sales:measurement:quote")),
             new Template("Dispatcher",
                     "Sales template: plans and dispatches deliveries, records proof of delivery, issues gate passes",
                     List.of("sales:order:read", "sales:order:read_all", "sales:delivery:read", "sales:delivery:write",
@@ -126,11 +129,20 @@ public final class RoleTemplates {
                     "gate_pass:issue", "product:read", "product_category:read", "uom:read",
                     "branch:read", "partner:read")));
 
+    /**
+     * Field template (ADR-S111): measures on site. Sees only the jobs given to them or started by them, and no price,
+     * customer balance or quotation content. V887_2 created the same template for the organizations that existed then.
+     */
+    public static final List<Template> FIELD = List.of(
+            new Template("Field Operator",
+                    "Field template: measures on site and sends the measurements to sales; sees no prices",
+                    List.of("sales:measurement:read", "sales:measurement:write")));
+
     private RoleTemplates() {}
 
     /** Create the templates the organization does not have yet (by name). */
     public static void seed(JdbcClient jdbc, String orgId) {
-        for (Template t : Stream.of(SALES, FINANCE, OPERATIONS).flatMap(List::stream).toList()) {
+        for (Template t : Stream.of(SALES, FINANCE, OPERATIONS, FIELD).flatMap(List::stream).toList()) {
             jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, description, \"isSystem\", permissions,"
                     + " \"updatedAt\") VALUES (?, ?, ?, ?, false, ?, now()) ON CONFLICT (\"organizationId\", name) DO NOTHING")
                     .params(UUID.randomUUID().toString(), orgId, t.name(), t.description(),
