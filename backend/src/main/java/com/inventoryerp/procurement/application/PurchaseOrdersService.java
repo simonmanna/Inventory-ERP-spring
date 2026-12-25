@@ -384,11 +384,62 @@ public class PurchaseOrdersService {
 
     // ── Listing & detail ───────────────────────────────────────────────────
 
-    /** {@code GET /procurement/purchase-orders} filters; {@code toPay}: goods received, not billed and not fully paid. */
+    /** {@code GET /procurement/purchase-orders} filters; the last two as in {@link #withPayment}. */
     public record ListQuery(String status, String paymentType, String paymentStatus, String partnerId, String search,
-            int page, int pageSize, String dateFrom, String dateTo, boolean toPay) {}
+            int page, int pageSize, String dateFrom, String dateTo, boolean toPay, String paymentState) {}
 
-    /** Paged orders (latest order date first) with the supplier's id and name. */
+    /** {@link #stocked} in SQL over {@code Product p}: the receipt vouchers (and stocks) these lines only. */
+    private static final String STOCKED_SQL = "p.\"trackInventory\" AND COALESCE(p.\"productType\"::text, '') <> 'service'";
+
+    /**
+     * What was received of the orders. {@code service}: lines that raised no payable, which only a supplier bill
+     * settles; {@code billed}: goods a supplier bill took over.
+     */
+    private static final String RECEIVED = "SELECT g.\"organizationId\" AS org, g.\"purchaseOrderId\" AS po, bool_or(("
+            + STOCKED_SQL + ") IS NOT TRUE AND l.quantity * l.\"unitCost\" > 0) AS service, bool_or(" + STOCKED_SQL
+            + " AND l.\"billedQuantity\" * l.\"unitCost\" > 0) AS billed FROM \"GoodsReceiptNote\" g JOIN"
+            + " \"GoodsReceiptLine\" l ON l.\"organizationId\" = g.\"organizationId\" AND l.\"goodsReceiptId\" = g.id"
+            + " LEFT JOIN \"Product\" p ON p.id = l.\"productId\" AND p.\"organizationId\" = g.\"organizationId\""
+            + " WHERE g.status = 'posted' AND g.\"deletedAt\" IS NULL GROUP BY 1, 2";
+
+    /** Whether nothing is open any more on the supplier bills of the orders. */
+    private static final String BILLS_SETTLED = "SELECT b.org, b.po, bool_and(d.\"amountResidual\" < 0.005) AS settled"
+            + " FROM (" + ProcurementSql.ORDER_BILLS + ") b JOIN \"Document\" d ON d.id = b.bill AND"
+            + " d.\"organizationId\" = b.org WHERE d.status::text NOT IN ('draft', 'cancelled') GROUP BY 1, 2";
+
+    /**
+     * The orders with two more columns, after {@code orderPayment} in {@code web/src/features/procurement/api.ts}.
+     *
+     * <p>{@code toPay}: something can be paid on the order now, that is goods received, not billed and not fully paid:
+     * the open items AP ageing shows for orders. {@code paymentState}: the recorded {@code paymentStatus} until the
+     * order is complete and nothing is left to pay on it. Then {@code on_bill} when a supplier bill that is still open
+     * took the goods over or when services were received, and {@code paid} once the bills are settled.
+     *
+     * @param orders   a query of purchase orders; its parameters come first, two organisation parameters follow
+     * @param perOrder look the facts up for each order, for the few of a page; else once for all orders, for a filter
+     */
+    private static String withPayment(String orders, boolean perOrder) {
+        String own = "coalesce(\"PurchaseOrder\".\"paymentStatus\"::text, 'not_paid')";
+        return "SELECT \"PurchaseOrder\".*, v.po IS NOT NULL AS \"toPay\", CASE WHEN"
+                + " \"PurchaseOrder\".\"paymentStatus\" = 'paid' OR \"PurchaseOrder\".status NOT IN"
+                + " ('received', 'closed') OR v.po IS NOT NULL THEN " + own
+                + " WHEN r.service OR r.billed AND b.settled IS NOT TRUE THEN"
+                + " 'on_bill' WHEN r.billed OR \"PurchaseOrder\".\"totalPaid\" > 0 THEN 'paid' ELSE " + own + " END AS"
+                + " \"paymentState\" FROM (" + orders + ") \"PurchaseOrder\""
+                + joined(ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES, "v", "v.po = \"PurchaseOrder\".id", perOrder)
+                + joined(RECEIVED, "r", "r.org = \"PurchaseOrder\".\"organizationId\" AND r.po = \"PurchaseOrder\".id",
+                        perOrder)
+                + joined(BILLS_SETTLED, "b", "b.org = \"PurchaseOrder\".\"organizationId\" AND b.po ="
+                        + " \"PurchaseOrder\".id", perOrder);
+    }
+
+    /** OFFSET 0 keeps the planner from turning the lookups of one page into a computation over all orders. */
+    private static String joined(String facts, String name, String on, boolean perOrder) {
+        return perOrder ? " LEFT JOIN LATERAL (SELECT * FROM (" + facts + ") " + name + " WHERE " + on + " OFFSET 0) "
+                + name + " ON true" : " LEFT JOIN (" + facts + ") " + name + " ON " + on;
+    }
+
+    /** Paged orders (latest order date first) with the supplier's id and name and where the payment stands. */
     @Transactional(readOnly = true)
     public Map<String, Object> list(ListQuery q) {
         int page = Math.max(1, q.page() == 0 ? 1 : q.page());
@@ -413,6 +464,11 @@ public class PurchaseOrdersService {
             where.append(" AND id IN (SELECT v.po FROM (").append(ApOpenItemsSql.RECEIPT_VOUCHER_PAYABLES).append(") v)");
             params.addAll(List.of(org(), org()));
         }
+        if (notBlank(q.paymentState())) {
+            where.append(" AND id IN (SELECT x.id FROM (").append(withPayment("SELECT * FROM \"PurchaseOrder\" WHERE"
+                    + " \"organizationId\" = ?", false)).append(") x WHERE x.\"paymentState\" = ?)");
+            params.addAll(List.of(org(), org(), org(), q.paymentState()));
+        }
         if (notBlank(q.partnerId())) {
             where.append(" AND \"partnerId\" = ?");
             params.add(q.partnerId());
@@ -433,9 +489,17 @@ public class PurchaseOrdersService {
             where.append(" AND company_day(\"orderDate\") <= ?");
             params.add(BusinessZone.date(q.dateTo()));
         }
-        List<Map<String, Object>> data = SqlRows.list(PurchaseOrder.class, jdbc.sql("SELECT * FROM \"PurchaseOrder\""
-                + " WHERE" + where + " ORDER BY \"orderDate\" DESC LIMIT " + pageSize + " OFFSET "
-                + (page - 1) * pageSize).params(params));
+        List<Object> rowParams = new ArrayList<>(params);
+        rowParams.addAll(List.of(org(), org()));
+        List<Map<String, Object>> data = new ArrayList<>();
+        for (Map<String, Object> row : jdbc.sql(withPayment("SELECT * FROM \"PurchaseOrder\" WHERE" + where
+                + " ORDER BY \"orderDate\" DESC LIMIT " + pageSize + " OFFSET " + (page - 1) * pageSize, true)
+                + " ORDER BY \"orderDate\" DESC").params(rowParams).query().listOfRows()) {
+            Map<String, Object> po = SqlRows.as(PurchaseOrder.class, row);
+            po.put("toPay", row.get("toPay"));
+            po.put("paymentState", row.get("paymentState"));
+            data.add(po);
+        }
         // Gap fix h03-F10: the suppliers load once for the page (one query per order before).
         Map<String, Map<String, Object>> partners = new HashMap<>();
         String[] partnerIds = data.stream().map(po -> (String) po.get("partnerId")).filter(p -> p != null).distinct()
@@ -1354,9 +1418,6 @@ public class PurchaseOrdersService {
                         orgId, poId)
                 .query(BigDecimal.class).single());
     }
-
-    /** {@link #stocked} in SQL over {@code Product p}: the receipt vouchers (and stocks) these lines only. */
-    private static final String STOCKED_SQL = "p.\"trackInventory\" AND COALESCE(p.\"productType\"::text, '') <> 'service'";
 
     /** Receipt-priced value of the PO's received quantity that supplier bills have taken over (ACR-2). */
     private BigDecimal billedVouchered(String poId, String orgId) {

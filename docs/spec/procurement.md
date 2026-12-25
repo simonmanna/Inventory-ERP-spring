@@ -92,11 +92,20 @@ same points as Nest. No subscribers in this module.
   - Additive: `GET /procurement/purchase-orders/payment-accounts` (`purchase_order:pay`), the accounts a payment can
     name; the list filter `toPay=true`, goods received, not billed and not fully paid, the same open items as AP ageing;
     `accountName` on the payments of `GET /procurement/purchase-orders/:id`.
+  - **The list says what the order page says (2026-12-25).** `paymentStatus` counts only the payments made on the order,
+    so an order settled on its supplier bill read "Unpaid" in the list, with a Pay button the server refuses. Each row of
+    `GET /procurement/purchase-orders` now also has `paymentState` (`not_paid`, `partial`, `paid`, or `on_bill`: "On the
+    supplier bill"), by the rule of `orderPayment`, and `toPay`, the rule of the filter of that name. The list shows
+    `paymentState`, offers Pay only with `toPay` (a partly received order under "To pay" only, as before) and filters by
+    the new parameter `paymentState`, so filter and text agree. Both are computed when the list is read, looked up for
+    the orders of the page; `paymentStatus` keeps its values and its filter. As in AP ageing, a settled supplier claim is
+    not deducted from `toPay`; the order page deducts it.
   - Unchanged: the payable is raised at the receipt, not at the bill (OD-5), and a supplier bill takes over what was
     paid on its order (ACR-2). `paymentStatus` counts payments made on the order, not those made on its bill.
   - A further method needs its value in `PayPORequest`, in the CHECK of `PurchasePayment.method`, in `TenderAccount`
     and a label in `po-ui.tsx`. The order and its payment type stay as they are.
-  - Tests: `PurchasePaymentTimingIT`, `ProcurementIT.cashPurchase`, `ProcureToPayGapsIT.cashForeignSettlement`.
+  - Tests: `PurchasePaymentTimingIT` (the list: `listFollowsTheBill` and the three after it),
+    `ProcurementIT.cashPurchase`, `ProcureToPayGapsIT.cashForeignSettlement`.
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Order and receipt
   periods, supplier scorecards, bill ageing and delivery dates use the company's day; a bare end date includes the
   whole day. "Overdue" and "due soon" in the supplier list count the same days as the ageing report.
