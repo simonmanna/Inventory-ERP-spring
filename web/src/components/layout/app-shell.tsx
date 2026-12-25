@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import {
   LayoutDashboard,
+  Compass,
   Workflow,
   FolderOpen,
   LifeBuoy,
@@ -65,6 +66,9 @@ import {
   Ruler,
   ArrowUpDown,
   TrendingUp,
+  UserSearch,
+  Lightbulb,
+  Gavel,
   TrendingDown,
   History,
   CalendarDays,
@@ -95,6 +99,7 @@ import {
   Undo2,
   ListRestart,
   Target,
+  Sparkles,
   FileInput,
   ReceiptText,
   BellRing,
@@ -157,6 +162,7 @@ import {
 import { useAuthStore } from '@/stores/auth.store';
 import { useSidebarStore } from '@/lib/sidebar.store';
 import { useOrgFeatures, useSidebarTagline } from '@/lib/use-org-features';
+import { OPENING_ENTRY_PERMISSIONS, useOpeningEntriesOn } from '@/features/opening-balances/api';
 import { useModuleCatalog } from '@/lib/use-module-catalog';
 import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable } from '@/lib/features';
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
@@ -300,6 +306,8 @@ interface NavItem {
   icon: typeof LayoutDashboard;
   /** One permission, or a list of which any one suffices. */
   permission?: string | string[];
+  /** Any of these opens the item too, once this installation takes opening balance entries (ADR-S108). */
+  openingEntryPermissions?: string[];
   /**
    * Configurable report this item opens. Hidden when Settings → Report
    * Permissions turns the report off for the signed-in user's roles.
@@ -601,7 +609,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/journal-entries', label: tx('Journal Entries'), icon: ScrollText, permission: PERMISSIONS.journalEntry.read, group: 'Entries' },
       { to: '/recurring-entries', label: tx('Recurring Entries'), icon: CalendarClock, permission: PERMISSIONS.recurringEntry.read, group: 'Entries' },
       { to: '/deferrals', label: tx('Deferrals'), icon: CalendarClock, permission: PERMISSIONS.deferral.read, group: 'Entries' },
-      { to: '/opening-balances', label: tx('Opening Balances'), icon: FileInput, permission: PERMISSIONS.openingBalance.read, group: 'Entries' },
+      { to: '/opening-balances', label: tx('Opening Balances'), icon: FileInput, permission: PERMISSIONS.openingBalance.read, openingEntryPermissions: OPENING_ENTRY_PERMISSIONS, group: 'Entries' },
       { to: '/fiscal-years', label: tx('Fiscal Years'), icon: CalendarDays, permission: PERMISSIONS.fiscalPeriod.read, group: 'Entries' },
       { to: '/fiscal-periods', label: tx('Fiscal Periods'), icon: CalendarDays, permission: PERMISSIONS.fiscalPeriod.read, group: 'Entries' },
       { to: '/year-end-close', label: tx('Period Close'), icon: Lock, permission: PERMISSIONS.fiscalPeriod.update, group: 'Entries' },
@@ -1063,6 +1071,26 @@ const NAV_SECTIONS: NavSection[] = [
   },
   // ── Insights ──
   {
+    // Decision Center (ADR-S107): business intelligence, simulation and predictive planning. Later phases add pages here.
+    zone: 'BI Intelligence and Reporting',
+    title: 'Decision Center',
+    icon: Compass,
+    items: [
+      { to: '/decision', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.decision.view },
+      { to: '/decision/actions', label: tx('Action Board'), icon: ListChecks, permission: PERMISSIONS.decision.view },
+      { to: '/decision/insights', label: tx('Insights'), icon: Lightbulb, permission: PERMISSIONS.decision.view },
+      { to: '/decision/scenarios', label: tx('Simulations'), icon: FlaskConical, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/planning', label: tx('Financial planning'), icon: Banknote, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/forecasts', label: tx('Forecasts'), icon: TrendingUp, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/analysis', label: tx('Goals and optimization'), icon: Target, permission: PERMISSIONS.decision.finance },
+      { to: '/decision/decisions', label: tx('Decision Register'), icon: Gavel, permission: PERMISSIONS.decision.view },
+      { to: '/decision/advisor', label: tx('Business Advisor'), icon: Sparkles, permission: PERMISSIONS.decision.advisor },
+      { to: '/decision/demand', label: tx('Demand planning'), icon: PackageSearch, permission: PERMISSIONS.decision.view },
+      { to: '/decision/customers', label: tx('Customer intelligence'), icon: UserSearch, permission: PERMISSIONS.decision.customers },
+      { to: '/decision/setup', label: tx('Decision Center Setup'), icon: SettingsIcon, permission: [PERMISSIONS.decision.configure, PERMISSIONS.decision.finance], group: 'Configuration' },
+    ],
+  },
+  {
     // Management dashboards (ADR-S020, Track C Phase 5): each dashboard has its own permission.
     zone: 'BI Intelligence and Reporting',
     title: 'Reporting & Analytics',
@@ -1215,6 +1243,7 @@ export function AppShell() {
   const { data: posSettings } = usePosSettings();
   // Add-on applications (PLM) also follow the organization's switch on the Modules screen (ADR-S086).
   const { data: moduleCatalog } = useModuleCatalog();
+  const openingEntries = useOpeningEntriesOn();
   const sections = VISIBLE_SECTIONS.filter((s) =>
     sectionEnabled(orgFeatures, s.title, license?.features, posSettings?.posMode, moduleCatalog),
   );
@@ -1370,7 +1399,8 @@ export function AppShell() {
                         posModeAllows(i.posModes, posSettings?.posMode) &&
                         (!i.posVisibility || posSettings?.[i.posVisibility] !== false) &&
                         (!i.permission ||
-                          (Array.isArray(i.permission) ? i.permission.some((p) => hasPermission(p)) : hasPermission(i.permission))) &&
+                          (Array.isArray(i.permission) ? i.permission.some((p) => hasPermission(p)) : hasPermission(i.permission)) ||
+                          (openingEntries && !!i.openingEntryPermissions?.some((p) => hasPermission(p)))) &&
                         (!i.reportId ||
                           (Array.isArray(i.reportId)
                             ? i.reportId.some((id) => canViewReport(id))

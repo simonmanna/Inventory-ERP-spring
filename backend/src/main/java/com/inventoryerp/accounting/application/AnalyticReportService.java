@@ -89,11 +89,17 @@ public class AnalyticReportService {
         return ids.isEmpty() ? List.of(id) : ids;
     }
 
+    /** What happened from {@code from} to {@code to}; without {@code from} every entry up to a day. */
     private Where where(LocalDate from, LocalDate to, Map<String, List<String>> filter, String accountId) {
+        return where(from, to, filter, accountId, from == null ? "" : LedgerQueries.MOVEMENTS);
+    }
+
+    private Where where(LocalDate from, LocalDate to, Map<String, List<String>> filter, String accountId,
+            String entries) {
         StringBuilder sql = new StringBuilder(" FROM \"JournalLine\" l JOIN \"JournalEntry\" e ON e.id ="
                 + " l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\" LEFT JOIN \"AccountCategory\" c"
                 + " ON c.id = a.\"categoryId\" WHERE l.\"organizationId\" = ? AND e.status IN ('posted', 'reversed')"
-                + LedgerQueries.CLOSING_FILTER);
+                + LedgerQueries.CLOSING_FILTER + entries);
         List<Object> params = new ArrayList<>();
         params.add(org());
         if (from != null) {
@@ -253,14 +259,34 @@ public class AnalyticReportService {
         return out;
     }
 
-    /** Trial balance of the lines matching {@code filter}: per account debit, credit and balance. */
+    /**
+     * Trial balance of the lines matching {@code filter}: per account debit, credit and balance. With {@code from} it
+     * is what happened in the period; old balances entered in it (ADR-S108) come apart in {@code oldBalances}, only
+     * when there are any.
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> trialBalance(LocalDate from, LocalDate to, String filter) {
-        Where w = where(from, to, parseFilter(filter), null);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("from", from == null ? null : from.toString());
+        out.put("to", to == null ? null : to.toString());
+        out.put("filter", filter);
+        out.putAll(perAccount(where(from, to, parseFilter(filter), null), ""));
+        if (from != null) {
+            Map<String, Object> old = perAccount(where(from, to, parseFilter(filter), null, LedgerQueries.OLD_BALANCES),
+                    " HAVING SUM(l.\"baseDebit\") <> SUM(l.\"baseCredit\")");
+            if (!((List<?>) old.get("accounts")).isEmpty()) {
+                out.put("oldBalances", old);
+            }
+        }
+        return out;
+    }
+
+    /** {@code accounts} and {@code totals} of the lines {@code w} reads. */
+    private Map<String, Object> perAccount(Where w, String having) {
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT l.\"accountId\", a.code, a.name,"
                 + " c.\"reportSection\"::text AS section, SUM(l.\"baseDebit\") AS debit,"
                 + " SUM(l.\"baseCredit\") AS credit"
-                + w.sql() + " GROUP BY 1, 2, 3, 4 ORDER BY 2").params(w.params().toArray()));
+                + w.sql() + " GROUP BY 1, 2, 3, 4" + having + " ORDER BY 2").params(w.params().toArray()));
         BigDecimal debit = BigDecimal.ZERO;
         BigDecimal credit = BigDecimal.ZERO;
         List<Map<String, Object>> accounts = new ArrayList<>();
@@ -280,9 +306,6 @@ public class AnalyticReportService {
             accounts.add(a);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("from", from == null ? null : from.toString());
-        out.put("to", to == null ? null : to.toString());
-        out.put("filter", filter);
         out.put("accounts", accounts);
         out.put("totals", Map.of("debit", plain(debit), "credit", plain(credit), "balance",
                 plain(debit.subtract(credit))));

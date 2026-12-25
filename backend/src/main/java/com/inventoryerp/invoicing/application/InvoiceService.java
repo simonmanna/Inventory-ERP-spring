@@ -35,6 +35,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.workflow.WorkflowService;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.PageResult;
 import java.math.BigDecimal;
@@ -247,6 +248,7 @@ public class InvoiceService {
                 d.put("settlementStatus", settlementView(payment));
                 rows.put((String) d.get("id"), d);
             }
+            withOldInvoice(docs);
         }
         if (!invIds.isEmpty()) {
             List<Map<String, Object>> invs = SqlRows.list(Invoice.class, jdbc.sql("SELECT * FROM \"Invoice\" WHERE"
@@ -287,6 +289,27 @@ public class InvoiceService {
         long total = jdbc.sql("SELECT count(*) FROM \"Document\" WHERE" + dw).params(dp).query(Long.class).single()
                 + jdbc.sql("SELECT count(*) FROM \"Invoice\" WHERE" + iw).params(ip).query(Long.class).single();
         return PageResult.of(out, page, pageSize, total);
+    }
+
+    /**
+     * {@code oldNumber} and {@code oldDate} of the invoice behind a balance from other books (ADR-S108), where known.
+     */
+    private void withOldInvoice(List<Map<String, Object>> docs) {
+        Map<String, Map<String, Object>> old = new HashMap<>();
+        docs.stream().filter(d -> OpeningDocument.SOURCE.equals(d.get("sourceType"))).forEach(d ->
+                old.put((String) d.get("id"), d));
+        if (old.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT d.id, " + OpeningDocument.oldNumber("d")
+                + " AS \"oldNumber\", "
+                + OpeningDocument.oldDate("d")
+                + " AS \"oldDate\" FROM \"Document\" d WHERE d.\"organizationId\" = :org AND d.id IN (:ids)")
+                .param("org", org()).param("ids", List.copyOf(old.keySet())))) {
+            Map<String, Object> d = old.get((String) r.get("id"));
+            d.put("oldNumber", r.get("oldNumber"));
+            d.put("oldDate", r.get("oldDate"));
+        }
     }
 
     /** The list's payment status of a back-office document, in the POS invoice vocabulary the screen shows. */
@@ -374,6 +397,7 @@ public class InvoiceService {
                         + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(l.get("taxId"), org())));
             }
             doc.put("lines", lines);
+            withOldInvoice(List.of(doc));
             if ("cancelled".equals(String.valueOf(doc.get("status")))) {
                 withReversal(doc, id);
             }

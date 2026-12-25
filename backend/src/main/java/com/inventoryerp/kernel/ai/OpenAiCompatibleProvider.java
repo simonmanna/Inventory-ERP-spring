@@ -1,4 +1,4 @@
-package com.inventoryerp.lossprevention.application.assistant;
+package com.inventoryerp.kernel.ai;
 
 import java.util.List;
 import java.util.Map;

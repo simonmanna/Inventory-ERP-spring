@@ -4,7 +4,9 @@ import com.inventoryerp.accounting.application.OpeningMigrationService;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.EntryInput;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.LineInput;
+import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.NewPartnerInput;
 import com.inventoryerp.invoicing.application.OpeningBalanceEntryService.VatInput;
+import com.inventoryerp.invoicing.application.OpeningBalanceOverviewService;
 import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
@@ -60,10 +62,18 @@ public class OpeningBalanceEntriesController {
             /* the month it was declared, as in 2026-10 */
             @Size(max = 7, message = "must be a month such as 2026-10") String month) {}
 
-    /** One old balance. Without a {@code reference} (the old invoice number) it is an old total. */
+    /**
+     * One old balance. Without a {@code reference} (the number of the old invoice or bill) it is an old total. The first
+     * four areas name a customer or supplier, the others an account and its side: {@code debit} when the company has it
+     * or is owed it, {@code credit} when it owes it.
+     */
     public record LineRequest(
-            @NotNull(message = "must be given") @OneOf({"customer_debt", "customer_advance"}) String area,
+            @NotNull(message = "must be given")
+            @OneOf({"customer_debt", "customer_advance", "supplier_debt", "supplier_advance", "bank", "cash", "tax",
+                "account"}) String area,
             String partnerId,
+            String accountId,
+            @OneOf({"debit", "credit"}) String side,
             BigDecimal amount,
             @Size(max = 3, message = "must be a currency code such as USD") String currencyCode,
             @Positive(message = NUMBER) BigDecimal exchangeRate,
@@ -75,9 +85,9 @@ public class OpeningBalanceEntriesController {
             @Valid VatRequest vat) {
 
         LineInput toInput() {
-            return new LineInput(area, partnerId, amount, currencyCode, exchangeRate, reference, oldDate, dueDate,
-                    description, Boolean.TRUE.equals(addToExisting), vat == null ? null : new VatInput(vat.status(),
-                            vat.taxId(), vat.amount(), vat.invoiceNumber(), vat.month()));
+            return new LineInput(area, partnerId, accountId, side, amount, currencyCode, exchangeRate, reference,
+                    oldDate, dueDate, description, Boolean.TRUE.equals(addToExisting), vat == null ? null
+                            : new VatInput(vat.status(), vat.taxId(), vat.amount(), vat.invoiceNumber(), vat.month()));
         }
     }
 
@@ -95,10 +105,22 @@ public class OpeningBalanceEntriesController {
         }
     }
 
-    /** {@code POST …/preview}; {@code entryId} when an entry is being corrected. */
+    /** A customer or supplier who is on the form and not saved yet. */
+    public record NewPartnerRequest(@Size(max = 500, message = LONG) String name, String receivableAccountId,
+            String payableAccountId) {
+
+        NewPartnerInput toInput() {
+            return new NewPartnerInput(name, receivableAccountId, payableAccountId);
+        }
+    }
+
+    /**
+     * {@code POST …/preview}; {@code entryId} when an entry is being corrected. With a {@code newPartner} the lines
+     * without a {@code partnerId} are theirs.
+     */
     public record PreviewRequest(@NotNull(message = "must be given")
             @Size(min = 1, max = OpeningBalanceEntryService.MAX_LINES, message = "must have between 1 and 100 entries")
-            @Valid List<LineRequest> lines, String entryId) {}
+            @Valid List<LineRequest> lines, String entryId, @Valid NewPartnerRequest newPartner) {}
 
     /** {@code version}: the version the approver has read. */
     public record ApproveRequest(@NotNull(message = "must be given") Integer version,
@@ -118,10 +140,13 @@ public class OpeningBalanceEntriesController {
 
     private final OpeningMigrationService migrations;
     private final OpeningBalanceEntryService entries;
+    private final OpeningBalanceOverviewService overview;
 
-    public OpeningBalanceEntriesController(OpeningMigrationService migrations, OpeningBalanceEntryService entries) {
+    public OpeningBalanceEntriesController(OpeningMigrationService migrations, OpeningBalanceEntryService entries,
+            OpeningBalanceOverviewService overview) {
         this.migrations = migrations;
         this.entries = entries;
+        this.overview = overview;
     }
 
     private static LocalDate day(String value) {
@@ -158,7 +183,37 @@ public class OpeningBalanceEntriesController {
             anyOf = true)
     public Map<String, Object> preview(@Valid @RequestBody PreviewRequest dto) {
         return entries.preview(new EntryInput(null, null, dto.lines().stream().map(LineRequest::toInput).toList()),
-                dto.entryId());
+                dto.entryId(), dto.newPartner() == null ? null : dto.newPartner().toInput());
+    }
+
+    /** The accounts that take an old balance of their own: bank, cash, tax and others. */
+    @GetMapping("/accounts")
+    @RequirePermissions(value = {Permissions.ACCOUNT__READ, Permissions.OPENING_BALANCE__READ,
+            Permissions.OPENING_BALANCE__APPROVE, Permissions.OPENING_BALANCE__CLOSE}, anyOf = true)
+    public List<Map<String, Object>> accounts() {
+        return overview.accounts();
+    }
+
+    /** How far the move is: what is posted by customers, suppliers and accounts, and what still waits for somebody. */
+    @GetMapping("/summary")
+    @RequirePermissions(value = {Permissions.OPENING_BALANCE__READ, Permissions.OPENING_BALANCE__CREATE,
+            Permissions.OPENING_BALANCE__APPROVE, Permissions.OPENING_BALANCE__CLOSE}, anyOf = true)
+    public Map<String, Object> summary() {
+        return overview.summary();
+    }
+
+    /** What one customer brought along from the old books, and what became of it. */
+    @GetMapping("/customers/{partnerId}")
+    @RequirePermissions(Permissions.INVOICE__READ)
+    public Map<String, Object> customer(@PathVariable String partnerId) {
+        return overview.customer(partnerId);
+    }
+
+    /** What one supplier was owed and paid in advance in the old books, and what became of it. */
+    @GetMapping("/suppliers/{partnerId}")
+    @RequirePermissions(Permissions.EXPENSE__READ)
+    public Map<String, Object> supplier(@PathVariable String partnerId) {
+        return overview.supplier(partnerId);
     }
 
     @GetMapping("/entries")

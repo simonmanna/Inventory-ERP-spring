@@ -21,6 +21,7 @@ import com.inventoryerp.sales.application.SalesReportKit.Listing;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
 import com.inventoryerp.sales.application.SalesReportKit.Scope;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -383,21 +384,31 @@ public class SalesPresentationService {
 
     // ------------------------------------------------------------------ receivables / activities
 
-    /** What is owed today, whatever the period, aged by due date like the aging report. */
+    /**
+     * What is owed today, whatever the period, aged by due date like the aging report. {@code overdueWaiting} is the
+     * part of the overdue debts nobody is asked for yet, because the move from other books is not finished (ADR-S108);
+     * only when there is any.
+     */
     private Map<String, Object> receivables(Filter f) {
         String late = "company_today() - x.\"dueDate\"";
         Map<String, Object> t = new Listing(db, SalesBills.open(f, SalesBills.INVOICE, null, "")).totals("amountResidual",
-                owed("current", late + " <= 0"), owed("d30", late + " BETWEEN 1 AND 30"),
+                owed("current", "(" + late + " <= 0 OR x.\"dueDate\" IS NULL)"), owed("d30", late
+                + " BETWEEN 1 AND 30"),
                 owed("d60", late + " BETWEEN 31 AND 60"), owed("d90", late + " BETWEEN 61 AND 90"),
-                owed("older", late + " > 90"),
+                owed("older", late + " > 90"), owed("waiting", late + " > 0 AND x.\"oldBalance\" AND "
+                        + OpeningDocument.waitsById("x.id")),
                 "customers|count(DISTINCT x.\"partnerId\") FILTER (WHERE " + late + " > 0)");
-        return Obj.of("total", t.get("amountResidual"), "overdue", money(dec(t.get("amountResidual")).subtract(dec(t.get(
-                "current")))), "overdueCustomers", t.get("customers"), "aging", List.of(
+        Map<String, Object> out = Obj.of("total", t.get("amountResidual"), "overdue", money(dec(t.get("amountResidual"))
+                .subtract(dec(t.get("current")))), "overdueCustomers", t.get("customers"), "aging", List.of(
                         Obj.of("bucket", "Current", "amount", t.get("current")),
                         Obj.of("bucket", "1-30 days", "amount", t.get("d30")),
                         Obj.of("bucket", "31-60 days", "amount", t.get("d60")),
                         Obj.of("bucket", "61-90 days", "amount", t.get("d90")),
                         Obj.of("bucket", "90+ days", "amount", t.get("older"))));
+        if (dec(t.get("waiting")).signum() > 0) {
+            out.put("overdueWaiting", t.get("waiting"));
+        }
+        return out;
     }
 
     private static String owed(String key, String when) {

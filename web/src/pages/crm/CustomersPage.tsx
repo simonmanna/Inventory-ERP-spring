@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AlertTriangle, Building2, CalendarPlus, FileText, Merge, Plus, Users } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -143,6 +144,7 @@ export function CustomerDetailPage() {
         {!data.financeHidden && <KpiCard label={tx('Credit limit')} value={Number(data.credit?.creditLimit ?? 0) > 0 ? money(data.credit?.creditLimit ?? 0) : tx('None')} sub={data.credit?.creditHold ? tx('On credit hold') : data.credit?.headroom != null ? `${money(data.credit.headroom)} ${tx('headroom')}` : undefined} tone={data.credit?.creditHold ? 'danger' : undefined} />}
         <KpiCard label={tx('Special prices')} value={data.priceRules.length} sub={tx('active price rules')} />
       </div>
+      <OldDebtsNote amount={data.credit?.oldDebts} />
       <Tabs defaultValue="opps">
         <TabsList className="flex-wrap">
           <TabsTrigger value="opps">{tx('Opportunities')} ({data.opportunities.length})</TabsTrigger>

@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (759 permissions). Constant name = GROUP__ACTION.
+ * exactly (766 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -770,6 +770,13 @@ public final class Permissions {
     public static final String PERFORMANCE__MANAGE_ALL = "performance:manage_all";
     public static final String PERFORMANCE__APPROVE = "performance:approve";
     public static final String PERFORMANCE__CONFIGURE = "performance:configure";
+    public static final String DECISION__VIEW = "decision:view";
+    public static final String DECISION__FINANCE = "decision:finance";
+    public static final String DECISION__CUSTOMERS = "decision:customers";
+    public static final String DECISION__SIMULATE = "decision:simulate";
+    public static final String DECISION__APPROVE = "decision:approve";
+    public static final String DECISION__ADVISOR = "decision:advisor";
+    public static final String DECISION__CONFIGURE = "decision:configure";
 
     /** Every permission (Administrator role). */
     public static final List<String> ALL = List.of(
@@ -1531,7 +1538,14 @@ public final class Permissions {
             "performance:manage",
             "performance:manage_all",
             "performance:approve",
-            "performance:configure");
+            "performance:configure",
+            "decision:view",
+            "decision:finance",
+            "decision:customers",
+            "decision:simulate",
+            "decision:approve",
+            "decision:advisor",
+            "decision:configure");
 
     /** Operational manager role (cash management, no system administration). */
     public static final List<String> MANAGER = List.of(

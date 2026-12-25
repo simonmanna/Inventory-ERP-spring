@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { OldDocumentNote } from '@/components/accounting/old-balances';
 import { HandoverTab } from '@/pages/sales/HandoverTab';
 import { money, date, statusLabel, localDateInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -278,7 +279,7 @@ export function InvoiceDetailPage() {
       <section className="rounded-xl border bg-card shadow-sm">
         <div className="px-5 pt-5">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{tx('Customer invoice')}</p>
-          <h1 className="text-2xl font-bold">{inv.documentNumber}</h1>
+          <h1 className="text-2xl font-bold">{inv.documentNumber}<OldDocumentNote doc={inv} /></h1>
           {inv.invoicingJournalName && <p className="text-xs text-muted-foreground">{inv.invoicingJournalName}</p>}
         </div>
         <div className="grid gap-x-10 gap-y-3 p-5 md:grid-cols-2">

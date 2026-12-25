@@ -101,6 +101,52 @@ class FxAdvancesIT extends AccountingFixtures {
     }
 
     @Test
+    @DisplayName("a supplier advance of $100 at 3,700, used on a bill at 3,800 and on one at 3,600: gain 6,000, loss"
+            + " 4,000, AP ties; void reverses")
+    void supplierAdvanceAllocation() {
+        Setup s = setup();
+        Books b = s.b();
+        String supplier = okAs(b, 201, "POST", "/partners", Map.of("code", "S-" + UUID.randomUUID().toString()
+                .substring(0, 6), "name", "FX2 advance supplier", "isSupplier", true)).get("id").asString();
+        String ap = mapped(b.org(), "accounts_payable");
+        Res paid = moneyAs(b, "POST", "/supplier-payments", Map.of("partnerId", supplier, "paymentDate", today(),
+                "amount", 100, "paymentMethod", "cash", "currencyCode", s.ccy(), "exchangeRate", 3700,
+                "allowOverpayment", true));
+        assertThat(paid.status()).as(paid.raw().body()).isIn(200, 201);
+        String paymentId = paid.body().get("id").asString();
+        BigDecimal fx0 = fxNet(b.org());
+
+        useOnBill(s, paymentId, supplier, 60, 3800);
+        assertThat(fxNet(b.org()).subtract(fx0)).as("60 × (3,800 − 3,700) gained").isEqualByComparingTo("6000");
+        useOnBill(s, paymentId, supplier, 40, 3600);
+        assertThat(fxNet(b.org()).subtract(fx0)).as("less 40 × (3,700 − 3,600) lost").isEqualByComparingTo("2000");
+        BigDecimal[] owed = tagged(b.org(), ap, supplier, s.ccy());
+        assertThat(owed[0]).as("AP clear in the currency").isEqualByComparingTo("0");
+        assertThat(owed[1]).as("AP clear in base").isEqualByComparingTo("0");
+
+        Res voided = moneyAs(b, "POST", "/payments/" + paymentId + "/void", Map.of("reason", "FX2 test"));
+        assertThat(voided.status()).as(voided.raw().body()).isIn(200, 201);
+        assertThat(fxNet(b.org())).as("allocation FX reversed with the payment").isEqualByComparingTo(fx0);
+        owed = tagged(b.org(), ap, supplier, s.ccy());
+        assertThat(owed[0]).as("both bills are open again").isEqualByComparingTo("-100");
+        assertThat(owed[1]).as("60 at 3,800 and 40 at 3,600").isEqualByComparingTo("-372000");
+    }
+
+    /** A bill of this amount at this rate, paid in full from the advance. */
+    private void useOnBill(Setup s, String paymentId, String supplier, int amount, int rate) {
+        rate(s.b(), s.ccy(), s.base(), LocalDate.now().toString(), String.valueOf(rate));
+        String bill = okAs(s.b(), 200, "POST", "/vendor-bills", Map.of("partnerId", supplier, "issueDate", today(),
+                "currencyId", s.ccy(), "lines", List.of(Map.of("accountId", mapped(s.b().org(), "default_expense"),
+                        "description", "FX2 purchase", "quantity", 1, "unitPrice", amount)))).get("id").asString();
+        okAs(s.b(), 200, "POST", "/vendor-bills/" + bill + "/post", Map.of());
+        Res used = moneyAs(s.b(), "POST", "/payments/" + paymentId + "/allocations", Map.of("allocations",
+                List.of(Map.of("documentId", bill, "amount", amount))));
+        assertThat(used.status()).as(used.raw().body()).isIn(200, 201);
+        assertThat(jdbc.sql("SELECT \"amountResidual\" FROM \"Document\" WHERE id = ?").param(bill)
+                .query(BigDecimal.class).single()).isEqualByComparingTo("0");
+    }
+
+    @Test
     @DisplayName("a $40 credit at 3,800 allocated to a $100 invoice at 3,700: gain 4,000 on allocation, AR ties")
     void creditNoteAllocation() {
         Setup s = setup();

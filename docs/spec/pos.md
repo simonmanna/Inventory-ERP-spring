@@ -1746,7 +1746,8 @@ Answer (amounts are text, in the row's currency; keys that end in `Value` are in
 | `oldRates[]` | Payments a till took without a connection at a rate that was no longer in force: `paymentId`, `invoiceId`, `invoiceNumber`, `registerName`, `paidAt`, `currency`, `decimals`, `amount`, `rate`, `rateInForce`, `difference` (what the money was worth more, or less, at that rate) |
 
 - `opening` + `taken` − `changeGiven` − `refunded` + `cashIn` − `cashOut` − `banked` + `countDifference` + `other` =
-  `closing`, and `closing` is the balance of the drawer's account in the ledger after everything up to that day.
+  `closing`, and `closing` is the balance of the drawer's account in the ledger after everything up to that day. Money
+  of the old books on that account (ADR-S108) is in `opening` of the day it is posted on, never in `other`.
 - The day is the one of the shift (`CashSession.businessDate`), whatever day its entries are dated: a sale after midnight
   is dated on the new day, the count and the deposits of the same shift on the old one. A deposit after the close counts on
   the day it is made. What has no shift counts on the day that starts at 06:00 on the company's clock

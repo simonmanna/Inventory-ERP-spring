@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ofWhichOld } from '@/components/accounting/old-balances';
 import { fmt, lookupsApi, pettyCashApi, userName, type Row } from '@/lib/api/expenseExtras';
 import { tx } from '@/lib/i18n/tx';
 import { act, DataTable, ErrorBox, fieldLabel, FormDialog, PageShell, selectCls, Spinner, useLoad } from './expense-ui';
@@ -112,7 +113,7 @@ function FundDetail({ id, onClose, onChanged }: { id: string; onClose: () => voi
         <div className="flex gap-2 items-end">
           <div><label className={fieldLabel}>{tx('From')}</label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
           <div><label className={fieldLabel}>{tx('To')}</label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-          {st.data && <span className="text-sm ml-auto">{tx('Opening')} <b>{fmt(st.data.openingBalance)}</b> → {tx('Closing')} <b>{fmt(st.data.closingBalance)}</b>{st.data.currencyCode ? ` ${st.data.currencyCode}` : ''}</span>}
+          {st.data && <span className="text-sm ml-auto">{tx('Opening')} <b>{fmt(st.data.openingBalance)}</b>{st.data.oldBalances ? ` (${ofWhichOld(st.data.oldBalances, fmt)})` : ''} → {tx('Closing')} <b>{fmt(st.data.closingBalance)}</b>{st.data.currencyCode ? ` ${st.data.currencyCode}` : ''}</span>}
         </div>
         <ErrorBox error={st.error} />
         <DataTable rows={st.data?.lines} columns={[
