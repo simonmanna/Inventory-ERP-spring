@@ -142,7 +142,7 @@ public final class SalesMeasurementPdf {
             t.addCell(label);
             t.addCell(cell(String.valueOf(pieces), bold, Element.ALIGN_RIGHT));
             // The same rounding as the quantity on the quotation, so the two pages show one figure.
-            PdfPCell sum = cell(total.setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + " " + unit,
+            PdfPCell sum = cell(total.setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + " " + unit,
                     bold, Element.ALIGN_RIGHT);
             sum.setColspan(2);
             t.addCell(sum);

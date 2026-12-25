@@ -242,7 +242,7 @@ class SalesMeasurementIT extends ApiTestSupport {
         String pdf = text(downloadBytes("/sales/quotations/" + id(q) + "/pdf").body());
         String list = pdf.substring(pdf.indexOf("Size list"));
         assertThat(pdf.indexOf("Size list")).as("after the quotation").isGreaterThan(pdf.indexOf("[page 2]"));
-        for (String total : List.of("34.778", "11.172", "65.98", "28.4")) {
+        for (String total : List.of("34.7775", "11.1716", "65.98", "28.4")) {
             assertThat(pdf.substring(0, pdf.indexOf("Size list"))).contains(total);
             assertThat(list).contains(total);
         }
@@ -254,7 +254,7 @@ class SalesMeasurementIT extends ApiTestSupport {
         try {
             String form = text(downloadBytes("/sales/quotations/" + id(q) + "/pdf").body());
             assertThat(form).contains("BILL TO:");
-            assertThat(form.substring(form.indexOf("Size list"))).contains("34.778", "65.98");
+            assertThat(form.substring(form.indexOf("Size list"))).contains("34.7775", "65.98");
         } finally {
             ok(200, "PUT", "/sales/settings", map("quoteLayout", map("template", "classic")));
         }

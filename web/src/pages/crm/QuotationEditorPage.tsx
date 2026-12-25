@@ -166,7 +166,7 @@ export function QuotationEditorPage() {
       return { ...blankLine(typeof l.taxInclusive === 'boolean' ? l.taxInclusive : undefined), productId: l.productId ?? null, variantId: l.variantId ?? null, uomId: l.uomId ?? null,
         description: l.description ?? '', quantity: Number(l.quantity ?? 1), unitPrice: Number(l.unitPrice ?? 0), discountPercent: Number(l.discountPercent ?? 0),
         taxId: l.taxId ?? null, isOptional: !!l.isOptional, leadTimeDays: l.leadTimeDays ?? null, priceSource: l.unitPrice != null ? 'manual' as const : undefined,
-        size: sizeOf(l as Parameters<typeof sizeOf>[0]) };
+        size: { ...sizeOf(l as Parameters<typeof sizeOf>[0]), plain: false } };
     }).map((l, i) => (isLayout(l) ? { ...l, description: String(((template.data!.lines ?? [])[i] as { description?: string }).description ?? '') } : l)));
     if (t.notes) setNotes(t.notes);
     if (t.terms) setTerms(t.terms);

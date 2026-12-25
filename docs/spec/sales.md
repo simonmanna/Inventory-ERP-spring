@@ -1512,6 +1512,9 @@ set the customer, site or opportunity (403).
 - **Quotation.** `measurement` is on the JSON only when it was made from a sheet: sheet and version, a newer version,
   differences between measured and quoted, other offers for the same sheet. It warns and does not block. PUT also takes
   `measurementName` and `measurementPrintSizes`; `duplicate` takes `measurementName` and answers `measurementLink`.
-- **Quantity.** Row quantities have full precision; the line and the size list round the group total to three decimals.
+- **Quantity.** The line has the full group total. The quotation PDF (both styles, every quotation) and the size list print up
+  to four decimals, so quantity times price is the amount beside it; it was three.
+- **Saved lines without a size.** A saved quotation or order line of a product sold by size that has a plain quantity keeps it.
+  The editors used to fill in the product's default size on opening, which replaced the quantity.
 
 Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`.
