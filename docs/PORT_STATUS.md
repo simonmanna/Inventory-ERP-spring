@@ -2715,7 +2715,7 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   customer's sales. Spec DC-RULE-8 and section "Main merged in". Tests `DecisionInsightIT.supplierPriceRise`,
   `DecisionIntelligenceIT.customerScore`, `CustomerScoringTest`, `PlanningEnginesTest`.
 
-## Purchases: payment timing and method (2026-12-24, V879_2_1; deviation, pending owner review)
+## Purchases: payment timing and method (2026-12-24, V887_1; deviation, pending owner review)
 
 Additive: `GET /api/v1/procurement/purchase-orders/payment-accounts`, the list filter `toPay`, the pay field `accountId`
 and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`, "Payment timing and method".

@@ -4,8 +4,8 @@
 -- pay the supplier in either case. How a payment was made belongs to the payment: the method, and the account the money
 -- left. Both columns are empty on the rows there are: not recorded then.
 --
--- The version is 879.2.1 on purpose: after 879.2 and before 879.3 and 880, which belong to branches that are not merged
--- yet. Flyway applies versions in order, so a higher number here would lock those out.
+-- The version is 887.1 on purpose: after 887 and before 888 and 890, which are reserved for work that is not merged yet.
+-- Flyway applies versions in order, so a higher number here would lock those out.
 
 ALTER TABLE "PurchasePayment"
     ADD COLUMN method      TEXT CHECK (method IN ('cash', 'bank', 'mobile_money', 'cheque')),

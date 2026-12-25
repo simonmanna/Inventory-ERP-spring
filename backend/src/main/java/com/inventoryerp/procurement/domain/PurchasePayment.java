@@ -48,11 +48,11 @@ public class PurchasePayment {
     @Column(name = "reference")
     private String reference;
 
-    /** How it was paid (V879.2.1): cash, bank, mobile_money or cheque; null on older rows (not recorded). */
+    /** How it was paid (V887.1): cash, bank, mobile_money or cheque; null on older rows (not recorded). */
     @Column(name = "method")
     private String method;
 
-    /** The account the money left (V879.2.1): the register's drawer, a bank account or a mobile-money wallet. */
+    /** The account the money left (V887.1): the register's drawer, a bank account or a mobile-money wallet. */
     @Column(name = "accountId")
     private String accountId;
 

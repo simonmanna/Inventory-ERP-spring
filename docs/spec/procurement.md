@@ -68,7 +68,7 @@ same points as Nest. No subscribers in this module.
 
 ## Deviations
 
-- **Payment timing and method (2026-12-24, V879_2_1, pending owner review).** When a purchase is paid and how are two
+- **Payment timing and method (2026-12-24, V887_1, pending owner review).** When a purchase is paid and how are two
   things. The order's `paymentType` is the timing: `cash` = "Cash – Immediate Payment", on receipt; `credit` =
   "Credit – Pay Later". The `method` of a payment is how.
   - **Receiving never pays.** Nest paid a cash order out of the receiver's open till as part of the receipt. Now a
