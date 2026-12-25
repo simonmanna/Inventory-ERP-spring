@@ -1162,10 +1162,15 @@ export interface FxRatePolicy {
   configured: boolean;
 }
 
-/** FX-2 B: rates waiting for a second person's approval. */
+/**
+ * FX-2 B: rates waiting for a second person's approval. Somebody else decides, so whoever waits for it on the page sees
+ * the decision: read again each time the list is shown, and while a rate waits.
+ */
 export function usePendingRates(options: { enabled?: boolean; refetchInterval?: number } = {}) {
   return useQuery({
     queryKey: ['currency-rates', 'pending'],
+    staleTime: 0,
+    refetchInterval: (q) => (q.state.data?.length ? 10_000 : false),
     queryFn: async () => (await api.get<CurrencyRate[]>('/currencies/rates', { params: { status: 'pending' } })).data,
     ...options,
   });

@@ -1376,6 +1376,9 @@ writes marked ⏻ answer 409 "Taking payment in other currencies is not switched
 | `PUT /pos/denominations/{code}` | `setting:update` | Replace the list (`denominations[]`: `faceValue`, `kind` `note` \| `coin` or empty, `isActive`) |
 | `PATCH /pos/settings` → `multiCurrency` | `setting:update` | `refundPolicies` (subset of `base_original`, `tender_original`, `tender_current`; default `[base_original]`) and `defaultRefundPolicy` (one of the allowed); `rateOldAfterHours` (0 to 720, default 24, 0 = never). `GET /pos/settings` returns it with its defaults |
 
+On the web the rates are entered on POS Settings (`setting:update`) or on the Currency page (`currency:read` with
+`currency:update`, 2026-12-25): the rate of the day is a manager's task and needs no right to change every setting.
+
 A pending till rate is decided through the existing `POST /currencies/rates/{id}/approve|reject` (`currency:approve`);
 either row of an entry decides both. `POST /currencies/rates` keeps refusing the types `till_buy` and `till_sell`, and
 `GET /fx-rate-policies` keeps its ten contexts.

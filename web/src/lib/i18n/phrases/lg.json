@@ -18907,6 +18907,8 @@
   "tile in the Charge dialog. Payments already taken with it stay in the books and in": "ekipande mu ddirisa ly'Okusasuza. Okusasula okwatwalibwa nakyo kusigala mu bitabo ne mu",
   "Till": "Bbokisi",
   "Till (cash register) id": "ID ya bbokisi (ekyuma ky'ensimbi)",
+  "For the books only. The tills have their own rates, under \"Till rates\".": "Gwa bitabo byokka. Bbokisi zirina emiwendo gyazo, wansi wa \"Emiwendo gy'enkyukakyuka ku bbokisi\".",
+  "Till rates": "Emiwendo gy'enkyukakyuka ku bbokisi",
   "Till currencies": "",
   "tills": "",
   "Tills sync to HQ directly": "",

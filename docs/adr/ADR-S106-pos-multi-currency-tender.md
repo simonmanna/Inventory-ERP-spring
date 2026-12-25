@@ -274,6 +274,12 @@ ran before.
   opens the Currency page. The list there shows both sides of a till rate as one decision, the change in percent, the
   reason and who entered it. The person who entered it gets no notice and still cannot decide. The web app shows its
   notices on no page yet, so its header has a button of its own, "Rates to approve: 2", for whoever may decide.
+- **A manager enters the rate without the right to change every setting (2026-12-25).** The window for a new rate was only
+  on POS Settings, a page that needs `setting:update`: a store manager who holds `currency:update` could not get there.
+  The Currency page, where rates are approved, now lists the rates of the tills, since when they hold, their history and,
+  for whoever holds `currency:update`, the same window. While a rate waits, the page asks again every 10 seconds, so the
+  manager sees the approval without a reload. It lists nothing in a company whose tills take no other currency.
+  Its older window "Add Rate" is for the rates of the books, and says so where the tills have their own.
 - **The payment window says since when the rate holds**, in amber once it is older than 24 hours (a setting; 0 = never).
   It does not stop the sale: a shop must be able to sell while its manager is away.
 
