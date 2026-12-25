@@ -120,6 +120,9 @@ public class AuthController {
     }
 
     static AuthService.RequestInfo info(HttpServletRequest req) {
-        return new AuthService.RequestInfo(req.getRemoteAddr(), req.getHeader("User-Agent"), req.getHeader("X-Device-Label"));
+        String phone = req.getHeader(FieldDevices.ID_HEADER);
+        return new AuthService.RequestInfo(req.getRemoteAddr(), req.getHeader("User-Agent"), req.getHeader("X-Device-Label"),
+                phone == null ? null : new FieldDevices.Phone(phone, req.getHeader(FieldDevices.SECRET_HEADER),
+                        req.getHeader("X-Device-Label"), req.getHeader("X-App-Version")));
     }
 }

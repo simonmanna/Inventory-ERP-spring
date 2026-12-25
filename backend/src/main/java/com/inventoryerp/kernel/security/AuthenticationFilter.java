@@ -119,6 +119,9 @@ public class AuthenticationFilter extends OncePerRequestFilter {
                 }
             }
             if (payload != null) {
+                if (payload.fieldDevice() != null && !fieldDeviceAllowed(payload, path, response)) {
+                    return false;
+                }
                 AuthUser bearer = new AuthUser(payload.sub(), payload.organizationId(), payload.email());
                 AuthUser effective = bearer;
                 String posUserId = null;
@@ -218,6 +221,33 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             }
         }
         return true;
+    }
+
+    /** All a field operator's phone may call: site measurements and its own account. Nothing with a dot or an escape. */
+    private static final Pattern FIELD_PATH = Pattern.compile("(/api/v1)?/(sales/measurements(/[A-Za-z0-9_-]+)*|auth/me)/?");
+
+    /**
+     * ADR-S111: a token of a field operator's phone. A blocked phone is refused on its next call, whatever its token
+     * still says, and no token of a phone opens the rest of the ERP.
+     */
+    private boolean fieldDeviceAllowed(JwtTokenService.TokenClaims token, String path, HttpServletResponse response)
+            throws IOException {
+        boolean active = jdbc.sql("""
+                        SELECT count(*) FROM "FieldDevice" WHERE id = ? AND "organizationId" = ? AND "userId" = ?
+                          AND "revokedAt" IS NULL""")
+                .params(token.fieldDevice(), token.organizationId(), token.sub())
+                .query(Long.class).single() > 0;
+        if (active && FIELD_PATH.matcher(path).matches()) {
+            return true;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("statusCode", active ? 403 : 401);
+        body.put("message", active ? "The field app can only use site measurements" : "This phone was blocked by the office");
+        if (!active) {
+            body.put("code", "FIELD_DEVICE_BLOCKED");
+        }
+        JsonResponses.write(mapper, response, active ? 403 : 401, body);
+        return false;
     }
 
     /**

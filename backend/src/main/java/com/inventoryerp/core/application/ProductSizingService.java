@@ -233,6 +233,26 @@ public class ProductSizingService {
         return mode == null ? null : metricUnit(productId, mode);
     }
 
+    /**
+     * The unit of a plain line that carries a quantity already measured in m ({@code length}) or m² ({@code area})
+     * (ADR-S111): the same unit and refusals as {@link #lineUnit(String)}. The product must be sold by that size.
+     */
+    @Transactional(readOnly = true)
+    public LineUnit lineUnit(String productId, String mode) {
+        Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT name, \"sizingMode\" FROM \"Product\" WHERE id = ? AND"
+                + " \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(productId, org()));
+        if (p == null) {
+            throw ApiException.notFound("Product not found");
+        }
+        if (p.get("sizingMode") == null) {
+            throw ApiException.badRequest(p.get("name") + " is not sold by size");
+        }
+        if (!mode.equals(p.get("sizingMode"))) {
+            throw ApiException.badRequest(p.get("name") + " is sold by " + p.get("sizingMode") + ", not by " + mode);
+        }
+        return metricUnit(productId, mode);
+    }
+
     private LineUnit metricUnit(String productId, String mode) {
         Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT p.name, p.\"uomId\", u.code FROM \"Product\" p LEFT JOIN"
                 + " \"UnitOfMeasure\" u ON u.id = p.\"uomId\" WHERE p.id = ? AND p.\"organizationId\" = ?").params(productId,

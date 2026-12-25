@@ -2740,3 +2740,15 @@ See `docs/spec/accounting.md`, "Report Center page".
 - [x] A refused or failed report says so instead of looking empty
 - [x] `GET /expenses` and `GET /procurement/purchase-orders`: rows of the same time keep one order over the pages
 - Tests: `PagedListOrderIT`, `report-rows.test.ts`
+
+## Site measurements (ADR-S111, V887_2; no Nest counterpart)
+
+[ADR](adr/ADR-S111-field-measurements.md), contract in `docs/spec/sales.md`, "Site measurements".
+
+- [x] Step 1: 18 routes under `/api/v1/sales/measurements` (SalesMeasurementController), size list behind the quotation PDF,
+  web pages `/sales/measurements`. Tests `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`
+- [x] Step 2: 12 routes under `/api/v1/sales/field-devices` (SalesFieldDeviceController), sign-in of a phone in
+  `/auth/login`, web page `/sales/measurements/phones`, Android app `android/field`. Tests `SalesFieldDeviceIT`,
+  `:field:testDebugUnitTest`, and `EncryptionTest` on an emulator in CI
+- [ ] Step 2: Android app for field operators
+- [ ] Step 3: notifications, questions back to the operator, time from measured to quoted
