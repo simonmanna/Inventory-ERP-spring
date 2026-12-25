@@ -742,3 +742,57 @@ export const useDraftRequisition = () =>
     mutationFn: async (body: { lines: Array<{ productId: string; quantity: number }>; note?: string }) =>
       (await api.post<{ id: string; requestNumber?: string }>('/decision/demand/requisition', body)).data,
   });
+
+// ── DC-5 insights and Business Health Scorecard ──────────────────────────────────────────────────────────────
+
+export type InsightKind = 'anomaly' | 'leakage' | 'warning';
+export type InsightSeverity = 'info' | 'warning' | 'critical';
+
+export interface Insight {
+  id: string; kind: InsightKind; rule: string; severity: InsightSeverity; audience: 'finance' | 'customers' | 'view';
+  subjectType: string; subjectId: string; subjectName: string | null; period: string | null;
+  value: Decimal | null; expected: Decimal | null; impact: Decimal | null; evidence: Record<string, unknown>;
+}
+
+export interface InsightsView { lastJob: DcJob | null; asOf: string | null; counts: Partial<Record<InsightKind, number>>; insights: Insight[] }
+
+export interface HealthKpi { key: string; unit: 'percent' | 'months' | 'points'; value: Decimal | null; poor: Decimal; good: Decimal; score: Decimal | null; note: string | null }
+export interface HealthArea { area: string; score: Decimal | null; kpis: HealthKpi[] }
+
+export interface HealthView {
+  lastJob: DcJob | null; asOf: string | null; month: string | null; overall: Decimal | null; coverage: Decimal | null;
+  weakest: string[]; previous: Decimal | null; previousMonth: string | null; weights: Record<string, number>;
+  valuesVisible: boolean; areas: HealthArea[];
+}
+
+export const useInsights = (kind: InsightKind | '', severity: InsightSeverity | '') =>
+  useQuery({
+    queryKey: ['decision-insights', kind, severity],
+    queryFn: async () => (await api.get<InsightsView>('/decision/insights', {
+      params: { ...(kind ? { kind } : {}), ...(severity ? { severity } : {}) },
+    })).data,
+    refetchInterval: (q) => (scoresBusy(q.state.data?.lastJob) ? 5000 : false),
+  });
+
+export const useHealth = () =>
+  useQuery({
+    queryKey: ['decision-health'],
+    queryFn: async () => (await api.get<HealthView>('/decision/health')).data,
+  });
+
+export const useHealthWeights = () =>
+  useQuery({
+    queryKey: ['decision-health-weights'],
+    queryFn: async () => (await api.get<Record<string, number>>('/decision/health/weights')).data,
+  });
+
+export const useSetHealthWeights = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (weights: Record<string, number>) => (await api.put<Record<string, number>>('/decision/health/weights', { weights })).data,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['decision-health-weights'] });
+      qc.invalidateQueries({ queryKey: ['decision-health'] });
+    },
+  });
+};

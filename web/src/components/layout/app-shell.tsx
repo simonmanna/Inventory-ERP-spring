@@ -67,6 +67,7 @@ import {
   ArrowUpDown,
   TrendingUp,
   UserSearch,
+  Lightbulb,
   TrendingDown,
   History,
   CalendarDays,
@@ -1074,6 +1075,7 @@ const NAV_SECTIONS: NavSection[] = [
     icon: Compass,
     items: [
       { to: '/decision', label: tx('Overview'), icon: LayoutDashboard, permission: PERMISSIONS.decision.view },
+      { to: '/decision/insights', label: tx('Insights'), icon: Lightbulb, permission: PERMISSIONS.decision.view },
       { to: '/decision/scenarios', label: tx('Simulations'), icon: FlaskConical, permission: PERMISSIONS.decision.finance },
       { to: '/decision/planning', label: tx('Financial planning'), icon: Banknote, permission: PERMISSIONS.decision.finance },
       { to: '/decision/forecasts', label: tx('Forecasts'), icon: TrendingUp, permission: PERMISSIONS.decision.finance },

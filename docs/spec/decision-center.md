@@ -455,6 +455,74 @@ points, factors and documents.
 - Nothing posted (journal, stock ledger, payments unchanged by a scoring run); another company sees no scores and
   cannot order DEMO's products (404); authorization matrix for every route; 409 on a second run while one is queued.
 
+## DC-5 Insights and Business Health Scorecard
+
+The nightly scoring job (DC-4) goes on to find insights and fill in the health scorecard (V885), from the same
+baseline as the overview and the demand and customer rows of the same run. Findings are things to look into, not proof
+of a fault; the scorecard is a rule-based assessment, not a rating. Nothing is posted.
+
+### Routes
+
+| Verb | Path | Permission | Status | Answer |
+|---|---|---|---|---|
+| GET | `/decision/insights?kind=&severity=` | view | 200 | last job, as-of date, count per kind, the findings the caller may read (most severe first) |
+| GET | `/decision/health` | view | 200 | the latest scorecard: overall (today's weights), coverage, weakest areas, last month's overall, areas with KPIs |
+| GET | `/decision/health/weights` | view | 200 | area → weight |
+| PUT | `/decision/health/weights` `{weights:{area: 0–100}}` | configure | 200 | the weights after the change |
+
+Errors: `Unknown area: <area>` (400) · `Each weight must be between 0 and 100` (400) · `At least one weight must be
+above 0` (400).
+
+### Insights (DC-INS)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-INS-1 | Unusual = the latest complete month against the same figure's previous up to 12 complete months (from the company's first active month): at least 6 of them; robust z = (latest − median) ÷ (1.4826 × MAD), or 1.2533 × mean absolute deviation when the MAD is 0; beyond 3.5 in the watched direction **and** a move of at least the materiality. A flat history flags any material move. | `AnomalyEngineTest`, `DecisionInsightIT.minimumSampleAndIsolation` |
+| DC-INS-2 | Materiality = 1 % of the average monthly net revenue of the last 12 complete months (at least 1). Severity critical when the move is 10 × the materiality or more, else warning. | `DecisionInsightIT.insightsAndHealth` |
+| DC-INS-3 | Unusual figures: expenses per operating / other expense account (`EXPENSE_SPIKE`); discount and returns shares of gross sales (`DISCOUNT_SPIKE`, `RETURNS_SPIKE`, materiality as a share of the month's gross sales); stock written off or adjusted down, net of adjustments up (`STOCK_LOSS_SPIKE`); a supplier's bill price for a product against its own earlier bills in 12 months, at least 4 earlier and a rise of at least 10 % (`SUPPLIER_PRICE_RISE`, top 10); manual entries to cash, bank or revenue — the definition of the suspicious-transaction report — per month, materiality 3 entries (`MANUAL_JOURNALS`, DEV-13). | `DecisionInsightIT.insightsAndHealth` |
+| DC-INS-4 | Profit leakage over the last 3 complete months: products under a 20 % gross margin with net revenue of at least the materiality (`LOW_MARGIN_PRODUCT`, critical below 0 %, impact = shortfall to the target); products whose discount share is above twice the company's and above 10 % (`DISCOUNT_EXCESS_PRODUCT`); top 10 each by impact. Stock written off of at least 3 × the materiality in 3 months (`STOCK_WRITE_OFFS`). | (rules; engine tested) |
+| DC-INS-5 | `LOSS_BRANCH`: a branch with a net loss in each of the last 3 complete months; impact = the losses. | (rule) |
+| DC-INS-6 | `UNPROFITABLE_CUSTOMER` (from the DC-4 scores): sales but no gross profit in 12 months, or a high / very high payment risk with more overdue than 12 months' gross profit; top 10. | (rule) |
+| DC-INS-7 | Early warnings: cash and bank now under the minimum cash, or the latest cash forecast's point (critical) or 80 % low end (warning) under it in a coming month (`CASH_BELOW_MINIMUM`); from day 7 of a month, expenses at the month's pace over 105 % of the month's budget (`BUDGET_OVERRUN`, critical over 125 %); A and B products that run out before a delivery (`STOCKOUT_RISK`, A critical, top 20); customers who may pass their limit within 30 days (`CREDIT_LIMIT_BREACH`, top 20). | `DecisionInsightIT.insightsAndHealth` |
+| DC-INS-8 | Each finding has an audience: `finance` (money figures), `customers` (customer data) or `view` (stock only); a reader sees `view` plus the audiences of the permissions held. | `DecisionInsightIT.insightsAndHealth` |
+| DC-INS-9 | Early warnings become alerts of type `decision_warning` ("Decision Center warnings", daily scan, bell + e-mail, weekly repeat, to `decision:finance`), one per warning, subject `rule:subject`. | `DecisionInsightIT.insightsAndHealth` |
+
+### Health scorecard (DC-HLT)
+
+| Rule | Text | Test |
+|---|---|---|
+| DC-HLT-1 | A KPI scores 0–100 on a straight line from its "poor" anchor (0) to its "good" anchor (100), clamped; an area scores the mean of its KPIs that have a value; a KPI without data is shown with the reason, never scored 0. | `HealthEngineTest.scoreLine`, `.areasAndOverall` |
+| DC-HLT-2 | KPIs (poor → good): financial — net margin of the last 3 complete months 0 → 15 %, months of cash at the average loss of the last 3 months 1 → 6 (not losing money = 99); sales — gross margin 10 → 40 %, revenue growth of the last 3 months against the same months a year before (else the 3 months before) −10 → +10 %; inventory — stock value not selling, overstocked or slow 40 → 5 %, A/B products selling that may run out 30 → 0 %; customers — receivables overdue 50 → 5 %, 12-month sales to high / very high payment risk 40 → 5 %, customers who stopped buying 40 → 5 %; operations — data-quality grade (A 100, B 75, C 40, D 0) 0 → 100, expenses ÷ revenue 50 → 20 %; suppliers — payables overdue 40 → 5 %; growth — net profit of the last 3 months against the 3 before −20 → +20 % (none when the earlier profit was not positive), new customers 0 → 10 %. | `DecisionInsightIT.insightsAndHealth` |
+| DC-HLT-3 | Overall = weighted mean of the scored areas; coverage = their share of the total weight; the two weakest areas are explained by their lowest KPI. | `HealthEngineTest.areasAndOverall` |
+| DC-HLT-4 | Default weights: financial 25, sales 20, inventory 15, customers 15, operations 10, suppliers 5, growth 10; `decision:configure` changes them (audited `set_weights`). The overall is computed when read from the stored area scores and **today's** weights, so a change shows at once. | `HealthEngineTest`, `DecisionInsightIT.insightsAndHealth` |
+| DC-HLT-5 | Trend: the overall of the newest scorecard of an earlier month, with today's weights. A scorecard outlives its job; one per month is kept (DC-RET-3). | (read rule) |
+| DC-HLT-6 | Readers without `decision:finance` see the scores but not the KPI values. | `DecisionInsightIT.insightsAndHealth` |
+
+### Screens
+
+- `/decision` — Overview: "Business health" panel (score ring, coverage, change since last month, a bar per area that
+  opens its KPIs with values, anchors and scores, the weakest areas with a link to the findings).
+- `/decision/insights` — Insights (`decision:view`): kind and severity filters with counts, one card per finding with
+  its numbers in words and a link to the account, customer, budget, bill, report or screen behind it.
+- `/decision/setup` — "Health scorecard weights" (editable with `decision:configure`).
+
+### Gate evidence (DC-5)
+
+- Anomaly test by hand (`AnomalyEngineTest`): history 100, 104, 96, 102, 98, 100, 101, 99 → median 100, MAD 1.5,
+  spread 2.2239; 140 → z 17.99, flagged; 107 → z 3.15, not flagged; under the materiality, the wrong direction or
+  5 months of history → not flagged; MAD 0 → mean absolute deviation (spread 9.3998, z 5.32); flat history.
+- Health by hand (`HealthEngineTest`): 7.5 % net margin → 50; 10 % overdue on 50 → 5 → 88.9; areas financial 50,
+  sales 75, operations 75 (opex ratio unavailable, not 0) → overall (50 × 25 + 75 × 20 + 75 × 10) ÷ 55 = 63.6,
+  coverage 0.55; sales weight only → 75.
+- API (`DecisionInsightIT`, 14 months of postings): rent 1 000 ± noise then 3 000 → `EXPENSE_SPIKE` with median 1 000,
+  impact 2 000, 12 months, materiality 100, critical; salaries and cost of sales not flagged. Cash 55 000 against a
+  minimum of 60 000 → `CASH_BELOW_MINIMUM` critical and a `decision_warning` alert. Scorecard by hand: gross margin
+  40 % → 100, net margin −1.67 % → 0, expenses ÷ revenue 41.67 % → 27.8, revenue growth 0 % against the 3 months before
+  → 50, profit growth −133.22 %, runway 330.0 months; financial 50, sales 75, customers not scored; overall equals the
+  weighted mean (coverage 0.65); sales weight 100 → overall 75, coverage 0.7407. A `decision:view` reader sees no
+  finance findings and no KPI values. A company with 4 earlier months gets no spike; weights do not leak between
+  companies; nothing posted; authorization matrix.
+
 ## DEMO data assessment (read-only, live database, 2026-12-22)
 
 Checked with read-only queries on the live database, company DEMO:
@@ -479,6 +547,10 @@ Checked with read-only queries on the live database, company DEMO:
 | DEV-5 | Working capital is a stored scenario kind and the baseline also freezes the ledger's receivable and payable balances (`BusinessState.ledger`). | So working-capital runs are versioned and verifiable like the others, and the ratios equal `mgmt.ratios` (open documents can differ from the ledger). | open |
 | DEV-8 | Demand is per product over all warehouses, not per item and warehouse as the ADR first said. | The sales facts carry the branch, not the location the goods left from, so a per-warehouse pace would be invented; replenishment rules per location are summed. | open |
 | DEV-9 | A paid invoice's payment day is derived (latest valid allocated payment or applied deposit). | Neither `Document` nor `Invoice` stores the day it was paid in full. | open |
+| DEV-10 | Insights and the scorecard are part of the nightly scoring job (no job kind of their own). | They read the demand and customer rows of the same run; one job keeps them consistent and fenced together. | open |
+| DEV-11 | One alert type `decision_warning` for all early warnings, not one per warning. | The subject key names the warning; one type keeps the alert settings page short. | open |
+| DEV-12 | The overall health score is computed when read, from the stored area scores and today's weights. | A weight change shows at once and the trend compares like with like. | open |
+| DEV-13 | `audit.anomalies` is not run by the Decision Center; it counts manual entries to cash, bank or revenue per month by the same definition and links to the report. | The report needs the report-centre permission and a request object; the count is what the anomaly test needs. | open |
 | DEV-2 | `ReportEngine.readContext` builds a report context without the report permission check. | The Decision Center has its own permissions; a user with `decision:finance` but no report-centre permission must still see the overview. Read-only. | open |
 
 ## Owner sign-off table
@@ -506,7 +578,11 @@ Developers propose; the owner decides.
 | Best-discount search range (DC-PRC-5) | 0–50 % in 0.5-point steps | open |
 | Returned goods restocked by default (DC-PRC-4) | yes | open |
 | Fee rate default (DC-PRC-4) | variable-revenue cost accounts ÷ net revenue, last 12 months | open |
-| Health formulas and weights (DC-5) | proposed in DC-5 | open |
+| Health KPIs, anchors and weights (DC-HLT-2/4) | as DC-HLT-2 and DC-HLT-4 | open |
+| Anomaly test (DC-INS-1/2) | ≥ 6 months, robust z > 3.5, materiality 1 % of monthly revenue, critical at 10 × | open |
+| Leakage thresholds (DC-INS-4) | target gross margin 20 %; discount above 2 × the company's share and 10 %; supplier price rise 10 % with ≥ 4 earlier bills | open |
+| Early-warning thresholds (DC-INS-7) | budget pace 105 % / 125 % from day 7; cash point / 80 % low end under the minimum | open |
+| Who receives Decision Center warnings (DC-INS-9) | `decision:finance` | open |
 | Risk points and bands (DC-CUS-2) | as DC-CUS-2; at least 3 paid invoices | open |
 | Credit projection (DC-CUS-3) | 3-month average sales; open items due in 30 days × on-time share | open |
 | Buying rhythm and value (DC-CUS-4/5) | ratios 1.5 / 3; value factors 1 / 0.5 / 0 | open |

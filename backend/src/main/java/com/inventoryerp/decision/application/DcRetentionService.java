@@ -12,7 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
  * to. Final scenarios, their runs and their baselines are kept. DC-RET-2: forecast runs superseded by a newer run of the
  * same series and first month are removed after {@link #SUPERSEDED_DAYS} days (one run per series and month stays, for
  * the forecast-against-actual record), and finished jobs after the retention period. DC-RET-3: scoring jobs (with
- * their demand and customer rows) after {@link #SUPERSEDED_DAYS} days, except the newest finished one.
+ * their demand, customer and insight rows) after {@link #SUPERSEDED_DAYS} days, except the newest finished one; health
+ * scorecards outlive their job, one per month (the newest) after {@link #SUPERSEDED_DAYS} days.
  */
 @Service
 public class DcRetentionService {
@@ -55,12 +56,17 @@ public class DcRetentionService {
         int jobs = scores + db.update("DELETE FROM \"DcJob\" WHERE \"organizationId\" = ? AND status IN ('done',"
                 + " 'failed') AND \"createdAt\" < CURRENT_TIMESTAMP - make_interval(days => ?) AND id IS DISTINCT FROM "
                 + keep, org, days, org);
+        int health = db.update("DELETE FROM \"DcHealthScore\" h WHERE h.\"organizationId\" = ? AND h.\"asOf\" <"
+                + " CURRENT_DATE - ? AND EXISTS (SELECT 1 FROM \"DcHealthScore\" n WHERE n.\"organizationId\" ="
+                + " h.\"organizationId\" AND n.month = h.month AND (n.\"asOf\", n.id) > (h.\"asOf\", h.id))", org,
+                SUPERSEDED_DAYS);
         Map<String, Integer> out = new LinkedHashMap<>();
         out.put("scenarios", scenarios);
         out.put("baselines", baselines);
         out.put("forecasts", forecasts);
         out.put("jobs", jobs);
-        if (scenarios + baselines + forecasts + jobs > 0) {
+        out.put("health", health);
+        if (scenarios + baselines + forecasts + jobs + health > 0) {
             audit.record("retention", org, "purge", new LinkedHashMap<>(out));
         }
         return out;
