@@ -2625,6 +2625,96 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
 
+## Decision Center (ADR-S107, extension: no Nest counterpart)
+
+[Spec](spec/decision-center.md). Eight phases, DC-0 to DC-7, each with a review gate; migrations V880–V889. Off unless
+`ENABLE_DECISION_CENTER=true`.
+- [x] Direction approved by the owner (2026-12-22); long-term roadmap LR-1–LR-3 recorded, not authorized
+- [x] DC-0 foundation (V880, V881): module `decision`, seven `decision:*` permissions, data quality grade A–D, frozen
+  baselines with SHA-256 and verify, cost classes, settings, overview; screens `/decision`, `/decision/setup`.
+  Tests: `DecisionCenterIT` (reconciliation to `fs.profit-and-loss` / `fs.cash-flow` over 3 months and 2 branches,
+  verify, security and settings, authorization matrix), `DecisionMathTest`, `OverviewMathTest`, `DecisionIsolationTest`.
+  Awaiting the owner's gate review
+- [x] GET /api/v1/decision/overview, GET /api/v1/decision/data-quality — DecisionController
+- [x] GET/PUT /api/v1/decision/settings, GET /api/v1/decision/cost-classes, PUT /api/v1/decision/cost-classes/:accountId —
+  DecisionController
+- [x] GET/POST /api/v1/decision/baselines, GET /api/v1/decision/baselines/:id, POST /api/v1/decision/baselines/:id/verify —
+  BaselineController
+- [x] DC-1 scenario engine, pricing and profitability simulator (V882): business scenarios (9 driver types, ramp,
+  elasticity, step costs, templates), versions, run/preview/verify, finalize pins the baseline, copy, archive, compare;
+  pricing (thresholds, flags, estimated elasticity with fit statistics); nightly retention purge; screens
+  `/decision/scenarios`, `/decision/scenarios/:id`, `/decision/scenarios/compare`. Tests: `ScenarioEngineTest`,
+  `PricingEngineTest`, `BaselineScopeTest`, `DecisionScenarioIT`, `SalesProductMonthsIT`. Awaiting the owner's gate review
+- [x] GET/POST /api/v1/decision/scenarios, GET /api/v1/decision/scenarios/templates, POST /api/v1/decision/scenarios/compare,
+  GET/PUT /api/v1/decision/scenarios/:id, POST /api/v1/decision/scenarios/:id/{run,preview,finalize,archive,copy} —
+  ScenarioController
+- [x] GET /api/v1/decision/runs/:id, POST /api/v1/decision/runs/:id/verify — RunController
+- [x] GET /api/v1/decision/pricing/products, GET /api/v1/decision/pricing/products/:productId/elasticity,
+  GET /api/v1/decision/pricing/elasticity-rules — PricingController
+- [x] DC-2 cash flow, working capital, expansion (no new migration; kinds in V882): cash-flow projection from open items,
+  the projected P&L and cash items with late-payer shock; working capital equal to `mgmt.ratios` with targets; expansion
+  appraisal (break-even, payback, ROI, NPV, IRR); final business scenario → draft budget via `BudgetService.create`;
+  screen `/decision/planning`. Tests: `PlanningEnginesTest`, `DecisionPlanningIT`, `DecisionIsolationTest.draftBudgetsOnly`.
+  Awaiting the owner's gate review
+- [x] GET /api/v1/decision/planning/position — FinancialPlanningController;
+  POST /api/v1/decision/scenarios/:id/adopt-budget — ScenarioController
+- [x] DC-3 forecast engine and monitoring (V883 jobs + forecasts): DcJob queue with lease/fencing/recovery; naive,
+  seasonal naive, Holt, Holt-Winters chosen by rolling-origin backtest; ranges from backtest errors; MAE/WAPE/MASE/
+  coverage stored; withheld/low-reliability labels; nightly run; actuals of ended months; drift alert
+  `forecast_drift`; screen `/decision/forecasts`. Tests: `ForecastEngineTest`, `DecisionForecastIT`, `AlertsIT`.
+  Gate open: backtest on real DEMO history needs the owner's decision (DEMO has 2 months). Awaiting gate review
+- [x] GET /api/v1/decision/forecasts, POST /api/v1/decision/forecasts/runs, GET /api/v1/decision/forecasts/runs/:id,
+  POST /api/v1/decision/forecasts/runs/:id/verify, GET /api/v1/decision/forecasts/monitoring,
+  GET /api/v1/decision/jobs/:id — DecisionForecastController
+- [x] DC-4 demand and customer intelligence (V884): nightly scoring job; per product pace, cover, stock-out date,
+  reorder suggestion (inventory's own rule where one exists), not selling / too much / slow, ABC; draft purchase request
+  only through `PurchaseRequestsService.create` (ArchUnit); per customer late-payment points, credit in 30 days against
+  `CreditService`, buying rhythm, expected profit, RFM segment, evidence documents; `/decision/demand`,
+  `/decision/customers`; tests `DemandEngineTest`, `CustomerScoringTest`, `DecisionIntelligenceIT`. Awaiting gate review
+- [x] POST /api/v1/decision/intelligence/runs, GET /api/v1/decision/demand, POST /api/v1/decision/demand/requisition,
+  GET /api/v1/decision/customers, GET /api/v1/decision/customers/:partnerId — DecisionIntelligenceController
+- [x] DC-5 insights and Business Health Scorecard (V885): robust (median/MAD) anomaly test with minimum sample and
+  materiality on expenses, discounts, returns, stock losses, supplier prices, manual journals; profit leakage (low
+  margin, discount excess, write-offs, loss branches, unprofitable customers); early warnings (cash, budget, stock-out,
+  credit) as alert type `decision_warning`; health scorecard of 7 areas with configurable weights, coverage, weakest
+  areas, trend; `/decision/insights`, overview panel, weights in setup. Tests `AnomalyEngineTest`,
+  `HealthEngineTest`, `DecisionInsightIT`, `AlertsIT`. Awaiting gate review
+- [x] GET /api/v1/decision/insights, GET /api/v1/decision/health, GET|PUT /api/v1/decision/health/weights —
+  DecisionInsightController
+- [x] DC-6 goals, optimization, Action Board and Decision Register (V886): goal seek over scenario levers (grid +
+  bisection, all roots, closest result and its bound, combined paths); tornado; seeded Monte Carlo with Gaussian-copula
+  correlations (background job); capital allocation by dynamic programming with minimums, P10 floor and cash floor;
+  Action Board from each scoring run (effect, confidence, rank, accept / dismiss / register, kept across runs);
+  Decision Register (draft → submitted → approved → implemented → reviewed; approvals inbox when a `decision` workflow
+  exists; baseline frozen at approval; actuals from the books; review-due alert `decision_review_due`);
+  `/decision/actions`, `/decision/analysis`, `/decision/decisions`. Tests `GoalSeekEngineTest`,
+  `MonteCarloEngineTest`, `CapitalSplitEngineTest`, `DcActionRulesTest`, `DecisionRegisterIT`, `AlertsIT`. Awaiting gate
+  review
+- [x] POST /api/v1/decision/analysis/goal-seek, POST /api/v1/decision/analysis/sensitivity, GET|POST
+  /api/v1/decision/analysis/monte-carlo, POST /api/v1/decision/analysis/allocation — DecisionAnalysisController
+- [x] GET /api/v1/decision/actions, PUT /api/v1/decision/actions/:id/status, GET|POST /api/v1/decision/decisions,
+  GET|PUT /api/v1/decision/decisions/:id, POST /api/v1/decision/decisions/:id/{submit,approve,reject,implement,review,
+  cancel} — DecisionRegisterController
+- [x] DC-7 AI Business Advisor and executive brief (V887): provider layer moved to `kernel.ai` (loss prevention
+  unchanged); questions routed by fixed rules to 8 read-only tools; deterministic answer card without any model;
+  optional AI narrative (off; company activation with key, provider terms and acknowledgement; category allowlist with
+  aliases; figure check against the payload; outbound log with payload SHA-256; daily limit; key bound to its company);
+  executive brief as cards and PDF; `/decision/advisor`. Tests `FigureCheckTest`, `DcAdvisorRulesTest`,
+  `DecisionAdvisorIT`, `LpAssistantIT`, `LpAssistantProvidersTest`. Awaiting gate review
+- [x] POST /api/v1/decision/advisor/ask, GET|PUT /api/v1/decision/advisor/settings, GET
+  /api/v1/decision/advisor/outbound, GET /api/v1/decision/brief, GET /api/v1/decision/brief/pdf —
+  DecisionAdvisorController
+- [x] Browser walkthrough on a copy of live, DEMO, en/am/ar, desktop and phone (no new routes or migrations): scores
+  job failed on DEMO vendor bills (fixed), pages now refresh after a run, readable job errors, cash projection leaves
+  out non-cash income (`cashflow-2`), advisor amounts and "not worked out yet" cards, layout and caption fixes. Spec
+  section "Browser walkthrough". Tests `DecisionInsightIT.supplierPriceRise`, `DecisionAdvisorIT`, `DcJobRunnerTest`,
+  `PlanningEnginesTest.bookEntriesWithoutCash`, `DcAdvisorRulesTest`. Awaiting review
+- [x] Main merged into the Decision Center stack (ADR-S108 balances from other books, 2026-12-24; no new routes or
+  migrations): old invoices and bills are no sale, purchase or payment behaviour, opening entries no movement, an old
+  balance without a due date is never overdue (`cashflow-3`); sales facts follow main's report filter and a return lowers a
+  customer's sales. Spec DC-RULE-8 and section "Main merged in". Tests `DecisionInsightIT.supplierPriceRise`,
+  `DecisionIntelligenceIT.customerScore`, `CustomerScoringTest`, `PlanningEnginesTest`.
+
 ## Purchases: payment timing and method (2026-12-24, V879_2_1; deviation, pending owner review)
 
 Additive: `GET /api/v1/procurement/purchase-orders/payment-accounts`, the list filter `toPay`, the pay field `accountId`

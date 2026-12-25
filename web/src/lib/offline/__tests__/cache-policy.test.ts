@@ -57,6 +57,9 @@ describe('offline cache policy (ADR-S083 S3)', () => {
     expect(classify(['api-clients'])).toBe('never');
     expect(classify(['cash-session', 'open'])).toBe('never');
     expect(classify(['sync-dead-letters'])).toBe('never');
+    expect(classify(['decision-advisor-settings'])).toBe('never');
+    expect(classify(['decision-advisor-outbound'])).toBe('never');
+    expect(classify(['decision-brief'])).toBe('cache-strict');
     expect(classify(['products', 'org'])).toBe('cache');
     expect(classify(['menu-items-available'])).toBe('cache');
     expect(classify(['partners'])).toBe('cache-permissioned');

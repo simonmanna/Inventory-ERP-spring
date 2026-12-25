@@ -60,6 +60,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   performance_targets: tx('Performance Targets'),
   performance_target_change: tx('Target Changes'),
   performance_evaluation: tx('Performance Evaluations'),
+  decision: tx('Decision Center decisions'),
 };
 
 export function entityTypeLabel(entityType: string): string {

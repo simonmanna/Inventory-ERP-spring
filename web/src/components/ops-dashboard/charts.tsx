@@ -1,8 +1,8 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis,
-  YAxis,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer,
+  Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { AlertCircle, AlertTriangle, CheckCircle2, type LucideIcon } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
@@ -154,6 +154,56 @@ export function TrendChart({ data, series, kind = 'bars', xKey = 'label', format
       </ResponsiveContainer>
       </div>
       {!onHero && <DataDetails heads={[tx('Period'), ...series.map((s) => s.label)]} rows={data.map((r) => [String(r[xKey]), ...series.map((s) => (r[s.key] == null ? '—' : format(Number(r[s.key]))))])} />}
+    </div>
+  );
+}
+
+/** One month of a forecast chart: an actual figure, or a forecast with its 80 % and 95 % ranges. */
+export interface ForecastRow { label: string; actual?: number | null; point?: number | null; lo80?: number | null; hi80?: number | null; lo95?: number | null; hi95?: number | null }
+
+/**
+ * Actuals as a solid line, the forecast dashed with its 80 % and 95 % ranges as bands (ADR-S107 rule 2: actuals and
+ * forecasts never look alike).
+ */
+export function ForecastChart({ data, format = compactNumber, height = 240, actualLabel, forecastLabel }: {
+  data: ForecastRow[]; format?: (n: number) => string; height?: number; actualLabel: string; forecastLabel: string;
+}) {
+  const palette = useSeries();
+  const ink = 'hsl(var(--muted-foreground))';
+  const surface = 'hsl(var(--card))';
+  const actual = palette[0];
+  const fc = palette[1 % palette.length];
+  if (!data.some((r) => (r.actual ?? 0) !== 0 || (r.point ?? 0) !== 0)) {
+    return <Empty />;
+  }
+  const rows = data.map((r) => ({
+    ...r,
+    band80: r.lo80 != null && r.hi80 != null ? [r.lo80, r.hi80] : null,
+    band95: r.lo95 != null && r.hi95 != null ? [r.lo95, r.hi95] : null,
+  }));
+  const animate = !reduced();
+  return (
+    <div>
+      <div className="mb-2"><Legend items={[{ label: actualLabel, color: actual }, { label: forecastLabel, color: fc }]} /></div>
+      <div dir="ltr">
+        <ResponsiveContainer width="100%" height={height}>
+          <ComposedChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.7} />
+            <XAxis dataKey="label" tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} minTickGap={18} />
+            <YAxis tickFormatter={(v: number) => format(v)} tick={{ fontSize: 11, fill: ink }} tickLine={false} axisLine={false} width={52} tickCount={4} />
+            <Tooltip contentStyle={TIP} wrapperStyle={{ direction: pageDirection() }}
+              formatter={(v: number | number[], name: string) => [Array.isArray(v) ? `${format(Number(v[0]))} – ${format(Number(v[1]))}` : format(Number(v)), name]} />
+            <Area dataKey="band95" name={tx('95 % range')} stroke="none" fill={fc} fillOpacity={0.12} isAnimationActive={animate} connectNulls={false} />
+            <Area dataKey="band80" name={tx('80 % range')} stroke="none" fill={fc} fillOpacity={0.22} isAnimationActive={animate} connectNulls={false} />
+            <Line dataKey="actual" name={actualLabel} type="monotone" stroke={actual} strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={animate} activeDot={{ r: 4, stroke: surface, strokeWidth: 2 }} />
+            <Line dataKey="point" name={forecastLabel} type="monotone" stroke={fc} strokeWidth={2} strokeDasharray="6 4" dot={false} connectNulls={false} isAnimationActive={animate} activeDot={{ r: 4, stroke: surface, strokeWidth: 2 }} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+      <DataDetails heads={[tx('Month'), actualLabel, forecastLabel, tx('80 % range'), tx('95 % range')]}
+        rows={data.map((r) => [r.label, r.actual == null ? '—' : format(r.actual), r.point == null ? '—' : format(r.point),
+          r.lo80 == null || r.hi80 == null ? '—' : `${format(r.lo80)} – ${format(r.hi80)}`,
+          r.lo95 == null || r.hi95 == null ? '—' : `${format(r.lo95)} – ${format(r.hi95)}`])} />
     </div>
   );
 }
