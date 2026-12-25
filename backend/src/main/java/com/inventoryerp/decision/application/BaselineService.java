@@ -149,6 +149,10 @@ public class BaselineService {
         BigDecimal cash = cashAccounts.stream().map(Balance::balance).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal stock = LedgerFacts.categoryBalances(at, accounts, LedgerFacts.stockCategories()).stream()
                 .map(Balance::balance).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal receivable = LedgerFacts.categoryBalances(at, accounts, List.of("receivable")).stream()
+                .map(Balance::balance).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal payable = LedgerFacts.categoryBalances(at, accounts, List.of("payable")).stream()
+                .map(Balance::balance).reduce(BigDecimal.ZERO, BigDecimal::add).negate();
 
         List<Branch> branches = db.rows("SELECT id, code, name FROM \"Branch\" WHERE \"organizationId\" = ? ORDER BY"
                 + " code, id", org).stream().map(r -> new Branch((String) r.get("id"), DcDb.str(r.get("code")),
@@ -159,7 +163,8 @@ public class BaselineService {
         return new BusinessState(BusinessState.SCHEMA_VERSION, day, ctx.zone().getId(), currency,
                 List.copyOf(ctx.request().branchIds()), months, pnl, byBranch, branches, List.copyOf(lines),
                 new Cash(LedgerFacts.m(cash), cashAccounts), facts.openSide(ctx, "AR", day),
-                facts.openSide(ctx, "AP", day), new Stock(LedgerFacts.m(stock)));
+                facts.openSide(ctx, "AP", day), new Stock(LedgerFacts.m(stock)),
+                new BusinessState.Ledger(LedgerFacts.m(receivable), LedgerFacts.m(payable)));
     }
 
     /** DC-BASE-1: freezes the state now (or at {@code asOf}) as a baseline. */

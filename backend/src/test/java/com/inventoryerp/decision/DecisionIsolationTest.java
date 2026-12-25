@@ -48,4 +48,16 @@ class DecisionIsolationTest {
                         .and(resideOutsideOfPackage("com.inventoryerp.decision..")))
                 .check(CLASSES);
     }
+
+    @Test
+    @DisplayName("DC-BUD-1: decision only creates draft budgets: never approves, reopens, changes or removes one")
+    void draftBudgetsOnly() {
+        com.tngtech.archunit.base.DescribedPredicate<com.tngtech.archunit.core.domain.JavaMethodCall> change =
+                com.tngtech.archunit.base.DescribedPredicate.describe("a BudgetService call other than create",
+                        c -> c.getTargetOwner().getFullName().equals(
+                                "com.inventoryerp.accounting.application.BudgetService")
+                                && !c.getName().equals("create"));
+        noClasses().that().resideInAPackage("com.inventoryerp.decision..").should().callMethodWhere(change)
+                .check(CLASSES);
+    }
 }

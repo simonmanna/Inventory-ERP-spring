@@ -103,4 +103,13 @@ public class ScenarioController {
             ScenarioRequests.Copy body) {
         return scenarios.copy(id, body == null ? null : body.name());
     }
+
+    /** DC-BUD-1: a final business scenario becomes a draft budget; needs the budget module's own permission too. */
+    @PostMapping("/{id}/adopt-budget")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions({Permissions.DECISION__APPROVE, Permissions.DECISION__FINANCE, Permissions.BUDGET__CREATE})
+    public ScenarioService.BudgetAdoption adoptBudget(@PathVariable String id, @Valid @RequestBody(required = false)
+            ScenarioRequests.AdoptBudget body) {
+        return scenarios.adoptAsBudget(id, body == null ? null : body.name());
+    }
 }

@@ -307,7 +307,7 @@ export interface PricingResult {
   warnings: string[];
 }
 
-export type ScenarioKind = 'business' | 'pricing';
+export type ScenarioKind = 'business' | 'pricing' | 'cashflow' | 'working_capital' | 'expansion';
 export type ScenarioStatus = 'draft' | 'final' | 'archived';
 
 export interface ScenarioSummary {
@@ -319,12 +319,19 @@ export interface ScenarioSummary {
 export interface ScenarioRun {
   id: string | null; scenarioId: string; version: number; baselineId: string; engine: string; engineVersion: string;
   assumptionsHash: string; inputsHash: string | null; resultHash: string; durationMs: number; createdAt: string | null;
-  createdBy: string | null; result: BusinessResult | PricingResult;
+  createdBy: string | null; result: AnyResult;
+}
+
+export type AnyResult = BusinessResult | PricingResult | CashFlowResult | WorkingCapitalResult | ExpansionResult;
+
+export interface AssumptionBody {
+  business?: BusinessAssumptions; pricing?: PricingAssumptions; cashflow?: CashFlowAssumptions;
+  workingCapital?: WorkingCapitalAssumptions; expansion?: ExpansionAssumptions;
 }
 
 export interface ScenarioDetail {
   scenario: ScenarioSummary;
-  assumptions: { business: BusinessAssumptions | null; pricing: PricingAssumptions | null };
+  assumptions: { business: BusinessAssumptions | null; pricing: PricingAssumptions | null; cashflow: CashFlowAssumptions | null; workingCapital: WorkingCapitalAssumptions | null; expansion: ExpansionAssumptions | null };
   versions: Array<{ version: number; assumptionsHash: string; note: string | null; createdAt: string; createdBy: string | null }>;
   lastRun: ScenarioRun | null;
 }
@@ -335,7 +342,7 @@ export interface RunVerification {
 
 export interface Comparison {
   sameBaseline: boolean;
-  scenarios: Array<{ scenarioId: string; name: string; kind: ScenarioKind; baselineId: string; runId: string; version: number; totals: BusinessResult['totals'] | PricingResult['totals'] }>;
+  scenarios: Array<{ scenarioId: string; name: string; kind: ScenarioKind; baselineId: string; runId: string; version: number; totals: BusinessResult['totals'] | PricingResult['totals'] | CashFlowResult['summary'] | ExpansionResult['metrics'] | { released: Decimal; annualCarryingValue: Decimal; dso: Decimal | null; dio: Decimal | null; dpo: Decimal | null; ccc: Decimal | null } }>;
 }
 
 export interface ProductFacts {
@@ -378,7 +385,7 @@ export const useScenario = (id: string | undefined) =>
 export const useCreateScenario = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { name: string; description?: string; kind: ScenarioKind; baselineId?: string; business?: BusinessAssumptions; pricing?: PricingAssumptions; note?: string }) =>
+    mutationFn: async (body: AssumptionBody & { name: string; description?: string; kind: ScenarioKind; baselineId?: string; note?: string }) =>
       (await api.post<ScenarioDetail>('/decision/scenarios', body)).data,
     onSuccess: () => invalidateScenarios(qc),
   });
@@ -387,7 +394,7 @@ export const useCreateScenario = () => {
 export const useUpdateScenario = (id: string) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { name?: string; description?: string; business?: BusinessAssumptions; pricing?: PricingAssumptions; note?: string }) =>
+    mutationFn: async (body: AssumptionBody & { name?: string; description?: string; note?: string }) =>
       (await api.put<ScenarioDetail>(`/decision/scenarios/${id}`, body)).data,
     onSuccess: (data) => { qc.setQueryData(['decision-scenario', id], data); invalidateScenarios(qc); },
   });
@@ -411,8 +418,8 @@ export const useCopyScenario = (id: string) => {
 
 export const usePreviewScenario = (id: string) =>
   useMutation({
-    mutationFn: async (body: { business?: BusinessAssumptions; pricing?: PricingAssumptions }) =>
-      (await api.post<BusinessResult | PricingResult>(`/decision/scenarios/${id}/preview`, body)).data,
+    mutationFn: async (body: AssumptionBody) =>
+      (await api.post<AnyResult>(`/decision/scenarios/${id}/preview`, body)).data,
   });
 
 export const useCompareScenarios = (ids: string[]) =>
@@ -448,3 +455,110 @@ export const useBaselineAccounts = (baselineId: string | undefined, enabled = tr
     enabled: !!baselineId && enabled,
     staleTime: Infinity,
   });
+
+// ---- DC-2 planning: cash flow, working capital, expansion, budget adoption ------------------------------------
+
+export type PlanningKind = 'cashflow' | 'working_capital' | 'expansion';
+
+export interface CashItem { type: 'loan_in' | 'loan_repayment' | 'capex' | 'tax' | 'owner' | 'asset_sale' | 'other'; label: string; amount: number | string; month: number; endMonth?: number | null }
+
+export interface CashFlowAssumptions {
+  horizonMonths?: number | null;
+  business?: BusinessAssumptions | null;
+  collectionDays?: number | string | null;
+  paymentDays?: number | string | null;
+  delay?: { sharePct: number | string; days: number } | null;
+  overdueCollectionPct?: number | string | null;
+  over90CollectionPct?: number | string | null;
+  minimumCash?: number | string | null;
+  items?: CashItem[] | null;
+}
+
+export interface WorkingCapitalAssumptions {
+  lookbackMonths?: number | null;
+  targetDso?: number | string | null;
+  targetDio?: number | string | null;
+  targetDpo?: number | string | null;
+  rampMonths?: number | null;
+  horizonMonths?: number | null;
+}
+
+export type ProjectType = 'branch' | 'warehouse' | 'hire' | 'equipment' | 'product' | 'market' | 'other';
+
+export interface ExpansionAssumptions {
+  type: ProjectType;
+  label: string;
+  investment: number | string;
+  investmentMonth?: number | null;
+  horizonMonths?: number | null;
+  monthlyRevenue: number | string;
+  grossMarginPct: number | string;
+  monthlyFixedCost?: number | string | null;
+  startMonth?: number | null;
+  rampMonths?: number | null;
+  rampStartPct?: number | string | null;
+  growthPct?: number | string | null;
+  workingCapitalPct?: number | string | null;
+  residualValue?: number | string | null;
+  discountRatePct?: number | string | null;
+}
+
+export interface Ratios {
+  from: string; to: string; days: number; netRevenue: Decimal; costOfSales: Decimal; receivable: Decimal;
+  inventory: Decimal; payable: Decimal; tiedUp: Decimal; dso: Decimal | null; dio: Decimal | null; dpo: Decimal | null; ccc: Decimal | null;
+}
+
+export interface Aging { notDue: Decimal; days1to30: Decimal; days31to60: Decimal; days61to90: Decimal; over90: Decimal }
+
+export interface CashFlowResult {
+  kind: 'simulated'; engine: 'cashflow'; engineVersion: string; currency: string | null; firstMonth: string; horizonMonths: number;
+  minimumCash: Decimal; collectionDays: Decimal; paymentDays: Decimal; baseMonths: string[];
+  months: Array<{ month: string; opening: Decimal; collectionsOpen: Decimal; collectionsNew: Decimal; otherIncome: Decimal; paymentsOpen: Decimal; purchases: Decimal; operating: Decimal; items: Decimal; net: Decimal; closing: Decimal; belowMinimum: boolean }>;
+  summary: { openingCash: Decimal; closingCash: Decimal; minimumBalance: Decimal; minimumMonth: string; deficitMonths: number; firstDeficitMonth: string | null; recoveryMonth: string | null; collectionsAfterHorizon: Decimal; paymentsAfterHorizon: Decimal; doubtfulReceivables: Decimal; nonCashCosts: Decimal };
+  warnings: string[];
+}
+
+export interface WorkingCapitalResult {
+  kind: 'simulated'; engine: 'working-capital'; engineVersion: string; currency: string | null; ratios: Ratios;
+  receivablesAging: Aging; payablesAging: Aging;
+  levers: Array<{ lever: 'receivables' | 'inventory' | 'payables'; currentDays: Decimal | null; targetDays: Decimal | null; currentBalance: Decimal; targetBalance: Decimal; released: Decimal }>;
+  released: Decimal; annualCarryingValue: Decimal; discountRate: Decimal;
+  months: Array<{ month: string; receivable: Decimal; inventory: Decimal; payable: Decimal; total: Decimal; cumulative: Decimal }>;
+  warnings: string[];
+}
+
+export interface ExpansionResult {
+  kind: 'simulated'; engine: 'expansion'; engineVersion: string; currency: string | null; type: ProjectType; label: string; firstMonth: string; horizonMonths: number;
+  months: Array<{ index: number; month: string; revenue: Decimal; contribution: Decimal; fixedCost: Decimal; profit: Decimal; workingCapital: Decimal; investment: Decimal; cash: Decimal; cumulative: Decimal }>;
+  metrics: { investment: Decimal; totalRevenue: Decimal; totalProfit: Decimal; netCash: Decimal; maxCashNeed: Decimal; breakEvenMonth: number | null; paybackMonth: number | null; roiPct: Decimal | null; npv: Decimal; irrPct: Decimal | null; discountRatePct: Decimal; fullMonthProfit: Decimal };
+  warnings: string[];
+}
+
+export interface Position {
+  baselineId: string; asOf: string; currency: string | null; cash: Decimal; ratios: Ratios; receivablesAging: Aging; receivablesOpen: Decimal;
+  payablesAging: Aging; payablesOpen: Decimal; minimumCash: Decimal; discountRate: Decimal;
+}
+
+export interface BudgetAdoption {
+  budgetId: string; name: string; status: string; from: string; to: string; lines: number;
+  skipped: Array<{ accountId: string; code: string; name: string; reason: string }>; notBudgeted: string[];
+}
+
+/** The request field that carries a kind's assumptions. */
+export const assumptionField = (kind: string): 'business' | 'pricing' | 'cashflow' | 'workingCapital' | 'expansion' =>
+  kind === 'working_capital' ? 'workingCapital' : (kind as 'business' | 'pricing' | 'cashflow' | 'expansion');
+
+export const usePosition = (baselineId: string | undefined, lookbackMonths = 12) =>
+  useQuery({
+    queryKey: ['decision-position', baselineId, lookbackMonths],
+    queryFn: async () => (await api.get<Position>('/decision/planning/position', { params: { baselineId, lookbackMonths } })).data,
+    enabled: !!baselineId,
+  });
+
+export const useAdoptBudget = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (name?: string) => (await api.post<BudgetAdoption>(`/decision/scenarios/${id}/adopt-budget`, { name })).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['budgets'] }); },
+  });
+};

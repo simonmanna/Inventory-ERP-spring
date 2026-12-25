@@ -93,6 +93,17 @@ export function elasticityReason(code: string | null): string {
   }
 }
 
+export function kindLabel(k: string): string {
+  switch (k) {
+    case 'business': return tx('Business');
+    case 'pricing': return tx('Pricing');
+    case 'cashflow': return tx('Cash flow');
+    case 'working_capital': return tx('Working capital');
+    case 'expansion': return tx('Expansion');
+    default: return k;
+  }
+}
+
 export function statusLabel(s: ScenarioStatus): string {
   return s === 'draft' ? tx('Draft') : s === 'final' ? tx('Final') : tx('Archived');
 }
@@ -121,6 +132,7 @@ export function useDecisionRights() {
     simulate: finance && has(PERMISSIONS.decision.simulate),
     approve: finance && has(PERMISSIONS.decision.approve),
     configure: has(PERMISSIONS.decision.configure),
+    budget: has(PERMISSIONS.budget.create),
   };
 }
 

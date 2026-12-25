@@ -8,6 +8,7 @@ const DecisionSetupPage = lazy(() => import('./SetupPage').then((m) => ({ defaul
 const ScenariosPage = lazy(() => import('./ScenariosPage').then((m) => ({ default: m.ScenariosPage })));
 const ScenarioPage = lazy(() => import('./ScenarioPage').then((m) => ({ default: m.ScenarioPage })));
 const ComparePage = lazy(() => import('./ComparePage').then((m) => ({ default: m.ComparePage })));
+const PlanningPage = lazy(() => import('./PlanningPage').then((m) => ({ default: m.PlanningPage })));
 
 const P = PERMISSIONS.decision;
 
@@ -16,6 +17,7 @@ export const decisionRoutes = (
   <>
     <Route path="/decision" element={<RequirePermission permission={P.view}><DecisionOverviewPage /></RequirePermission>} />
     <Route path="/decision/setup" element={<RequirePermission permission={P.view}><DecisionSetupPage /></RequirePermission>} />
+    <Route path="/decision/planning" element={<RequirePermission permission={P.finance}><PlanningPage /></RequirePermission>} />
     <Route path="/decision/scenarios" element={<RequirePermission permission={P.finance}><ScenariosPage /></RequirePermission>} />
     <Route path="/decision/scenarios/compare" element={<RequirePermission permission={P.finance}><ComparePage /></RequirePermission>} />
     <Route path="/decision/scenarios/:id" element={<RequirePermission permission={P.finance}><ScenarioPage /></RequirePermission>} />

@@ -127,7 +127,7 @@ every outbound call logged (`DcOutboundDataLog`: categories, payload hash, size)
 ### 10. Migrations
 
 V880–V889. Each table arrives with the phase that first uses it, so no table sits empty and untested for months:
-V880 baselines and audit, V881 settings and cost classes (DC-0); scenarios, versions and runs V882 (DC-1); jobs
+V880 baselines and audit, V881 settings and cost classes (DC-0); scenarios, versions and runs V882 (DC-1; its kind list already holds the DC-2 kinds cashflow, working_capital and expansion, so DC-2 needs no migration); jobs
 and forecasts V883 (DC-3, deviation DEV-3); demand and customer scores V884; insights and health V885; decisions and recommendations V886; advisor V887;
 V888–V889 spare. This differs from the first plan (which put scenarios and jobs in V880); recorded as deviation DEV-1
 in the spec.

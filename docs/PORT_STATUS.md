@@ -2651,7 +2651,13 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] GET /api/v1/decision/runs/:id, POST /api/v1/decision/runs/:id/verify — RunController
 - [x] GET /api/v1/decision/pricing/products, GET /api/v1/decision/pricing/products/:productId/elasticity,
   GET /api/v1/decision/pricing/elasticity-rules — PricingController
-- [ ] DC-2 cash flow, working capital, expansion
+- [x] DC-2 cash flow, working capital, expansion (no new migration; kinds in V882): cash-flow projection from open items,
+  the projected P&L and cash items with late-payer shock; working capital equal to `mgmt.ratios` with targets; expansion
+  appraisal (break-even, payback, ROI, NPV, IRR); final business scenario → draft budget via `BudgetService.create`;
+  screen `/decision/planning`. Tests: `PlanningEnginesTest`, `DecisionPlanningIT`, `DecisionIsolationTest.draftBudgetsOnly`.
+  Awaiting the owner's gate review
+- [x] GET /api/v1/decision/planning/position — FinancialPlanningController;
+  POST /api/v1/decision/scenarios/:id/adopt-budget — ScenarioController
 - [ ] DC-3 forecast engine and monitoring (needs the owner's decision on demo history)
 - [ ] DC-4 demand and customer intelligence
 - [ ] DC-5 insights and Business Health Scorecard
