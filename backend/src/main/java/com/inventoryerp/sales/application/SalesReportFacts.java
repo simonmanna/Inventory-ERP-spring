@@ -839,6 +839,56 @@ public class SalesReportFacts {
         return r.isEmpty() ? enrich(new LinkedHashMap<>()) : r.getFirst();
     }
 
+    /**
+     * One product in one month of the sales fact, for read-only consumers (Decision Center pricing, ADR-S107 DC-1).
+     * Sales are the invoice lines, returns the credit-note lines (both positive here); quantities in the product's
+     * base unit; money in the functional currency; revenue is after line discounts and without tax.
+     */
+    public record ProductMonth(String productId, String month, BigDecimal soldQty, BigDecimal revenue,
+            BigDecimal discount, BigDecimal tax, BigDecimal cost, BigDecimal returnQty, BigDecimal returns,
+            BigDecimal returnCost, long lines, long actualCostLines) {}
+
+    /**
+     * The sales fact per product and month in {@code [from, to]} for the given branches (empty = all the caller may
+     * see) and, optionally, one category. The same rows the sales reports show.
+     */
+    public List<ProductMonth> productMonths(LocalDate from, LocalDate to, List<String> branchIds, String categoryId) {
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        if (categoryId != null) {
+            f = f.with(SalesReportKit.CATEGORY, List.of(categoryId));
+        }
+        db.forReports();
+        Map<String, ProductMonth> out = new LinkedHashMap<>();
+        Sql s = base(f, "SELECT f.\"productId\" AS p, " + Dim.MONTH.sql() + " AS m, f.type AS t, sum(f.\"baseQty\") AS q,"
+                + " sum(f.revenue) AS r, sum(f.discount) AS d, sum(f.tax) AS x, sum(f.cost) AS c, count(*) AS n,"
+                + " count(*) FILTER (WHERE f.\"actualCost\") AS a");
+        // the fact also holds lines without a product (menu items, service charge): they have no product month
+        s.add(" AND f.\"productId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
+            String key = r.get("p") + "|" + r.get("m");
+            ProductMonth prev = out.getOrDefault(key, new ProductMonth(str(r.get("p")), str(r.get("m")),
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0, 0));
+            long n = dec(r.get("n")).longValue();
+            long a = dec(r.get("a")).longValue();
+            if ("credit_note".equals(r.get("t"))) {
+                out.put(key, new ProductMonth(prev.productId(), prev.month(), prev.soldQty(), prev.revenue(),
+                        prev.discount(), prev.tax(), prev.cost(), prev.returnQty().subtract(dec(r.get("q"))),
+                        prev.returns().subtract(dec(r.get("r"))), prev.returnCost().subtract(dec(r.get("c"))),
+                        prev.lines() + n, prev.actualCostLines() + a));
+            } else {
+                out.put(key, new ProductMonth(prev.productId(), prev.month(), prev.soldQty().add(dec(r.get("q"))),
+                        prev.revenue().add(dec(r.get("r"))), prev.discount().add(dec(r.get("d"))),
+                        prev.tax().add(dec(r.get("x"))), prev.cost().add(dec(r.get("c"))), prev.returnQty(),
+                        prev.returns(), prev.returnCost(), prev.lines() + n, prev.actualCostLines() + a));
+            }
+        }
+        return List.copyOf(out.values());
+    }
+
     /** Adds gross, margin, margin %, average order value and cost coverage to a measures row. */
     static Map<String, Object> enrich(Map<String, Object> r) {
         BigDecimal rev = dec(r.get("revenue"));

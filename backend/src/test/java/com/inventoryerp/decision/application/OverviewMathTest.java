@@ -73,7 +73,7 @@ class OverviewMathTest {
         List<AccountLine> lines = new ArrayList<>();
         int[][] amounts = {{100, 150}, {100, 40}, {10, 10}, {0, 70}, {80, 0}, {5, 6}, {1, 30}};
         for (int i = 0; i < amounts.length; i++) {
-            lines.add(new AccountLine("a" + i, "60" + i, "Acc " + i, "operating_expense", "fixed", "indirect", false,
+            lines.add(new AccountLine("a" + i, "60" + i, "Acc " + i, "operating_expense", "fixed", "indirect", false, null,
                     new TreeMap<>(Map.of("2026-10", d("" + amounts[i][0]), "2026-11", d("" + amounts[i][1])))));
         }
         BusinessState s = state(List.of("2026-10", "2026-11", "2026-12"), List.of(np("0", "0"), np("0", "0"),

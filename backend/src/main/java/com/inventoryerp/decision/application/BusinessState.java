@@ -40,10 +40,11 @@ public record BusinessState(int schemaVersion, LocalDate asOf, String zone, Stri
 
     /**
      * An income-statement account: report section, cost behaviour and directness (default or override, DC-COST-2), and
-     * its amount per month in the statement's sign (income credit − debit, cost debit − credit).
+     * its amount per month in the statement's sign (income credit − debit, cost debit − credit). {@code stepCapacity}:
+     * step-fixed accounts only, the share of today's volume (in %) one step covers.
      */
     public record AccountLine(String id, String code, String name, String section, String behaviour,
-            String directness, boolean overridden, Map<String, BigDecimal> monthly) {}
+            String directness, boolean overridden, BigDecimal stepCapacity, Map<String, BigDecimal> monthly) {}
 
     /** Cash and cash equivalents (the statements' cash categories) at {@code asOf}. */
     public record Cash(BigDecimal balance, List<Balance> accounts) {}

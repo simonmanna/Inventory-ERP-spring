@@ -2640,7 +2640,17 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
   DecisionController
 - [x] GET/POST /api/v1/decision/baselines, GET /api/v1/decision/baselines/:id, POST /api/v1/decision/baselines/:id/verify —
   BaselineController
-- [ ] DC-1 scenario engine, pricing and profitability simulator
+- [x] DC-1 scenario engine, pricing and profitability simulator (V882): business scenarios (9 driver types, ramp,
+  elasticity, step costs, templates), versions, run/preview/verify, finalize pins the baseline, copy, archive, compare;
+  pricing (thresholds, flags, estimated elasticity with fit statistics); nightly retention purge; screens
+  `/decision/scenarios`, `/decision/scenarios/:id`, `/decision/scenarios/compare`. Tests: `ScenarioEngineTest`,
+  `PricingEngineTest`, `BaselineScopeTest`, `DecisionScenarioIT`, `SalesProductMonthsIT`. Awaiting the owner's gate review
+- [x] GET/POST /api/v1/decision/scenarios, GET /api/v1/decision/scenarios/templates, POST /api/v1/decision/scenarios/compare,
+  GET/PUT /api/v1/decision/scenarios/:id, POST /api/v1/decision/scenarios/:id/{run,preview,finalize,archive,copy} —
+  ScenarioController
+- [x] GET /api/v1/decision/runs/:id, POST /api/v1/decision/runs/:id/verify — RunController
+- [x] GET /api/v1/decision/pricing/products, GET /api/v1/decision/pricing/products/:productId/elasticity,
+  GET /api/v1/decision/pricing/elasticity-rules — PricingController
 - [ ] DC-2 cash flow, working capital, expansion
 - [ ] DC-3 forecast engine and monitoring (needs the owner's decision on demo history)
 - [ ] DC-4 demand and customer intelligence
