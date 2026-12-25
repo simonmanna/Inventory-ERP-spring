@@ -29,19 +29,6 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
     @Autowired
     CashSessionService sessions;
 
-    record Manager(String id, String pin) {}
-
-    /** A second person of the company who may approve (the cashier of a shift cannot approve its own cash-outs). */
-    Manager manager(Books b, String pin) {
-        String role = inTenant(b.org(), b.ownerId(), () -> jdbc.sql("SELECT r.id FROM \"Role\" r JOIN \"_UserRoles\" ur"
-                + " ON ur.\"A\" = r.id WHERE ur.\"B\" = ? LIMIT 1").param(b.ownerId()).query(String.class).single());
-        String email = "mgr-" + sfx() + "@" + b.code() + ".test";
-        String id = createUser(b.org(), email, "Mgr@12345", role);
-        assertThat(call("POST", "/pos/override/pin", Map.of("pin", pin), login(b.code(), email, "Mgr@12345")).status())
-                .isEqualTo(201);
-        return new Manager(id, pin);
-    }
-
     void exampleA(Till t) {
         checkout(t, List.of(tender(t, t.usd(), 45000, 10), tender(t, t.ugx(), 24000, 20000),
                 tender(t, null, 31000, 40000)), null);
@@ -291,6 +278,32 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         assertThat(approved.body().get("varianceStatus").asString()).isEqualTo("approved");
         holds(t, t.usdDrawer(), "7", "31500");
         holds(t, t.ugxDrawer(), "26000", "31200");
+    }
+
+    @Test
+    @DisplayName("a difference in another currency alone is listed, reviewed and only then final, like one in shillings")
+    void aDifferenceInDollarsIsReviewed() {
+        Till t = till();
+        exampleA(t);
+        Res done = close(t, t.sessionId(), 31000, List.of(count(t.usd(), 9), count(t.ugx(), 20000)), "One note short", null);
+        assertThat(done.status()).as(done.raw().body()).isEqualTo(200);
+        assertThat(new BigDecimal(done.body().get("closingDifference").asString())).isEqualByComparingTo("0");
+        assertThat(done.body().get("varianceStatus").asString()).isEqualTo("pending_review");
+
+        String email = jdbc.sql("SELECT email FROM \"User\" WHERE id = ?").param(manager(t.b(), "5678").id())
+                .query(String.class).single();
+        String token = login(t.b().code(), email, "Mgr@12345");
+        String path = "/cash-sessions/" + t.sessionId();
+        Res early = call("PATCH", path + "/reconcile", Map.of(), token);
+        assertThat(early.status()).as(early.raw().body()).isEqualTo(400);
+        assertThat(early.body().get("message").asString()).contains("unresolved variance");
+        Res review = call("PATCH", path + "/variance", Map.of("reason", "Found in the safe", "status", "approved"), token);
+        assertThat(review.status()).as(review.raw().body()).isEqualTo(200);
+        assertThat(review.body().get("varianceStatus").asString()).isEqualTo("approved");
+        goodsAreBooked(t);
+        Res last = call("PATCH", path + "/reconcile", Map.of(), token);
+        assertThat(last.status()).as(last.raw().body()).isEqualTo(200);
+        assertThat(last.body().get("status").asString()).isEqualTo("reconciled");
     }
 
     // ------------------------------------------------------------------ open

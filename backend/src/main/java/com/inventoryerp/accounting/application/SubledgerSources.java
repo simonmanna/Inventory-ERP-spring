@@ -133,6 +133,10 @@ public class SubledgerSources {
     static final Kind OPENING_BALANCE = new Kind("opening_balance", "opening-balance batch", null, null,
             "reverse the whole batch (its invoices and bills are cancelled with it)",
             "POST /opening-balances/{id}/reverse", "/opening-balances");
+    /** The old balance of an account in an opening balance entry (ADR-S108): its source is the line, named is the entry. */
+    static final Kind OPENING_BALANCE_ENTRY = new Kind("opening_balance", "opening balance", "OpeningBalanceBatch",
+            "number", "reverse this line in the opening balance", "POST /opening-balances/entries/{id}/reverse",
+            "/opening-balances/{id}");
 
     /** sourceType → document kind. Every sourceType a customer / supplier sub-ledger posts under. */
     private static final Map<String, Kind> SUBLEDGER = Map.ofEntries(
@@ -377,7 +381,7 @@ public class SubledgerSources {
     /** Every kind with a route (tests check that each route a refusal names is served). */
     public static Set<Kind> kindsWithRoutes() {
         return Stream.concat(Stream.concat(SUBLEDGER.values().stream(), PROCESSES.values().stream()),
-                Stream.of(COSTING_ALLOCATION)).filter(k -> k.route() != null).collect(Collectors.toUnmodifiableSet());
+                Stream.of(COSTING_ALLOCATION, OPENING_BALANCE_ENTRY)).filter(k -> k.route() != null).collect(Collectors.toUnmodifiableSet());
     }
 
     /** The sub-ledger document kind posting under {@code sourceType}; {@code null} for any other source. */
@@ -438,6 +442,10 @@ public class SubledgerSources {
                 return null;
             }
             String sourceId = (String) e.get("sourceId");
+            String entry = openingBalanceEntry(sourceType, sourceId, org);
+            if (entry != null) {
+                return document(OPENING_BALANCE_ENTRY, sourceType, entry, org, viaReversal);
+            }
             return document(kindFor(sourceType, sourceId, org), sourceType, sourceId, org, viaReversal);
         }
         return unresolved(viaReversal);
@@ -527,6 +535,13 @@ public class SubledgerSources {
         }
         return process(sourceType, label, null, null, "reverse it from the document or process that posted it, or "
                 + ADJUSTING_JOURNAL, null, null);
+    }
+
+    /** The opening balance entry whose line posted this, or null: also for a batch of the older page, which has none. */
+    private String openingBalanceEntry(String sourceType, String sourceId, String org) {
+        return !"opening_balance".equals(sourceType) || sourceId == null ? null : jdbc.sql("SELECT \"batchId\" FROM"
+                        + " \"OpeningBalanceLine\" WHERE id = ? AND \"organizationId\" = ?").params(sourceId, org)
+                .query(String.class).optional().orElse(null);
     }
 
     private SourceDocument document(Kind kind, String sourceType, String sourceId, String org, boolean viaReversal) {

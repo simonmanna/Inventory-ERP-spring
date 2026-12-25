@@ -59,6 +59,8 @@ dependencies {
 
     // Messaging / documents
     implementation("org.springframework.boot:spring-boot-starter-mail")
+    // The mail library of the starter: its reply codes tell a refused address from a refused sender (ADR-S109).
+    compileOnly("org.eclipse.angus:angus-mail")
     implementation("org.springframework.boot:spring-boot-starter-thymeleaf")
     implementation(libs.openpdf)
     implementation(libs.zxing)

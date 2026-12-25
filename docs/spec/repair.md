@@ -15,6 +15,9 @@ maintenance and preventive maintenance. Repair orders and items, diagnosis, quot
 labour types, technicians, preventive schedules, warranties and claims, service contracts, attachments, notes,
 billing through the POS Order → Invoice spine, dashboard and reports.
 
+Side menu: section **Assets & Maintenance**, next to Fixed Assets (2026-12-24; before, under Manufacturing &
+Operations).
+
 ## Functional areas
 
 | Area | Routes | Service |

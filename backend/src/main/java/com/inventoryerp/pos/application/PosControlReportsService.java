@@ -2,7 +2,9 @@ package com.inventoryerp.pos.application;
 
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.accounting.application.TillCurrencyTakings;
 import com.inventoryerp.inventory.application.CostVisibility;
+import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.web.JsonConfig;
@@ -24,15 +26,26 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * R-series (docs/spec/pos-retail.md, Spring-only): what a manager answers for at the tills — the sales below cost they
  * approved and the shift handovers they witnessed. Both are read from the append-only audit trail, so a row says what
- * was recorded when it happened, whatever changed since.
+ * was recorded when it happened, whatever changed since. Also the money the tills take in other currencies.
  */
 @Service
 public class PosControlReportsService {
 
     private final JdbcClient jdbc;
+    private final TillCurrencyTakings takings;
 
-    public PosControlReportsService(JdbcClient jdbc) {
+    public PosControlReportsService(JdbcClient jdbc, TillCurrencyTakings takings) {
         this.jdbc = jdbc;
+        this.takings = takings;
+    }
+
+    /**
+     * ADR-S106 section 17: the money the tills took in other currencies on these days, per day, till and currency, and
+     * whether it is what the ledger has ({@link TillCurrencyTakings}).
+     */
+    public Map<String, Object> currencyTakings(String fromDate, String toDate, String registerId) {
+        Range r = PosReportsService.parseRange(fromDate, toDate);
+        return takings.report(BusinessZone.day(r.start()), BusinessZone.day(r.end()), registerId);
     }
 
     /**

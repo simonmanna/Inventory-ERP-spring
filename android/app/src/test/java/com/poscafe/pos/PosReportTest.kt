@@ -4,6 +4,7 @@ import com.poscafe.pos.data.local.entity.LocalCashMovementEntity
 import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.repo.PosReport
+import com.poscafe.pos.data.repo.TillCurrencyEngine
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDate
@@ -219,6 +220,30 @@ class PosReportTest {
         assertEquals(-7000.0, s2.profit, 0.001)
         // Unfiltered it counts once.
         assertEquals(10000.0, PosReport.build(sales, late, moves, PosReport.Filter(day, day), zone, lookups).refunds, 0.001)
+    }
+
+    @Test
+    fun `money in another currency has its own drawer`() {
+        val paidInDollars = sale(
+            "x", 9, 35000.0, tea2,
+            """[{"method":"cash","amount":35000,"tenderCurrency":"USD","tenderAmount":10,"rateId":"b","rate":3900}]""",
+        ).copy(changeJson = """[{"currency":"USD","amount":1,"rateId":"s","value":3950,"rate":3950},{"currency":"UGX","amount":100,"value":100}]""")
+        val inShillings = sale("y", 10, 39300.0, tea2, """[{"method":"cash","amount":39300}]""")
+        val back = LocalRefundEntity("r9", "x", null, "refund", "wrong", 35000.0, null, "s1", at(16), "pushed", null, cashAmount = 35000.0)
+        val out = LocalCashMovementEntity("m9", "s1", "pay_out", 4.0, "To the safe", at(15), "pushed", currencyCode = "USD")
+        val names = PosReport.Lookups({ "Sarah" }, { _, _ -> "Food" }, { _, _ -> 0.0 }, baseCurrency = "UGX")
+        val r = PosReport.build(listOf(paidInDollars, inShillings), listOf(back), moves.takeLast(1) + out, PosReport.Filter(day, day), zone, names)
+
+        // What was sold counts in shillings, whatever it was paid in.
+        assertEquals(74300.0, r.gross, 0.001)
+        assertEquals(74300.0, r.byMethod.single { it.key == "cash" }.amount, 0.001)
+        // The shillings drawer: 39,300 in, 100 of change and the refund out, 1,000 paid in. The dollars are not in it.
+        assertEquals(39200.0, r.cash.cashSales, 0.001)
+        assertEquals(35000.0, r.cash.cashRefunds, 0.001)
+        assertEquals(0.0, r.cash.payOuts, 0.001)
+        assertEquals(5200.0, r.cash.net, 0.001)
+        val usd = r.cash.others.single()
+        assertEquals("USD 9 − 4 = 5", listOf(usd.sales, usd.payOuts, usd.net).map(TillCurrencyEngine::input).let { (a, b, c) -> "${usd.currency} $a − $b = $c" })
     }
 
     @Test

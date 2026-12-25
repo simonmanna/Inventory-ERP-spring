@@ -2,6 +2,7 @@ package com.inventoryerp.accounting.opening;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -9,10 +10,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -35,7 +38,9 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
     @DisplayName("each permission alone against every route: only the stated ones open it, 403 for all others")
     void permissions() {
         Books b = migrating();
-        JsonNode waiting = enter(b, debt(customer(b, "Matrix Ltd"), 100));
+        String customer = customer(b, "Matrix Ltd");
+        String supplier = supplier(b, "Matrix Supplies Ltd");
+        JsonNode waiting = enter(b, debt(customer, 100));
         List<List<String>> anyOf = List.of(List.of(READ), List.of(CREATE), List.of(APPROVE), List.of(CLOSE));
         Map<String, Object> line = lines(debt("nobody", 5));
         Map<String, Object> reason = Map.of("reason", "Test");
@@ -45,6 +50,11 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
                 new Route("PUT", "/opening-balances/migration", Map.of("cutOffDate", cutOffDay().toString()),
                         List.of(List.of(CLOSE))),
                 new Route("POST", "/opening-balances/preview", line, List.of(List.of(CREATE), List.of(APPROVE))),
+                new Route("GET", "/opening-balances/summary", null, anyOf),
+                new Route("GET", "/opening-balances/customers/" + customer, null, List.of(List.of("invoice:read"))),
+                new Route("GET", "/opening-balances/suppliers/" + supplier, null, List.of(List.of("expense:read"))),
+                new Route("GET", "/opening-balances/accounts", null,
+                        List.of(List.of("account:read"), List.of(READ), List.of(APPROVE), List.of(CLOSE))),
                 new Route("GET", ENTRIES, null, anyOf),
                 new Route("GET", ENTRIES + "/" + id(waiting), null, anyOf),
                 new Route("POST", ENTRIES, line, List.of(List.of(CREATE))),
@@ -57,6 +67,7 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
                         List.of(List.of(APPROVE))));
         List<List<String>> people = List.of(List.of(), List.of(READ), List.of(CREATE), List.of(APPROVE), List.of(CLOSE),
                 List.of("opening_balance:post"), List.of(REVERSE), List.of(APPROVE, REVERSE), List.of(CREATE, REVERSE),
+                List.of("invoice:read"), List.of("expense:read"), List.of("account:read"),
                 List.of("invoice:post", "invoice:cancel", "invoice:create", "partner:update"));
         List<String> wrong = new ArrayList<>();
         for (List<String> held : people) {
@@ -100,6 +111,107 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
         assertThat(good(tryReverse(accountant, posted)).get("status").asString()).isEqualTo("reversed");
         assertThat(balance(b, "1300")).isEqualTo("0");
         ledgerIsSound(b);
+    }
+
+    @Test
+    @DisplayName("who only enters old balances sees suppliers and the company's own accounts with the right to see them"
+            + " elsewhere, and enters them only then; a sales manager looks after customers")
+    void onlyWhatTheyMaySee() {
+        Books b = migrating();
+        String s = supplier(b, "Quiet Supplies Ltd");
+        Map<String, Object> bill = with(debt(s, 700, "B-1"), "area", "supplier_debt");
+        Map<String, Object> bank = with(with(with(debt("", 9_000), "area", "bank"), "partnerId", null), "accountId",
+                account(b.org(), "1200"));
+        bank.put("side", "debit");
+        JsonNode ofCustomer = enter(b, debt(customer(b, "Buyer Ltd"), 100, "OLD-1"));
+        JsonNode ofSupplier = approve(b, enter(b, bill));
+        JsonNode ofBank = approve(b, enter(b, bank));
+        JsonNode waiting = enter(b, with(bill, "reference", "B-2"));
+
+        record Person(Books who, Set<String> sees, List<String> figures) {}
+        List<String> suppliers = List.of("suppliers", "payables", "supplierAdvances");
+        List<String> accounts = List.of("accounts", "money", "otherAssets", "otherLiabilities");
+        List<String> all = Stream.concat(suppliers.stream(), accounts.stream()).toList();
+        Set<String> everything = Set.of(id(ofCustomer), id(ofSupplier), id(ofBank), id(waiting));
+        for (Person p : List.of(
+                new Person(withRole(b, "Sales Manager"), Set.of(id(ofCustomer)), List.of()),
+                new Person(person(b, CREATE, "expense:read"), Set.of(id(ofCustomer), id(ofSupplier), id(waiting)),
+                        suppliers),
+                new Person(person(b, CREATE, "account:read"), Set.of(id(ofCustomer), id(ofBank)), accounts),
+                new Person(withRole(b, "Bookkeeper"), everything, all),
+                new Person(person(b, APPROVE), everything, all), new Person(person(b, CLOSE), everything, all),
+                new Person(person(b, READ), everything, all))) {
+            JsonNode list = okAs(p.who(), 200, "GET", ENTRIES, null);
+            assertThat(list.get("data")).extracting(e -> e.get("id").asString()).as(p.toString())
+                    .containsExactlyInAnyOrderElementsOf(p.sees());
+            assertThat(list.get("meta").get("total").asInt()).isEqualTo(p.sees().size());
+            for (JsonNode e : List.of(ofCustomer, ofSupplier, ofBank, waiting)) {
+                Res one = as(p.who(), "GET", ENTRIES + "/" + id(e), null);
+                assertThat(one.status()).as(p + " opens " + e.get("number")).isEqualTo(p.sees().contains(id(e)) ? 200
+                        : 403);
+            }
+            JsonNode summary = okAs(p.who(), 200, "GET", "/opening-balances/summary", null);
+            assertThat(all.stream().filter(summary::has)).containsExactlyElementsOf(p.figures());
+            assertThat(summary.get("customers").asInt()).isZero();
+            assertThat(summary.get("waiting").asInt()).isEqualTo(p.sees().contains(id(waiting)) ? 2 : 1);
+            assertThat(plain(new BigDecimal(summary.get("waitingAmount").asString()))).isEqualTo(p.sees().contains(
+                    id(waiting)) ? "800" : "100");
+        }
+
+        Books manager = withRole(b, "Sales Manager");
+        assertThat(refused(403, tryEnter(manager, with(bill, "reference", "B-3")))).isEqualTo("You cannot enter old"
+                + " balances of suppliers, because you may not see supplier bills");
+        assertThat(refused(403, tryEnter(manager, bank))).contains("the company's own accounts");
+        assertThat(refused(403, moneyAs(manager, "POST", "/opening-balances/preview", lines(bank)))).contains(
+                "the company's own accounts");
+        assertThat(refused(403, moneyAs(manager, "PUT", ENTRIES + "/" + id(ofCustomer), Map.of("version", 1, "lines",
+                List.of(bill))))).contains("old balances of suppliers");
+        assertThat(refused(403, moneyAs(manager, "POST", ENTRIES + "/" + id(waiting) + "/cancel", Map.of("reason",
+                "Not mine")))).isEqualTo("You cannot open " + waiting.get("number").asString() + ". It holds old"
+                        + " balances of suppliers, because you may not see supplier bills");
+        assertThat(entry(b, id(waiting)).get("status").asString()).isEqualTo("waiting_approval");
+        assertThat(tryEnter(manager, debt(customer(b, "Second Ltd"), 100, "OLD-2")).status()).isEqualTo(201);
+
+        // an advance that stands in one entry with the cash is in no list of theirs either
+        approve(b, enter(b, advance(customer(b, "Third Ltd"), 50, "unknown"), with(with(bank, "area", "cash"),
+                "accountId", account(b.org(), "1100"))));
+        assertThat(okAs(b, 200, "GET", "/opening-balances/summary", null).get("vatToDecide").asInt()).isEqualTo(1);
+        assertThat(okAs(manager, 200, "GET", "/opening-balances/summary", null).get("vatToDecide").asInt()).isZero();
+    }
+
+    @Test
+    @DisplayName("whoever a workflow asks to decide on an entry can read that one, whatever it holds, and changes"
+            + " nothing in it")
+    void whoeverDecidesCanRead() {
+        Books b = migrating();
+        Books asked = withRole(b, "Sales Manager");
+        Books colleague = withRole(b, "Sales Manager");
+        okAs(b, 201, "POST", "/approval-workflows", Map.of("name", "Old balances", "entityType", "opening_balance",
+                "steps", List.of(Map.of("stepOrder", 1, "name", "Head of sales", "approverScope", "user",
+                        "approverPermissions", List.of(), "approverUserIds", List.of(asked.ownerId()), "requiredCount",
+                        1))));
+        Map<String, Object> bank = with(with(with(debt("", 9_000), "area", "bank"), "partnerId", null), "accountId",
+                account(b.org(), "1200"));
+        bank.put("side", "debit");
+        JsonNode waiting = enter(b, bank);
+        String path = ENTRIES + "/" + id(waiting);
+
+        assertThat(amount(line(okAs(asked, 200, "GET", path, null), 1))).isEqualTo("9000");
+        assertThat(okAs(asked, 200, "GET", ENTRIES, null).get("data")).as("their list stays as it is").isEmpty();
+        assertThat(refused(403, moneyAs(asked, "POST", path + "/cancel", Map.of("reason", "Not mine")))).contains(
+                "the company's own accounts");
+        assertThat(as(colleague, "GET", path, null).status()).as("nobody asks them").isEqualTo(403);
+
+        good(decide(asked, waiting, "approved", "Agreed"));
+        drainOutboxFully();
+        assertThat(okAs(asked, 200, "GET", path, null).get("status").asString()).as("they still see what they approved")
+                .isEqualTo("posted");
+        assertThat(as(colleague, "GET", path, null).status()).isEqualTo(403);
+        assertThat(balance(b, "1200")).isEqualTo("9000");
+    }
+
+    private static String amount(JsonNode line) {
+        return plain(new BigDecimal(line.get("amount").asString()));
     }
 
     // ------------------------------------------------------------------ one person or two
@@ -447,6 +559,34 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
         ledgerIsSound(b);
     }
 
+    @Test
+    @DisplayName("each kind of balance is reversed with the approval a new document of its kind would need")
+    void reversalApprovedByKind() {
+        Books b = migrating();
+        String s = supplier(b, "Kinds Ltd");
+        String cash = account(b.org(), "1100");
+        JsonNode posted = postOld(b, with(debt(s, 300, "B-1"), "area", "supplier_debt"), with(debt(s, 200), "area",
+                "supplier_advance"), with(with(with(debt(null, 100), "area", "cash"), "accountId", cash), "side",
+                        "debit"));
+        workflow(b, "vendor_bill_cancel", APPROVE);
+        workflow(b, "payment_void", APPROVE);
+        Books manager = person(b, APPROVE);
+
+        good(tryReverse(b, posted, id(line(posted, 3))));
+        assertThat(balance(b, "1100")).as("a journal line needs no document's approval").isEqualTo("0");
+        String bill = refused(403, tryReverse(b, posted));
+        assertThat(bill).contains(posted.get("number").asString() + " requires approval");
+        allow(manager, bill);
+        String advance = refused(403, tryReverse(b, posted));
+        assertThat(advance).as("the advance is a request of its own").contains("requires approval").isNotEqualTo(bill);
+        assertThat(balance(b, "2100")).as("nothing is reversed in part").isEqualTo("-100");
+        allow(manager, advance);
+        assertThat(good(tryReverse(b, posted)).get("status").asString()).isEqualTo("reversed");
+        assertThat(balance(b, "2100")).isEqualTo("0");
+        assertThat(balance(b, "3900")).isEqualTo("0");
+        ledgerIsSound(b);
+    }
+
     private long approvalRequests(Books b) {
         return jdbc.sql("SELECT count(*) FROM \"ApprovalRequest\" WHERE \"organizationId\" = ?").param(b.org())
                 .query(Long.class).single();
@@ -563,6 +703,71 @@ class OpeningBalanceApprovalIT extends OpeningMigrationFixtures {
             assertThat(balance(b, "3900")).isEqualTo("0");
             ledgerIsSound(b);
         }
+    }
+
+    @Test
+    @DisplayName("an old bill or supplier advance is voided on its own page while its entry is reversed: once only")
+    void reversedAndVoidedAtOnce() {
+        for (String kind : List.of("supplier_debt", "supplier_advance")) {
+            for (boolean entryFirst : List.of(false, true)) {
+                Books b = migrating();
+                JsonNode posted = postOld(b, with(debt(supplier(b, "Two Ways Ltd"), 1_000, "OLD-1"), "area", kind));
+                JsonNode line = line(posted, 1);
+                String page = "supplier_debt".equals(kind) ? "/vendor-bills/" + id(line.get("document")) + "/cancel"
+                        : "/payments/" + id(line.get("payment")) + "/void";
+                Supplier<Res> entry = () -> tryReverse(b, posted);
+                Supplier<Res> alone = () -> moneyAs(b, "POST", page, Map.of("reason", "x"));
+                Crossed<Res> both = crossing("\"JournalEntry\" WHERE id = '" + journalId(line) + "'",
+                        entryFirst ? entry : alone, entryFirst ? alone : entry);
+                String which = kind + (entryFirst ? ", entry first: " : ", page first: ");
+                assertThat(both.first().status()).as(which + both.first().raw().body()).isBetween(200, 201);
+                assertThat(both.second().status()).as(which + both.second().raw().body()).isBetween(400, 409);
+                assertThat(entry(b, id(posted)).get("status").asString()).as(which).isEqualTo("reversed");
+                assertThat(balance(b, "2100")).as(which).isEqualTo("0");
+                assertThat(balance(b, "3900")).as(which).isEqualTo("0");
+                ledgerIsSound(b);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("an old supplier advance is used while its entry is reversed: one of the two is refused")
+    void usedAndReversedAtOnce() {
+        for (boolean useFirst : List.of(true, false)) {
+            Books b = migrating();
+            String s = supplier(b, "Same Moment Ltd");
+            JsonNode posted = postOld(b, with(debt(s, 1_000), "area", "supplier_advance"), with(debt(s, 600, "B-1"),
+                    "area", "supplier_debt"));
+            String advance = id(line(posted, 1).get("payment"));
+            Supplier<Res> use = () -> moneyAs(b, "POST", "/payments/" + advance + "/allocations", Map.of("allocations",
+                    List.of(Map.of("documentId", id(line(posted, 2).get("document")), "amount", 600))));
+            Supplier<Res> reverse = () -> tryReverse(b, posted, id(line(posted, 1)));
+            Crossed<Res> both = crossing("\"Payment\" WHERE id = '" + advance + "'", useFirst ? use : reverse, useFirst
+                    ? reverse : use);
+            String which = useFirst ? "used first: " : "reversed first: ";
+            assertThat(both.first().status()).as(which + both.first().raw().body()).isBetween(200, 201);
+            assertThat(both.second().status()).as(which + both.second().raw().body()).isBetween(400, 409);
+            assertThat(balance(b, "2100")).as(which).isEqualTo(useFirst ? "400" : "-600");
+            assertThat(line(entry(b, id(posted)), 1).get("status").asString()).as(which).isEqualTo(useFirst ? "posted"
+                    : "reversed");
+            ledgerIsSound(b);
+        }
+    }
+
+    @Test
+    @DisplayName("the same old bill and the same account entered by two people at once: one is taken")
+    void enteredAtOnce() {
+        Books b = migrating();
+        String s = supplier(b, "Twice Ltd");
+        String cash = account(b.org(), "1100");
+        for (Map<String, Object> line : List.of(with(debt(s, 1_000, "B-1"), "area", "supplier_debt"), with(debt(s,
+                500), "area", "supplier_advance"), with(with(with(debt(null, 100), "area", "cash"), "accountId", cash),
+                        "side", "debit"))) {
+            List<Res> both = atOnce(2, i -> tryEnter(b, line));
+            assertThat(both.stream().filter(r -> r.status() < 300)).as(line.get("area") + ": " + both.get(0).raw()
+                    .body() + both.get(1).raw().body()).hasSize(1);
+        }
+        assertThat(rows(b).get("OpeningBalanceLine")).isEqualTo(3);
     }
 
     @Test

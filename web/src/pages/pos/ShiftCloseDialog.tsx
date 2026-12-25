@@ -407,8 +407,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const openedAt = useMemo(() => (open ? Date.now() : 0), [open]);
   const recon = checking && dataUpdatedAt < openedAt ? undefined : lastLook;
 
-  /* Device-local payments bound to this shift: unsynced sales and rejected
-   * sales not marked safeToRetry. The server cannot see these — its
+  /* Device-local payments bound to this shift: sales not sent yet, and sales
+   * the server refused. The server cannot see these — its
    * reconciliation can read "all clear" while the close gate still refuses —
    * so the check step surfaces them here and resolves them in place. */
   const [deviceOps, setDeviceOps] = useState<Array<QueuedSale | FailedSale>>([]);

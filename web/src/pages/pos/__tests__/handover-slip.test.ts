@@ -42,5 +42,8 @@ describe('the handover slip', () => {
     const more = buildHandoverSlipText({ ...slip, currencies: [{ currency: 'USD', expected: 47, counted: 46, difference: -1 }] });
     expect(more).toMatch(/USD Counted\s+USD 46/);
     expect(more).toMatch(/USD Difference\s+USD -1/);
+    // what goes along with the till is all of it, and both cashiers sign for it
+    expect(more).toMatch(/Cash handed over\s+UGX 29,500\n\s+USD 46\n/);
+    expect(buildHandoverSlipText({ ...slip, currencies: [{ currency: 'USD', counted: 0 }] })).toMatch(/Cash handed over\s+UGX 29,500\n[^U\n]*Open/);
   });
 });

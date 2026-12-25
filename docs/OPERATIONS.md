@@ -129,6 +129,22 @@ Reverse proxy and CRM public routes (CRM production-readiness, 2026-11-22):
 | `APP_CRM_WEB_LEAD_ORG_DAILY_LIMIT` | `1000` | Website lead-form submissions per organization per rolling 24 h (each form also has its own `dailyLimit`, default 200). Over it the form answers 429. |
 | `APP_CRM_EMAIL_OUTBOX_DELAY_MS` | `30000` | How often the CRM e-mail outbox sends due rows (ShedLock `crm-email-outbox`). Without `SMTP_HOST` a CRM e-mail is recorded as "Not sent: outgoing email is not set up" and the sender is notified; nothing is reported as sent. |
 
+Marketing messages (ADR-S109). Accounts are not set here: each company connects its own under CRM & Marketing →
+Marketing Settings. Passwords and keys are stored encrypted with a key made from `JWT_ACCESS_SECRET` (or from
+`ENCRYPTION_KEY` when that is empty): after a change of that secret every company has to enter them again.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `APP_CRM_MARKETING_SENDING` | `true` | `false` stops every marketing message and follow-up of all companies. **Set it on every copy of a live database** (tests, drills, restores), or the copy writes to real customers. |
+| `APP_CRM_MARKETING_ALLOW_PRIVATE_SMTP` | `false` | `true` allows a mail server in the installation's own network. Everybody with `crm:configure` can then make the server open connections there. |
+| `APP_CRM_MARKETING_SEND_CRON` | `*/15 * * * * *` | How often waiting messages are sent (ShedLock `crm-marketing-send`). |
+| `APP_CRM_MARKETING_FOLLOW_UP_CRON` | `20 */15 * * * *` | How often follow-ups look for people who are due (ShedLock `crm-marketing-follow-ups`). |
+| `APP_CRM_MARKETING_WHATSAPP_BASE`, `…_AFRICASTALKING_BASE`, `…_AFRICASTALKING_SANDBOX`, `…_TWILIO_BASE` | the providers' addresses | Only for tests against a stand-in, or when a provider changes its version. |
+
+The provider reports deliveries and replies to addresses under `/api/v1/public/crm/marketing/callbacks/`, and links in
+messages open `/u/…` and `/api/v1/public/go/…`. All of them must be reachable from the internet over https. nginx needs no
+extra rule: they are part of the site.
+
 Grant `beverage:approve` only to supervisors: they approve flagged counts and unweighed exceptions and cannot
 approve a count they started.
 

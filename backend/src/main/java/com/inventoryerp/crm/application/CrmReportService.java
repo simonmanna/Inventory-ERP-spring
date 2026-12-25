@@ -451,7 +451,7 @@ public class CrmReportService {
         out.put("orders", db.rows("SELECT id, \"orderNumber\", status::text AS status, \"totalAmount\" AS total, \"createdAt\", \"invoiceId\""
                 + " FROM \"Order\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? ORDER BY \"createdAt\" DESC LIMIT"
                 + " 20", org(), partnerId));
-        out.put("credit", finance ? quotations.credit(partnerId, BigDecimal.ZERO) : null);
+        out.put("credit", finance ? quotations.creditOfCustomer(partnerId) : null);
         out.put("priceRules", db.rows("SELECT r.*, pr.name AS \"productName\" FROM \"CrmPriceRule\" r LEFT JOIN"
                 + " \"Product\" pr ON pr.id = r.\"productId\" WHERE r.\"organizationId\" = ? AND r.\"isActive\" AND"
                 + " (r.\"partnerId\" = ? OR r.\"partnerCategoryId\" = ?) ORDER BY r.priority DESC", org(), partnerId,

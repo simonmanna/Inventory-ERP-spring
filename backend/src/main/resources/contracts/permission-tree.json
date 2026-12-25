@@ -686,7 +686,10 @@
     "reportRead": "crm:report:read",
     "configure": "crm:configure",
     "caseRead": "crm:case:read",
-    "caseWrite": "crm:case:write"
+    "caseWrite": "crm:case:write",
+    "marketingRead": "crm:marketing:read",
+    "marketingWrite": "crm:marketing:write",
+    "marketingSend": "crm:marketing:send"
   },
   "sales": {
     "quotationRead": "sales:quotation:read",
@@ -1082,5 +1085,14 @@
     "manageAll": "performance:manage_all",
     "approve": "performance:approve",
     "configure": "performance:configure"
+  },
+  "decision": {
+    "view": "decision:view",
+    "finance": "decision:finance",
+    "customers": "decision:customers",
+    "simulate": "decision:simulate",
+    "approve": "decision:approve",
+    "advisor": "decision:advisor",
+    "configure": "decision:configure"
   }
 }

@@ -813,6 +813,10 @@ export const PERMISSIONS = {
     /// Customer complaints and service requests (CRM-1).
     caseRead: 'crm:case:read',
     caseWrite: 'crm:case:write',
+    /// Marketing (ADR-S109). Read shows campaigns, results and the contact details in audiences; send reaches customers.
+    marketingRead: 'crm:marketing:read',
+    marketingWrite: 'crm:marketing:write',
+    marketingSend: 'crm:marketing:send',
   },
   // ---- Sales / order-to-cash (ADR-S011) ----
   sales: {
@@ -1434,6 +1438,23 @@ export const PERMISSIONS = {
     approve: 'performance:approve',
     /// KPI library, rating bands, reasons and settings.
     configure: 'performance:configure',
+  },
+  // ---- Decision Center (business intelligence, simulation, predictive planning, ADR-S107) ----
+  decision: {
+    /// Open the Decision Center: overview, data quality, forecasts and insights without financial detail.
+    view: 'decision:view',
+    /// Financial figures: profit and loss, cash, baselines, financial scenarios and cost classes.
+    finance: 'decision:finance',
+    /// Customer intelligence: payment behaviour, risk scores, churn and segments.
+    customers: 'decision:customers',
+    /// Create, edit and run scenarios and baselines.
+    simulate: 'decision:simulate',
+    /// Finalize scenarios, approve decisions, adopt a scenario as a draft budget, prepare draft requisitions.
+    approve: 'decision:approve',
+    /// Ask the business advisor.
+    advisor: 'decision:advisor',
+    /// Settings, cost classes, health weights, thresholds and activation of an external AI provider.
+    configure: 'decision:configure',
   },
 } as const;
 

@@ -19,6 +19,18 @@ const SalesTeamsPage = lazy(() => import('./SalesTeamsPage').then((m) => ({ defa
 const CasesPage = lazy(() => import('./CasesPage').then((m) => ({ default: m.CasesPage })));
 const CaseDetailPage = lazy(() => import('./CaseDetailPage').then((m) => ({ default: m.CaseDetailPage })));
 
+// Marketing (ADR-S109)
+const MarketingDashboardPage = lazy(() => import('./marketing/MarketingDashboardPage').then((m) => ({ default: m.MarketingDashboardPage })));
+const CampaignsPage = lazy(() => import('./marketing/CampaignsPage').then((m) => ({ default: m.CampaignsPage })));
+const CampaignPage = lazy(() => import('./marketing/CampaignPage').then((m) => ({ default: m.CampaignPage })));
+const AudiencesPage = lazy(() => import('./marketing/AudiencesPage').then((m) => ({ default: m.AudiencesPage })));
+const AudiencePage = lazy(() => import('./marketing/AudiencesPage').then((m) => ({ default: m.AudiencePage })));
+const MessagesPage = lazy(() => import('./marketing/MessagesPage').then((m) => ({ default: m.MessagesPage })));
+const MessagePage = lazy(() => import('./marketing/MessagePage').then((m) => ({ default: m.MessagePage })));
+const FollowUpsPage = lazy(() => import('./marketing/FollowUpsPage').then((m) => ({ default: m.FollowUpsPage })));
+const FollowUpPage = lazy(() => import('./marketing/FollowUpsPage').then((m) => ({ default: m.FollowUpPage })));
+const MarketingSettingsPage = lazy(() => import('./marketing/MarketingSettingsPage').then((m) => ({ default: m.MarketingSettingsPage })));
+
 /** Old deal links keep working: /crm/deals/:id → /crm/opportunities/:id. */
 function LegacyDealRedirect() {
   const { id } = useParams();
@@ -47,6 +59,19 @@ export const crmRoutes = (
     <Route path="/crm/reports" element={<RequirePermission permission={P.reportRead}><CrmReportsPage /></RequirePermission>} />
     <Route path="/crm/sales-teams" element={<RequirePermission permission={P.configure}><SalesTeamsPage /></RequirePermission>} />
     <Route path="/crm/settings" element={<RequirePermission permission={P.configure}><CrmSettingsPage /></RequirePermission>} />
+    <Route path="/crm/marketing" element={<RequirePermission permission={P.marketingRead}><MarketingDashboardPage /></RequirePermission>} />
+    <Route path="/crm/marketing/campaigns" element={<RequirePermission permission={P.marketingRead}><CampaignsPage /></RequirePermission>} />
+    <Route path="/crm/marketing/campaigns/:id" element={<RequirePermission permission={P.marketingRead}><CampaignPage /></RequirePermission>} />
+    <Route path="/crm/marketing/audiences" element={<RequirePermission permission={P.marketingRead}><AudiencesPage /></RequirePermission>} />
+    <Route path="/crm/marketing/audiences/new" element={<RequirePermission permission={P.marketingWrite}><AudiencePage /></RequirePermission>} />
+    <Route path="/crm/marketing/audiences/:id" element={<RequirePermission permission={P.marketingRead}><AudiencePage /></RequirePermission>} />
+    <Route path="/crm/marketing/messages" element={<RequirePermission permission={P.marketingRead}><MessagesPage /></RequirePermission>} />
+    <Route path="/crm/marketing/messages/new" element={<RequirePermission permission={P.marketingWrite}><MessagePage /></RequirePermission>} />
+    <Route path="/crm/marketing/messages/:id" element={<RequirePermission permission={P.marketingRead}><MessagePage /></RequirePermission>} />
+    <Route path="/crm/marketing/follow-ups" element={<RequirePermission permission={P.marketingRead}><FollowUpsPage /></RequirePermission>} />
+    <Route path="/crm/marketing/follow-ups/new" element={<RequirePermission permission={P.marketingWrite}><FollowUpPage /></RequirePermission>} />
+    <Route path="/crm/marketing/follow-ups/:id" element={<RequirePermission permission={P.marketingRead}><FollowUpPage /></RequirePermission>} />
+    <Route path="/crm/marketing/settings" element={<RequirePermission permission={P.marketingRead}><MarketingSettingsPage /></RequirePermission>} />
     <Route path="/crm/deals" element={<Navigate to="/crm/pipeline" replace />} />
     <Route path="/crm/deals/:id" element={<LegacyDealRedirect />} />
   </>

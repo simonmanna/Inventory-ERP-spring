@@ -28,6 +28,12 @@ public final class AlertTypes {
     /** POS readiness W3: POS fiscal operations that failed, or whose outcome has stayed unknown. */
     public static final String POS_FISCAL_FAILED = "pos_fiscal_failed";
 
+    /** ADR-S107 DC-FC-10: a forecast whose actuals fell outside its 80 % range three months running. */
+    public static final String FORECAST_DRIFT = "forecast_drift";
+    /** Decision Center early warnings: cash, budget, stock-out, credit limit (ADR-S107 DC-INS-9). */
+    public static final String DECISION_WARNING = "decision_warning";
+    /** Decision Register: implemented decisions whose review date has come (ADR-S107 DC-DEC-7). */
+    public static final String DECISION_REVIEW_DUE = "decision_review_due";
     /** Scanned every hour: what the yard should act on today. */
     public static final String HOURLY = "hourly";
     /** Scanned once a day, before the working day. */
@@ -79,6 +85,12 @@ public final class AlertTypes {
                     "Alert when spending reaches this share of the budget so far", REPEAT_WEEKLY, BELL_AND_EMAIL),
             new Definition(CAPA_OVERDUE, "Overdue corrective actions", DAILY, null, null, null, REPEAT_WEEKLY,
                     BELL_AND_EMAIL),
+            new Definition(FORECAST_DRIFT, "Forecasts off track", DAILY, null, null, null, REPEAT_MONTHLY,
+                    BELL_AND_EMAIL),
+            new Definition(DECISION_WARNING, "Decision Center warnings", DAILY, null, null, null, REPEAT_WEEKLY,
+                    BELL_AND_EMAIL),
+            new Definition(DECISION_REVIEW_DUE, "Decisions due for review", DAILY, null, null, null, REPEAT_WEEKLY,
+                    BELL_AND_EMAIL),
             new Definition(LP_AGENT_HEALTH, "Loss-prevention edge agents offline or degraded", HOURLY, BigDecimal.ZERO,
                     "hours", "Alert when an edge agent has been offline or degraded this many hours", REPEAT_DAILY,
                     BELL_AND_EMAIL),
@@ -106,7 +118,10 @@ public final class AlertTypes {
     private static final Map<String, String> TYPE_RECIPIENT_PERMISSIONS = Map.of(EXPIRING_LOT,
             Permissions.INVENTORY_DOC__APPROVE, CYCLE_COUNT_DUE, Permissions.INVENTORY_COUNT__SUBMIT,
             // POS readiness W3: the people who can reprint a ticket or retry a fiscal operation
-            POS_PRINT_FAILED, Permissions.POS__OVERRIDE, POS_FISCAL_FAILED, Permissions.POS__OVERRIDE);
+            POS_PRINT_FAILED, Permissions.POS__OVERRIDE, POS_FISCAL_FAILED, Permissions.POS__OVERRIDE,
+            // ADR-S107: the people who read the Decision Center's financial pages
+            FORECAST_DRIFT, Permissions.DECISION__FINANCE,
+            DECISION_WARNING, Permissions.DECISION__FINANCE, DECISION_REVIEW_DUE, Permissions.DECISION__APPROVE);
 
     /** Who receives {@code type} until its rule says otherwise. */
     public static String defaultRecipientPermission(String type) {

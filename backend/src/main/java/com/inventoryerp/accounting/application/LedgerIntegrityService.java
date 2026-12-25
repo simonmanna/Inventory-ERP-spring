@@ -629,7 +629,8 @@ public class LedgerIntegrityService {
         String invariant = "an opening entry describes the position at the start of the cut-off date and uses balance"
                 + " sheet accounts only; a reversal keeps its original's balance date; Opening Balance Equity holds"
                 + " opening entries only; with an opening balance posted, no other entry is dated before the cut-off"
-                + " date and the books are locked through the day before";
+                + " date and the books are locked through the day before; a line of an entry stands as long as its"
+                + " journal does";
         Map<String, Object> migration = SqlRows.one(jdbc.sql("SELECT \"cutOffDate\", \"equityAccountId\" FROM"
                 + " \"OpeningBalanceMigration\" WHERE \"organizationId\" = ?").param(org()));
         if (migration == null && !exists("SELECT 1 FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
@@ -681,6 +682,11 @@ public class LedgerIntegrityService {
                       WHERE e."organizationId" = :org AND %3$s
                         AND (o."booksLockDate" IS NULL OR o."booksLockDate"::date < :cutOff::date - 1)
                       ORDER BY e."postingDate", e.id LIMIT 1)
+                    UNION ALL
+                    SELECT 'the line of the entry says something else', e.id
+                      FROM "OpeningBalanceLine" l JOIN "JournalEntry" e ON e.id = l."journalEntryId"
+                     WHERE l."organizationId" = :org AND l.status IN ('posted', 'reversed')
+                       AND (l.status = 'posted') <> (e.status::text = 'posted')
                   ) x JOIN "JournalEntry" e ON e.id = x.id
                  ORDER BY x.problem, e."postingDate", e."entryNumber\"""".formatted(POSTED,
                 OpeningEntries.ORDINARY_BEFORE_START.replace(":start", ":start::timestamp"),
@@ -976,6 +982,7 @@ public class LedgerIntegrityService {
                     FROM "TaxSettlement" s
                     LEFT JOIN ("JournalLine" l
                                JOIN "JournalEntry" e ON e.id = l."journalEntryId" AND e."organizationId" = :org
+                                    AND e."balanceDate" IS NULL
                                     AND %s AND coalesce(e."sourceType", '') <> 'tax_settlement'
                                     AND coalesce(e.dimensions ->> 'treasuryOperation', '') <> 'tax_payment'
                                     AND NOT EXISTS (SELECT 1 FROM "JournalEntry" o WHERE o.id = e."reversalOfId"

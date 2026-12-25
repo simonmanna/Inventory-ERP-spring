@@ -120,6 +120,8 @@ Timestamps should be emitted with millisecond precision to match Prisma (`Instan
        (`/pos/checkout`, tab / order settle) still resumes from its saved recovery evidence, once the lease has ended.
      - Commit evidence = a saved outcome or `committed` stamp, the outermost write transaction's `committedAttempt`
        stamp, or an `IdempotencyEvidence` row left by a nested transaction. With evidence → 409 `OPERATION_PENDING`.
+       A transaction that only waits for a lock or checks something (`BusinessOutcome.RETRY_SAFE_TX`) leaves none, so a
+       4xx after it is definitive.
      - Every write transaction of an attempt is fenced just before it commits: if a retry took the key over, the old
        attempt rolls back and answers 409 `{ "code": "OPERATION_PENDING", "message": "A retry with the same
        Idempotency-Key took this operation over; nothing of this attempt was saved. Retry with the same key.",
@@ -235,7 +237,9 @@ New surface with no Nest equivalent, so nothing in sections 1–13 changes. Full
   (`POST /pos/shifts/{id}/close`, `/pos/sessions/{id}/reconcile`, `/pos/orders/{id}/pay|void|close`).
 - `X-Offline-Recorded-At: <ISO instant>` on a web POS queue replay (`/pos/checkout`,
   `/pos/operation-approval`, `/pos/cash-operations`, `/pos/sessions`) lets a sale taken *before*
-  writes stopped reach the books instead of answering 402.
+  writes stopped reach the books instead of answering 402. On every payment route of the till it says that the money
+  changed hands then: the exchange rates of the till are kept (ADR-S106, rule 12) instead of answering 409
+  `TILL_RATE_CHANGED`.
 
 ## 15. Health
 

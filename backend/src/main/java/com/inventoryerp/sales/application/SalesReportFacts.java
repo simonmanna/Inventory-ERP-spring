@@ -17,6 +17,7 @@ import com.inventoryerp.sales.application.SalesReportKit.Param;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
 import com.inventoryerp.sales.application.SalesReportKit.Scope;
 import com.inventoryerp.sales.application.SalesReportKit.Sql;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -43,9 +44,10 @@ import org.springframework.stereotype.Component;
  * ({@link #channelSql}); {@code source} tells a POS row from a document row.
  *
  * <p>§9.4: a line is a sale when it has no account of its own (it posts to its product's income account) or posts to a
- * revenue account. So menu items, the service charge and invoice lines without a product count, and advances (liability),
- * opening balances (equity) and cash rounding (expense) do not: net sales equal the ledger's sales revenue. The item of a
- * line is its product, its menu item, or a charge.
+ * revenue account. So menu items, the service charge and invoice lines without a product count, and advances
+ * (liability) and cash rounding (expense) do not: net sales equal the ledger's sales revenue. A balance taken over from
+ * other books is no sale of this company ({@link OpeningDocument}). The item of a line is its product, its menu item,
+ * or a charge.
  */
 @Component
 public class SalesReportFacts {
@@ -521,7 +523,7 @@ public class SalesReportFacts {
               LEFT JOIN cb ON cb.doc = d.id AND cb."productId" = l."productId"
               LEFT JOIN cq ON cq.line = l.id
              WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
-               AND d.status IN ('posted', 'paid') AND {docSale}
+               AND d.status IN ('posted', 'paid') AND {docSale} AND {docOwn}
                AND company_between(d."issueDate", ?, ?)
             UNION ALL
             SELECT v.id, v.id, v."invoiceNumber", 'sales_invoice'::"DocumentType", company_day(v."issueDate"), v."partnerId",
@@ -567,7 +569,8 @@ public class SalesReportFacts {
             """.replace("{docItem}", item("l", "'other'")).replace("{channel}", channelSql("d", "rd"))
             .replace("{docBaseQty}", baseQty("l", "sg.s * l.quantity"))
             .replace("{docDiscount}", discount("l", "l.subtotal", "l.quantity")).replace("{docRate}", docRate("d"))
-            .replace("{docSale}", isSale("l")).replace("{posBranch}", "COALESCE(v.\"branchId\", vs.\"branchId\")")
+            .replace("{docSale}", isSale("l")).replace("{docOwn}", OpeningDocument.not("d"))
+            .replace("{posBranch}", "COALESCE(v.\"branchId\", vs.\"branchId\")")
             .replace("{posSeller}", "COALESCE(vu.id, p.\"salespersonId\")")
             .replace("{posItem}", item("i", "COALESCE(i.\"lineKind\", 'other')"))
             .replace("{posBaseQty}", baseQty("i", "i.quantity"))
@@ -618,12 +621,11 @@ public class SalesReportFacts {
             .search("f.text", personName("f.\"salespersonId\""));
 
     /**
-     * Each customer's first sale ({@code first}: {@code "partnerId", at, made, id, "branchId", sp, team}), an invoice or a till
-     * sale: a new customer is one whose first sale falls in the period. An office invoice carries a day and no time, so on
-     * the same day the sale that was entered first is the first one. A balance taken over from another system is no sale.
-     * Parameters: the organization, twice.
+     * Every invoice and till sale ({@code sale}: {@code "partnerId", at, made, id, "branchId", sp, team}). A balance taken over
+     * from another system is no sale. Parameters: the organization, twice. A query that reads it once must not define
+     * {@code first} as well: two readers make Postgres write out all the sales before it looks for those of one customer.
      */
-    static final String FIRST_SALES = """
+    static final String SALES = """
             sale AS (
                 SELECT d."partnerId", d."issueDate" AS at, d."createdAt" AS made, d.id,
                        COALESCE(d."branchId", so."branchId") AS "branchId",
@@ -637,9 +639,17 @@ public class SalesReportFacts {
                 UNION ALL
                 SELECT v."partnerId", v."issueDate", v."createdAt", v.id, %1$s, %2$s, p."salesTeamId"
                   FROM "Invoice" v JOIN "Partner" p ON p.id = v."partnerId"
-                 WHERE v."organizationId" = ? AND %3$s),
+                 WHERE v."organizationId" = ? AND %3$s)""".formatted(POS_BRANCH, POS_SELLER, POS_SOLD);
+
+    /**
+     * {@link #SALES} and each customer's first one ({@code first}, the same columns): a new customer is one whose first sale
+     * falls in the period. An office invoice carries a day and no time, so on the same day the sale that was entered first is
+     * the first one. Parameters: the organization, twice.
+     */
+    static final String FIRST_SALES = SALES + """
+            ,
             first AS (SELECT DISTINCT ON ("partnerId") * FROM sale ORDER BY "partnerId", company_day(at), made, id)
-            """.formatted(POS_BRANCH, POS_SELLER, POS_SOLD);
+            """;
 
     /**
      * The first sale {@code f} of customer {@code p} makes a new customer: not the walk-in customer, and nobody taken over
@@ -827,6 +837,90 @@ public class SalesReportFacts {
     Map<String, Object> totals(Filter f) {
         List<Map<String, Object>> r = aggregate(f);
         return r.isEmpty() ? enrich(new LinkedHashMap<>()) : r.getFirst();
+    }
+
+    /**
+     * One product in one month of the sales fact, for read-only consumers (Decision Center pricing, ADR-S107 DC-1).
+     * Sales are the invoice lines, returns the credit-note lines (both positive here); quantities in the product's
+     * base unit; money in the functional currency; revenue is after line discounts and without tax.
+     */
+    public record ProductMonth(String productId, String month, BigDecimal soldQty, BigDecimal revenue,
+            BigDecimal discount, BigDecimal tax, BigDecimal cost, BigDecimal returnQty, BigDecimal returns,
+            BigDecimal returnCost, long lines, long actualCostLines) {}
+
+    /**
+     * The sales fact per product and month in {@code [from, to]} for the given branches (empty = all the caller may
+     * see) and, optionally, one category. The same rows the sales reports show.
+     */
+    public List<ProductMonth> productMonths(LocalDate from, LocalDate to, List<String> branchIds, String categoryId) {
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        if (categoryId != null) {
+            f = f.with(SalesReportKit.CATEGORY, List.of(categoryId));
+        }
+        db.forReports();
+        Map<String, ProductMonth> out = new LinkedHashMap<>();
+        Sql s = base(f, "SELECT f.\"productId\" AS p, " + Dim.MONTH.sql() + " AS m, f.type AS t, sum(f.\"baseQty\") AS q,"
+                + " sum(f.revenue) AS r, sum(f.discount) AS d, sum(f.tax) AS x, sum(f.cost) AS c, count(*) AS n,"
+                + " count(*) FILTER (WHERE f.\"actualCost\") AS a");
+        // the fact also holds lines without a product (menu items, service charge): they have no product month
+        s.add(" AND f.\"productId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
+            String key = r.get("p") + "|" + r.get("m");
+            ProductMonth prev = out.getOrDefault(key, new ProductMonth(str(r.get("p")), str(r.get("m")),
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0, 0));
+            long n = dec(r.get("n")).longValue();
+            long a = dec(r.get("a")).longValue();
+            if ("credit_note".equals(r.get("t"))) {
+                out.put(key, new ProductMonth(prev.productId(), prev.month(), prev.soldQty(), prev.revenue(),
+                        prev.discount(), prev.tax(), prev.cost(), prev.returnQty().subtract(dec(r.get("q"))),
+                        prev.returns().subtract(dec(r.get("r"))), prev.returnCost().subtract(dec(r.get("c"))),
+                        prev.lines() + n, prev.actualCostLines() + a));
+            } else {
+                out.put(key, new ProductMonth(prev.productId(), prev.month(), prev.soldQty().add(dec(r.get("q"))),
+                        prev.revenue().add(dec(r.get("r"))), prev.discount().add(dec(r.get("d"))),
+                        prev.tax().add(dec(r.get("x"))), prev.cost().add(dec(r.get("c"))), prev.returnQty(),
+                        prev.returns(), prev.returnCost(), prev.lines() + n, prev.actualCostLines() + a));
+            }
+        }
+        return List.copyOf(out.values());
+    }
+
+    /**
+     * Net sales of one customer on one day (credit notes subtracted) and the number of sales documents behind them
+     * (ADR-S107 DC-4).
+     */
+    public record CustomerDay(String partnerId, LocalDate date, BigDecimal revenue, BigDecimal cost, long documents) {}
+
+    /**
+     * The sales fact per customer and day in {@code [from, to]} for the given branches (empty = all the caller may
+     * see); rows without a customer are left out. The same rows the sales reports show.
+     */
+    public List<CustomerDay> customerDays(LocalDate from, LocalDate to, List<String> branchIds) {
+        Filter f = Filter.of(from, to);
+        if (branchIds != null && !branchIds.isEmpty()) {
+            f = f.with(SalesReportKit.BRANCH, branchIds);
+        }
+        db.forReports();
+        Map<String, CustomerDay> out = new LinkedHashMap<>();
+        Sql s = base(f, "SELECT f.\"partnerId\" AS p, " + Dim.DAY.sql() + " AS d, f.type AS t, sum(f.revenue) AS r,"
+                + " sum(f.cost) AS c, count(DISTINCT f.\"documentId\") AS n");
+        s.add(" AND f.\"partnerId\" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 2");
+        for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
+            String key = r.get("p") + "|" + r.get("d");
+            CustomerDay prev = out.getOrDefault(key, new CustomerDay(str(r.get("p")), LocalDate.parse(str(r.get("d"))),
+                    BigDecimal.ZERO, BigDecimal.ZERO, 0));
+            boolean credit = "credit_note".equals(r.get("t"));
+            // the fact already holds a credit note's revenue and cost as negative amounts: added as they are
+            BigDecimal rev = dec(r.get("r"));
+            BigDecimal cost = dec(r.get("c"));
+            out.put(key, new CustomerDay(prev.partnerId(), prev.date(), prev.revenue().add(rev), prev.cost().add(cost),
+                    prev.documents() + (credit ? 0 : dec(r.get("n")).longValue())));
+        }
+        return List.copyOf(out.values());
     }
 
     /** Adds gross, margin, margin %, average order value and cost coverage to a measures row. */

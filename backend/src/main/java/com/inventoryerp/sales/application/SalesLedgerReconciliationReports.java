@@ -14,6 +14,7 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.sales.application.SalesReportKit.Def;
 import com.inventoryerp.sales.application.SalesReportKit.Filter;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -107,7 +108,10 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
         return f.to().plusDays(1);
     }
 
-    /** Posted sales invoices and credit notes dated in the period, with report and ledger revenue and tax. */
+    /**
+     * Posted sales invoices and credit notes dated in the period, with report and ledger revenue and tax. A balance
+     * taken over from other books is no invoice of this company: its journal has neither revenue nor tax.
+     */
     List<Map<String, Object>> documents(Filter f) {
         String sql = "WITH " + ACCOUNTS + """
                 ,
@@ -118,7 +122,8 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                                      d."exchangeRate" AS rate
                                 FROM "Document" d
                                WHERE d."organizationId" = ? AND d."documentType" IN ('sales_invoice', 'credit_note')
-                                 AND d.status IN ('posted', 'paid') AND company_between(d."issueDate", ?, ?)),
+                                 AND d.status IN ('posted', 'paid') AND company_between(d."issueDate", ?, ?)
+                                 AND {own}),
                      rep AS (SELECT x.id,
                                     sum(x.sg * l.subtotal * x.rate)
                                         FILTER (WHERE l."accountId" IS NULL OR a.classification = 'revenue') AS revenue,
@@ -145,7 +150,7 @@ class SalesLedgerReconciliationReports implements SalesReportSet {
                        COALESCE(g.tax, 0) AS "ledgerTax"
                   FROM docs x LEFT JOIN rep r ON r.id = x.id LEFT JOIN gl g ON g.doc = x.id
                  ORDER BY x.date, x.number
-                """;
+                """.replace("{own}", OpeningDocument.not("d"));
         return db.rows(SalesReportFacts.atCarryingRate(sql), List.of(org(), org(), org(), f.from(), end(f), f.from(),
                 end(f)));
     }

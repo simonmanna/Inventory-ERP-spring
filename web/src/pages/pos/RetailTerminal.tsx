@@ -25,7 +25,7 @@ import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
-import { offlineReceiptInfo, type BillPaid } from './bill-text';
+import { billPaid, offlineReceiptInfo, type BillPaid } from './bill-text';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import { VoidItemDialog } from './VoidItemDialog';
 import { CancelOrderDialog } from './CancelOrderDialog';
@@ -58,6 +58,7 @@ import { usePosSettings, useTillStaff } from '@/features/pos/api';
 import { useCartStore, selectItemCount, selectTotal } from '@/features/pos/cart.store';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { keptOnDevice, stillConfirming } from '@/features/pos/refusal';
+import { useFreshTillRates } from '@/features/pos/till-currency-api';
 import { isClosedOrderError, isPriceMovedError, isStaleOrderError, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   WedgeBuffer, codeInBox, createScanLookup, createScanQueue, errorBeep, expiryVerdict, lookupRowToHit, matchOffline, pickLookupRow,
@@ -255,6 +256,7 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Shift ============== */
   const { data: session, isLoading: sessionLoading, isFetching: sessionFetching, refetch: refetchSession } = useOpenSession();
+  useFreshTillRates(session?.cashRegisterId, session?.id);
   // W3: safe drop and bank deposit in the More dialog; stock badges on the tiles.
   const tillCash = useTillCashActions(session?.id, { onDone: () => { refetchSession(); }, offline: serverUnreachable() });
   const stockLevels = useTillStockLevels(session?.id, !!session);
@@ -1286,7 +1288,7 @@ const RetailTerminal: React.FC = () => {
     }
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
     if (useCartStore.getState().operationPending) throw stillConfirming(); // never paid twice
     if (!(await cartPriced())) throw new Error(tx('The server has not answered with a price yet. Try again.'));
     // The connection may have gone while the payment window was open: the total agreed with the customer stands or is said to have moved.
@@ -1307,9 +1309,8 @@ const RetailTerminal: React.FC = () => {
       ? (priced.subtotal > 0 ? Math.min(100, (transactionDiscountAmount / priced.subtotal) * 100) : 0)
       : transactionDiscountPercent;
     const saleLines = cartToReceiptLines(lines.map(atChargedPrice));
-    // ADR-S106: with another currency in the sale the cash handed over is on its tenders; its value is what was
-    // paid plus the change.
-    const handedOver = input.amountTendered ?? input.tenders.reduce((s, t) => s + (t.amount || 0), 0) + (input.changeValue ?? 0);
+    /** What was handed over and given back, as this till knows it. */
+    const paid = billPaid(input, billed);
 
     const finishSale = (res: any) => {
       approval.current = null;
@@ -1326,7 +1327,7 @@ const RetailTerminal: React.FC = () => {
       });
       if (!isCredit) {
         setDisplayPaid({
-          invoiceNumber: res.invoiceNumber, total: billed, tendered: handedOver, change: Number(res.change ?? 0),
+          invoiceNumber: res.invoiceNumber, total: billed, tendered: paid.tendered, change: Number(res.change ?? 0),
           changeText: res.changeLines?.length ? changeText(res, fmt) : undefined,
         });
       }
@@ -1350,12 +1351,9 @@ const RetailTerminal: React.FC = () => {
         lines: saleLines, total: billed, invoiceNumber: number,
         discountPercent: transactionDiscountPercent, discountAmount: priced.discount, customerName: customer?.name,
         tax: priced.tax, rounding: billed - total, info: offlineReceiptInfo(number, posUser?.firstName),
-        paid: isCredit ? undefined : {
-          tenders: input.tenders.map((t) => ({ method: t.method, amount: t.amount })),
-          tendered: handedOver, change: Math.max(0, handedOver - billed),
-        },
+        paid: isCredit ? undefined : paid,
       });
-      if (!isCredit) setDisplayPaid({ invoiceNumber: number, total: billed, tendered: handedOver, change: Math.max(0, handedOver - billed) });
+      if (!isCredit) setDisplayPaid({ invoiceNumber: number, total: billed, tendered: paid.tendered, change: paid.change, changeText: paid.changeText });
       forgetQtyEdits();
       clearCart();
       setCustomer(null);
@@ -1551,7 +1549,7 @@ const RetailTerminal: React.FC = () => {
         setLastCompleted({ lines: [], total: 0, discountPercent: 0, discountAmount: 0, ...sale });
         if (retail?.autoPrintReceipt && sale.invoiceId) void autoPrint(sale.invoiceId, sale.receiptHtml);
         refetchSession();
-      }} />
+      }} onSetAside={() => { setShowPayment(false); setCustomer(null); refetchSession(); }} />
       {showCamera && <CameraScanPanel onCode={onCameraCode} onClose={closeCamera} />}
       {showPosLogin && !posUser ? (
         <PosLoginScreen

@@ -31,7 +31,7 @@ async function buildPDF(
   const pageHeight = doc.internal.pageSize.getHeight();
 
   doc.setFontSize(14);
-  doc.text(title, 14, 18);
+  doc.text(title.replace(/→/g, '–'), 14, 18); // the PDF's own font has no arrow
   doc.setFontSize(8);
   doc.setTextColor(110);
   doc.text(`Generated ${dateTime(new Date())} · ${rows.length} row(s)`, 14, 24);

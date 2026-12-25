@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { OldDocumentNote } from '@/components/accounting/old-balances';
 import { HandoverTab } from '@/pages/sales/HandoverTab';
 import { money, date, statusLabel, localDateInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -19,7 +20,7 @@ import { tenderAccountsFor } from '@/features/invoicing/tender-accounts';
 import { useCashAccounts, useJournalEntry } from '@/features/accounting/api';
 import { useUploadRecordAttachments } from '@/features/dms/api';
 import { usePartner } from '@/features/partners/api';
-import { useOpenSession, useReceivePayment } from '@/pages/pos/api';
+import { RecordCreditPaymentDialog } from '@/pages/pos/RecordCreditPaymentDialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { tx } from '@/lib/i18n/tx';
 import { useUomCode } from '@/features/uom/api';
@@ -77,10 +78,6 @@ export function InvoiceDetailPage() {
   const postInvoice = usePostInvoice();
   const cancelInvoice = useCancelInvoice();
   const createPayment = useCreatePayment();
-  /* POS sales settle through the POS billing path, not the generic payment
-   * endpoint — see submitPayment. */
-  const receivePosPayment = useReceivePayment();
-  const { data: openSession } = useOpenSession();
   const has = useAuthStore((s) => s.hasPermission);
   const orgCurrency = useAuthStore((s) => s.organization?.currencyCode ?? 'IDR');
   // SF-14: a foreign-currency invoice is shown, and received, in its own currency (its ISO code; a legacy row id is
@@ -179,10 +176,7 @@ export function InvoiceDetailPage() {
     setPayOpen(true);
   };
 
-  /* Back-office receipts may name the account the money went into; POS cash must use the shift drawer (server rule). */
-  const accountChoices = !isPosInvoice && canPickAccount ? tenderAccountsFor(method, cashAccounts, currency) : [];
-  /* Proof is filed on the created payment; the POS path does not return one, so it attaches on the invoice instead. */
-  const showProof = !isPosInvoice && canAttachProof;
+  const accountChoices = canPickAccount ? tenderAccountsFor(method, cashAccounts, currency) : [];
 
   const submitPayment = async (e: FormEvent) => {
     e.preventDefault();
@@ -191,37 +185,24 @@ export function InvoiceDetailPage() {
     if (amt > residual + 0.01) { setPayError(`Amount exceeds the ${money(residual, currency)} still due.`); return; }
     setPayError(null);
     try {
-      if (isPosInvoice) {
-        /* A POS sale lives in the Invoice table, not Document — the generic
-         * payment endpoint allocates by documentId and would not find it. The
-         * POS path also advances settlementStatus, issues the partial/settlement
-         * receipt and closes the order, which the generic one never does. */
-        await receivePosPayment.mutateAsync({
-          invoiceId: inv.id,
-          tenders: [{ method: method as 'cash' | 'bank' | 'card' | 'mobile_money', amount: amt, reference: reference.trim() || undefined }],
-          allowPartial: amt < residual - 0.01,
-          cashSessionId: method === 'cash' ? openSession?.id : undefined,
-        });
-      } else {
-        const payment = await createPayment.mutateAsync({
-          partnerId: inv.partnerId,
-          paymentDate: localDateInput(),
-          amount: amt,
-          paymentMethod: method,
-          reference: reference.trim() || undefined,
-          accountId: accountId || undefined,
-          allocations: [{ documentId: inv.id, amount: amt }],
-          ...(foreignDoc ? { currencyCode: currency } : {}),
-        }) as { id?: string; paymentNumber?: string } | undefined;
-        if (payFiles.length && payment?.id) {
-          const paymentId = payment.id;
-          // The payment is booked; a failed upload must not read as a failed payment.
-          uploadProof.mutateAsync({ resType: 'payment', resId: paymentId, files: payFiles })
-            .then(() => toast.success(tx('Proof attached to {{v1}}', { v1: payment.paymentNumber ?? tx('the payment') })))
-            .catch(() => toast.warning(tx('Payment saved, but the file did not upload. Attach it on the payment page.'), {
-              action: { label: tx('Open payment'), onClick: () => navigate(`/payments/${paymentId}`) },
-            }));
-        }
+      const payment = await createPayment.mutateAsync({
+        partnerId: inv.partnerId,
+        paymentDate: localDateInput(),
+        amount: amt,
+        paymentMethod: method,
+        reference: reference.trim() || undefined,
+        accountId: accountId || undefined,
+        allocations: [{ documentId: inv.id, amount: amt }],
+        ...(foreignDoc ? { currencyCode: currency } : {}),
+      }) as { id?: string; paymentNumber?: string } | undefined;
+      if (payFiles.length && payment?.id) {
+        const paymentId = payment.id;
+        // The payment is booked; a failed upload must not read as a failed payment.
+        uploadProof.mutateAsync({ resType: 'payment', resId: paymentId, files: payFiles })
+          .then(() => toast.success(tx('Proof attached to {{v1}}', { v1: payment.paymentNumber ?? tx('the payment') })))
+          .catch(() => toast.warning(tx('Payment saved, but the file did not upload. Attach it on the payment page.'), {
+            action: { label: tx('Open payment'), onClick: () => navigate(`/payments/${paymentId}`) },
+          }));
       }
       setPayOpen(false);
     } catch (err: any) {
@@ -298,7 +279,7 @@ export function InvoiceDetailPage() {
       <section className="rounded-xl border bg-card shadow-sm">
         <div className="px-5 pt-5">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{tx('Customer invoice')}</p>
-          <h1 className="text-2xl font-bold">{inv.documentNumber}</h1>
+          <h1 className="text-2xl font-bold">{inv.documentNumber}<OldDocumentNote doc={inv} /></h1>
           {inv.invoicingJournalName && <p className="text-xs text-muted-foreground">{inv.invoicingJournalName}</p>}
         </div>
         <div className="grid gap-x-10 gap-y-3 p-5 md:grid-cols-2">
@@ -473,8 +454,18 @@ export function InvoiceDetailPage() {
         </Tabs>
       </section>
 
+      {/* A sale of the till has the till's own payment window: other currencies, whole steps of cash, and the shift. The
+          payment route of the back office does not know it (it allocates to documents). */}
+      {isPosInvoice && (
+        <RecordCreditPaymentDialog
+          target={payOpen && canPay ? { invoiceId: inv.id, invoiceNumber: inv.documentNumber, partnerName: inv.partner?.name ?? '—', amountResidual: residual } : null}
+          onClose={() => setPayOpen(false)}
+          backOffice
+        />
+      )}
+
       {/* Payment Dialog */}
-      {canModify && (
+      {canModify && !isPosInvoice && (
         <Dialog open={payOpen} onOpenChange={setPayOpen}>
           <DialogContent>
             <DialogHeader>
@@ -520,7 +511,7 @@ export function InvoiceDetailPage() {
                 <Label htmlFor="pay-reference">{tx('Reference (optional)')}</Label>
                 <Input id="pay-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={tx('Receipt no., MoMo ID or bank slip')} className="font-mono" maxLength={120} />
               </div>
-              {showProof ? (
+              {canAttachProof ? (
                 <div className="space-y-2">
                   <Label htmlFor="pay-proof">{tx('Attach proof (optional)')}</Label>
                   <Input id="pay-proof" type="file" multiple onChange={(e) => setPayFiles(Array.from(e.target.files ?? []))} />
@@ -531,8 +522,8 @@ export function InvoiceDetailPage() {
               ) : null}
               {payError ? <p className="text-sm font-medium text-destructive">{payError}</p> : null}
               <DialogFooter>
-                <Button type="submit" disabled={createPayment.isPending || receivePosPayment.isPending}>
-                  {createPayment.isPending || receivePosPayment.isPending ? tx('Saving...') : tx('Save Payment')}
+                <Button type="submit" disabled={createPayment.isPending}>
+                  {createPayment.isPending ? tx('Saving...') : tx('Save Payment')}
                 </Button>
               </DialogFooter>
             </form>

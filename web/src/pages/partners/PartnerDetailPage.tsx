@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ChevronRight, ArrowLeft, Users, Building2, Mail, Phone, Pencil, Save, SlidersHorizontal, Landmark,
-  MapPin, FileText, DollarSign, ShoppingCart, BookOpen, Activity, Receipt, Handshake, ShieldCheck,
+  MapPin, FileInput, FileText, DollarSign, ShoppingCart, BookOpen, Activity, Receipt, Handshake, ShieldCheck,
 } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Input } from '@/components/ui/input';
@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
+import { OldDebtsNote } from '@/components/accounting/old-balances';
 import { money, date, dateTime } from '@/lib/format';
 import { api } from '@/lib/api';
 import type { PaginatedResult } from '@erp/shared';
@@ -32,12 +33,14 @@ import {
 import { FollowupPanel } from './FollowupTab';
 import { CustomerProfileTab } from './CustomerProfileTab';
 import { AddressesTab } from './AddressesTab';
+import { OpeningBalanceTab } from './OpeningBalanceTab';
 import { StatementPanel } from './StatementPanel';
 import { QualificationBadge, type SupplierBalance } from './SuppliersList';
 import { formatAmount } from '@/components/money/money-ui';
 import { useOpenCreditInvoices } from '@/pages/pos/api';
 import { RecordCreditPaymentDialog, type CreditPaymentTarget } from '@/pages/pos/RecordCreditPaymentDialog';
 import { useSupplierLedger } from '@/features/invoicing/api';
+import { usePartnerOldBalances } from '@/features/opening-balances/api';
 import { useQuery } from '@tanstack/react-query';
 import { CrmPartnerTab } from '@/features/crm/partner-tab';
 import { tx } from '@/lib/i18n/tx';
@@ -441,6 +444,7 @@ interface CreditExposure {
   headroom: number | null;
   creditHold: boolean;
   overdue: { amount: number; maxDays: number };
+  oldDebts?: { amount: number };
 }
 
 function ArStatementView({ partner }: { partner: Partner }) {
@@ -464,6 +468,7 @@ function ArStatementView({ partner }: { partner: Partner }) {
           <span className="text-muted-foreground">{tx('Credit limit')}: <span className="font-medium text-foreground">{credit.effectiveLimit > 0 ? money(credit.effectiveLimit) : tx('No limit')}</span></span>
           <span className="text-muted-foreground">{tx('Available')}: <span className="font-medium text-foreground">{credit.headroom == null ? '—' : money(credit.headroom)}</span></span>
           {credit.overdue.amount > 0 && <span className="text-muted-foreground">{tx('Overdue')}: <span className="font-medium text-rose-600 dark:text-rose-400">{money(credit.overdue.amount)} ({credit.overdue.maxDays}d)</span></span>}
+          <OldDebtsNote amount={credit.oldDebts?.amount} className="basis-full" />
         </div>
       ) : null}
       {hasPermission(PERMISSIONS.pos.read) ? <PosOpenInvoices partnerId={partner.id} /> : null}
@@ -557,6 +562,7 @@ function PosStatementView({ partnerId }: { partnerId: string }) {
           </CardContent>
         </Card>
       </div>
+      <OldDebtsNote amount={data.oldDebts} />
 
       <PosOpenInvoices partnerId={partnerId} />
       <Card>
@@ -815,6 +821,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     enabled: canSupplierFinance && !!partnerId,
     retry: false,
   });
+  const { data: oldBalances } = usePartnerOldBalances(partnerType, partnerId, hasPermission(partnerType === 'customer' ? PERMISSIONS.invoice.read : PERMISSIONS.expense.read));
   // `?edit=1` (from the list's Edit action) opens the general form once the record has loaded.
   const [editRequested, setEditRequested] = useState(searchParams.get('edit') === '1');
   useEffect(() => {
@@ -899,6 +906,8 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
     tabs.push({ value: 'ledger', label: tx('Ledger'), icon: BookOpen });
   }
   if (!isCustomer && canCompliance) tabs.push({ value: 'compliance', label: tx('Compliance'), icon: ShieldCheck });
+  // ADR-S108: only in a company that moves its balances from other books
+  if (oldBalances?.cutOffDate) tabs.push({ value: 'opening-balance', label: tx('Opening balance'), icon: FileInput });
 
   return (
     <div className="space-y-5 px-2 md:px-4 py-3 mx-auto">
@@ -1072,6 +1081,12 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
         <TabsContent value={isCustomer ? 'invoices' : 'expenses-purchases'} className="mt-5">
           {isCustomer ? <TabInvoices partnerId={partner.id} /> : <TabExpensesPurchases partnerId={partner.id} />}
         </TabsContent>
+
+        {oldBalances?.cutOffDate && (
+          <TabsContent value="opening-balance" className="mt-5">
+            <OpeningBalanceTab key={partner.id} whose={partnerType} partner={{ id: partner.id, name: partner.name }} data={oldBalances} />
+          </TabsContent>
+        )}
 
         <TabsContent value="payments" className="mt-5 space-y-5">
           {isCustomer && canFollowup && <FollowupPanel partnerId={partner.id} canManage={canManageFollowup} />}

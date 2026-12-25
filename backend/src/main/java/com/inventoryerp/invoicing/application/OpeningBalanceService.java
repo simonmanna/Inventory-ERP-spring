@@ -18,6 +18,7 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.tenancy.TenantContext;
+import com.inventoryerp.shared.persistence.OpeningDocument;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -70,7 +71,7 @@ public class OpeningBalanceService {
     public record OpeningInput(String date, String reference, List<AccountLine> accounts,
             List<PartnerLine> customers, List<PartnerLine> suppliers) {}
 
-    static final String SOURCE = "opening_balance";
+    static final String SOURCE = OpeningDocument.SOURCE;
 
     private final JdbcClient jdbc;
     private final PostingService posting;
@@ -103,18 +104,23 @@ public class OpeningBalanceService {
         return TenantContext.organizationId();
     }
 
-    /** Opening entries and opening documents posted so far, newest first. */
+    /**
+     * Opening entries and opening documents posted here so far, newest first. What was posted through an opening
+     * balance entry is listed with it ({@link OpeningBalanceEntryService}).
+     */
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
         List<Map<String, Object>> entries = SqlRows.list(jdbc.sql("SELECT e.id, e.\"entryNumber\", e.\"postingDate\","
                 + " e.description, e.\"sourceId\" AS \"batchId\", e.status::text AS status, (SELECT sum(l.\"baseDebit\") FROM"
                 + " \"JournalLine\" l WHERE l.\"journalEntryId\" = e.id) AS total FROM \"JournalEntry\" e WHERE"
-                + " e.\"organizationId\" = ? AND e.\"sourceType\" = ? ORDER BY e.\"createdAt\" DESC").params(org(), SOURCE));
+                + " e.\"organizationId\" = ? AND e.\"sourceType\" = ? AND e.\"balanceDate\" IS NULL"
+                + " ORDER BY e.\"createdAt\" DESC").params(org(), SOURCE));
         List<Map<String, Object>> documents = SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentNumber\","
                 + " d.\"documentType\"::text AS \"documentType\", d.\"partnerId\", p.name AS \"partnerName\", d.\"issueDate\","
                 + " d.\"dueDate\", d.\"totalAmount\", d.\"amountResidual\", d.status::text AS status, d.\"sourceId\" AS"
                 + " \"batchId\" FROM \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ?"
-                + " AND d.\"sourceType\" = ? ORDER BY d.\"createdAt\" DESC").params(org(), SOURCE));
+                + " AND d.\"sourceType\" = ? AND NOT EXISTS (SELECT 1 FROM \"OpeningBalanceLine\" ol WHERE"
+                + " ol.\"documentId\" = d.id) ORDER BY d.\"createdAt\" DESC").params(org(), SOURCE));
         return Obj.of("entries", entries, "documents", documents);
     }
 
@@ -265,9 +271,11 @@ public class OpeningBalanceService {
             }
         }
         String org = org();
-        jdbc.sql("SELECT number FROM \"OpeningBalanceBatch\" WHERE id = ? AND \"organizationId\" = ?")
-                .params(batchId, org).query(String.class).optional().ifPresent(number -> {
-                    // ADR-S108: it has lines, permissions and an approval of its own.
+        jdbc.sql("SELECT b.number FROM \"OpeningBalanceBatch\" b WHERE b.\"organizationId\" = :org AND (b.id = :id OR"
+                        + " EXISTS (SELECT 1 FROM \"OpeningBalanceLine\" l WHERE l.\"batchId\" = b.id AND l.id = :id))")
+                .param("org", org).param("id", batchId).query(String.class).optional().ifPresent(number -> {
+                    // ADR-S108: it has lines, permissions and an approval of its own. The journal of an account
+                    // names its line, not the entry.
                     throw ApiException.conflict("Opening balance " + number + " is reversed in its own entry");
                 });
         // row locks: a second reversal of the same batch waits here, then finds nothing left to reverse

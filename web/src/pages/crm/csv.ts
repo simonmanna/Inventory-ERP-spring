@@ -33,10 +33,10 @@ export async function exportDeals(path: '/crm/leads' | '/crm/opportunities', fil
   const lead = path === '/crm/leads';
   const head = [tx('Name'), tx('Customer'), tx('Company'), tx('Contact'), tx('Email'), tx('Phone'), tx('City'), tx('Country'),
     tx('Stage'), tx('Status'), tx('Amount'), tx('Currency'), tx('Probability %'), tx('Expected close'), tx('Salesperson'),
-    tx('Team'), tx('Source'), tx('Tags'), tx('Priority'), tx('Created')];
+    tx('Team'), tx('Source'), tx('Campaign'), tx('Tags'), tx('Priority'), tx('Created')];
   const body = rows.slice(0, MAX_ROWS).map((d) => [d.name, d.partnerName, d.companyName, d.contactName, d.email, d.phone, d.city, d.country,
     d.stageName, d.status, d.amount, d.currencyCode, d.probability, d.expectedClose?.slice(0, 10), d.ownerName,
-    name(lk?.teams, d.teamId), name(lk?.sources, d.sourceId), d.tagIds.map((t) => name(lk?.tags, t)).filter(Boolean).join('; '),
+    name(lk?.teams, d.teamId), name(lk?.sources, d.sourceId), name(lk?.campaigns, d.campaignId ?? null), d.tagIds.map((t) => name(lk?.tags, t)).filter(Boolean).join('; '),
     d.priority, localDayOf(d.createdAt)]);
   downloadCsv(`crm-${lead ? 'leads' : 'opportunities'}-${localDay()}.csv`, [head, ...body]);
   return rows.length;
