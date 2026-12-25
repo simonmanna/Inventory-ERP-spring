@@ -3,12 +3,15 @@ package com.inventoryerp.sales;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -408,6 +411,58 @@ class SalesReportFiguresIT extends SaleTestBase {
         JsonNode k = ok(200, "GET", "/sales/analytics/kpis?" + halfYear() + "&productId=" + p, null);
         money(k.get("revenue").decimalValue(), 9400, "net sales");
         money(k.get("lifetimeValue").decimalValue(), 400, "of the one customer known");
+    }
+
+    // ------------------------------------------------------------------ rows and their total
+
+    @Test
+    @DisplayName("two days of sales in half a year are two rows that add up to the total and open their sales")
+    void daysWithSales() {
+        String c = customer();
+        LocalDate one = today.minusDays(40);
+        LocalDate two = today.minusDays(3);
+        invoice(c, goods, one, 3, 100, false);
+        invoice(c, goods, two, 2, 100, false);
+        String mine = "&partnerId=" + c;
+        JsonNode daily = run("daily-sales", halfYear() + mine);
+        assertThat(daily.get("rows").valueStream().map(r -> r.get("label").asString()).toList())
+                .containsExactly(one.toString(), two.toString());
+        money(total(daily, "revenue"), 500, "total");
+        money(row(daily, "label", one.toString()).get("revenue").decimalValue(), 300, "the first day");
+        money(row(daily, "label", two.toString()).get("revenue").decimalValue(), 200, "the second");
+        LocalDate from = today.minusMonths(6).withDayOfMonth(1);
+        assertThat(daily.get("chartData").size()).isEqualTo((int) ChronoUnit.DAYS.between(from, today) + 1);
+        assertThat(total(daily, "customers")).as("the same customer on both days").isEqualByComparingTo("1");
+        assertThat(notes(daily)).contains("Days without activity are not listed.",
+                "A customer, invoice or return that is in several rows counts once in the total.");
+
+        JsonNode opens = row(daily, "label", two.toString()).at("/_drill");
+        JsonNode sales = run(opens.get("report").asString(), "from=" + opens.at("/params/from").asString() + "&to="
+                + opens.at("/params/to").asString() + mine);
+        assertThat(sales.get("rows").size()).isEqualTo(1);
+        money(total(sales, "revenue"), 200, "the sales of that day");
+
+        String file = new String(downloadBytes("/sales/report-center/export/daily-sales?format=csv&" + halfYear()
+                + mine).body(), StandardCharsets.UTF_8);
+        assertThat(file.lines().filter(l -> l.matches("\\d{4}-\\d{2}-\\d{2},.*")).toList())
+                .as("the file has the same rows").hasSize(2);
+        assertThat(file).contains("Days without activity are not listed.");
+        // months across: the ones without a sale have no column
+        assertThat(columns(run("sales-matrix", halfYear() + mine)).stream().filter(k -> k.startsWith("c_")).toList())
+                .isEqualTo(Stream.of(one, two).map(d -> "c_" + d.toString().substring(0, 7)).distinct().toList());
+    }
+
+    @Test
+    @DisplayName("the total under the slowest products is that of every product sold, however few are listed")
+    void slowest() {
+        String c = customer();
+        invoice(c, product("Slow " + sfx, "warn"), today, 1, 100, false);
+        invoice(c, product("Fast " + sfx, "warn"), today, 5, 100, false);
+        JsonNode r = run("slow-moving-products", halfYear() + "&partnerId=" + c + "&limit=1");
+        assertThat(r.get("rows").size()).isEqualTo(1);
+        assertThat(r.at("/rows/0/label").asString()).contains("Slow " + sfx);
+        assertThat(r.at("/cut/of").asInt()).isEqualTo(2);
+        money(total(r, "revenue"), 600, "100 + 500");
     }
 
     // ------------------------------------------------------------------ periods

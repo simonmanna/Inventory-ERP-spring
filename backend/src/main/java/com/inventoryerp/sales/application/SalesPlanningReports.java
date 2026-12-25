@@ -332,6 +332,9 @@ class SalesPlanningReports implements SalesReportSet {
                     unit(summed)).kpi("actual", "Achieved", t.get("actual"), unit(summed))
                     .kpi("achievement", "Achievement", t.get("achievement"), "percent")
                     .kpi("remaining", "Remaining", t.get("remaining"), unit(summed));
+            if (SalesReportKit.sum(added, "remaining").compareTo(dec(t.get("remaining"))) > 0) {
+                rep.note("In the total, sales above one target make up for what is missing on another.");
+            }
         }
         if (apart || rows.stream().anyMatch(r -> "No".equals(r.get("inTotal")) && r.get("measure").equals(summed))) {
             rep.note(OVERLAP);
@@ -345,14 +348,16 @@ class SalesPlanningReports implements SalesReportSet {
             rep.chartTop(added, "target", 20);
         }
         if (measures.size() > 1) {
-            rep.note(summed == null ? "The targets have different measures, so there is no total."
-                    : "Totals and chart cover the revenue targets only; targets on other measures are in the table.");
+            rep.note(summed == null ? "The targets have different measures, so there is no total." : REVENUE_ONLY);
         }
         return targets.isEmpty() ? rep.note(NO_TARGETS) : rep;
     }
 
     private static final String OVERLAP = "Targets about the same sales are not added together: that of a month and of its"
             + " quarter, or that of a branch and of the company.";
+
+    private static final String REVENUE_ONLY = "Totals and chart cover the revenue targets only; targets on other"
+            + " measures are in the table.";
 
     private static final String NO_TARGETS = "No sales targets in this period — set them under Sales → Commissions &"
             + " Targets.";
@@ -412,6 +417,9 @@ class SalesPlanningReports implements SalesReportSet {
                 "count").kpi("other", "Targets for other periods", all.size() - targets.size(), "count");
         if (addable.size() < revenue.size()) {
             rep.note(OVERLAP);
+        }
+        if (revenue.size() < targets.size()) {
+            rep.note(REVENUE_ONLY);
         }
         if (targets.size() < all.size()) {
             rep.note("Targets for a week, a quarter, a year or other dates are not planned by month. Sales Target vs"
@@ -494,7 +502,8 @@ class SalesPlanningReports implements SalesReportSet {
                 .kpi("actual", "Actual", rep.totals.get("actual"), "money")
                 .kpi("variance", "Variance", rep.totals.get("variance"), "money")
                 .kpi("achievement", "Budget achieved", pct(cumA, cumB), "percent");
-        rep.chart("combo", "label", bar("budget", "Budget"), bar("actual", "Actual"), line("cumActual", "Actual so far"));
+        rep.per(Bucket.MONTH).chart("combo", "label", bar("budget", "Budget"), bar("actual", "Actual"),
+                line("cumActual", "Actual so far"));
         rep.note(plan.months().isEmpty()
                 ? "No monthly revenue targets in this period — set them under Sales → Commissions & Targets."
                 : plan.level() == null ? "Budget = the monthly revenue targets set for exactly the chosen filters."

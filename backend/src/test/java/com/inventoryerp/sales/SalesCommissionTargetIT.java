@@ -228,6 +228,35 @@ class SalesCommissionTargetIT extends ApiTestSupport {
         // a plan by month knows no month for the quarter's target, and the budget of sales is money
         JsonNode plan = ok(200, "GET", "/sales/report-center/run/target-achievement" + query, null);
         assertThat(plan.get("rows").size()).isEqualTo(3);
+        // both targets of the month are in the plan, the money in its total, and it says so
+        JsonNode planned = ok(200, "GET", "/sales/report-center/run/target-planning" + query, null);
+        assertThat(planned.get("rows").size()).isEqualTo(2);
+        assertThat(planned.at("/totals/total").asDouble()).isEqualTo(2000);
+        assertThat(planned.get("notes").toString()).contains("Totals and chart cover the revenue targets only");
+    }
+
+    @Test
+    @DisplayName("what remains in total: sales above one target make up for another, and the report says so")
+    void remainingOfSeveral() {
+        String a = person();
+        String b = person();
+        invoice(customer(a), product(100, 0), 1500, 15);
+        invoice(customer(b), product(100, 0), 400, 4);
+        String month = demoToday().toString().substring(0, 7);
+        for (String who : List.of(a, b)) {
+            ok(201, "POST", "/sales/targets", Map.of("month", month, "salespersonId", who, "amount", 1000));
+        }
+        String query = "/sales/report-center/run/target-achievement?from=" + month + "-01&to=" + demoToday()
+                + "&salespersonId=";
+        String offset = "sales above one target make up for what is missing on another";
+        JsonNode both = ok(200, "GET", query + a + "," + b, null);
+        assertThat(both.get("rows").valueStream().map(r -> r.get("remaining").asDouble()).sorted().toList())
+                .containsExactly(0d, 600d);
+        assertThat(both.at("/totals/remaining").asDouble()).as("2,000 − 1,900").isEqualTo(100);
+        assertThat(both.get("notes").toString()).contains(offset);
+        JsonNode one = ok(200, "GET", query + b, null);
+        assertThat(one.at("/totals/remaining").asDouble()).isEqualTo(600);
+        assertThat(one.get("notes").toString()).doesNotContain(offset);
     }
 
     @Test

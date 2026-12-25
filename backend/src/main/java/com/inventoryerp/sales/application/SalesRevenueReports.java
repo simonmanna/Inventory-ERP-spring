@@ -233,7 +233,7 @@ class SalesRevenueReports implements SalesReportSet {
     /** The measures by period, the ones in which nothing was sold included, and their total. */
     private Split byPeriod(Filter f) {
         Split s = facts.split(f, time(f));
-        return new Split(SalesReportFacts.fill(s.rows(), f.bucket(), f.from(), f.to()), s.total());
+        return new Split(SalesReportFacts.periods(s.rows(), f.bucket(), f), s.total());
     }
 
     // ------------------------------------------------------------------ performance
@@ -244,19 +244,24 @@ class SalesRevenueReports implements SalesReportSet {
         Map<String, Object> cur = now.total();
         Filter pf = f.previous();
         Map<String, Object> prev = facts.totals(pf);
-        String[][] metrics = {{"gross", "Gross sales", "money"}, {"discount", "Discounts", "money"},
-            {"returns", "Sales returns", "money"}, {"revenue", "Net sales", "money"}, {"tax", "Tax", "money"},
-            {"cost", "Cost of sales", "money"}, {"margin", "Gross profit", "money"},
-            {"marginPercent", "Gross margin %", "percent"}, {"documents", "Invoices", "count"},
-            {"aov", "Average order value", "money"}, {"customers", "Customers", "count"},
-            {"baseQty", "Quantity sold (base units)", "qty"}};
+        // the last one is the report a figure opens: a list whose total is that figure, whatever the filters
+        String[][] metrics = {{"gross", "Gross sales", "money", "net-sales"},
+            {"discount", "Discounts", "money", "discount-by-product"},
+            {"returns", "Sales returns", "money", "net-sales"},
+            {"revenue", "Net sales", "money", "invoice-lines"}, {"tax", "Tax", "money", "net-sales"},
+            {"cost", "Cost of sales", "money", "gp-product"}, {"margin", "Gross profit", "money", "gp-product"},
+            {"marginPercent", "Gross margin %", "percent", "gp-product"},
+            {"documents", "Invoices", "count", "customer-summary"}, {"aov", "Average order value", "money", null},
+            {"customers", "Customers", "count", "customer-summary"},
+            {"baseQty", "Quantity sold (base units)", "qty", "category-sales"}};
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String[] m : metrics) {
             BigDecimal c = dec(cur.get(m[0]));
             BigDecimal p = dec(prev.get(m[0]));
-            rows.add(Obj.of("key", m[0], "metric", m[1], "type", m[2], "current", cur.get(m[0]), "previous",
-                    prev.get(m[0]), "change", num(c.subtract(p)), "changePercent", "percent".equals(m[2]) ? null
-                            : pct(c.subtract(p), p.abs())));
+            Map<String, Object> r = Obj.of("key", m[0], "metric", m[1], "type", m[2], "current", cur.get(m[0]),
+                    "previous", prev.get(m[0]), "change", num(c.subtract(p)), "changePercent",
+                    "percent".equals(m[2]) ? null : pct(c.subtract(p), p.abs()));
+            rows.add(m[3] == null ? r : SalesReportKit.drill(r, m[3]));
         }
         Object growth = pct(dec(cur.get("revenue")).subtract(dec(prev.get("revenue"))), dec(prev.get("revenue")).abs());
         Report r = new Report().col("metric", "Measure", "text").col("current", "This period", "auto")
@@ -424,8 +429,8 @@ class SalesRevenueReports implements SalesReportSet {
         if (running(f, Bucket.MONTH)) {
             rep.note(RUNNING.formatted("month"));
         }
-        return rep.chart("combo", "label", bar("revenue", "Net sales"), line("movingAverage", "3-month average"),
-                line("lastYear", "Last year"));
+        return rep.per(Bucket.MONTH).chart("combo", "label", bar("revenue", "Net sales"),
+                line("movingAverage", "3-month average"), line("lastYear", "Last year"));
     }
 
     /** Net sales of the days of {@code month} that lie in {@code [from, to]}. */
@@ -785,12 +790,12 @@ class SalesRevenueReports implements SalesReportSet {
         Report rep = new Report().col("label", "Product", "text").col("baseQty", "Quantity", "qty")
                 .col("unit", "Unit", "text").col("documents", "Invoices", "count").col("customers", "Customers", "count")
                 .col("revenue", "Net sales", "money").col("lastDate", "Last sale", "date")
-                .col("daysSince", "Days since", "days").rows(out).sumTotals("revenue").total("label", "Total")
-                .first(out.size(), rows.size());
+                .col("daysSince", "Days since", "days").rows(out).total("label", "Total")
+                .total("revenue", num(SalesReportKit.sum(rows, "revenue"))).first(out.size(), rows.size());
         rep.kpi("selling", "Products selling", rows.size(), "count")
                 .kpi("listed", "Slowest listed", out.size(), "count");
         rep.chart("hbar", "label", bar("baseQty", "Quantity (base unit)"));
-        return rep.note("The total is that of the products listed. Products that sold nothing are in Non-Moving Products.");
+        return rep.note("Products that sold nothing are in Non-Moving Products.");
     }
 
     private Report quantities(Filter f) {
@@ -820,15 +825,13 @@ class SalesRevenueReports implements SalesReportSet {
 
     // ------------------------------------------------------------------ discounts
 
-    private Report discountTable(List<Map<String, Object>> rows, String title, Map<String, Object> t, Filter f) {
-        List<Map<String, Object>> shown = SalesReportKit.top(rows, f.cap());
+    private Report discountTable(List<Map<String, Object>> rows, String title, Map<String, Object> t) {
         Report rep = new Report().col("label", title, "text").col("gross", "Gross sales", "money")
                 .col("discount", "Discounts", "money").col("discountPercent", "Discount %", "percent")
                 .col("discountedLines", "Discounted lines", "count").col("maxDiscountPercent", "Max discount %",
                         "percent")
-                .col("revenue", "Net sales", "money").rows(shown).total("label", "Total")
-                .totals(t, "gross", "discount", "discountPercent", "discountedLines", "maxDiscountPercent", "revenue")
-                .top(shown.size(), rows.size());
+                .col("revenue", "Net sales", "money").rows(rows).total("label", "Total")
+                .totals(t, "gross", "discount", "discountPercent", "discountedLines", "maxDiscountPercent", "revenue");
         return rep.kpi("discount", "Discounts granted", t.get("discount"), "money")
                 .kpi("rate", "Discount rate", t.get("discountPercent"), "percent")
                 .kpi("lines", "Discounted lines", t.get("discountedLines"), "count");
@@ -847,14 +850,14 @@ class SalesRevenueReports implements SalesReportSet {
                 SalesReportKit.drill(r, "high-discounts", pick, id == null ? SalesReportKit.NONE : id, "threshold", "0");
             }
         });
-        return discountTable(rows, dim.title(), sold.total(), f).chart("hbar", "label", bar("discount", "Discounts"))
-                .chartTop(rows, "discount", 15);
+        return discountTable(rows, dim.title(), sold.total()).only(SalesReportKit.top(rows, f.cap()))
+                .chart("hbar", "label", bar("discount", "Discounts")).chartTop(rows, "discount", 15);
     }
 
     private Report discountPeriod(Filter f) {
         Split sold = byPeriod(f);
-        return discountTable(sold.rows(), "Period", sold.total(), f).chart("combo", "label", bar("discount",
-                "Discounts"), line("discountPercent", "Discount %"));
+        return discountTable(sold.rows(), "Period", sold.total()).per(f.bucket()).chart("combo", "label",
+                bar("discount", "Discounts"), line("discountPercent", "Discount %"));
     }
 
     private Report highDiscounts(Filter f) {
@@ -891,7 +894,7 @@ class SalesRevenueReports implements SalesReportSet {
         rep.kpi("gross", "Gross sales", t.get("gross"), "money").kpi("discount", "Discounts", t.get("discount"), "money")
                 .kpi("returns", "Returns", t.get("returns"), "money").kpi("revenue", "Net sales", t.get("revenue"),
                         "money", SalesReportFacts.hint("", pct(dec(t.get("revenue")), dec(t.get("gross"))), " of gross"));
-        return rep.stacked("bar", "label", bar("revenue", "Net sales"), bar("discount", "Discounts"),
+        return rep.per(f.bucket()).stacked("bar", "label", bar("revenue", "Net sales"), bar("discount", "Discounts"),
                 bar("returns", "Returns"));
     }
 
@@ -946,8 +949,8 @@ class SalesRevenueReports implements SalesReportSet {
         rep.kpi("cost", "Cost of sales", t.get("cost"), "money").kpi("ratio", "Cost / sales", t.get("costRatio"),
                 "percent").kpi("coverage", "Actual-cost coverage", t.get("costCoverage"), "percent",
                         "Lines costed from inventory issues");
-        return costNote(rep.chart("combo", "label", bar("revenue", "Net sales"), bar("cost", "Cost of sales"),
-                line("costRatio", "Cost / sales %")), t);
+        return costNote(rep.per(f.bucket()).chart("combo", "label", bar("revenue", "Net sales"),
+                bar("cost", "Cost of sales"), line("costRatio", "Cost / sales %")), t);
     }
 
     /** Sales and profit had nothing been discounted, beside what they were. */
@@ -1003,8 +1006,8 @@ class SalesRevenueReports implements SalesReportSet {
         rep.kpi("returned", "Revenue returned", t.get("returnedRevenue"), "money")
                 .kpi("profitLost", "Gross profit lost", t.get("profitLost"), "money")
                 .kpi("rate", "Return rate", t.get("returnRate"), "percent");
-        return rep.chart("combo", "label", bar("returnedRevenue", "Revenue returned"), line("returnRate",
-                "Return rate %"));
+        return rep.per(f.bucket()).chart("combo", "label", bar("returnedRevenue", "Revenue returned"),
+                line("returnRate", "Return rate %"));
     }
 
     private static Map<String, Object> returned(Map<String, Object> r, Map<String, Object> credits) {
