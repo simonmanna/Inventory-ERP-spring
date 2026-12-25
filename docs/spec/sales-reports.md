@@ -68,6 +68,9 @@ Excel and CSV come from the server and hold every row. PDF, print and the CSV of
 the screen: the rows found with the search of the table, in the order shown, with the sum of these rows and a line that says
 what was searched for. Names in letters that the PDF fonts lack (Amharic, Arabic) are printed by the browser instead.
 
+An Excel file is built through a temporary file of its own in the temp folder of the server, never in the library's shared
+folder `/tmp/poifiles`: whoever makes that folder first shuts everybody else out.
+
 A file names its period, its filters and what it was compared with above the table. Amounts are plain digits and days are
 real days (in Excel: date cells), so that a spreadsheet can add and sort them; "not set" reads "Not assigned", as on the
 screen; a name that starts like a formula is written as text.

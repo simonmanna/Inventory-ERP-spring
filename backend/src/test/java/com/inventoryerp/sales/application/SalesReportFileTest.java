@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.inventoryerp.sales.application.SalesReportKit.Def;
 import com.inventoryerp.sales.application.SalesReportKit.Report;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -15,6 +16,7 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.util.TempFile;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -64,6 +66,20 @@ class SalesReportFileTest {
             assertThat(sh.getRow(5).getCell(1).getCellType()).as("text, no formula").isEqualTo(CellType.STRING);
             assertThat(sh.getRow(7).getCell(0).getStringCellValue()).isEqualTo("Total");
             assertThat(sh.getColumnWidth(2) / 256).isGreaterThanOrEqualTo("-41,827,032.35".length());
+        }
+    }
+
+    @Test
+    @DisplayName("an export needs no folder shared with the other programs of the machine")
+    void ownTemporaryFiles() throws Exception {
+        assertThat(SalesReportingService.xlsx(DEF, List.of(), report())).isNotEmpty();
+        File file = TempFile.createTempFile("export", ".xml");
+        File folder = TempFile.createTempDirectory("export");
+        try {
+            assertThat(List.of(file.getParentFile(), folder.getParentFile())).as("not in /tmp/poifiles").containsOnly(
+                    new File(System.getProperty("java.io.tmpdir")));
+        } finally {
+            assertThat(file.delete() && folder.delete()).isTrue();
         }
     }
 
