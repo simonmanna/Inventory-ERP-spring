@@ -6,7 +6,7 @@ import {
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
 import {
-  amountCovering, amountWithin, ccyAmount, faces, quickTenderAmounts, takesCurrency, tillCurrenciesOn, valueAt, type TillCurrency,
+  amountCovering, amountWithin, ccyAmount, faces, notesCovering, quickTenderAmounts, takesCurrency, tillCurrenciesOn, valueAt, type TillCurrency,
 } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
 // Multi-tender payment dialog. Maps directly to POST /pos/checkout with `tenders`.
@@ -270,7 +270,8 @@ export const PaymentDialog: React.FC<Props> = ({
     const sum = (rows: PaymentTender[]) => rows.reduce((s, t) => s + (t.amount || 0), 0);
     const left = leftFor({ method: kind, tenderCurrency: ccy?.currencyCode }, list, total, cashTotal, cashRule);
     if (ccy) {
-      const most = (kind === 'cash' ? amountCovering : amountWithin)(left, ccy.buy!.rate, ccy.decimals, baseDecimals);
+      // Cash comes in notes: 2.98 dollars are 3 and some change. A transfer is exact.
+      const most = kind === 'cash' ? notesCovering(left, ccy, baseDecimals) : amountWithin(left, ccy.buy!.rate, ccy.decimals, baseDecimals);
       return most > 0 ? String(most) : '';
     }
     const most = kind === 'store_credit' ? Math.min(left, storeCreditBalance - sum(list.filter((t) => t.method === 'store_credit'))) : left;
@@ -440,6 +441,11 @@ export const PaymentDialog: React.FC<Props> = ({
   /** What the window calls the total due: while cash is chosen for what is left, the bill as it comes to in cash. */
   const shownDue = activeKind === 'cash' && !settled ? cashBill : due;
   const stillOwed = Math.max(0, shownDue - paid);
+  /** The same in each other currency the till takes, to the cent: the answer to "how much is that in dollars?". */
+  const owedInOther = isCredit || settled ? '' : cashCurrencies.map((c) => {
+    const left = leftFor({ method: 'cash', tenderCurrency: c.currencyCode }, list, total, cashTotal, cashRule);
+    return left > EPS ? ccyAmount(amountCovering(left, c.buy!.rate, c.decimals, baseDecimals), c.currencyCode, c.decimals) : '';
+  }).filter(Boolean).join(' · ');
   /** The total moved under tenders already entered (a new quote): they now cover more than the bill. */
   const overTendered = list.length > 0 && paid > due + 0.000001;
   // Change = cash over-tender: each tender's raw entered amount minus the amount
@@ -515,10 +521,12 @@ export const PaymentDialog: React.FC<Props> = ({
   /** Quick amounts in the currency being entered. With till currencies the notes come from the server's list. */
   const quickCash = activeKind !== 'cash' || kindRemaining <= 0 ? []
     : tenderCcy
-      ? quickTenderAmounts(amountCovering(kindRemaining, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals), faces(tenderCcy), tenderCcy.decimals, 7)
+      ? quickTenderAmounts(notesCovering(kindRemaining, tenderCcy, baseDecimals), faces(tenderCcy), tenderCcy.decimals, 7)
       : till && faces(till.baseCurrency).length > 0
         ? quickTenderAmounts(kindRemaining, faces(till.baseCurrency), baseDecimals, 7)
         : quickCashAmounts(kindRemaining, orgCur(), 7);
+  /** The first of them is what is owed to the cent (in another currency only when its notes make that up). */
+  const quickIsExact = !tenderCcy || quickCash[0] === amountCovering(kindRemaining, tenderCcy.buy!.rate, tenderCcy.decimals, baseDecimals);
 
   /** Pick the currency of the cash; the amount box moves to what is owed in it. */
   const pickCashCcy = (code: string) => {
@@ -880,7 +888,7 @@ export const PaymentDialog: React.FC<Props> = ({
                       className="px-2.5 py-1.5 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100"
                       onClick={() => addQuickCash(a)}
                     >
-                      {i === 0 ? tx('Exact') + ' ' : ''}{tenderCcy ? ccyAmount(a, tenderCcy.currencyCode, tenderCcy.decimals) : Number(a).toLocaleString()}
+                      {i === 0 && quickIsExact ? tx('Exact') + ' ' : ''}{tenderCcy ? ccyAmount(a, tenderCcy.currencyCode, tenderCcy.decimals) : Number(a).toLocaleString()}
                     </button>
                   ))}
                 </div>
@@ -957,6 +965,9 @@ export const PaymentDialog: React.FC<Props> = ({
             <div className="space-y-1 text-sm">
               <div className="flex justify-between"><span>{tx('Tenders entered')}</span><span className="font-mono">{fmt(paid)}</span></div>
               <div className="flex justify-between font-bold text-emerald-600"><span>{tx('Remaining')}</span><span className="font-mono">{fmt(stillOwed)}</span></div>
+              {owedInOther ? (
+                <div className="text-end font-mono text-[11px] text-slate-500" dir="ltr" data-testid="remaining-other">{owedInOther}</div>
+              ) : null}
               {change > 0 ? (
                 <div className="flex justify-between font-bold text-amber-600" data-testid="change-given"><span>{tx('Change')}</span><span className="font-mono">{fmt(given)}</span></div>
               ) : null}

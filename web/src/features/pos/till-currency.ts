@@ -149,6 +149,18 @@ export function faces(currency: Pick<TillCurrency, 'denominations'> | null | und
 }
 
 /**
+ * What a customer hands over for `value`: the lowest amount worth at least that which one kind of note or coin makes up.
+ * 2.98 dollars are paid with 3 where the smallest note is 1: nobody can hand over 2.98, and a drawer that was told so
+ * cannot be counted right. Without a list of notes it is the exact amount.
+ */
+export function notesCovering(value: number, currency: TillCurrency, baseDecimals: number): number {
+  const exact = amountCovering(value, currency.buy!.rate, currency.decimals, baseDecimals);
+  const notes = faces(currency);
+  if (!(exact > 0) || notes.length === 0) return exact;
+  return Math.min(...notes.map((face) => Number((Math.ceil(exact / face - 1e-9) * face).toFixed(currency.decimals))));
+}
+
+/**
  * The largest amount not above `limit` that can be handed over with these notes and coins (as many of each as needed,
  * largest first). Without a list the amount is cut to the currency's decimals.
  */

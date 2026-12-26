@@ -8,7 +8,7 @@
  * bill is given back, and a rest that no coin can pay is dropped. The exact amount always closes a bill.
  */
 import { cashRuleFor, dueFor, leftFor, type CashRoundingSetting, type CashRule } from './retail-money';
-import { amountCovering, amountWithin, valueAt, type TillCurrency } from './till-currency';
+import { amountWithin, notesCovering, valueAt, type TillCurrency } from './till-currency';
 
 const EPS = 1e-6;
 /** Sums of a till have at most a few decimals: without the tail a float adds. */
@@ -24,7 +24,8 @@ export function creditCashRule(setting: CashRoundingSetting | null | undefined):
 export function closingAmount(p: { open: number; method: string; currency?: TillCurrency; rule?: CashRule; baseDecimals: number }): number {
   if (!p.currency) return leftFor(p.method, [], p.open, undefined, p.rule);
   // Notes can be worth more than the bill, a transfer cannot: nothing of it is given back.
-  return (p.method === 'cash' ? amountCovering : amountWithin)(p.open, p.currency.buy!.rate, p.currency.decimals, p.baseDecimals);
+  return p.method === 'cash' ? notesCovering(p.open, p.currency, p.baseDecimals)
+    : amountWithin(p.open, p.currency.buy!.rate, p.currency.decimals, p.baseDecimals);
 }
 
 export interface CreditPayment {

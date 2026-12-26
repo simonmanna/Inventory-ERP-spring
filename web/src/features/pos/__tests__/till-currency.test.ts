@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  amountCovering, amountWithin, canGiveChangeIn, changeFromAmounts, changePayload, faces, largestPayable,
+  amountCovering, amountWithin, canGiveChangeIn, changeFromAmounts, changePayload, faces, largestPayable, notesCovering,
   quickTenderAmounts, suggestChange, takesCurrency, tillCurrenciesOn, valueAt, type TillCurrencies,
 } from '../till-currency';
 
@@ -72,6 +72,30 @@ describe('what is owed in another currency', () => {
     expect(amountWithin(100000, 4500, 2, 0)).toBe(22.22);
     expect(amountWithin(350000, 4600, 2, 0)).toBe(76.08);
     expect(amountWithin(4000, 4600, 0, 0)).toBe(0);
+  });
+
+  it('in cash is what a customer can hand over: whole notes, never 2.98 dollars', () => {
+    const cash = (rate: number, denominations: number[]) => ({ currencyCode: 'USD', decimals: 2, denominations, buy: { rateId: 'b', rate } });
+    const dollars = cash(3700, [100, 50, 20, 10, 5, 1]);
+    const pounds = cash(0.72, [1000, 500, 100, 50]);
+    expect(amountCovering(11000, 3700, 2, 0)).toBe(2.98);
+    expect(notesCovering(11000, dollars, 0)).toBe(3);
+    expect(notesCovering(37000, dollars, 0)).toBe(10); // exactly ten: not one more
+    expect(notesCovering(11000, pounds, 0)).toBe(15300);
+    expect(notesCovering(11000, cash(3700, [50, 20]), 0)).toBe(20);
+    expect(notesCovering(11000, cash(3700, []), 0)).toBe(2.98); // no list of notes: to the cent, as before
+    expect(notesCovering(0, dollars, 0)).toBe(0);
+    for (const c of [dollars, pounds, cash(3767.5, [100, 50, 20, 10, 5, 1]), cash(4500, [100, 50, 20, 10, 5, 2, 1, 0.25, 0.1, 0.05, 0.01])]) {
+      const least = Math.min(...c.denominations);
+      for (const bill of [40, 2500, 5500, 11000, 39285, 120875, 215000, 1064276]) {
+        const n = notesCovering(bill, c, 0);
+        expect(largestPayable(n, c.denominations, 2), `${bill} at ${c.buy.rate}`).toBe(n);
+        expect(valueAt(n, c.buy.rate, 2, 0)).toBeGreaterThanOrEqual(bill);
+        expect(valueAt(Math.max(0, Number((n - least).toFixed(2))), c.buy.rate, 2, 0)).toBeLessThan(bill); // one note less is too little
+      }
+    }
+    // the buttons start with it too
+    expect(quickTenderAmounts(notesCovering(11000, dollars, 0), dollars.denominations, 2, 7)).toEqual([3, 5, 10, 20, 50, 100]);
   });
 
   it('offers what is owed, then round amounts of the notes above it', () => {

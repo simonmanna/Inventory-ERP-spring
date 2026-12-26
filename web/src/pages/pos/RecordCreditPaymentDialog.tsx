@@ -26,7 +26,7 @@ import { currencyDecimals, dateTime, useOrgCurrency } from '@/lib/format';
 import { refreshAfterPayment, useOpenSession, useReceivePayment } from '@/pages/pos/api';
 import { usePosSettings } from '@/features/pos/api';
 import { closingAmount, creditCashRule, creditPayment } from '@/features/pos/credit-payment';
-import { ccyAmount, changeText, faces, quickTenderAmounts, tillCurrenciesOn } from '@/features/pos/till-currency';
+import { amountCovering, ccyAmount, changeText, faces, quickTenderAmounts, tillCurrenciesOn } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
 import { tx } from '@/lib/i18n/tx';
 import { paymentErrorMessage } from '@/features/pos/payment-rules';
@@ -126,6 +126,7 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
   /** The amount as it was handed over, in its own currency. */
   const handed = ccy ? ccyAmount(valid ? amt : 0, ccy.currencyCode, ccy.decimals) : fmt(valid ? amt : 0);
   const quick = ccy && method === 'cash' ? quickTenderAmounts(closing, faces(ccy), ccy.decimals, 6) : [];
+  const quickIsExact = !!ccy && quick[0] === amountCovering(residual, ccy.buy!.rate, ccy.decimals, baseDecimals);
 
   // An amount typed in one currency is none in another: the box then shows what closes the bill again.
   const pickMethod = (next: Method) => {
@@ -262,7 +263,7 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
                 {quick.map((a, i) => (
                   <button key={a} type="button" onClick={() => { setTyped(String(a)); setError(null); }}
                     className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100">
-                    {i === 0 ? tx('Exact') + ' ' : ''}{ccyAmount(a, ccy!.currencyCode, ccy!.decimals)}
+                    {i === 0 && quickIsExact ? tx('Exact') + ' ' : ''}{ccyAmount(a, ccy!.currencyCode, ccy!.decimals)}
                   </button>
                 ))}
               </div>
