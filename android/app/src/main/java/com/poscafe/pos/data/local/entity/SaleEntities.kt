@@ -39,6 +39,11 @@ data class LocalSaleEntity(
     val changeJson: String? = null,
     /** What [total] was rounded by to be paid in cash; null for a sale from before the till rounded. */
     val roundingAmount: Double? = null,
+    /**
+     * The second currency of the receipt with its rate when this was sold ([com.poscafe.pos.data.repo.ReceiptEquivalent]),
+     * so that a reprint says the same; null when the company had none, or for a sale from before.
+     */
+    val secondCurrencyJson: String? = null,
 )
 
 /**

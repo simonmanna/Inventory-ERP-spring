@@ -86,6 +86,7 @@ class RoomMigration17Test {
             assertEquals(10000.0, sale.total, 0.0)
             assertNull(sale.changeJson)
             assertNull("sold before the till rounded", sale.roundingAmount)
+            assertNull("sold before receipts had a second currency", sale.secondCurrencyJson)
             val shift = room.cashSessionDao().open()!!
             assertNull("opened without a float in another currency", shift.openingCurrenciesJson)
             assertNull(shift.closingCurrenciesJson)
