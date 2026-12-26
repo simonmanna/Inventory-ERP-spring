@@ -612,6 +612,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/recurring-entries', label: tx('Recurring Entries'), icon: CalendarClock, permission: PERMISSIONS.recurringEntry.read, group: 'Entries' },
       { to: '/deferrals', label: tx('Deferrals'), icon: CalendarClock, permission: PERMISSIONS.deferral.read, group: 'Entries' },
       { to: '/opening-balances', label: tx('Opening Balances'), icon: FileInput, permission: PERMISSIONS.openingBalance.read, openingEntryPermissions: OPENING_ENTRY_PERMISSIONS, group: 'Entries' },
+      { to: '/quickbooks-import', label: tx('Import from QuickBooks'), icon: FileUp, permission: PERMISSIONS.account.create, group: 'Entries' },
       { to: '/fiscal-years', label: tx('Fiscal Years'), icon: CalendarDays, permission: PERMISSIONS.fiscalPeriod.read, group: 'Entries' },
       { to: '/fiscal-periods', label: tx('Fiscal Periods'), icon: CalendarDays, permission: PERMISSIONS.fiscalPeriod.read, group: 'Entries' },
       { to: '/year-end-close', label: tx('Period Close'), icon: Lock, permission: PERMISSIONS.fiscalPeriod.update, group: 'Entries' },

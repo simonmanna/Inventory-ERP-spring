@@ -2632,6 +2632,11 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
 
+## QuickBooks migration (ADR-S110)
+
+- [x] Lists: accounts, customers, vendors and items from IIF files, page `/quickbooks-import`, 4 routes under
+  `/quickbooks/lists`, V887_4_1 ([spec](spec/quickbooks-migration.md)) — `QuickbooksImportIT`
+- [ ] History in the ledger, changeover: wait for a run of `tools/qbd-reader/proof` on a real QuickBooks
 ## Decision Center (ADR-S107, extension: no Nest counterpart)
 
 [Spec](spec/decision-center.md). Eight phases, DC-0 to DC-7, each with a review gate; migrations V880–V889. Off unless
