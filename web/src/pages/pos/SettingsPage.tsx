@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { POS_MODE_OPTIONS, CAPABILITY_LABELS, resolveCapabilities, withBlindClose, type PosCapabilities } from '@/features/pos/capabilities';
+import { posModeOptions, CAPABILITY_LABELS, resolveCapabilities, withBlindClose, type PosCapabilities } from '@/features/pos/capabilities';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -61,7 +61,7 @@ export function PosSettingsPage() {
     }
   };
 
-  const current = POS_MODE_OPTIONS.find((m) => m.value === posMode);
+  const current = posModeOptions(settings?.posMode).find((m) => m.value === posMode);
   // What the till will really do: the mode's default, unless the switch was set.
   const { blindClose, blindSales } = resolveCapabilities({ posMode, capabilities: capOverrides, showClosingAmounts });
 
@@ -80,7 +80,7 @@ export function PosSettingsPage() {
           <CardHeader>
             <CardTitle className="text-base">{tx('POS Mode')}</CardTitle>
             <CardDescription>
-              {tx('Choose between Cafe/Restaurant mode (menu items, tables, kitchen) or Retail mode (direct product selling, no tables). This affects the POS terminal layout and available features.')}
+              {tx('Choose what the company runs. This decides the till screen, the menu and the available features.')}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -89,7 +89,7 @@ export function PosSettingsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {POS_MODE_OPTIONS.map((m) => (
+                {posModeOptions(settings?.posMode).map((m) => (
                   <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                 ))}
               </SelectContent>

@@ -9,10 +9,17 @@ import org.junit.jupiter.api.Test;
 class PosCapabilitiesTest {
 
     @Test
-    @DisplayName("only retail tills are a counter shop; an unset or unknown mode is not")
+    @DisplayName("only retail (and ERP, which has no till) is a counter shop; an unset or unknown mode is not")
     void counterShop() {
-        assertThat(PosCapabilities.MODES.stream().filter(PosCapabilities::counterShop)).containsExactly("retail");
+        assertThat(PosCapabilities.MODES.stream().filter(PosCapabilities::counterShop)).containsExactly("retail", "erp");
         assertThat(PosCapabilities.counterShop(null)).isFalse();
         assertThat(PosCapabilities.counterShop("shop")).isFalse();
+    }
+
+    @Test
+    @DisplayName("a hotel's till can do what a restaurant's can")
+    void hotel() {
+        assertThat(PosCapabilities.resolve("hotel", null, false))
+                .isEqualTo(PosCapabilities.resolve("restaurant", null, false));
     }
 }

@@ -13,7 +13,8 @@ import java.util.Map;
  */
 public final class PosCapabilities {
 
-    public static final List<String> MODES = List.of("cafe", "retail", "rental", "restaurant", "takeaway", "bar");
+    public static final List<String> MODES = List.of("cafe", "retail", "rental", "restaurant", "takeaway", "bar",
+            "erp", "hotel");
 
     /**
      * tables · courses · KDS · auto-fire on save · hold/recall · split by seat · blind close · service charge (ADR-S099:
@@ -34,7 +35,11 @@ public final class PosCapabilities {
             "bar", new boolean[] {true, false, true, true, true, false, false, false, false, false, false, true},
             // R-series (2026-12-01): a counter shop closes blind and may re-price lines / use customer pricelists.
             "retail", new boolean[] {false, false, false, true, true, false, true, false, false, true, true, true},
-            "rental", new boolean[] {false, false, false, true, false, false, false, false, false, false, false, true});
+            "rental", new boolean[] {false, false, false, true, false, false, false, false, false, false, false, true},
+            // 2026-12-26: the back office without a till, for a company that sells products; as retail if one is opened anyway.
+            "erp", new boolean[] {false, false, false, true, true, false, true, false, false, true, true, true},
+            // 2026-12-26: a hotel's restaurant and bar work as the restaurant mode.
+            "hotel", new boolean[] {true, true, true, false, true, true, false, true, true, false, false, true});
 
     private PosCapabilities() {}
 
@@ -63,7 +68,7 @@ public final class PosCapabilities {
      * {@code terminalShell}, the one place that reads this from the mode.
      */
     public static boolean counterShop(Object mode) {
-        return "retail".equals(mode);
+        return "retail".equals(mode) || "erp".equals(mode);
     }
 
     /** Refuse unknown capability keys or non-boolean values (a typo would silently change nothing). */

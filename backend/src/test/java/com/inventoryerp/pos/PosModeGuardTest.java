@@ -21,9 +21,9 @@ import org.junit.jupiter.api.Test;
 class PosModeGuardTest {
 
     static final Pattern MODE_COMPARE = Pattern.compile(
-            "(posMode|pos\\.mode|\\bmode\\b)[^;\\n]*(===?|!==?|\\.equals\\()\\s*['\"]?(cafe|retail|rental|restaurant|takeaway|bar)['\"]"
-                    + "|['\"](cafe|retail|rental|restaurant|takeaway|bar)['\"]\\s*(===?|!==?)\\s*posMode"
-                    + "|\"(cafe|retail|rental|restaurant|takeaway|bar)\"\\.equals\\((posMode|mode)\\b"
+            "(posMode|pos\\.mode|\\bmode\\b)[^;\\n]*(===?|!==?|\\.equals\\()\\s*['\"]?(cafe|retail|rental|restaurant|takeaway|bar|erp|hotel)['\"]"
+                    + "|['\"](cafe|retail|rental|restaurant|takeaway|bar|erp|hotel)['\"]\\s*(===?|!==?)\\s*posMode"
+                    + "|\"(cafe|retail|rental|restaurant|takeaway|bar|erp|hotel)\"\\.equals\\((posMode|mode)\\b"
                     // #111: a raw mode in a list check (`modes.includes(posMode)`) misses the new modes
                     + "|\\.includes\\((posMode|mode)\\)");
 

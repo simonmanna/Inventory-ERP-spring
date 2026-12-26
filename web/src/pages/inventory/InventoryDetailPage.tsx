@@ -24,6 +24,8 @@ import { useInventoryItemDetail, type InventoryItemDetail } from '@/features/inv
 import { stockByLocation } from '@/features/inventory/variant-stock';
 import { ProductUnitEquivalents } from '@/features/products/unit-profile-card';
 import { tx } from '@/lib/i18n/tx';
+import { posModeAllows } from '@/lib/features';
+import { usePosSettings } from '@/features/pos/api';
 import { StatTile } from '@/features/inventory/stock-ui';
 import { LotsSerialsTab } from '@/features/inventory/lots-serials-tab';
 
@@ -579,6 +581,10 @@ export default function InventoryDetailPage() {
   const { productId } = useParams<{ productId: string }>();
   const { data, isLoading, isError, error, refetch, isRefetching } = useInventoryItemDetail(productId);
   const [activeTab, setActiveTab] = useState('overview');
+  const { data: posSettings } = usePosSettings();
+  // Menu items and their recipes exist only where the company runs a restaurant, cafe or hotel. People without POS rights
+  // cannot read the mode: for them the tab shows only when the product really is in a menu item.
+  const showMenuUsage = posSettings?.posMode ? posModeAllows(['cafe'], posSettings.posMode) : !!data?.menuProducts.length;
   const canExplainCost = useAuthStore((st) => st.hasPermission(PERMISSIONS.inventoryValuation.read));
 
   const tabs = [
@@ -587,7 +593,7 @@ export default function InventoryDetailPage() {
     { id: 'locations', label: tx('Locations & Qty'), icon: MapPin, count: data ? new Set(data.items.map((i) => i.location?.id)).size : undefined },
     { id: 'transactions', label: tx('Transactions'), icon: Activity, count: data?.recentLedger.length },
     { id: 'lots-serials', label: tx('Lots & Serials'), icon: PackageSearch, count: data?.batches.length },
-    { id: 'menu-usage', label: tx('Menu Usage'), icon: UtensilsCrossed, count: data?.menuProducts.length },
+    ...(showMenuUsage ? [{ id: 'menu-usage', label: tx('Menu Usage'), icon: UtensilsCrossed, count: data?.menuProducts.length }] : []),
     { id: 'purchases', label: tx('Purchases'), icon: ShoppingCart, count: data?.purchaseOrderLines.length },
     { id: 'accounting', label: tx('Accounting'), icon: BookOpen, count: null },
   ];
@@ -703,7 +709,7 @@ export default function InventoryDetailPage() {
               <TabsContent value="locations" className="mt-0 outline-none"><TabLocations data={data} /></TabsContent>
               <TabsContent value="transactions" className="mt-0 outline-none"><TabTransactions data={data} /></TabsContent>
               <TabsContent value="lots-serials" className="mt-0 outline-none"><LotsSerialsTab productId={data.product.id} batches={data.batches} /></TabsContent>
-              <TabsContent value="menu-usage" className="mt-0 outline-none"><TabMenuUsage data={data} /></TabsContent>
+              {showMenuUsage && <TabsContent value="menu-usage" className="mt-0 outline-none"><TabMenuUsage data={data} /></TabsContent>}
               <TabsContent value="purchases" className="mt-0 outline-none"><TabPurchaseOrders data={data} /></TabsContent>
               <TabsContent value="accounting" className="mt-0 outline-none"><TabAccounting data={data} /></TabsContent>
             </div>

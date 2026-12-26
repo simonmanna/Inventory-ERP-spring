@@ -160,7 +160,7 @@ public class OrdersService {
         Object pm = posCfg == null ? null : posCfg.get("posMode");
         String posMode = PosSql.jsString(pm == null ? "cafe" : pm);
         Object resolved = !"auto".equals(lineSource) ? lineSource
-                : "retail".equals(posMode) || "rental".equals(posMode) ? "products" : "menu";
+                : List.of("retail", "rental", "erp").contains(posMode) ? "products" : "menu";
         return Obj.of("lineSource", lineSource, "resolved", resolved, "posMode", posMode);
     }
 
