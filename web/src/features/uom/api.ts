@@ -42,9 +42,12 @@ export interface UomCategoryInput {
   isActive?: boolean;
 }
 
+/** Asked only by those who may read them: an order or a bill shows its lines without the unit to everybody else. */
 export function useUoms() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.uom.read));
   return useQuery({
     queryKey: ['uoms'],
+    enabled: canRead,
     queryFn: async () => (await api.get<PaginatedResult<Uom>>('/uoms', { params: { pageSize: 500 } })).data?.data ?? [],
   });
 }

@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/stores/auth.store';
 import type {
   Task, TaskDashboard, TaskLabel, TaskRecurringTemplate, TaskAutoRule,
   PaginatedTasks, TaskFilters, TaskComment,
@@ -15,10 +17,12 @@ export interface TaskUserOption {
 }
 
 /** Org users reshaped for Assign To / Supervisor selects. Handles both the
- *  paginated `{ data, meta }` and flat-array /users responses. */
+ *  paginated `{ data, meta }` and flat-array /users responses. Asked only by those who may read the staff list. */
 export function useTaskAssignees() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.user.read));
   return useQuery<TaskUserOption[]>({
     queryKey: [TASKS_KEY, 'assignees'],
+    enabled: canRead,
     queryFn: async () => {
       const res = await api.get('/users', { params: { page: 1, pageSize: 200 } });
       const rows: Array<Record<string, unknown>> = Array.isArray(res.data) ? res.data : (res.data?.data ?? []);
@@ -34,8 +38,10 @@ export function useTaskAssignees() {
 
 /** Branch options for the Branch select (mirrors the app-shell switcher). */
 export function useTaskBranches() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.branch.read));
   return useQuery<Array<{ id: string; code: string; name: string }>>({
     queryKey: [TASKS_KEY, 'branches'],
+    enabled: canRead,
     queryFn: async () => {
       const res = await api.get('/branches', { params: { pageSize: 200 } });
       const rows = Array.isArray(res.data) ? res.data : (res.data?.data ?? []);
