@@ -19149,6 +19149,8 @@
   "tile in the Charge dialog. Payments already taken with it stay in the books and in": "kigae kwenye dirisha la Kutoza. Malipo yaliyokwisha chukuliwa nacho yanabaki kwenye vitabu na kwenye",
   "Till": "Rejista",
   "Till (cash register) id": "Kitambulisho cha rejista (rejista ya fedha)",
+  "For the books only. The tills have their own rates, under \"Till rates\".": "Kwa vitabu tu. Rejista zina viwango vyake, chini ya \"Viwango vya ubadilishaji kwenye rejista\".",
+  "Till rates": "Viwango vya ubadilishaji kwenye rejista",
   "Till currencies": "",
   "tills": "",
   "Tills sync to HQ directly": "",

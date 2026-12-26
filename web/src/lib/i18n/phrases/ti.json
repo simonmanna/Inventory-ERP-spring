@@ -19149,6 +19149,8 @@
   "tile in the Charge dialog. Payments already taken with it stay in the books and in": "ኣብ መስኮት ክፍሊት ዘሎ ሰሌዳ። ብእኡ ድሮ ዝተወስዱ ክፍሊታት ኣብ መዝገብ ይጸንሑ፣ ከምኡ'ውን ኣብ",
   "Till": "መሸጢ",
   "Till (cash register) id": "መለለዪ መሸጢ (መዝገብ ገንዘብ)",
+  "For the books only. The tills have their own rates, under \"Till rates\".": "ንመዝገብ ጥራይ። መሸጢታት ናይ ገዛእ ርእሰን ዋጋታት ኣለወን፣ ኣብ ትሕቲ \"ናይ ለውጢ ዋጋታት ኣብ መሸጢ\"።",
+  "Till rates": "ናይ ለውጢ ዋጋታት ኣብ መሸጢ",
   "Till currencies": "",
   "tills": "",
   "Tills sync to HQ directly": "",
