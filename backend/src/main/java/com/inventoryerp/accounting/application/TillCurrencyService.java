@@ -143,6 +143,19 @@ public class TillCurrencyService {
         return out;
     }
 
+    /**
+     * The rate at which the tills take {@code code} at {@code at}, or {@code null} when they do not take it (or have no
+     * rate for it yet). Opens no transaction of its own.
+     */
+    public BigDecimal takingRate(String code, Instant at) {
+        if (!gate.isOn()) {
+            return null;
+        }
+        Row row = rows(org()).stream().filter(r -> r.active() && r.code().equals(code)).findFirst().orElse(null);
+        TillRateService.Pair pair = row == null ? null : rates.inForce(code, at, single(row));
+        return pair == null ? null : pair.buy().rate();
+    }
+
     private Map<String, Object> forTill0(String cashRegisterId) {
         String org = org();
         Map<String, Object> out = new LinkedHashMap<>();

@@ -14,6 +14,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { api } from '@/lib/api';
+import { usePosSettings } from '@/features/pos/api';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { SystemConfigSection, GroupCard } from './system-config';
@@ -58,6 +59,8 @@ interface CompanySettingsData {
   costingMethod: string | null;
   baseCurrencyCode: string | null;
   fiscalYearStartMonth: number | null;
+  /** The second currency of the total on receipts; absent on an older API. */
+  receiptCurrencyCode?: string | null;
   _references: {
     accounts: ReferenceItem[];
     journals: ReferenceItem[];
@@ -465,6 +468,8 @@ export function CompanySettingsPage() {
   const [productExpenseAccountId, setProductExpenseAccountId] = useState('');
   const [fiscalYearStartMonth, setFiscalYearStartMonth] = useState<number>(1);
 
+  const [receiptCurrencyCode, setReceiptCurrencyCode] = useState('');
+
   // -- Org / users / inventory state --
   const [timezone, setTimezone] = useState('');
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -500,6 +505,11 @@ export function CompanySettingsPage() {
     queryFn: async () => (await api.get<InventoryDefaults>('/settings/inventory-defaults')).data,
   });
 
+  // The rate the receipts use now, as the tills read it.
+  const posSettings = usePosSettings();
+  const equivalent = posSettings.data?.receipt?.equivalent;
+  const savedReceiptCurrency = companyQ.data?.receiptCurrencyCode;
+
   // -- Init form state from query data --
   useEffect(() => {
     const d = companyQ.data;
@@ -517,6 +527,7 @@ export function CompanySettingsPage() {
       setProductIncomeAccountId(d.productIncomeAccountId ?? '');
       setProductExpenseAccountId(d.productExpenseAccountId ?? '');
       setFiscalYearStartMonth(d.fiscalYearStartMonth ?? 1);
+      setReceiptCurrencyCode(d.receiptCurrencyCode ?? '');
     }
   }, [companyQ.data]);
 
@@ -551,12 +562,15 @@ export function CompanySettingsPage() {
       productIncomeAccountId: productIncomeAccountId || undefined,
       productExpenseAccountId: productExpenseAccountId || undefined,
       fiscalYearStartMonth,
+      // '' switches it off; a second currency that became the base currency is none any more
+      receiptCurrencyCode: receiptCurrencyCode === baseCurrencyCode ? '' : receiptCurrencyCode,
     })).data,
     onSuccess: (data: CompanySettingsData) => {
       notify.success(tx('Accounting settings saved'));
       const o = auth.organization;
       if (data.baseCurrencyCode && o) auth.setOrganization({ ...o, currencyCode: data.baseCurrencyCode });
       qc.invalidateQueries({ queryKey: ['settings-company'] });
+      qc.invalidateQueries({ queryKey: ['pos-settings'] });
     },
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Failed')),
   });
@@ -706,6 +720,30 @@ export function CompanySettingsPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium" htmlFor="receipt-currency">{tx('Second Currency on Receipts')}</label>
+                    <p className="text-xs text-muted-foreground">{tx('POS receipts and bills also print the total in this currency, under the total.')}</p>
+                    <Select value={receiptCurrencyCode === baseCurrencyCode ? '' : receiptCurrencyCode} onValueChange={setReceiptCurrencyCode}>
+                      <SelectTrigger id="receipt-currency"><SelectValue placeholder={tx('— None —')} /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="">{tx('— None —')}</SelectItem>
+                        {currencies.filter((c) => c.code !== baseCurrencyCode).map((c) => (
+                          <SelectItem key={c.code} value={c.code}>{c.code} — {c.name} ({c.symbol})</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {savedReceiptCurrency && savedReceiptCurrency === receiptCurrencyCode && posSettings.isSuccess && !posSettings.isFetching && (
+                      equivalent?.currency === savedReceiptCurrency ? (
+                        <p className="text-xs text-muted-foreground">
+                          {tx('Rate in use: 1 {{currency}} = {{base}} {{rate}}', { currency: equivalent.currency, base: baseCurrencyCode, rate: Number(equivalent.rate).toLocaleString('en-US', { maximumSignificantDigits: 8 }) })}
+                        </p>
+                      ) : (
+                        <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                          {tx('There is no exchange rate for {{currency}} yet, so receipts do not show it. Add one under Multi-Currency.', { currency: savedReceiptCurrency })}
+                        </p>
+                      )
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-sm font-medium">{tx('Costing Method')}</label>

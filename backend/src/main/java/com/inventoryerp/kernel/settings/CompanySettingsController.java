@@ -21,7 +21,9 @@ public class CompanySettingsController {
             String incomeAccountId, String expenseAccountId, String defaultSalesTaxId, String exchangeDifferenceJournalId,
             String defaultSalesJournalId, String exchangeGainAccountId, String exchangeLossAccountId,
             String productIncomeAccountId, String productExpenseAccountId, String costingMethod, String baseCurrencyCode,
-            List<String> allCurrencyCodes, Object fiscalYearStartMonth) {}
+            List<String> allCurrencyCodes, Object fiscalYearStartMonth,
+            /* owner request 2026-12-26: second currency of the total on receipts; "" = none, absent = unchanged */
+            String receiptCurrencyCode) {}
 
     private final CompanySettingsService company;
 
@@ -52,6 +54,7 @@ public class CompanySettingsController {
         m.put("baseCurrencyCode", dto.baseCurrencyCode());
         m.put("allCurrencyCodes", dto.allCurrencyCodes());
         m.put("fiscalYearStartMonth", dto.fiscalYearStartMonth());
+        m.put("receiptCurrencyCode", dto.receiptCurrencyCode());
         return company.putCompanySettings(m);
     }
 

@@ -478,6 +478,14 @@ public class PosReceiptsService {
         this.receiptHeader = receiptHeader;
     }
 
+    private ReceiptEquivalent equivalent;
+
+    /** The total in a second currency (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEquivalent(ReceiptEquivalent equivalent) {
+        this.equivalent = equivalent;
+    }
+
     private Object settingValue(String key) {
         return receiptHeader.settingValue(key);
     }
@@ -643,6 +651,21 @@ public class PosReceiptsService {
         return out;
     }
 
+    /**
+     * The total row, and under it the total in the company's second currency when one is chosen. A sale keeps the rate
+     * of its own time, so a reprint shows the same figure; an order that is still open uses the rate of now.
+     */
+    private List<String> totalRows(Map<String, Object> inv, Object total, int w, String totalLabel) {
+        List<String> out = new ArrayList<>(List.of(two(totalLabel, ugx(total), w)));
+        ReceiptEquivalent.Rate second = equivalent == null ? null
+                : equivalent.at(inv.get("invoiceNumber") == null ? Instant.now() : instant(inv.get("issueDate")));
+        String value = second == null ? null : second.text(PosSql.dec(total));
+        if (value != null) {
+            out.add(two(second.label(), value, w));
+        }
+        return out;
+    }
+
     /** From the subtotal to the total: the rows of every receipt and bill, so that they cannot differ. */
     private List<String> amountBlock(Map<String, Object> inv, int w, String totalLabel) {
         List<String> out = new ArrayList<>();
@@ -659,7 +682,7 @@ public class PosReceiptsService {
             if (ownRow) {
                 out.add(two("Rounding:", signed(rounding), w));
             }
-            out.add(two(totalLabel, ugx(total), w));
+            out.addAll(totalRows(inv, total, w, totalLabel));
             if (num(inv.get("taxAmount")) > 0) {
                 out.add(two("  Before tax:", ugx(inv.get("subtotal")), w));
                 taxLines(inv).forEach((name, amount) -> out.add(two("  " + name + ":", ugx(amount), w)));
@@ -679,7 +702,7 @@ public class PosReceiptsService {
         if (rounding.signum() != 0) {
             out.add(two("Rounding:", signed(rounding), w));
         }
-        out.add(two(totalLabel, ugx(inv.get("totalAmount")), w));
+        out.addAll(totalRows(inv, inv.get("totalAmount"), w, totalLabel));
         return out;
     }
 
@@ -1575,7 +1598,7 @@ public class PosReceiptsService {
         lines.add(two("Additional Total:", ugx(additionalSubtotal), TICKET_W));
         lines.add(two("Previous Total:", ugx(previousSubtotal), TICKET_W));
         lines.add("=".repeat(TICKET_W));
-        lines.add(two("GRAND TOTAL DUE:", ugx(grandTotal), TICKET_W));
+        lines.addAll(totalRows(inv, PosSql.js(grandTotal), TICKET_W, "GRAND TOTAL DUE:"));
         lines.add("-".repeat(TICKET_W));
         lines.add("");
         lines.add("");

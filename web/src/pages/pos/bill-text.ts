@@ -7,7 +7,7 @@
  * the rows lead to the total, as on the server's receipt.
  */
 import { ccyAmount, changeText } from '@/features/pos/till-currency';
-import { dateAs } from '@/lib/format';
+import { dateAs, fromMinorUnits, toMinorUnits } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import type { ChangeLegInput, PaymentTender } from './types';
 
@@ -23,6 +23,8 @@ export interface ShopHead {
   contact?: string[] | null;
   taxId?: string | null;
   footer?: string | null;
+  /** The company's second currency on receipts, `rate` of its own money for one unit; absent: none is printed. */
+  equivalent?: { currency: string; rate: number | string; decimals: number } | null;
 }
 
 export interface ReceiptLine {
@@ -158,6 +160,18 @@ export function billText(p: BillInput): string {
   const percent = (n: number) => `${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
   const middle = (s: string) => { for (const row of wrapText(s, W)) out.push(center(row)); };
 
+  /** The total in the second currency, as the server's receipts print it under theirs. */
+  const equivalent = (total: number) => {
+    const e = p.shop.equivalent;
+    const rate = Number(e?.rate);
+    if (!e || !(rate > 0)) return;
+    const value = Number(fromMinorUnits(toMinorUnits(total / rate, e.decimals), e.decimals));
+    if (!value) return;
+    const digits = { minimumFractionDigits: e.decimals, maximumFractionDigits: e.decimals };
+    const at = rate.toLocaleString('en-US', { maximumSignificantDigits: 8 });
+    out.push(two(`In ${e.currency} (at ${at})`, `${e.currency} ${value.toLocaleString('en-US', digits)}`));
+  };
+
   out.push('='.repeat(W));
   if (p.shop.businessName?.trim()) middle(p.shop.businessName.trim().toUpperCase());
   for (const row of p.shop.contact ?? []) if (row?.trim()) middle(row);
@@ -229,9 +243,11 @@ export function billText(p: BillInput): string {
     out.push(two(tx('Additional Total'), amount(p.total)));
     out.push('='.repeat(W));
     out.push(two(tx('Grand Total Due'), amount(p.grandTotal)));
+    equivalent(p.grandTotal);
   } else {
     out.push('='.repeat(W));
     out.push(two('TOTAL', amount(p.total)));
+    equivalent(p.total);
   }
   if (p.paid && p.paid.tenders.length > 0) {
     const label = p.methodLabel ?? ((m: string) => m.replace(/_/g, ' '));
