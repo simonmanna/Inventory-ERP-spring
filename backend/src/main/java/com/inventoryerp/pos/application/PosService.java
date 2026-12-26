@@ -140,8 +140,10 @@ public class PosService {
         // Phase I6 (owner decision 1): an offline sale already happened; a total the device saw differently is kept
         // and flagged, never refused. Online checkout still refuses below.
         input.remove("allowPartial");
-        Map<String, Object> offlineVariance = isCredit || !com.inventoryerp.kernel.common.OfflineReplay.active() ? null
-                : reconcileOfflineTenders(input, quote.total());
+        Map<String, Object> offlineVariance = null;
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            offlineVariance = isCredit ? offlineCreditVariance(input, quote) : reconcileOfflineTenders(input, quote.total());
+        }
         if (offlineVariance != null) {
             String note = "Offline price difference: device charged " + PosSql.jsString(offlineVariance.get("deviceTotal"))
                     + ", catalog price " + PosSql.jsString(offlineVariance.get("serverTotal"));
@@ -236,7 +238,24 @@ public class PosService {
             }
             ordered.put("priceVariance", offlineVariance);
         }
+        if (input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG) != null) {
+            ordered.put("creditProblem", input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG));
+        }
         return ordered;
+    }
+
+    /**
+     * A sale on account from an offline till whose total differs from the server's: nothing was collected, so the
+     * customer owes the server's total, and the difference is noted and reviewed. Null when both agree.
+     */
+    private static Map<String, Object> offlineCreditVariance(Map<String, Object> input, PosOrdersService.Quote quote) {
+        Object expected = input.get("expectedTotal");
+        if (expected == null || quote.matches(num(expected))) {
+            return null;
+        }
+        input.remove("expectedTotal");
+        return Obj.of("deviceTotal", PosSql.js(PosSql.dec(expected)), "serverTotal",
+                PosSql.js(PosSql.decOf(quote.total())));
     }
 
     /**
@@ -891,6 +910,9 @@ public class PosService {
         if (pay != null && pay.get("tip") != null) {
             out.put("tip", pay.get("tip"));
         }
+        if (input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG) != null) {
+            out.put("creditProblem", input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG));
+        }
         putReceipt(out, res);
         return out;
     }
@@ -949,6 +971,9 @@ public class PosService {
         }
         if ("WALKIN".equals(partner.get("code"))) {
             throw ApiException.badRequest("The walk-in customer cannot buy on account — select a named customer");
+        }
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            return; // the sale was made without a connection: the preflight flags what the rules below would refuse
         }
         CreditStatus status = CreditStatus.resolve(jdbc, credit, orgId, partnerId, branchId, saleOrderId, false);
         if (status.creditHold()) {

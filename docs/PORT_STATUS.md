@@ -2581,6 +2581,11 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Web till without a connection: an unknown debt is shown as unknown, not as "No limit, owing 0"
 - Tests: `PosCreditLimitIT` (7)
 
+### Wholesale and sales on account without a connection (2026-12-24, branch `fix/offline-wholesale-credit`; `docs/spec/pos-retail.md`; no migration)
+- [x] Web till: price lists, sizes and quantity prices, and the credit limit, from what the device has synced
+- [x] POST /api/v1/sync/push `sale.checkout`, `tab.settle` on account: booked at the server's price and beyond the limit, with a review item
+- Tests: `SyncOfflineTillIT` (6); web `offline-quote`, `offline-sales`
+
 ## Opening balances and the move from the old books (ADR-S108; no Nest counterpart)
 
 [ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request. Off on an installation until

@@ -323,6 +323,8 @@ Approved by the owner (decision D4, 2026-11-15, [ADR-S072](../adr/ADR-S072-pos-v
     difference: device charged X, catalog price Y", an `AuditLog` row (`Invoice update`, `kind:
     offline_price_variance`) records the variance, and the push result carries `priceVariance`. Online checkout still
     refuses with "The price changed. Refresh the quote before payment." Test `SyncDeviceIntegrityIT`.
+    Since 2026-12-24 a sale on account is kept too, at the server's price and also beyond the credit limit, and put up
+    for review (`docs/spec/pos-retail.md`, "Wholesale and sales on account without a connection").
 
 16. **A refund restocks against the sale's own issue rows (IPR 1d SW-1 / X-5; awaiting owner approval).** A restock
     refund returns the refunded share of what the line still has out (its issue rows by order line / invoice item,

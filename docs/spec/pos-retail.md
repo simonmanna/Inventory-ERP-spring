@@ -303,6 +303,27 @@ and unit-tested but not yet tried on devices (runbook §1, §6).
     approval given for a price change is accepted, like a checkout; it answered "This manager approval authorises
     price_change, not discount".
 
+## Wholesale and sales on account without a connection (2026-12-24, branch `fix/offline-wholesale-credit`; **deviations awaiting owner approval**)
+A registered till (Settings → Offline devices) prices the cart itself while the server cannot be reached. It charged the
+shelf price before, so a wholesale customer paid too much and a wholesale sale on account was refused when it was sent.
+
+1. **Prices** (`web/src/features/pos/offline-quote.ts`, `estimatePrice` in `features/sales-field/offline-sales.ts`): the
+   customer's own rules, the customer's list, then the default list; sizes, quantity prices, dates and base lists as in
+   `SalesPricingEngine`. A rule for another unit (a carton) does not price a bottle. Only with the `pricelists`
+   capability. Promotions, agreements, lists of a customer category and cost-plus rules stay the server's: the sale is
+   booked at the server's price and the difference is noted. Tax added on top of prices is not estimated.
+   Shared examples for both sides: `contract-tests/sync-protocol/parity/till-prices.json`.
+2. **Sale on account.** The till refuses it for a customer on hold, without a limit, or when the total is above what was
+   left at the last sync less this till's unsent sales on account. More than that needs a connection.
+3. **On the server** an offline sale on account is booked at the server's price when the till showed another one, and
+   also when the customer is by then over the limit, on hold or without a limit (two tills in one outage): the goods
+   have left the shop. Each case puts an item in Sales → Offline sales review. Without `pos:credit`, without a customer,
+   with an unknown one or a walk-in it is still refused, and with a connection nothing changes.
+4. A browser that is not registered works as before.
+5. The installed web app follows the way the device is held (it was fixed to landscape), so a phone can be a till.
+
+No migration, no new route. Tests: `SyncOfflineTillIT`; web `offline-quote`, `offline-sales`.
+
 ## Till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; **deviations awaiting owner approval**)
 A whole shop day was run on the retail till: two tills, scans, sizes, price lists, discounts, split payment, gift card,
 parked sale, sale without a connection, returns with and without a receipt, cash movements and every report, each step

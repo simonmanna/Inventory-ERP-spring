@@ -1,0 +1,42 @@
+{
+  "about": "Prices of a till line, given by the server (SyncTillPriceParityIT, POST /pos/orders/quote) and by a till without a connection (web offline-quote.test.ts). Dates are days from today.",
+  "products": {
+    "gin": { "salesPrice": 1000, "variants": { "gin350": 900, "gin1l": 2500 } },
+    "wine": { "salesPrice": 3333 },
+    "beer": { "salesPrice": 500, "carton": 12 }
+  },
+  "lists": {
+    "default": { "isDefault": true, "items": [
+      { "product": "wine", "compute": "discount", "value": 10, "minQuantity": 12 }
+    ] },
+    "wholesale": { "items": [
+      { "product": "gin", "compute": "fixed", "value": 850 },
+      { "product": "gin", "compute": "fixed", "value": 800, "minQuantity": 12 },
+      { "product": "gin", "variant": "gin1l", "compute": "fixed", "value": 2250 },
+      { "product": "beer", "compute": "fixed", "value": 5400, "unit": "carton" },
+      { "product": "beer", "compute": "fixed", "value": 1, "validTo": -1 },
+      { "product": "beer", "compute": "fixed", "value": 2, "validFrom": 1 },
+      { "product": "beer", "compute": "fixed", "value": 3, "customer": "other" },
+      { "product": "beer", "compute": "discount", "value": 5, "minQuantity": 6 },
+      { "product": "beer", "compute": "discount", "value": 50, "minQuantity": 6, "priority": -1 }
+    ] },
+    "expired": { "validTo": -1, "items": [ { "compute": "fixed", "value": 7 } ] },
+    "staff": { "base": "wholesale", "items": [ { "compute": "surcharge", "value": 10 } ] }
+  },
+  "customers": { "shop": "wholesale", "late": "expired", "staff": "staff", "other": null },
+  "cases": [
+    { "name": "nobody in particular pays the shelf price", "product": "gin", "quantity": 1, "price": 1000 },
+    { "name": "wholesale bottle", "customer": "shop", "product": "gin", "quantity": 1, "price": 850 },
+    { "name": "wholesale from 12 bottles", "customer": "shop", "product": "gin", "quantity": 12, "price": 800 },
+    { "name": "a size with its own rule", "customer": "shop", "product": "gin", "variant": "gin1l", "quantity": 12, "price": 2250 },
+    { "name": "a size without a rule takes the product's", "customer": "shop", "product": "gin", "variant": "gin350", "quantity": 1, "price": 850 },
+    { "name": "a size at the shelf price", "product": "gin", "variant": "gin1l", "quantity": 1, "price": 2500 },
+    { "name": "a carton rule does not price a bottle", "customer": "shop", "product": "beer", "quantity": 1, "price": 500 },
+    { "name": "twelve bottles are no carton either; priority wins", "customer": "shop", "product": "beer", "quantity": 12, "price": 475 },
+    { "name": "no rule in the customer's list: the default list", "customer": "shop", "product": "wine", "quantity": 12, "price": 2999.7 },
+    { "name": "below the quantity of the default list", "customer": "shop", "product": "wine", "quantity": 11, "price": 3333 },
+    { "name": "a list that has ended", "customer": "late", "product": "gin", "quantity": 1, "price": 1000 },
+    { "name": "a rule of one customer in another list", "customer": "other", "product": "beer", "quantity": 1, "price": 3 },
+    { "name": "a list based on another list", "customer": "staff", "product": "gin", "quantity": 1, "price": 935 }
+  ]
+}

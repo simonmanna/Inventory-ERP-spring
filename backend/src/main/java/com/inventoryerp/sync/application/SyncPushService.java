@@ -1017,6 +1017,9 @@ public class SyncPushService {
                 Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, stated(payload),
                         () -> pos.checkout(checkout));
                 stampSale(res, device.id(), str(provisional));
+                if ("credit".equals(payload.get("settleMode"))) {
+                    salesOps.reviewCreditSale(stockCtx(device, op), str(payload.get("partnerId")), res);
+                }
                 m.put("id", res.get("invoiceId"));
                 m.put("mapping", mapOf("invoiceId", res.get("invoiceId"), "orderId", res.get("orderId"),
                         "receiptId", res.get("receiptId") == null ? "" : res.get("receiptId")));
@@ -1032,6 +1035,9 @@ public class SyncPushService {
                 Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(
                         () -> pos.settleTab(str(tableId), settle));
                 stampSale(res, device.id(), str(provisional));
+                if ("credit".equals(payload.get("settleMode"))) {
+                    salesOps.reviewCreditSale(stockCtx(device, op), str(payload.get("partnerId")), res);
+                }
                 m.put("id", res.get("invoiceId"));
                 m.put("mapping", mapOf("invoiceId", res.get("invoiceId")));
                 m.put("finalNumbers", mapOf("invoiceNumber", res.get("invoiceNumber") == null ? ""

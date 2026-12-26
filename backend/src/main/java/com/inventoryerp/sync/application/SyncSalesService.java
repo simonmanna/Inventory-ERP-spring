@@ -550,6 +550,27 @@ public class SyncSalesService {
         return diff.multiply(HUNDRED).divide(actual.abs(), 6, RoundingMode.HALF_UP);
     }
 
+    /**
+     * A sale on account made at an offline till that the office has to look at: booked at another price than the till
+     * showed ({@code priceVariance}), or beyond what the customer may owe ({@code creditProblem}).
+     */
+    void reviewCreditSale(SyncStockService.OpContext c, String partnerId, Map<String, Object> sale) {
+        String id = str(sale.get("invoiceId"));
+        String number = str(sale.get("invoiceNumber"));
+        if (sale.get("priceVariance") instanceof Map<?, ?> m) {
+            Map<String, Object> v = PosSql.map(m);
+            BigDecimal till = PosSql.dec(v.get("deviceTotal"));
+            BigDecimal server = PosSql.dec(v.get("serverTotal"));
+            review(PRICE_VARIANCE, c, "pos_invoice", id, number, partnerId, till, server, variancePercent(till, server),
+                    "The offline till showed another total; the customer owes the server's", v);
+        }
+        if (sale.get("creditProblem") instanceof Map<?, ?> m) {
+            Map<String, Object> p = PosSql.map(m);
+            review(OFFLINE_CAP, c, "pos_invoice", id, number, partnerId, PosSql.dec(p.get("limit")),
+                    PosSql.dec(p.get("owed")).add(PosSql.dec(p.get("amount"))), null, str(p.get("reason")), p);
+        }
+    }
+
     private void review(String kind, SyncStockService.OpContext c, String docType, String docId, String number,
             String partnerId, BigDecimal expected, BigDecimal actual, BigDecimal pct, String reason,
             Map<String, Object> details) {
