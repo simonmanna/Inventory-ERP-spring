@@ -1287,7 +1287,9 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - stated rates let through beyond tolerance by a `currency:rate_override` (entity `FxRateOverride`).
 - **Role templates** Bookkeeper, Accountant and Finance Manager (RoleTemplates.FINANCE for new organisations; V827
   for existing ones; existing roles with those names are untouched). V879 adds the opening-balance permissions of
-  ADR-S108 to them (and to Sales Manager) where a company still has them.
+  ADR-S108 to them (and to Sales Manager) where a company still has them; V887_6 adds the lists their
+  forms need: `journal:read` (all three; a new entry had no journal to choose) and `product:read` (Bookkeeper; a bill
+  without its products is not matched to the goods received).
 - **Evidence guards** (V826):
   - `TaxSettlement` cannot be updated or deleted, except being reversed once (`reversedAt`, `reversedBy` and
     `reversalJournalEntryId` set while empty);

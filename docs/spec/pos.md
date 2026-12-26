@@ -85,7 +85,7 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Receipts, kitchen
   peak hours, reservations, table reports and order filters use the company's day. The trading day of till reports
-  still starts at 06:00.
+  still starts at 06:00; since 2026-12-26 it covers refunds, orders and shifts too ("Retail day, end to end").
 
 INV-prod (2026-12-19, approved with the plan): saving a menu recipe or a combo with a stocked product that has
 variants, without naming the variant, is refused: 400 "Choose a variant for <product>" (before, the sale was paid and
@@ -1148,7 +1148,13 @@ No route, DTO or server rule changed. ⚑ = deviation the owner approved on 2026
      are `null` (cash in and out, banking and adjustments stay);
    - `GET /cash-sessions/report/daily`: `salesTotal`, `refundsTotal` and `expectedCash` of an open shift and of the day;
    - `GET /cash-registers/{id}/drawer-balance`: `ledger`, while a shift is open on the register;
-   - a refused bank deposit does not name the cash on hand.
+   - a refused bank deposit does not name the cash on hand;
+   - the money pages (`/accounts/cash-flow`, 2026-12-26): for someone who closes a till (`cash_session:close`) blind,
+     while a shift is open. The list of accounts keeps the drawers of open shifts without `balance`, `todayIn` and
+     `todayOut`; `/overview`, `/activity`, `/report`, `/transactions` and `/{id}/transactions` add up the drawers in many
+     ways and are refused with 403 `This page shows what the open tills hold. …` until every till is closed. The till's
+     own roles do not hold `account:read`; a role that got it as well could read there what the count should be. An
+     accountant, who closes no till, reads the pages as before.
    **Sales totals:** the second switch, "Also hide the sales totals of the open shift" (`capabilities.blindSales`, on by
    default in every mode, no effect without `blindClose`), blanks `grossSales`, `netRevenue`, `taxTotal`, their
    after-refund variants, `salesTotal`, `serviceChargeTotal` and the totals by category in the reconciliation and the X
@@ -1964,6 +1970,83 @@ the credit note of an invoice (the invoice of the office has done so since ADR-S
 stays: its line on the bill, its stock and its cost. A bill on which everything is free is still refused.
 
 Tests: `PosFreeItemIT`.
+
+### Retail day, end to end (2026-12-26, branch `fix/retail-pos-e2e`; awaiting owner approval)
+
+A shop's day followed from the purchase to the financial statements, each step checked against the ledger and the
+stock. No route changed; the new fields are additive. The one migration, V887_6, gives the standard finance roles two
+read rights (`accounting.md`). Deviations from Nest:
+
+1. **Everything a till does belongs to its trading day.** A sale's day starts at 06:00 (`OrgDates.tradingDate`), but
+   refunds, returns without a receipt, orders, handovers and shifts were taken by the calendar. After midnight the
+   evening showed too much, and the next day a loss without a sale. The sales summary, order report, cashier shift
+   summary and shift handovers now take what happened from 06:00 to 06:00, a shift by its `businessDate`
+   (`PosReportsService.tradingRange`). `GET /cash-sessions/report/daily` and the reconciliation of a day pick shifts the
+   same way. On the web, "Today" in the till reports and on the daily cash page is the day the tills are in, and a shift
+   is called old only once that day is over (`tillDay` in `web/src/lib/dates.ts`).
+2. **The daily cash report counts bank deposits.** Expected cash left out what went to the bank while the shift was
+   open, so every deposit looked like missing cash. The figures of the shift itself (X and Z report, close) were right.
+3. **A handed-over shift has its own day.** Nest gives it the day of the shift before (`cash-session.service.ts:474`).
+   A till handed over every day kept the date of the first shift for ever, and its cash was posted on that day.
+4. **Top items after a return.** The item's average price was taken off for a returned unit. It is now what is left of
+   the line that was sold, so the tab agrees with the Sales Report.
+5. **Till against ledger.** A return without a receipt counts on the day its entry is posted (the day of its shift).
+   After midnight both days showed a difference that was none.
+6. **A void in the second its stock is booked** waits for the job, at most 5 seconds, instead of being refused with
+   "Resolve pending stock posting before restocking this return". A job that failed is still refused at once.
+
+7. **The sign-in list says when it could not be loaded.** A till opened while the server started said "No active staff
+   found. Ask a manager to create staff accounts" and stayed that way. It now says that the list could not be loaded, has
+   *Try again*, and asks by itself when the connection is back.
+
+8. **The receipt of a payment in several ways says what was cash.** `amountTendered` is everything handed over,
+   mobile money included, so 50,000 by MTN and 50,000 in cash printed "Cash tendered: UGX 100,000". `GET
+   /pos/receipts/{id}` has `cashTendered` (only when a payment was not cash), and the printed line shows that figure.
+   A posted sale that is not (fully) paid prints *Balance due*; the paper of a credit sale made without a connection
+   said nothing about it and read like a proof of payment, it now says *On credit, not paid yet*.
+9. **A parked sale of the other till says so before money is taken.** `GET /pos/orders/open` rows have `cashSessionId`
+   and `registerName`. The list of parked sales marks the ones of another till, and a tap on one tells where to open it
+   instead of loading it: the payment was refused only at the end ("This order belongs to a different register
+   session"). Who may be paid where is unchanged.
+10. **The shift report adds up.** `totals.unpaidTotal` is what the sales of the shift still owe (sold on credit) and
+    `totals.olderDebtsPaid` the money taken in it for sales of earlier shifts; each is absent when it is zero, and null
+    for a cashier who counts blind. Payment modes + unpaid - paid on older sales = net sales after refunds. The X and Z
+    report and the printed closing summary show both.
+11. **The closing and the handover window show their message.** A refusal ("give a reason for the difference", "enter
+    what the provider shows") stood below the visible part of the window, so the button seemed to do nothing. The closing
+    window scrolls to it; at the handover it stands above the buttons, outside the part that scrolls.
+12. **The day's cash page names the cashiers and counts each till once.** `GET /cash-sessions/history` rows have
+    `cashierName`, the shifts of `GET /cash-sessions/report/daily` `cashRegisterId`. The page adds up the opening cash
+    of each till's first shift and the expected cash of its last one (`dayCash`); the sum over all shifts, which
+    `totals` still is, counts the same notes again after every handover.
+13. **The dashboard uses the day of the tills too.** Its point-of-sale tiles stood at zero after midnight, and "Month"
+    compared with one day too many in the afternoon.
+14. **An item with sizes sells without a connection.** The window to choose the size said "No variants". A registered
+    till now offers the sizes and prices it has synced (`variantsFromRows`); another browser says that they could not be
+    loaded.
+15. **The cash register page of a cashier** shows the figures of their own shift. It asked for the money accounts, which a
+    cashier may not read, and answered with an error and "No cash accounts yet".
+16. **Typing an item's name brings the items back** while the list of parked sales is open. The list covered them, so the
+    search seemed to find nothing.
+17. **Who reviews a difference reads the cashier's reason** below the review mark of the shift. It stood only in the
+    question that follows *Approve*, not when rejecting and not in the list.
+18. **The list of parked sales is asked for when it is opened.** It came from the till's counter, up to ten seconds old, so
+    a sale parked a moment ago stood there with the amount of its first item.
+19. **"Prices changed while this sale was parked"** is said only when the shop changed them. A price the cashier set by
+    hand, or the own prices of a customer added after calling the sale back, brought the same message.
+
+A page that is loaded again asks the server again (`web/src/boot.tsx`). What the device keeps for 30 seconds
+(`staleTime`) outlives a reload, so somebody who reloaded a bill to see whether it was posted still read *draft*.
+
+The reports of sold lines (Items Report, Item Sales, by group, by cashier) still count goods that were brought back;
+they say so now. The Sales Report says that returns without a receipt are in Daily Sales.
+
+Not changed: the sales reports of the office and the ledger go by the calendar day of each sale and refund. A shop that
+sells after midnight therefore sees another figure for a single day there than in the till reports; the reports page
+says when a day at the till begins.
+
+Tests: `PosShopEveningIT` (6), `PosRetailShopDayIT` (receipt, parked sales, shift report), `PosBlindCloseAndLedgerReportIT`
+(money pages); web `dates`, `bill-text`, `currency-drawers`, `day-cash`, `pos-ops`, `payment-accounts-panel`.
 
 ## Status
 

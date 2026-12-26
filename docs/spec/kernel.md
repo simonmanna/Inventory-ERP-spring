@@ -217,6 +217,41 @@ IPR Phase 4 (2026-11-27, awaiting owner approval; evidence `docs/audits/ipr-evid
   `documents.DocumentPermissionCatalog`). `GET /auth/permissions` appends groups `document_<type>`,
   `documents_<category>_category` and `documents_any_type` (school types accepted but not offered).
 
+### Emails of users (2026-12-26, branch `fix/retail-pos-e2e`; awaiting owner approval)
+
+Nest compares emails letter by letter. Here one address is one person, whatever the capitals:
+
+- Sign-in, password reset, company switch and approval by a manager's email find `Anna@shop.com` for `anna@shop.com`
+  too (`UserAccounts.byEmail`). Two accounts made earlier that differ in capitals only each keep their own spelling.
+- `POST /users`, `PATCH /users/:id` and `POST /organizations/users/invite` refuse such a second account with the message
+  they had. The email is stored as it was typed.
+- A removed user can be entered again. The email is unique in the company and stayed with the removed row, so the
+  request ended in "This operation conflicts with one that was just completed". The removed row now gives the address up
+  (`removed-<first 8 of the id>-<email>`, with an audit entry); the new user is a new row, the history stays with the
+  old one.
+
+Tests: `UserEmailIT` (3).
+
+### A locked till PIN (2026-12-26, branch `fix/retail-pos-e2e`; awaiting owner approval)
+
+Ten wrong PINs lock the PIN of that person for 15 minutes. Nest counted them on the user, so the staff list said "Locked"
+and a new PIN or Unlock ended it. Since V442 they are counted in `CredentialThrottle` and both were lost: the list said
+"Active" without an Unlock button, and a new PIN was refused until the 15 minutes were over, although the window for it
+says that the lock is cleared. `lockedUntil` of `GET /users` and `GET /users/:id` is now the later of the login lock and
+the PIN lock, and `POST /users/:id/pin` clears the wrong tries.
+
+The sign-in list of the till shows the last name too when two people share a first name, and the staff list always does.
+
+Tests: `PinLockIT`, `staff-name.test.ts`.
+
+### First number of a new series (2026-12-26, branch `fix/retail-pos-e2e`)
+
+Yearly numbers (`journal:GEN:2027`, `invoice:2027`, `payment:2027`, …) get their Postgres sequence with the first document
+of the year. When several requests took that first number together, one of them could fail with "relation seq_… does not
+exist" and was rolled back, about once in 2,300 tries (the `Acc0IdempotencyIT` [P1-d] flake of the CI).
+`SequenceService` now lets one request at a time create a series, under an advisory lock on its name. Test:
+`KernelIT.firstNumbersOfANewSeriesAtOnce`.
+
 ### Company time zone (ADR-S105)
 
 Nest cuts days by the host's clock or by UTC. Here `Organization.timezone` cuts every business day

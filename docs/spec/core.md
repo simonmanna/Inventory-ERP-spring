@@ -75,6 +75,19 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+**A product's own barcode on the product page** (2026-12-26, for the shops that scan):
+
+- `POST /products` and `PATCH /products/:id` accept `barcode` (at most 64 characters; blanks around it go, an empty one
+  or `null` clears it, left out it stays). Before, a single piece could get its code only from the CSV / Excel import or
+  an engineering change; the page had codes for packs only.
+- One code names one thing: a code that another product (also an inactive or deleted one), a size or a pack carries is
+  refused with 409 `Barcode <code> is already used by product <code> <name>`, plus `, which is inactive` for one that is
+  switched off.
+  This holds for the page. The CSV / Excel import and the sync go on as before: in one file a new product may take over
+  the code of a size or pack whose product a later row switches off.
+- The page keeps the Enter that a scanner sends after the code from saving the half-filled form.
+- Test `ProductBarcodeIT`.
+
 Approved by the owner 2026-11-17 (inventory and procurement readiness blockers,
 [audit](../audits/2026-11-17-inventory-procurement-readiness.md)):
 
