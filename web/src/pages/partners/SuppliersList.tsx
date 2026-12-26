@@ -1,3 +1,4 @@
+import { supplierBalancesKey } from './balance-keys';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -125,7 +126,7 @@ export function SuppliersList() {
     retry: false,
   });
   const balances = useQuery({
-    queryKey: ['supplier-balances', ids],
+    queryKey: supplierBalancesKey(ids),
     queryFn: async () => (await api.get<SupplierBalance[]>('/procurement/suppliers/balances', { params: { ids } })).data,
     enabled: canFinance && ids.length > 0,
     retry: false,
