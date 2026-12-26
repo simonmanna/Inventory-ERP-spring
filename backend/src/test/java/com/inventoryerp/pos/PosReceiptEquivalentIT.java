@@ -61,6 +61,32 @@ class PosReceiptEquivalentIT extends PosTillCurrencyFixtures {
     }
 
     @Test
+    @DisplayName("a phone gets the currency and its rate with every settings pull, and an empty row when there is none")
+    void whatAPhoneGets() {
+        Till t = till();
+        String device = okAs(t.b(), 201, "POST", "/sync/devices/register", Map.of("name", "Phone", "platform", "android"))
+                .get("deviceToken").asString();
+        assertThat(pulled(device).isEmpty()).isTrue();
+        choose(t, t.usd());
+        JsonNode value = pulled(device);
+        assertThat(value.get("currency").asString()).isEqualTo(t.usd());
+        assertThat(value.get("rate").asDouble()).isEqualTo(4500);
+        assertThat(value.get("decimals").asInt()).isEqualTo(2);
+        choose(t, "");
+        assertThat(pulled(device).isEmpty()).isTrue();
+    }
+
+    /** The value of the one row a phone is sent. */
+    JsonNode pulled(String device) {
+        Res r = call("GET", "/sync/pull?scopes=settings", null, Map.of("X-Device-Token", device));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+        List<JsonNode> rows = r.body().get("data").get("settings").valueStream()
+                .filter(x -> "pos.receiptEquivalent".equals(x.get("key").asString())).toList();
+        assertThat(rows).hasSize(1);
+        return rows.getFirst().get("value");
+    }
+
+    @Test
     @DisplayName("a reprint keeps the rate of the sale; the next sale has the new one")
     void theRateOfTheSale() {
         Till t = till();

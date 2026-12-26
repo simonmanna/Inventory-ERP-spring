@@ -82,7 +82,7 @@ public class ReceiptEquivalent {
     }
 
     /** What a till that prints by itself needs, kept on the device with the head and foot; {@code null}: print none. */
-    Map<String, Object> forTill() {
+    public Map<String, Object> forTill() {
         Rate r = at(Instant.now());
         return r == null ? null : Obj.of("currency", r.currency(), "rate", PosSql.js(r.rate()), "decimals", r.decimals());
     }

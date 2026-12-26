@@ -89,8 +89,10 @@ Receipts" (`PUT /settings/company` `receiptCurrencyCode`, `""` = none, absent = 
 the total: `In USD (at 4,500):   USD 22.22`. The rate is the one at which the tills take the currency (ADR-S106), else the
 company's exchange rate for sales; without either no row is printed. A sale keeps the rate of its own time, also on a
 reprint; an open order uses the rate of now. `GET /pos/settings` → `receipt.equivalent` gives a web till what it needs to
-print the row itself. The figure is information only: nothing is stored or posted. The Android till's own printout does
-not have the row yet. Tests: `PosReceiptEquivalentIT`, `bill-text.test.ts`.
+print the row itself. The figure is information only: nothing is stored or posted. The Android till
+prints the same row: the `settings` pull carries `pos.receiptEquivalent` (`{currency, rate, decimals}`, `{}` = none), and a
+sale keeps it on the phone (Room version 18, `local_sales.secondCurrencyJson`), so a reprint says the same. Tests:
+`PosReceiptEquivalentIT`, `bill-text.test.ts`, `EscPosTest`, `ReceiptEquivalentSaleTest`.
 
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Receipts, kitchen
   peak hours, reservations, table reports and order filters use the company's day. The trading day of till reports

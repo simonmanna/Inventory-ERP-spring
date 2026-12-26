@@ -97,6 +97,8 @@ class SaleRepository @Inject constructor(
         val rounding: Double = 0.0,
         /** ADR-S106: the change as it is handed back, when another currency is part of the sale; else empty. */
         val changeLegs: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
+        /** The second currency of the receipt; null: the company has none. */
+        val equivalent: ReceiptEquivalent? = null,
     )
 
     private val json = Json { encodeDefaults = false }
@@ -281,6 +283,9 @@ class SaleRepository @Inject constructor(
             put("clientId", localId)
         }
 
+        val secondCurrencyJson = settingsDao.byKey(ReceiptEquivalent.KEY)?.valueJson
+        val equivalent = ReceiptEquivalent.parse(secondCurrencyJson)
+
         // Android review A1 (H5): the sale, its stock movements and its outbox op commit together, so a crash can
         // never leave a sale that never syncs, or stock that moved without a sale.
         db.withTransaction {
@@ -299,6 +304,7 @@ class SaleRepository @Inject constructor(
                     tendersJson = json.encodeToString(JsonArray.serializer(), pay.ownTenders),
                     changeJson = pay.ownChange?.let { json.encodeToString(JsonArray.serializer(), it) },
                     roundingAmount = pay.rounding,
+                    secondCurrencyJson = secondCurrencyJson.takeIf { equivalent != null },
                     linesJson = json.encodeToString(JsonArray.serializer(), ownLines(lines, transactionDiscountPercent)),
                     syncStatus = "queued",
                     serverInvoiceId = null,
@@ -369,6 +375,7 @@ class SaleRepository @Inject constructor(
             tip = tip,
             rounding = pay.rounding ?: 0.0,
             changeLegs = pay.changeLegs,
+            equivalent = equivalent,
         )
     }
 

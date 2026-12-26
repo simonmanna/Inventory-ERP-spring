@@ -133,8 +133,21 @@ public class SyncPullService {
     /** Key of the synthetic settings row carrying how cash is rounded, so a till takes what the server will invoice. */
     static final String CASH_ROUNDING_KEY = "pos.cashRounding";
 
+    /**
+     * Key of the synthetic settings row carrying the second currency of the total on receipts, with its rate; an empty
+     * object when the company has none.
+     */
+    static final String RECEIPT_EQUIVALENT_KEY = "pos.receiptEquivalent";
+
+    private com.inventoryerp.pos.application.ReceiptEquivalent receiptEquivalent;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReceiptEquivalent(com.inventoryerp.pos.application.ReceiptEquivalent receiptEquivalent) {
+        this.receiptEquivalent = receiptEquivalent;
+    }
+
     private static final Set<String> SYNTHETIC_KEYS = Set.of(SERVICE_CHARGE_KEY, CAPABILITIES_KEY, TILL_CURRENCIES_KEY,
-            CASH_ROUNDING_KEY);
+            CASH_ROUNDING_KEY, RECEIPT_EQUIVALENT_KEY);
 
     private static String org() {
         return TenantContext.organizationId();
@@ -370,6 +383,10 @@ public class SyncPullService {
             com.inventoryerp.pos.application.RetailSettings.CashRounding cash = posSettings.retail().cashRounding();
             out.add(syntheticSetting(CASH_ROUNDING_KEY, Obj.of("increment", PosSql.js(cash.increment()), "mode",
                     cash.mode(), "appliesTo", cash.appliesTo())));
+            if (receiptEquivalent != null) {
+                Map<String, Object> second = receiptEquivalent.forTill();
+                out.add(syntheticSetting(RECEIPT_EQUIVALENT_KEY, second == null ? Map.of() : second));
+            }
             if (tillCurrencies != null) {
                 Map<String, Object> currencies = tillCurrencies.forDevice();
                 currencies.put("rateOldAfterHours", posSettings.multiCurrency().rateOldAfterHours());

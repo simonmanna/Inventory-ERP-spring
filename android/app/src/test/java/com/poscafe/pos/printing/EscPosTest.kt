@@ -1,6 +1,7 @@
 package com.poscafe.pos.printing
 
 import com.poscafe.pos.data.repo.CartEngine
+import com.poscafe.pos.data.repo.ReceiptEquivalent
 import com.poscafe.pos.data.repo.SaleRepository
 import com.poscafe.pos.data.repo.TillCurrencyEngine.ChangeLeg
 import com.poscafe.pos.data.repo.TillPayment
@@ -101,6 +102,7 @@ class EscPosTest {
         tenders: List<SaleRepository.Tender>,
         change: List<ChangeLeg> = emptyList(),
         tip: SaleRepository.Tip? = null,
+        equivalent: ReceiptEquivalent? = null,
     ): List<String> {
         val t = Captured()
         val line = CartEngine.CartLine(lineId = "l1", name = "Soda", quantity = 1.0, baseUnitPrice = price)
@@ -108,7 +110,7 @@ class EscPosTest {
         runBlocking {
             ReceiptPrinter(t).printReceipt(
                 target = PrinterTarget.Tcp("10.0.0.9"), header = listOf("SHOP"), lines = listOf(line), tenders = tenders, cashierName = "Ann",
-                sale = SaleRepository.CompletedSale("s1", "D1-000001", totals, Instant.EPOCH, tip = tip, rounding = rounding, changeLegs = change),
+                sale = SaleRepository.CompletedSale("s1", "D1-000001", totals, Instant.EPOCH, tip = tip, rounding = rounding, changeLegs = change, equivalent = equivalent),
                 offline = false,
             )
         }
@@ -116,6 +118,19 @@ class EscPosTest {
         val from = lines.indexOfFirst { it.startsWith("Tax") }
         return lines.subList(from + 1, lines.indexOfLast { it.startsWith("---") })
             .map { it.trimEnd().replace(Regex("(\\S) {2,}(\\S)"), "$1|$2") }
+    }
+
+    @Test
+    fun `the total is repeated in the second currency the server sent, and only then`() {
+        val paid = listOf(SaleRepository.Tender("cash", 100000.0))
+        fun paper(valueJson: String?, price: Double = 100000.0) = money(price, 0.0, paid, equivalent = ReceiptEquivalent.parse(valueJson))
+        val usd = """{"currency":"USD","rate":4500,"decimals":2}"""
+        assertEquals(listOf("TOTAL|100,000", "In USD (at 4,500)|USD 22.22"), paper(usd).take(2))
+        assertEquals("In USD (at 4,000.5)|USD 1,249.84", paper("""{"currency":"USD","rate":4000.5,"decimals":2}""", 5000000.0)[1])
+        for (none in listOf(null, "null", "{}", """{"currency":"USD","rate":0}""", "no json")) {
+            assertTrue("$none", paper(none).none { "USD" in it })
+        }
+        assertTrue("less than a cent", paper(usd, 10.0).none { "USD" in it })
     }
 
     private fun dollars(amount: String, value: Double, rate: String) =

@@ -34,6 +34,7 @@ import com.poscafe.pos.data.local.entity.LocalSaleEntity
 import com.poscafe.pos.data.repo.AuthRepository
 import com.poscafe.pos.data.repo.CartEngine
 import com.poscafe.pos.data.repo.RefundRepository
+import com.poscafe.pos.data.repo.ReceiptEquivalent
 import com.poscafe.pos.data.repo.SaleRepository
 import com.poscafe.pos.data.repo.TillCurrencyEngine
 import com.poscafe.pos.data.repo.TillPayment
@@ -215,6 +216,7 @@ class OrdersViewModel @Inject constructor(
                 rounding = sale.roundingAmount ?: 0.0,
                 changeLegs = parsed.change,
                 tip = TillPayment.tipOf(parsed.tenders),
+                equivalent = ReceiptEquivalent.parse(sale.secondCurrencyJson),
             )
             runCatching {
                 printer.printReceipt(

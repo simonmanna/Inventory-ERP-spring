@@ -67,6 +67,7 @@ class ReceiptPrinter @Inject constructor(private val transport: PrinterTransport
         // ADR-S106: cash is paid in whole steps; what that adds or takes off has its own line, so the column adds up.
         if (kotlin.math.abs(sale.rounding) >= SHOWN) t.pair("Rounding", fmt(sale.rounding))
         t.bold(true).pair("TOTAL", fmt(totals.total)).bold(false)
+        sale.equivalent?.let { e -> e.text(totals.total)?.let { t.pair(e.label, it) } }
         tenders.forEach { p ->
             // Money in another currency as on the server's receipt: what was handed over, the rate, what it counted for.
             if (p.currency != null && p.tenderAmount != null) t.pair("  ${inCurrency(p.tenderAmount, p.currency, p.rate)}", fmt(p.amount))
