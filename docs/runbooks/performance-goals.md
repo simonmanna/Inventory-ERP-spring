@@ -44,6 +44,7 @@ sets it up in a company afterwards. The release also makes the time zone of a co
    | `SELECT o.code, z.zone, z.today FROM bi.company_zones z JOIN "Organization" o ON o.id = z."organizationId"` | zone and date of every company |
    | Menu of an administrator | Performance & Goals, HR → Teams |
    | Menu of everybody else | unchanged, until a role gets a permission |
+   | Performance → Setup → Permissions | Administrator: everything. Every other role: nothing |
    | The job, 20 minutes past the hour | no line "performance figures failed" or "could not be measured" in the log |
 
 ## 3. Setting up a company
@@ -53,17 +54,21 @@ In this order. Each step needs the one before it.
 1. **People** (HR → Employees): every employee who shall have goals needs a department and a line manager, and a login if
    they are to see them. Every department needs a manager.
 2. **Teams** (HR → Teams): for any department. Sales teams from the CRM are there already.
-3. **Roles**: give `performance:self` to everybody with goals, `performance:manage` to those who prepare them. For the
-   reports also `report_library:read`, which only Administrator and Manager hold from the start. Holders of
-   `performance:read` see every scorecard of the company.
-4. **Approvers** (Performance → Setup → Approvals): for employees and teams it is the manager of the department. For
-   departments and the company nobody is preset: until somebody is chosen, these targets cannot be submitted. The general
-   manager and whoever decides above them must be two people.
-5. **Attendance** (HR → Attendance check list): HR compares the figures with their own count, then confirms the two rules
+3. **Permissions** (Performance → Setup → Permissions): at first administrators may do everything and nobody else anything.
+   Give "Own goals" to everybody with goals and "Manage their own people" to those who prepare them. "See every scorecard"
+   opens those of the whole company. For the reports also `report_library:read` (Staff → Roles), which only Administrator
+   and Manager hold from the start. A change counts at once; the menu of somebody who is signed in follows when they reload
+   the page. Somebody limited to branches keeps only what they own or manage, whatever their role may do.
+4. **Approvers** (Performance → Setup → Who approves): for employees and teams it is the manager of the department, for
+   departments and the company whoever has the permission "Approve everything", at first the administrators. They also stand
+   in where a department has no manager. Choose the general manager and whoever decides above them as soon as it is known.
+5. **Two pairs of eyes**: administrators may approve their own proposals at first. As soon as a second person can approve,
+   untick "Approve their own proposals" for the role Administrator. Until then the history marks such decisions.
+6. **Attendance** (HR → Attendance check list): HR compares the figures with their own count, then confirms the two rules
    (is a day without a record an absence, are shifts used). Attendance and lateness stay closed until then.
-6. **KPIs, ratings, reasons, limits** (Performance → Setup): the automatic KPIs are there. Add typed-in ones, adjust the
+7. **KPIs, ratings, reasons, limits** (Performance → Setup): the automatic KPIs are there. Add typed-in ones, adjust the
    ratings.
-7. **One pilot month** with one department before everybody starts.
+8. **One pilot month** with one department before everybody starts.
 
 ## 4. Switching it off, going back
 

@@ -38,6 +38,13 @@ data class Job(
     val siteName: String? = null,
     val instructions: String? = null,
     val plannedDate: String? = null,
+    val versionNo: Int = 1,
+    /** What sales asked about the version before this one, who asked, and the rows it is about. */
+    val question: String? = null,
+    val askedBy: String? = null,
+    val askedRows: List<String> = emptyList(),
+    /** The operator's words to it; they go out with the submit. */
+    val answer: String = "",
 ) {
     val title: String get() = linkedCustomer ?: customer
     val place: String get() = siteName ?: site
@@ -63,6 +70,9 @@ data class Job(
             if (t.toCheck > 0) add(UNCHECKED)
         }
     }
+
+    /** The notes with the answer to a question, for when the job goes on as another one. */
+    val notesWithAnswer: String get() = listOf(notes, answer).filter { it.isNotBlank() }.joinToString("\n")
 
     fun request(): Map<String, JsonElement> = buildJsonObject {
         put("prospectName", customer.trim().ifEmpty { null })
@@ -148,6 +158,14 @@ data class Job(
                 siteName = sheet.text("siteName"),
                 instructions = sheet.text("instructions"),
                 plannedDate = sheet.text("plannedDate")?.take(10),
+                versionNo = v.int("versionNo") ?: 1,
+                question = v.text("correctionReason")?.takeIf { v.text("askedById") != null },
+                askedBy = v.text("askedByName"),
+                askedRows = v.list("askedRows").map { r ->
+                    val size = "\u2066${number(r, "sideA")} × ${number(r, "sideB")} · ${r.int("pieces")}\u2069"
+                    "${r.text("group").orEmpty()} ${r.int("row")}: $size" + r.text("label")?.let { " · $it" }.orEmpty()
+                },
+                answer = v.text("answer").orEmpty(),
             )
         }
 

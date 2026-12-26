@@ -143,6 +143,7 @@ const BudgetsPage = lazy(() => import('@/pages/accounting/budgets').then((m) => 
 const BudgetDetailPage = lazy(() => import('@/pages/accounting/budget-detail').then((m) => ({ default: m.BudgetDetailPage })));
 const OpeningBalancesPage = lazy(() => import('@/pages/accounting/opening-balances').then((m) => ({ default: m.OpeningBalancesPage })));
 const OpeningBalanceEntryPage = lazy(() => import('@/pages/accounting/opening-balance-entry').then((m) => ({ default: m.OpeningBalanceEntryPage })));
+const QuickbooksImportPage = lazy(() => import('@/pages/accounting/quickbooks').then((m) => ({ default: m.QuickbooksImportPage })));
 const TaxReportPage = lazy(() => import('@/pages/accounting/tax-report').then((m) => ({ default: m.TaxReportPage })));
 const FxTreasuryPage = lazy(() => import('@/pages/accounting/fx-treasury'));
 const FxReportPage = lazy(() => import('@/pages/accounting/fx-report'));
@@ -483,6 +484,7 @@ const appRoutes = (
             <Route path="/budgets/:id" element={<RequirePermission permission={PERMISSIONS.budget.read}><BudgetDetailPage /></RequirePermission>} />
             <Route path="/opening-balances" element={<RequirePermission permission={OPENING_ENTRY_PERMISSIONS}><OpeningBalancesPage /></RequirePermission>} />
             <Route path="/opening-balances/:id" element={<RequirePermission permission={OPENING_ENTRY_PERMISSIONS}><OpeningBalanceEntryPage /></RequirePermission>} />
+            <Route path="/quickbooks-import" element={<RequirePermission permission={PERMISSIONS.account.create}><QuickbooksImportPage /></RequirePermission>} />
             <Route path="/tax-report" element={<RequirePermission permission={PERMISSIONS.report.accounting}><TaxReportPage /></RequirePermission>} />
             <Route path="/reports/sales-analysis" element={<RequirePermission permission={PERMISSIONS.report.ar}><SalesAnalysisPage /></RequirePermission>} />
             <Route path="/reports/branches" element={<RequirePermission permission={PERMISSIONS.report.accounting}><BranchPerformancePage /></RequirePermission>} />

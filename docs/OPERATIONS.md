@@ -167,9 +167,19 @@ while the server is reachable.
   ```
 
   The site's nginx configuration is one snippet included by two `server` blocks (`listen 80` and `listen 443 ssl`),
-  so the two listeners cannot drift. Keep http as it is (no redirect, no HSTS) while clients still use the http
-  address: the Android app, share links (`APP_PUBLIC_WEB_URL`) and the embedded dashboards (`SUPERSET_PUBLIC_URL`).
-  A dashboard served over http does not show inside an https page.
+  so the two listeners cannot drift.
+
+  **Pages on https, `/api/` also on http** (this server since 2026-12-23): the installed Android app calls `/api/` on
+  the http address, so only the pages move.
+  - The `:80` server answers `location /` with `return 302 https://$host$request_uri;` and keeps `/api/`,
+    `/downloads/`, the ACME path and the static files. 302 and no HSTS: no browser remembers it, there is a way back.
+  - A dashboard served over http does not show inside an https page. Serve the Superset port with the same certificate
+    (`listen 8088 ssl;` and `error_page 497 =302 https://$host:8088$request_uri;` for old links), and use the https
+    address in `SUPERSET_PUBLIC_URL`, `SUPERSET_FRAME_ANCESTORS` and the allowed domains of the embedded dashboards
+    (`SUPERSET_EMBED_ALLOWED_DOMAINS` of `tools/superset-provision`).
+  - Share links: `APP_PUBLIC_WEB_URL` with the https address. Old links are sent on.
+  - For the browser https is another site: everybody signs in again and each till chooses its register again. Sales
+    that still wait in the offline queue of a till must be sent before the switch.
 - **API settings:** none. The web app calls the API on its own origin, and nginx passes `X-Forwarded-Proto`
   (`SERVER_FORWARD_HEADERS_STRATEGY=native`), so `CORS_ORIGINS` stays unset.
 - **Renewal:** certbot's timer (`snap.certbot.renew.timer`, twice a day) renews and reloads nginx. A short-lived

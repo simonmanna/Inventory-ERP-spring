@@ -1497,6 +1497,7 @@ set the customer, site or opportunity (403).
 | POST, PUT `/{id}` | write | the client may send the `id`; PUT sends `revision` |
 | POST `/{id}/skirting-preview` | write | `{rowIds, width}`; stores nothing |
 | POST `/{id}/submit`, `/correct`, `/discard-correction`, `/cancel` | write | `correct` and `cancel` need a `reason` |
+| POST `/{id}/send-back` | quote | `{revision, question, rowIds?}`: a new draft version with `askedByName`, `askedRows`; the question is its `correctionReason` |
 | POST `/{id}/photos`, DELETE `/{id}/photos/{photoId}` | write | multipart `file` |
 | POST `/{id}/assign` | assign | `technicianId`, `salespersonId` |
 | POST `/{id}/customer`, GET `/{id}/customer-matches` | quote | possible matches by phone and name; nothing is linked by itself |
@@ -1506,6 +1507,10 @@ set the customer, site or opportunity (403).
   number of pieces is `inferred` 1 and must be confirmed.
 - **Checks.** `unusual_width` (1.5 times off the middle width of its group, rows with a note left out), `very_long` (over
   3.5 m), `very_narrow` (under 5 cm), `repeated`. Each is accepted by a person before submitting.
+- **Questions (V887_4).** `sentBack` on a sheet: a question is open. `submit` then takes `answer`; without an answer, a changed row
+  or a new photo it is a 400. `/discard-correction` of a question is a 403 for whoever only measures.
+- **Notifications.** In-app, category `sales_measurement`, `payload.href` to the sheet; ADR points 20 and 21.
+- **Time to quote.** `firstSubmittedAt` and `firstQuotedAt` on the list and the sheet.
 - **409 answers.** An old `revision`; `code: ALREADY_QUOTED` with `quotations` when a live quotation exists and
   `alternative` and `alternativeName` are missing; `code: MEASUREMENTS_REMOVED` when a quotation is saved with another
   customer or site and without `removeMeasurements`.
@@ -1517,7 +1522,7 @@ set the customer, site or opportunity (403).
 - **Saved lines without a size.** A saved quotation or order line of a product sold by size that has a plain quantity keeps it.
   The editors used to fill in the product's default size on opening, which replaced the quantity.
 
-Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`.
+Tests: `MeasurementTextParserTest`, `SalesMeasurementIT`, `measurement-math.test.ts`, `quote-time.test.ts`.
 
 ### Phones of field operators (V887_3)
 

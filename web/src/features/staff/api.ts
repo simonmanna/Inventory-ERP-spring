@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { api, ownPermissions } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import type {
   CreateRoleInput,
@@ -13,6 +13,15 @@ import type {
   UserSummary,
 } from './types';
 import { tx } from '@/lib/i18n/tx';
+import { useAuthStore } from '@/stores/auth.store';
+
+/** A role or a login changed: the list, what Performance setup says about who may do what, and the caller's own rights. */
+async function accessChanged(qc: QueryClient, list: 'roles' | 'users') {
+  qc.invalidateQueries({ queryKey: ['staff', list] });
+  qc.invalidateQueries({ queryKey: ['performance'] });
+  const own = await ownPermissions();
+  if (own) useAuthStore.getState().setPermissions(own);
+}
 
 // ============================================================================
 // Permission catalog
@@ -51,7 +60,7 @@ export function useCreateRole() {
     mutationFn: async (input: CreateRoleInput) =>
       (await api.post<Role>('/roles', input)).data,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['staff', 'roles'] });
+      void accessChanged(qc, 'roles');
       notify.success(tx('Role created'));
     },
     onError: (e: any) =>
@@ -65,7 +74,7 @@ export function useUpdateRole() {
     mutationFn: async ({ id, input }: { id: string; input: UpdateRoleInput }) =>
       (await api.patch<Role>(`/roles/${id}`, input)).data,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['staff', 'roles'] });
+      void accessChanged(qc, 'roles');
       notify.success(tx('Role updated'));
     },
     onError: (e: any) =>
@@ -78,7 +87,7 @@ export function useDeleteRole() {
   return useMutation({
     mutationFn: async (id: string) => api.delete(`/roles/${id}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['staff', 'roles'] });
+      void accessChanged(qc, 'roles');
       notify.success(tx('Role deleted'));
     },
     onError: (e: any) =>
@@ -119,7 +128,7 @@ export function useCreateUser() {
     mutationFn: async (input: CreateUserInput) =>
       (await api.post<UserSummary>('/users', input)).data,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['staff', 'users'] });
+      void accessChanged(qc, 'users');
       notify.success(tx('User created'));
     },
     onError: (e: any) =>
@@ -133,7 +142,7 @@ export function useUpdateUser() {
     mutationFn: async ({ id, input }: { id: string; input: UpdateUserInput }) =>
       (await api.patch<UserSummary>(`/users/${id}`, input)).data,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['staff', 'users'] });
+      void accessChanged(qc, 'users');
       notify.success(tx('User updated'));
     },
     onError: (e: any) =>
@@ -146,7 +155,7 @@ export function useDeleteUser() {
   return useMutation({
     mutationFn: async (id: string) => api.delete(`/users/${id}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['staff', 'users'] });
+      void accessChanged(qc, 'users');
       notify.success(tx('User deleted'));
     },
     onError: (e: any) =>

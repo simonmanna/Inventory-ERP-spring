@@ -1,6 +1,7 @@
 package com.inventoryerp.field
 
 import com.inventoryerp.field.data.KeyWrap
+import com.inventoryerp.field.data.Measure
 import com.inventoryerp.field.data.flag
 import com.inventoryerp.field.data.int
 import com.inventoryerp.field.data.json
@@ -24,7 +25,14 @@ class FakeErp : Dispatcher() {
     val web = MockWebServer().also { it.dispatcher = this; it.start() }
     val url: String get() = web.url("/api/v1").toString()
 
-    class Sheet(var number: String, var revision: Int, var status: String, var body: JsonObject, val created: JsonObject, var technician: String?, val photos: MutableSet<Int> = mutableSetOf())
+    class Sheet(var number: String, var revision: Int, var status: String, var body: JsonObject, val created: JsonObject, var technician: String?, val photos: MutableSet<Int> = mutableSetOf()) {
+        var version = 1
+        var reason: String? = null
+        var asked = false
+        var answer: String? = null
+        var quoted = false
+        var creator: String? = null
+    }
 
     val sheets = linkedMapOf<String, Sheet>()
     val asked = mutableListOf<String>()
@@ -48,6 +56,9 @@ class FakeErp : Dispatcher() {
         it.revision++
         it.body = JsonObject(it.body + ("stone" to JsonPrimitive(stone)))
     }
+
+    /** Sales asks: a new draft version, the sent one stays. */
+    fun officeAsks(id: String, question: String) = sheets[id]!!.let { it.revision++; it.version++; it.status = "draft"; it.reason = question; it.asked = true }
 
     private fun answer(status: Int, body: JsonElement) = MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json").setBody(body.toString())
     private fun no(status: Int, message: String, code: String? = null) = answer(status, buildJsonObject {
@@ -111,26 +122,41 @@ class FakeErp : Dispatcher() {
         }
         val s = sheets[id]?.takeIf { it.technician == user || it.technician == null } ?: return no(404, "Measurement sheet not found")
         if (request.method == "GET") return answer(200, view(id, s))
+        if (rest.endsWith("/correct")) {
+            if (s.status != "submitted" || body.int("revision") != s.revision) return no(409, "Somebody changed this sheet")
+            s.revision++; s.version++; s.status = "draft"; s.reason = body.text("reason"); s.asked = false
+            return answer(200, view(id, s))
+        }
         if (s.status != "draft") return no(409, "This sheet was sent")
         if (rest.endsWith("/photos")) { s.photos += bytes.size; return answer(201, view(id, s)) }
         if (body.int("revision") != s.revision) return no(409, "Somebody changed this sheet")
         if (rest.endsWith("/submit")) {
             if (s.body.list("groups").any { g -> g.list("rows").any { it.text("piecesSource") == "inferred" || it.flag("bad") } }) return no(400, "Confirm the counts")
             s.status = "submitted"
+            if (s.asked) s.answer = body.text("answer")
         } else s.body = body
         s.revision++
         return answer(200, view(id, s))
     }
 
+    /** What a person accepted stays accepted, also in the next version. */
+    private fun accepted(r: JsonObject): JsonObject = if (!r.flag("acknowledged")) r else JsonObject(
+        r + ("acknowledgedAt" to JsonPrimitive("2026-12-25T10:00:00Z")) +
+            ("warnings" to JsonArray(listOf(Measure.UNUSUAL_WIDTH, Measure.VERY_LONG, Measure.VERY_NARROW, Measure.REPEATED).map { JsonPrimitive(it) })),
+    )
+
     /** Like the server: rows get ids of their own on every save. */
     fun view(id: String, s: Sheet, full: Boolean = true) = buildJsonObject {
         listOf("prospectName", "prospectPhone", "siteText", "stone", "notes").forEach { put(it, s.body[it] ?: JsonPrimitive(null as String?)) }
-        put("id", id); put("number", s.number); put("revision", s.revision); put("status", s.status); put("quoted", false)
-        put("technicianId", s.technician); put("createdById", user)
+        put("id", id); put("number", s.number); put("revision", s.revision); put("status", s.status); put("quoted", s.quoted); put("versionNo", s.version)
+        put("sentBack", s.asked && s.status == "draft")
+        put("technicianId", s.technician); put("createdById", s.creator ?: user)
         if (full) put("version", buildJsonObject {
-            put("unit", s.body.text("unit"))
+            put("unit", s.body.text("unit")); put("versionNo", s.version); put("correctionReason", s.reason); put("answer", s.answer)
+            put("askedById", if (s.asked) "s1" else null); put("askedByName", if (s.asked) "Seller" else null)
+            put("askedRows", if (s.asked) json.parseToJsonElement("""[{"group":"Steps","row":1,"sideA":1.87,"sideB":0.44,"pieces":5,"label":null}]""") else JsonArray(emptyList()))
             put("groups", JsonArray(s.body.list("groups").mapIndexed { i, g ->
-                JsonObject(g + ("id" to JsonPrimitive("$id-g$i-${s.revision}")) + ("rows" to JsonArray(g.list("rows").mapIndexed { j, r -> JsonObject(r + ("id" to JsonPrimitive("$id-$i-$j-${s.revision}"))) })))
+                JsonObject(g + ("id" to JsonPrimitive("$id-g$i-${s.revision}")) + ("rows" to JsonArray(g.list("rows").mapIndexed { j, r -> JsonObject(accepted(r) + ("id" to JsonPrimitive("$id-$i-$j-${s.revision}"))) })))
             }))
         })
     }

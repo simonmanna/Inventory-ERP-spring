@@ -5,6 +5,8 @@
     <string name="add_group">ቡድን አክል</string>
     <string name="add_skirting">ስከርቲንግ አክል</string>
     <string name="all_right">ሁሉም ቁጥሮች ትክክል ናቸው</string>
+    <string name="answer">መልስ</string>
+    <string name="answer_hint">ልኬቶቹን ያርሙ፣ ፎቶ ይጨምሩ ወይም መልስ ይጻፉ። ከዚያ ይላኩ።</string>
     <string name="back">ተመለስ</string>
     <string name="blocked">ቢሮው ይህን ስልክ አግዶታል። ቢሮው እስኪወስን ድረስ በውስጡ ያሉ ልኬቶች ተቆልፈው ይቆያሉ። ስልኩን ከኢንተርኔት ጋር እንደተገናኘ ያቆዩት።</string>
     <string name="blocked_title">ስልኩ ታግዷል</string>
@@ -23,6 +25,9 @@
     <string name="confirm_counts">እዚህ ቁራጮቹን ማንም አልቆጠረም። አንድ ነው?</string>
     <string name="conflict_changed">በሚለኩበት ጊዜ ቢሮው ይህን ሥራ ቀይሯል። ልኬቶችዎ አሁንም እዚህ አሉ፣ አልተላኩም።</string>
     <string name="conflict_gone">ይህ ሥራ ከእንግዲህ የእርስዎ አይደለም። ልኬቶችዎ አሁንም እዚህ አሉ፣ አልተላኩም።</string>
+    <string name="correct">ልኬቶቹን ማረም</string>
+    <string name="correct_ask">እንዲቀይሩት አዲስ ቅጂ ይከፈታል። ቢሮው የላኩትን ያቆያል፣ እያረሙት እንደሆነም ይነገረዋል።</string>
+    <string name="correct_why">ስህተቱ ምን ነበር?</string>
     <string name="count_missing">ቁራጮች አልተቆጠሩም</string>
     <string name="customer_name">የደንበኛ ስም</string>
     <string name="customer_phone">የደንበኛ ስልክ</string>
@@ -56,6 +61,10 @@
     <string name="missing_rows">መጀመሪያ የሆነ ነገር ይለኩ</string>
     <string name="my_jobs">ሥራዎቼ</string>
     <string name="new_job">አዲስ ሥራ</string>
+    <string name="news_cancelled">ቢሮው ይህን ሥራ ሰርዞታል</string>
+    <string name="news_new">የሚለካ አዲስ ሥራ</string>
+    <string name="news_question">ቢሮው ጥያቄ አለው</string>
+    <string name="news_quoted">ለዚህ ሥራ የዋጋ ማቅረቢያ ተዘጋጅቷል</string>
     <string name="next">ቀጣይ</string>
     <string name="no_connection">ከERP ጋር ግንኙነት የለም። ሁሉም ነገር በስልኩ ላይ ይቆያል።</string>
     <string name="no_jobs">እስካሁን ሥራ የለም። ከታች ባለው አዝራር ይጀምሩ።</string>
@@ -64,6 +73,7 @@
     <string name="not_allowed">መለያዎ ልኬቶችን ለመላክ አልተፈቀደለትም። ቢሮውን ይጠይቁ።</string>
     <string name="notes">ማስታወሻ</string>
     <string name="notice_channel">ያለ ኢንተርኔት የቆየ ጊዜ</string>
+    <string name="notice_jobs">ሥራዎችዎ</string>
     <string name="offline_days">ይህ ስልክ በ%d ቀናት ውስጥ ይቆለፋል። ከዚያ በፊት ከኢንተርኔት ጋር ይገናኙ።</string>
     <string name="offline_last_day">ይህ ስልክ በአንድ ቀን ውስጥ ይቆለፋል። ዛሬ ከኢንተርኔት ጋር ይገናኙ።</string>
     <string name="offline_locked">ይህ ስልክ ያለ ኢንተርኔት ብዙ ስለቆየ ተቆልፏል። ምንም አልተሰረዘም። ለመቀጠል ከኢንተርኔት ጋር ይገናኙ።</string>
@@ -72,6 +82,7 @@
     <string name="password">የይለፍ ቃል</string>
     <string name="photos">ፎቶዎች፦ %d</string>
     <string name="pieces">ቁራጮች</string>
+    <string name="question_from">ጥያቄ ከ%s</string>
     <string name="refresh">አድስ</string>
     <string name="replaces">ለ%s የተለካ፤ ቢሮው በዚያ መሃል ቀይሮታል።</string>
     <string name="running_metres">%s ተከታታይ ሜትር</string>
@@ -97,6 +108,7 @@
     <string name="state_decide">የእርስዎ ውሳኔ</string>
     <string name="state_draft">ረቂቅ</string>
     <string name="state_problem">አልተላከም</string>
+    <string name="state_question">ጥያቄ</string>
     <string name="state_quoted">ዋጋ ቀርቧል</string>
     <string name="state_sent">ተልኳል</string>
     <string name="state_to_measure">የሚለካ</string>

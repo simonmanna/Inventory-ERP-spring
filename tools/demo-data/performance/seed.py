@@ -204,7 +204,9 @@ def approvers(top):
     """Who decides for departments and the company, unless somebody has chosen that already (APR-13)."""
     me = ok("GET", "/auth/me")
     me = me.get("user", me)["id"]
-    empty = {(c["level"], c["entityType"]) for c in ok("GET", "/performance/approval-setup")["cells"] if not c["steps"]}
+    # nobody has chosen yet: the cell is empty or still has the rule every company starts with
+    empty = {(c["level"], c["entityType"]) for c in ok("GET", "/performance/approval-setup")["cells"]
+             if all(s["approver"] == "permission" for s in c["steps"])}
     steps = {"department": {"approver": "role", "roleIds": [top]}, "company": {"approver": "user", "userIds": [me]}}
     cells = [{"level": level, "entityType": t, "steps": [step]} for level, step in steps.items() for t in TYPES
              if (level, t) in empty]

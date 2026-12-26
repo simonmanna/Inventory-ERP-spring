@@ -466,6 +466,7 @@ function History({ card }: { card: Scorecard }) {
                   <div>
                     {d.decision === 'approved' ? tx('Approved by {{name}}', { name: d.decidedBy ?? '—' }) : tx('Sent back by {{name}}', { name: d.decidedBy ?? '—' })}
                     {d.onBehalfOf && ` (${tx('for {{name}}', { name: d.onBehalfOf })})`}
+                    {d.own && ` (${tx('their own proposal')})`}
                   </div>
                   {d.comment && <div className="text-muted-foreground">{d.comment}</div>}
                   <div className="text-xs text-muted-foreground">{dateTime(d.decidedAt)}</div>

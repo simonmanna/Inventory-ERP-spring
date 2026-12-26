@@ -22,6 +22,7 @@ import androidx.work.WorkerParameters
 import com.inventoryerp.field.FieldApp
 import com.inventoryerp.field.MainActivity
 import com.inventoryerp.field.R
+import com.inventoryerp.field.data.News
 import com.inventoryerp.field.data.SyncResult
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
@@ -81,29 +82,56 @@ object Work {
 
 object Notices {
     private const val CHANNEL = "offline"
+    private const val JOBS = "jobs"
     private const val ID = 1
+    private const val JOB = 2
 
     fun channel(context: Context) {
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.notice_channel), NotificationManager.IMPORTANCE_DEFAULT),
+        context.getSystemService(NotificationManager::class.java).createNotificationChannels(
+            listOf(
+                NotificationChannel(CHANNEL, context.getString(R.string.notice_channel), NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(JOBS, context.getString(R.string.notice_jobs), NotificationManager.IMPORTANCE_DEFAULT),
+            ),
+        )
+    }
+
+    private fun allowed(context: Context) =
+        Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun open(context: Context) = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    /** One notice per job, the latest thing. Only the number: customers' names stay inside the encrypted app. */
+    fun job(context: Context, news: News) {
+        if (!allowed(context)) return
+        val text = when (news.what) {
+            News.What.NEW -> R.string.news_new
+            News.What.QUESTION -> R.string.news_question
+            News.What.QUOTED -> R.string.news_quoted
+            News.What.CANCELLED -> R.string.news_cancelled
+        }
+        context.getSystemService(NotificationManager::class.java).notify(
+            news.jobId, JOB,
+            Notification.Builder(context, JOBS).setSmallIcon(R.drawable.ic_notification).setContentTitle(news.number)
+                .setContentText(context.getString(text)).setContentIntent(open(context)).setAutoCancel(true).build(),
         )
     }
 
     fun offline(context: Context, days: Int, locked: Boolean, unsent: Int) {
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        if (!allowed(context)) return
         val text = when {
             locked -> context.getString(R.string.offline_locked)
             days <= 1 -> context.getString(R.string.offline_last_day)
             else -> context.getString(R.string.offline_days, days)
         }
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val full = text + " " + context.getString(R.string.unsent_count, unsent)
         context.getSystemService(NotificationManager::class.java).notify(
             ID,
             Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(context.getString(R.string.app_name))
-                .setContentText(full).setStyle(Notification.BigTextStyle().bigText(full)).setContentIntent(open).setAutoCancel(true).build(),
+                .setContentText(full).setStyle(Notification.BigTextStyle().bigText(full)).setContentIntent(open(context)).setAutoCancel(true).build(),
         )
     }
+
+    fun clearAll(context: Context) = context.getSystemService(NotificationManager::class.java).cancelAll()
 
     fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID)
 }

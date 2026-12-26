@@ -58,11 +58,12 @@ public class SalesMeasurementService {
     private final SequenceService sequence;
     private final FilesService files;
     private final AuditService audit;
+    private final SalesMeasurementNotices notices;
 
     public SalesMeasurementService(SalesDb db, SalesAccess access, SalesMeasurementContent content,
             SalesQuotationMeasurements links, SalesCustomerService customers,
             ObjectProvider<QuotationOpportunityPort> opportunities, SequenceService sequence, FilesService files,
-            AuditService audit) {
+            AuditService audit, SalesMeasurementNotices notices) {
         this.db = db;
         this.access = access;
         this.content = content;
@@ -72,6 +73,7 @@ public class SalesMeasurementService {
         this.sequence = sequence;
         this.files = files;
         this.audit = audit;
+        this.notices = notices;
     }
 
     /** SQL of a user's name under {@code alias}. */
@@ -84,7 +86,10 @@ public class SalesMeasurementService {
             + " AS \"createdByName\", " + name("t") + " AS \"technicianName\", " + name("o") + " AS \"salespersonName\","
             + " v.id AS \"versionId\", v.\"versionNo\", v.unit, (SELECT count(*) FROM \"SalesMeasurementRow\" r WHERE"
             + " r.\"versionId\" = v.id) AS \"rowCount\", (SELECT COALESCE(sum(r.pieces), 0) FROM \"SalesMeasurementRow\" r"
-            + " WHERE r.\"versionId\" = v.id) AS pieces, v.\"submittedAt\", EXISTS (SELECT 1 FROM \"SalesQuotationMeasurement\""
+            + " WHERE r.\"versionId\" = v.id) AS pieces, v.\"submittedAt\", (v.status = 'draft' AND v.\"askedById\" IS NOT NULL)"
+            + " AS \"sentBack\", (SELECT min(x.\"submittedAt\") FROM \"SalesMeasurementVersion\" x WHERE x.\"sheetId\" = s.id)"
+            + " AS \"firstSubmittedAt\", (SELECT min(m.\"createdAt\") FROM \"SalesQuotationMeasurement\" m WHERE"
+            + " m.\"sheetId\" = s.id) AS \"firstQuotedAt\", EXISTS (SELECT 1 FROM \"SalesQuotationMeasurement\""
             + " m JOIN \"SalesQuotation\" q ON q.id = m.\"quotationId\" WHERE m.\"sheetId\" = s.id AND "
             + SalesQuotationMeasurements.LIVE + ") AS quoted FROM \"SalesMeasurementSheet\" s JOIN LATERAL (SELECT * FROM"
             + " \"SalesMeasurementVersion\" x WHERE x.\"sheetId\" = s.id ORDER BY x.\"versionNo\" DESC LIMIT 1) v ON true"
@@ -225,6 +230,9 @@ public class SalesMeasurementService {
     private Map<String, Object> version(Map<String, Object> v) {
         List<Map<String, Object>> groups = content.read(str(v.get("id")), str(v.get("unit")));
         v.put("groups", groups);
+        v.put("askedRows", SalesDb.jsonList(v.get("askedRows")));
+        v.put("askedByName", v.get("askedById") == null ? null : db.row("SELECT (SELECT " + name("u") + " FROM \"User\" u"
+                + " WHERE u.id = ? AND u.\"organizationId\" = ?) AS name", v.get("askedById"), org()).get("name"));
         v.put("totals", SalesMeasurementContent.totals(str(v.get("unit")), groups.stream().flatMap(g -> SalesDb.jsonList(
                 g.get("rows")).stream()).toList()));
         return v;
@@ -413,7 +421,9 @@ public class SalesMeasurementService {
                 "originalText", text(in, "originalText", MeasurementTextParser.MAX_TEXT), "createdById", user())).get("id"));
         content.write(version, unit(in), in.get("groups"));
         record(id, "create", null, Obj.of("number", number, "job", d, "content", snapshot(version, unit(in))));
-        return get(id);
+        Map<String, Object> sheet = get(id);
+        notices.toMeasure(sheet, technician);
+        return sheet;
     }
 
     /** The job an earlier request with this id made, or null; 409 when it was another request. */
@@ -576,7 +586,16 @@ public class SalesMeasurementService {
         }
         touch(id, d);
         record(id, "update", Obj.of("technicianId", s.get("technicianId"), "salespersonId", s.get("salespersonId")), d);
-        return get(id);
+        Map<String, Object> after = get(id);
+        if ("draft".equals(s.get("status")) && !Objects.equals(d.getOrDefault("technicianId", s.get("technicianId")),
+                s.get("technicianId"))) {
+            notices.toMeasure(after, d.get("technicianId"));
+        }
+        if ("submitted".equals(s.get("status")) && !Objects.equals(d.getOrDefault("salespersonId", s.get("salespersonId")),
+                s.get("salespersonId"))) {
+            notices.assignedToQuote(after, d.get("salespersonId"));
+        }
+        return after;
     }
 
     private static void draftOnly(Map<String, Object> s) {
@@ -588,7 +607,10 @@ public class SalesMeasurementService {
 
     // ------------------------------------------------------------------ submit, correct, cancel
 
-    /** Send the measurements to sales. From here on this version never changes. */
+    /**
+     * Send the measurements to sales. From here on this version never changes. {@code answer}: what the technician says to a
+     * question of sales; without one something must have been changed or photographed.
+     */
     @Transactional
     public Map<String, Object> submit(String id, Map<String, Object> in) {
         Map<String, Object> s = lock(id, in);
@@ -614,13 +636,28 @@ public class SalesMeasurementService {
         if (unchecked > 0) {
             throw ApiException.badRequest(unchecked + " row(s) look unusual. Correct or accept them first");
         }
+        String answer = Boolean.TRUE.equals(s.get("sentBack")) ? text(in, "answer", 1000) : null;
+        if (Boolean.TRUE.equals(s.get("sentBack")) && answer == null && untouched(id, version, s)) {
+            throw ApiException.badRequest("Nothing was changed. Write an answer to the question");
+        }
         String hash = sha256(SalesDb.toJson(snapshot(version, str(s.get("unit")))).getBytes(StandardCharsets.UTF_8));
         db.patch("SalesMeasurementVersion", version, Obj.of("status", "submitted", "submittedAt", Instant.now(),
-                "submittedById", user(), "contentHash", hash), true);
+                "submittedById", user(), "contentHash", hash, "answer", answer), true);
         touch(id, Obj.of("status", "submitted"));
         record(id, "update", Obj.of("status", "draft"), Obj.of("status", "submitted", "versionNo", s.get("versionNo"),
-                "contentHash", hash));
-        return get(id);
+                "contentHash", hash, "answer", answer));
+        Map<String, Object> after = get(id);
+        notices.toQuote(after, answer);
+        return after;
+    }
+
+    /** True when a correction says the same as the version before it and has no photo of its own. */
+    private boolean untouched(String id, String version, Map<String, Object> s) {
+        Map<String, Object> before = db.row("SELECT id, unit FROM \"SalesMeasurementVersion\" WHERE \"sheetId\" = ? AND"
+                + " \"organizationId\" = ? AND \"versionNo\" = ?", id, org(), ((Number) s.get("versionNo")).intValue() - 1);
+        return db.count("SELECT count(*) FROM \"SalesMeasurementPhoto\" WHERE \"versionId\" = ? AND \"organizationId\" = ?",
+                List.of(version, org())) == 0 && List.copyOf(snapshot(version, str(s.get("unit"))).values()).equals(List.copyOf(
+                        snapshot(str(before.get("id")), str(before.get("unit"))).values()));
     }
 
     /** Start a correction: a new draft version with the same rows. The submitted one stays as it is. */
@@ -634,13 +671,61 @@ public class SalesMeasurementService {
         if (reason == null) {
             throw ApiException.badRequest("Write why it is corrected");
         }
+        newVersion(id, s, reason, Map.of());
+        Map<String, Object> after = get(id);
+        notices.correcting(after, reason);
+        return after;
+    }
+
+    /**
+     * Sales asks the technician something: {@code question}, and {@code rowIds} of the rows it is about. It opens a new
+     * version like any correction. The rows are kept as they were, because the technician may change or remove them.
+     */
+    @Transactional
+    public Map<String, Object> sendBack(String id, Map<String, Object> in) {
+        Map<String, Object> s = lock(id, in);
+        if (!"submitted".equals(s.get("status"))) {
+            throw ApiException.conflict("Only a submitted sheet can be sent back");
+        }
+        String question = text(in, "question", 500);
+        if (question == null) {
+            throw ApiException.badRequest("Write what has to be checked");
+        }
+        if (s.get("technicianId") == null || !canMeasure(str(s.get("technicianId")))) {
+            throw ApiException.badRequest("Choose who measures this job first");
+        }
+        List<String> chosen = SalesDb.strings(in.get("rowIds"));
+        List<String> left = new ArrayList<>(chosen == null ? List.of() : chosen);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> g : content.read(str(s.get("versionId")), str(s.get("unit")))) {
+            int no = 0;
+            for (Map<String, Object> r : SalesDb.jsonList(g.get("rows"))) {
+                no++;
+                if (left.remove(str(r.get("id")))) {
+                    rows.add(Obj.of("group", g.get("name"), "row", no, "sideA", JsNumbers.js(SalesDb.dec(r.get("sideA"))),
+                            "sideB", JsNumbers.js(SalesDb.dec(r.get("sideB"))), "pieces", r.get("pieces"), "label",
+                            r.get("label")));
+                }
+            }
+        }
+        if (!left.isEmpty()) {
+            throw ApiException.badRequest("Some of the rows are not on this sheet");
+        }
+        newVersion(id, s, question, Obj.of("askedById", user(), "askedRows", rows.isEmpty() ? null : SalesDb.toJson(rows)));
+        Map<String, Object> after = get(id);
+        notices.sentBack(after, question);
+        return after;
+    }
+
+    /** A draft version with the same rows as the submitted one, which stays as it is. */
+    private void newVersion(String id, Map<String, Object> s, String reason, Map<String, Object> asked) {
         String from = str(s.get("versionId"));
         String to = SalesDb.newId();
         int no = ((Number) s.get("versionNo")).intValue() + 1;
         db.update("INSERT INTO \"SalesMeasurementVersion\" (id, \"organizationId\", \"sheetId\", \"versionNo\", unit,"
-                + " \"originalText\", \"correctionReason\", \"createdById\") SELECT ?, \"organizationId\", \"sheetId\", ?, unit,"
-                + " \"originalText\", ?, ? FROM \"SalesMeasurementVersion\" WHERE id = ? AND \"organizationId\" = ?", to, no,
-                reason, user(), from, org());
+                + " \"originalText\", \"correctionReason\", \"createdById\", \"askedById\", \"askedRows\") SELECT ?,"
+                + " \"organizationId\", \"sheetId\", ?, unit, \"originalText\", ?, ?, ?, ?::jsonb FROM \"SalesMeasurementVersion\" WHERE id = ? AND \"organizationId\" = ?", to, no,
+                reason, user(), asked.get("askedById"), asked.get("askedRows"), from, org());
         // New ids are the old ones tied to the new version, so the link from skirting to its step carries over.
         String mapped = "md5(? || %s)::uuid::text";
         db.update("INSERT INTO \"SalesMeasurementGroup\" (id, \"organizationId\", \"versionId\", \"sortOrder\", name) SELECT "
@@ -656,8 +741,7 @@ public class SalesMeasurementService {
                 to, to, from, org());
         touch(id, Obj.of("status", "draft"));
         record(id, "update", Obj.of("status", "submitted", "versionNo", s.get("versionNo")), Obj.of("status", "draft",
-                "versionNo", no, "correctionReason", reason));
-        return get(id);
+                "versionNo", no, "correctionReason", reason, "askedById", asked.get("askedById")));
     }
 
     /** Give up a correction: its draft goes, and the submitted version before it counts again. */
@@ -666,6 +750,9 @@ public class SalesMeasurementService {
         Map<String, Object> s = lock(id, in);
         if (!"draft".equals(s.get("status")) || ((Number) s.get("versionNo")).intValue() == 1) {
             throw ApiException.conflict("There is no correction to give up");
+        }
+        if (Boolean.TRUE.equals(s.get("sentBack")) && !sales()) {
+            throw ApiException.forbidden("Sales asked about this sheet. Correct it or write an answer");
         }
         String version = str(s.get("versionId"));
         Map<String, Object> dropped = snapshot(version, str(s.get("unit")));

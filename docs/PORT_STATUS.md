@@ -248,7 +248,7 @@ reversals of one entry yield exactly one — `Acc8PostingIntegrityIT`.
 | Own password and PIN 2026-12-23 | Web only: *Change password* in the user menu for everybody (`POST /auth/change-password`); *Change PIN* and *Change password* in the user menu of the till, for the person signed in there (`/pos/auth/change-pin`, `/pos/auth/change-password`); one window for the menu, the settings page and the till; the till says when a password or PIN was refused or changed; the branch picker only for logins with `branch:read` |
 | Wave C | Accounting readiness audit 2026-12-03, C0–C8 ([spec](spec/accounting.md#accounting-readiness-wave-c-audit-2026-12-03-owner-approved); V820–V828): posting correctness in the posting modules, bank statement files into reconciliation, sub-ledger tie-outs with alerting and the close gate, close and periods, controls and audit trail, operations and performance, rental deposits on the GL, hygiene | done, on main and live (PRs #142, #143) |
 | Wave D | Accounting readiness review 2026-12-14, D0–D11 ([spec](spec/accounting.md#accounting-readiness-wave-d-review-2026-12-14-owner-approved); V860–V862; decisions S1–S7): D1 unpaid supplier expenses are supplier debts, D2 tie-outs I21–I28 for the remaining sub-ledgers, D3 a ledger finding reminds daily and reaches someone, D4 money requests sent twice post once, D5 posting correctness (manual post audit, delivery-loss date, no-receipt return tax, tips, 366-day limit), D6 controls (sign-off permission, POS write-off pairs, closed-books and same-company guards), D7 evidence (stored integrity report, restore test compares the ledger, VAT reports count POS returns, volume result), D8 web and documents, D9 till shifts can be reconciled on screen (found by the gate rehearsal of 2026-12-15, [record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)), D10 recovery drill record and runbook fixes ([record](audits/2026-12-15-acct-wave-d-pitr-drill.md)), D11 rental amounts are exact decimals | built, tests green per step; PRs #195–#205 merged 2026-12-17 (`main` d56f3211, CI green) and deployed to the demo server the same day. Release gates rehearsed on a restored copy 2026-12-15 and repeated on `main` and on the deployed server 2026-12-17 ([record](audits/2026-12-15-acct-wave-d-gate-rehearsal.md)). The production-server checklist is in the spec |
-| Wave D go-live | Follow-ups of the Wave D review, decided 2026-12-18 ([spec](spec/accounting.md#d12--a-paid-payroll-run-is-not-reversed-decision-s8-finding-n1); no migration; decisions S8–S9): D12 a payroll run whose pay was sent or paid, or whose deductions were remitted, is not reversed; D13 the "Till shift reconciliation" separation-of-duties pair (on until a company switches it off) lets a company with one user reconcile its own shift, audited; D14 the landed-cost reconciliation report measures clearing as the nightly check I26 does | built on branch `phase/D-acct-golive`; `HrPayrollV2IT`, `TreasuryIT`, `AcctD2IT` and the separation-of-duties ITs run (full build not run); not merged |
+| Wave D go-live | Follow-ups of the Wave D review, decided 2026-12-18 ([spec](spec/accounting.md#d12--a-paid-payroll-run-is-not-reversed-decision-s8-finding-n1); no migration; decisions S8–S10): D12 a payroll run whose pay was sent or paid, or whose deductions were remitted, is not reversed; D13 the "Till shift reconciliation" separation-of-duties pair (on until a company switches it off) lets a company with one user reconcile its own shift, audited; D14 the landed-cost reconciliation report measures clearing as the nightly check I26 does | done, on main and live (PR #212); gate of 2026-12-20: [record](audits/2026-12-20-acct-production-gate.md) |
 | Past-day lists 2026-12-23 | Open receivables and payables at a past day follow the ledger ([spec](spec/reporting.md#deviations-and-limits); no migration, no new route, same fields): AR / AP ageing, open documents, the reconciliation reports and the AR / AP line of the month-end checklist count refunds, applied credit notes, deposits, write-offs, debit notes, claims, and voids, reversals and cancellations made after the month was closed; the order of a list is fixed. `OpenItemsAtPastDayIT` (4), `ArApTieOutIT`, `FinancialReportIntegrityIT` |
 | later | Accounting-policy engine, posting-rule versioning | open. Built since this row was written: the ledger-integrity screen (A0, D7), recurring and deferred entries and impairment (ADR-S073, `GlAutomationIT`), assets under construction (ADR-S074), tax groups (`core/TaxesIT`), bank matching rules (`BankLedgerMatchIT`) |
 
@@ -2311,6 +2311,10 @@ acceptance gate. Migrations: V865, V866 and V868 (V867 is not used).
   `PerfTrendTest`, `PerfReportsIT`, `PerfWordsTest`, `report-words.test.ts`
 - [x] GET /api/v1/performance/trends, …/trends/owner — PerfController; GET /api/v1/performance/scorecards/:id/pdf —
   PerfScorecardViewController
+- [x] Permissions a company can change (spec SEC-9, owner 2026-12-20, no migration): Setup → Permissions, approving as a
+  permission, administrators start with all of them. Tests: `PerfPermissionsIT`, `StrictApprovalsIT`,
+  `CorePermissionSyncIT`, `PermissionCacheIT`, `rights.test.ts`
+- [x] GET/PATCH /api/v1/performance/permissions — PerfSetupController
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 
@@ -2581,6 +2585,11 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] Web till without a connection: an unknown debt is shown as unknown, not as "No limit, owing 0"
 - Tests: `PosCreditLimitIT` (7)
 
+### Wholesale and sales on account without a connection (2026-12-24, branch `fix/offline-wholesale-credit`; `docs/spec/pos-retail.md`; no migration)
+- [x] Web till: price lists, sizes and quantity prices, and the credit limit, from what the device has synced
+- [x] POST /api/v1/sync/push `sale.checkout`, `tab.settle` on account: booked at the server's price and beyond the limit, with a review item
+- Tests: `SyncOfflineTillIT` (6); web `offline-quote`, `offline-sales`
+
 ## Opening balances and the move from the old books (ADR-S108; no Nest counterpart)
 
 [ADR](adr/ADR-S108-opening-balances-and-migration.md). One step per pull request. Off on an installation until
@@ -2627,6 +2636,11 @@ No new route, no migration. Additive JSON fields: `blocked`, `canSendBack`, assi
 - [x] Appraisals only score the goals of their own employee and cycle, and the competencies of that cycle
 - Tests: `ApprovalFailClosedIT`, `ApprovalConditionsTest`, `HrAppraisalOwnershipIT`
 
+## QuickBooks migration (ADR-S110)
+
+- [x] Lists: accounts, customers, vendors and items from IIF files, page `/quickbooks-import`, 4 routes under
+  `/quickbooks/lists`, V887_4_1 ([spec](spec/quickbooks-migration.md)) — `QuickbooksImportIT`
+- [ ] History in the ledger, changeover: wait for a run of `tools/qbd-reader/proof` on a real QuickBooks
 ## Decision Center (ADR-S107, extension: no Nest counterpart)
 
 [Spec](spec/decision-center.md). Eight phases, DC-0 to DC-7, each with a review gate; migrations V880–V889. Off unless
@@ -2729,6 +2743,18 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
   filter `paymentState`; "On the supplier bill" without a Pay button instead of "Unpaid"
 - Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
 
+## Report Center page (2026-12-25; web, no new routes or migrations)
+
+See `docs/spec/accounting.md`, "Report Center page".
+
+- [x] In every tab the cards, the count, the total and the files come from the same rows, read to the end of the list
+- [x] The PDF files end with the line of totals, also those of the POS reports (same table)
+- [x] Expenses leave out what was voided or never approved; purchases leave out drafts and cancelled orders and take other
+  currencies at the rate on the order; the cash flow in detail comes from the books and agrees with its summary
+- [x] A refused or failed report says so instead of looking empty
+- [x] `GET /expenses` and `GET /procurement/purchase-orders`: rows of the same time keep one order over the pages
+- Tests: `PagedListOrderIT`, `report-rows.test.ts`
+
 ## Site measurements (ADR-S111, V887_2; no Nest counterpart)
 
 [ADR](adr/ADR-S111-field-measurements.md), contract in `docs/spec/sales.md`, "Site measurements".
@@ -2738,5 +2764,5 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
 - [x] Step 2: 12 routes under `/api/v1/sales/field-devices` (SalesFieldDeviceController), sign-in of a phone in
   `/auth/login`, web page `/sales/measurements/phones`, Android app `android/field`. Tests `SalesFieldDeviceIT`,
   `:field:testDebugUnitTest`, and `EncryptionTest` on an emulator in CI
-- [ ] Step 2: Android app for field operators
-- [ ] Step 3: notifications, questions back to the operator, time from measured to quoted
+- [x] Step 3 (V887_4): `POST /{id}/send-back`, answers, in-app notifications, time to quote; in the app the question, "Correct the
+  measurements" on a sent job, and notices. Tests `SalesMeasurementIT`, `quote-time.test.ts`, `:field:testDebugUnitTest`

@@ -1798,7 +1798,7 @@ go live together.
 | # | Question | Decision | Ships in | Proof |
 |---|---|---|---|---|
 | S1 | Unpaid supplier expenses | Supplier debts in AP aging, statements and the tie-out; postings unchanged | D1 | `ArApTieOutIT`, `ExpenseAccrualIT` |
-| S2 | Go-live target | A new production server; the current server stays a demo box | checklist below | — |
+| S2 | Go-live target | A new production server; the current server stays a demo box. **Replaced by S10** | — | — |
 | S3 | Tips on a refund or void | Reversed automatically on a full refund or void; part refunds stay manual | D5 | `PosTipsIT.fullRefundReversesTheTip` |
 | S4 | Far-future posting limit | 366 days by default, adjustable per company | D5 | `PeriodControlsIT` |
 | S5 | New separation-of-duties pairs | On for new companies; existing companies keep them off until switched on | D6 | `AcctD6IT` |
@@ -1806,6 +1806,7 @@ go live together.
 | S7 | Account-category buttons | Hidden | D8 | this section |
 | S8 | Reversing a paid payroll run (2026-12-18) | Refused; corrected in the next run | D12 | `HrPayrollV2IT.paidRunIsNotReversed` |
 | S9 | A company with one user and a till (2026-12-18) | A per-company switch, on (Nest's rule) until switched off; each self-reconcile audited | D13 | `TreasuryIT.ownShiftReconcileFollowsTheCompanySwitch` |
+| S10 | Go-live target (2026-12-20, replaces S2) | This server is the production server, beside the other projects on it. Granite Demo keeps its known 600 stock difference; no data is cleared | checklist below | [record](../audits/2026-12-20-acct-production-gate.md) |
 
 Still open after Wave D (none of it is code in this module's posting engine):
 
@@ -1816,7 +1817,7 @@ Still open after Wave D (none of it is code in this module's posting engine):
 | Browser pass of the finance screens on DEMO, zero console errors | operator | rehearsed 2026-12-15 on the copy: 21 screens, zero console errors. Repeated 2026-12-17 on the deployed server: 24 screens, zero console errors, no failed request |
 | Volume result | — | recorded in D7: within budget |
 | Point-in-time-recovery drill (`docs/runbooks/wal-pitr.md`) | operator, on the production server | drilled 2026-12-15 on a scratch copy of the live backup ([record](../audits/2026-12-15-acct-wave-d-pitr-drill.md)): recovery to the minute works, and the runbook was corrected in three places. Still to do on the production server once archiving is on there |
-| Production server checklist: HTTPS, off-site encrypted backup, WAL archiving, alert delivery, disk headroom | owner | open (S2) |
+| Production server checklist (S10) | owner | HTTPS works on 443. Open: backups stored off the server, WAL archiving (needs a restart of a PostgreSQL that other projects share), mail settings for alerts, the demo logins |
 | DEMO: the till shift opened on 2026-11-08 on the general Cash account cannot be closed, so DEMO cannot close a period | operator | corrected 2026-12-18 on the demo server through the API, after a database backup (the owner allowed DEMO corrections): the two unpaid orders left on the shift cancelled; the customer cash received outside the till, 1,122,746, moved from Cash 1100 to the bank by journal GEN/2026/00043; the shift closed with 88,180 counted (no difference) and reconciled by the manager; the two closed KRD Counter Till shifts reconciled; the Main Counter Register given its own drawer account `DRW-MAIN-REG`, as every till created in the app has, with its 88,180 moved there by GEN/2026/00044. Afterwards the 29 ledger checks were clean and the FY2026 close checklist showed ready to close ([record](../audits/2026-12-15-acct-wave-d-gate-rehearsal.md)) |
 | A company with one user: the shift's own cashier may not reconcile it (Nest rule), so that user cannot make a shift final and cannot close a period with a till shift in it | owner | decided 2026-12-18 (S9), built in D13: a per-company switch |
 | Reversing a paid payroll run left its payments posted (N1) | owner | decided 2026-12-18 (S8), built in D12: refused |
@@ -1988,3 +1989,27 @@ An answer gets a new field, column or row only when old balances were posted in 
 - Tests: `OldBalancesInReportsIT` (every report, three companies with the same business), `OldBalancesAreOpeningIT` (the
   example of the ADR in every ledger report), `OldBalancesElsewhereIT` (documents, views, consolidation, petty cash, bank,
   withholding), `StatementPdfTest`.
+
+## Report Center page (`/reports`, 2026-12-25; web, no new routes)
+
+One page with till sales, sold items, expenses, purchases and cash, for one period that all tabs share.
+
+1. The cards, the count, the total and the CSV / PDF files come from the rows listed, in the company's currency. The PDF ends
+   with the line of totals, also in the POS reports, which use the same table; the CSV holds rows only. A list is read to its
+   end, page by page. With more than 10,000 rows the tab asks for a shorter period, and a list that cannot be
+   read to its end is an error; the tab never shows the total of a part.
+2. A refused or failed request is shown as that, never as an empty report; without a connection the tab says that nothing is
+   saved for it on this device. A tab names the permission its figures need.
+
+| Tab | Source and permission | What counts |
+|---|---|---|
+| Sales Report, Item Sales | `GET /pos/reports/sales-report`, `/pos/reports/sold-items`; `pos:reports` | till sales, in the views of the POS reports: subtotal + tax = total, refunds in a column of their own. All sales are in Sales Reports, to which the tab links |
+| Expenses | `GET /expenses`; `expense:read` | approved and posted expenses, as in the expense reports (EXP-R5). Total = paid + outstanding |
+| Purchases | `GET /procurement/purchase-orders`; `purchase_order:read` | every order but drafts and cancelled ones, as on the purchase dashboards. An order in another currency counts at its own rate, rounded per order; the payment status is the one of the order list |
+| Cash Flow Summary | `GET /reports/accounting/cash-flow`; `report:accounting` | opening + net cash flow + effect of exchange rate changes = closing, with the part of the opening that is an old balance (ADR-S108) |
+| Cash Flow Detailed | `GET /accounts/cash-flow/report`; `account:read` | every movement in the books on the cash, bank and mobile-money accounts. Money in − money out = net cash flow + exchange rate effect of the Summary. A transfer between own accounts is in both columns and named beside them |
+
+The server sorts `GET /expenses` and `GET /procurement/purchase-orders` by time and then by id. Rows that were brought in
+together can have the same time: without the id, a page could repeat a row of the one before and leave out another.
+
+Tests: `PagedListOrderIT`, `web/src/pages/reports/report-rows.test.ts`.

@@ -5,6 +5,7 @@
  * row the till showed, and the server lists it for review when another rate was in force.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 import type { MultiCurrencySettings } from './api';
@@ -60,10 +61,21 @@ export function useTillCurrencySetup(enabled = true) {
   return useQuery({
     queryKey: ['pos-till-currency-setup'],
     enabled,
-    // Rates are entered and approved by other people: the set-up screen reads again each time it opens.
+    // Rates are entered and approved by other people: read again each time it is shown, and while a rate waits.
     staleTime: 0,
+    refetchInterval: (q) => (q.state.data?.currencies.some((c) => c.pendingRates > 0) ? 10_000 : false),
     queryFn: async () => (await api.get<TillCurrencySetup>('/pos/till-currencies/setup')).data,
   });
+}
+
+/**
+ * The till currencies on offer with their rates, for whoever may read rates. None without that right and in a company
+ * whose tills take no other currency: such a company sees nothing of this feature.
+ */
+export function useOfferedTillRates(): { setup?: TillCurrencySetup; offered: TillCurrencySetupRow[] } {
+  const allowed = useAuthStore((s) => s.hasPermission(PERMISSIONS.pos.read) && s.hasPermission(PERMISSIONS.currency.read));
+  const { data: setup } = useTillCurrencySetup(allowed);
+  return { setup, offered: allowed && setup?.enabled ? setup.currencies.filter((c) => c.isActive) : [] };
 }
 
 function refreshSetup(qc: ReturnType<typeof useQueryClient>) {

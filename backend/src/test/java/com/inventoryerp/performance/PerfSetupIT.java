@@ -20,7 +20,7 @@ class PerfSetupIT extends PerfTestSupport {
 
     @Test
     @Order(1)
-    @DisplayName("a company starts with the automatic KPIs, five bands and the approval rules for employees and teams")
+    @DisplayName("a company starts with the automatic KPIs, five bands and an approval rule for every level")
     void startsWithDefaults() {
         // two first users at the same moment write it once
         assertThat(atOnce(4, i -> call("GET", "/performance/kpis?pageSize=200", null, boss.token())).stream()
@@ -37,17 +37,17 @@ class PerfSetupIT extends PerfTestSupport {
         assertThat(grid.get("cells").size()).isEqualTo(12);
         grid.get("cells").forEach(c -> {
             boolean people = List.of("employee", "team").contains(c.get("level").asString());
-            assertThat(c.get("steps").size()).as(c.toString()).isEqualTo(people ? 1 : 0);
-            if (people) {
-                assertThat(c.get("steps").get(0).get("approver").asString()).isEqualTo("department_manager");
-                assertThat(c.get("problem").isNull()).isTrue();
-            } else {
-                assertThat(c.get("problem").asString()).as("APR-13").isEqualTo("to_be_chosen");
-            }
+            assertThat(c.get("steps").size()).as(c.toString()).isEqualTo(1);
+            assertThat(c.get("steps").get(0).get("approver").asString()).as("APR-2, APR-13")
+                    .isEqualTo(people ? "department_manager" : "permission");
+            assertThat(c.get("problem").isNull()).isTrue();
         });
+        assertThat(grid.get("approvers").size()).as("only the administrator holds the permission").isEqualTo(1);
+        assertThat(grid.get("approvers").get(0).get("id").asString()).isEqualTo(boss.userId());
+        assertThat(grid.get("approvers").get(0).get("own").asBoolean()).isTrue();
         assertThat(grid.get("missing").get("employeesWithoutLineManager").asInt()).isEqualTo(1); // Grace
         assertThat(jdbc.sql("SELECT count(*) FROM \"ApprovalWorkflow\" WHERE \"organizationId\" = ? AND \"entityType\" LIKE"
-                + " 'performance%'").param(otherOrg).query(Long.class).single()).isEqualTo(6);
+                + " 'performance%'").param(otherOrg).query(Long.class).single()).isEqualTo(12);
     }
 
     @Test
@@ -195,6 +195,23 @@ class PerfSetupIT extends PerfTestSupport {
         assertThat(card(lena, id).get("status").asString()).isEqualTo("submitted");
         assertThat(approve(grace, id).get("status").asString()).isEqualTo("active");
         assertThat(card(lena, id).get("approvals").get(0).get("decisions").size()).isEqualTo(2);
+
+        // emptied, and back to the holders of the permission
+        JsonNode empty = req(boss, 200, "PUT", "/performance/approval-setup", body("cells", List.of(cell("company", TARGETS))));
+        assertThat(of(empty, "company").get("problem").asString()).isEqualTo("to_be_chosen");
+        JsonNode back = req(boss, 200, "PUT", "/performance/approval-setup", body("cells", List.of(cell("company", TARGETS,
+                "approver", "permission"))));
+        assertThat(of(back, "company").get("problem").isNull()).isTrue();
+        assertThat(texts(of(back, "company").get("steps"), "approver")).containsExactly("permission");
+        JsonNode company = req(boss, 200, "GET", "/approval-workflows/" + of(back, "company").get("workflowId").asString(),
+                null);
+        assertThat(company.get("steps").get(0).get("approverPermissions").get(0).asString()).isEqualTo("performance:approve");
+    }
+
+    /** The cell of a level for targets. */
+    static JsonNode of(JsonNode grid, String level) {
+        return grid.get("cells").valueStream().filter(c -> level.equals(c.get("level").asString())
+                && TARGETS.equals(c.get("entityType").asString())).findFirst().orElseThrow();
     }
 
     @Test

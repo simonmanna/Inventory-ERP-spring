@@ -19,6 +19,8 @@ import { PERMISSIONS } from '@erp/shared';
 import { FxRatePoliciesCard } from './fx-rate-policies-card';
 import { PendingRatesCard } from './pending-rates-card';
 import { useFetchRates, useMissingRates, useRateFetchStatus } from '@/features/accounting/fx-report-api';
+import { useOfferedTillRates } from '@/features/pos/till-currency-api';
+import { TillRatesCard } from '@/pages/pos/TillRatesCard';
 import { apiMessage, notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { format } from 'date-fns';
@@ -48,6 +50,7 @@ export function CurrencyPage() {
   const { data: missing } = useMissingRates(3, canRead);
   const { data: fetchStatus } = useRateFetchStatus(canRead);
   const fetchRates = useFetchRates();
+  const { offered: tillCurrencies } = useOfferedTillRates();
 
   const handleFetch = () => {
     fetchRates.mutate(undefined, {
@@ -135,6 +138,9 @@ export function CurrencyPage() {
                 {rate && Number(rate) > 0 && (
                   <p className="text-xs text-muted-foreground">1 {fromCode} = {rate} {toCode}</p>
                 )}
+                {tillCurrencies.length > 0 && (
+                  <p className="text-xs text-muted-foreground">{tx('For the books only. The tills have their own rates, under "Till rates".')}</p>
+                )}
                 <div className="flex justify-end gap-2 pt-2">
                   <Button variant="outline" size="sm" onClick={() => setDialogOpen(false)}>{tx('Cancel')}</Button>
                   <Button size="sm" onClick={handleAddRate} disabled={!rate || Number(rate) <= 0 || !asOf || createRate.isPending}>
@@ -157,6 +163,8 @@ export function CurrencyPage() {
 
       {/* First on the page: the notice that a rate waits opens it. Shows nothing when none does. */}
       <PendingRatesCard />
+
+      <TillRatesCard />
 
       {missing && missing.length > 0 && (
         <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">

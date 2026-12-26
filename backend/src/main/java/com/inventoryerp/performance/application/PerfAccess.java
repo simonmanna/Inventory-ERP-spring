@@ -91,6 +91,20 @@ class PerfAccess {
             };
         }
 
+        /** It is their own result, or that of the team, department or company they lead. */
+        boolean answersFor(Map<String, Object> scorecard) {
+            return employeeId != null && employeeId.equals(scorecard.get("responsibleId"));
+        }
+
+        /**
+         * Reopens and cancels (SEC-1). Whoever answers for the scorecard also needs the permission for their own proposals
+         * (APR-4): a result they do not like would otherwise be gone without anybody else.
+         */
+        boolean undoes(Map<String, Object> scorecard) {
+            return has(Permissions.PERFORMANCE__APPROVE)
+                    && (has(Permissions.PERFORMANCE__APPROVE_OWN) || !answersFor(scorecard));
+        }
+
         /** Anybody the manager role applies to somewhere; decides whether "New scorecard" is offered. */
         boolean managesSomebody() {
             return managesAll() || mayManage()

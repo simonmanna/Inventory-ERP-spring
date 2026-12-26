@@ -7,6 +7,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.performance.application.PerfAccess.Viewer;
@@ -111,6 +112,16 @@ class PerfLifecycle {
     static void assertManages(Viewer viewer, Map<String, Object> card) {
         if (!viewer.manages(card)) {
             throw ApiException.forbidden(noManager((String) card.get("level")));
+        }
+    }
+
+    /** For reopening a closed scorecard and cancelling one whose targets are in force. */
+    static void assertUndoes(Viewer viewer, Map<String, Object> card) {
+        if (!viewer.has(Permissions.PERFORMANCE__APPROVE)) {
+            throw ApiException.forbidden("Missing required permission(s): " + Permissions.PERFORMANCE__APPROVE);
+        }
+        if (!viewer.undoes(card)) {
+            throw ApiException.forbidden("You answer for this scorecard, so somebody else has to do this");
         }
     }
 
