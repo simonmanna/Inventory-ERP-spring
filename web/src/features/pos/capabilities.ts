@@ -34,6 +34,8 @@ const PROFILES: Record<string, boolean[]> = {
   bar: [true, false, true, true, true, false, false, false, false, false, false, true],
   retail: [false, false, false, true, true, false, true, false, false, true, true, true],
   rental: [false, false, false, true, false, false, false, false, false, false, false, true],
+  erp: [false, false, false, true, true, false, true, false, false, true, true, true],
+  hotel: [true, true, true, false, true, true, false, true, true, false, false, true],
 };
 
 /** Labels for the settings page (blind close and blind sales have switches of their own there). */
@@ -50,15 +52,28 @@ export const CAPABILITY_LABELS: Partial<Record<keyof PosCapabilities, string>> =
   pricelists: tx("Customer pricelists price the till's lines"),
 };
 
-/** Every mode the API accepts, for the settings pickers. */
+/** The modes a company can choose from. The API also keeps the earlier ones (see `posModeOptions`). */
 export const POS_MODE_OPTIONS = [
-  { value: 'cafe', label: tx('Cafe'), desc: tx('Counter service with tables, KDS and kitchen tickets sent as items are saved.') },
-  { value: 'restaurant', label: tx('Restaurant'), desc: tx('Table service with courses: the kitchen gets each course when the waiter sends it; split by seat.') },
-  { value: 'takeaway', label: tx('Takeaway'), desc: tx('Counter orders without tables; tickets go to the kitchen on save.') },
-  { value: 'bar', label: tx('Bar'), desc: tx('Tabs on tables or seats, drinks sent to the bar station on save.') },
-  { value: 'retail', label: tx('Retail'), desc: tx('Direct product selling with barcode scanning, no tables, no kitchen.') },
-  { value: 'rental', label: tx('Rental'), desc: tx('Hire-out of serialized assets: agreements, deposits, returns, inspection and settlement.') },
+  { value: 'retail', label: tx('Retail POS'), desc: tx('Direct product selling with barcode scanning, no tables, no kitchen.') },
+  { value: 'erp', label: tx('ERP'), desc: tx('The back office without a till: the Point of Sale menu is hidden.') },
+  { value: 'cafe', label: tx('Restaurant/Cafe POS'), desc: tx('Menu, tables and kitchen display. Courses, service charge and tips can be switched on in POS Settings.') },
+  { value: 'hotel', label: tx('Hotel ERP'), desc: tx("The full ERP with a till for the hotel's restaurant and bar: tables, courses, service charge and tips.") },
 ];
+
+/** Earlier modes: no longer offered, still working for a company that saved one. */
+const EARLIER_FOOD_MODES = ['restaurant', 'takeaway', 'bar'];
+
+/**
+ * The choices for a company whose saved mode is `saved`. An earlier food-service mode stands for Restaurant/Cafe POS and
+ * keeps its own value, so saving the page does not change how its tills work; Rental is listed only where it is in use.
+ */
+export function posModeOptions(saved: string | undefined) {
+  if (saved && EARLIER_FOOD_MODES.includes(saved)) return POS_MODE_OPTIONS.map((o) => (o.value === 'cafe' ? { ...o, value: saved } : o));
+  if (saved === 'rental') {
+    return [...POS_MODE_OPTIONS, { value: 'rental', label: tx('Rental'), desc: tx('Hire-out of serialized assets: agreements, deposits, returns, inspection and settlement.') }];
+  }
+  return POS_MODE_OPTIONS;
+}
 
 /** The capabilities from settings, or the mode profile for an older API. */
 export function resolveCapabilities(settings: { posMode?: string; capabilities?: Partial<PosCapabilities>; showClosingAmounts?: boolean } | undefined | null): PosCapabilities {
@@ -80,7 +95,13 @@ export function withBlindClose(overrides: Partial<PosCapabilities>, on: boolean)
 
 /** Which terminal shell a mode uses — the one place that maps a mode to a screen. */
 export function terminalShell(posMode: string | undefined): 'cafe' | 'retail' | 'rental' {
+  if (posMode === 'erp') return 'retail'; // products, no menu or tables; its till is hidden (`usesTill`)
   return posMode === 'retail' || posMode === 'rental' ? posMode : 'cafe';
+}
+
+/** False for a company that works without tills (ERP mode): the Point of Sale menu is hidden. */
+export function usesTill(posMode: string | undefined): boolean {
+  return posMode !== 'erp';
 }
 
 /** The tills are a counter shop's: cashiers instead of waiters, no tables, no kitchen (the API's `counterShop`). */

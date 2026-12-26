@@ -689,6 +689,9 @@ signals sent while a replica's listener reconnects are lost (clients receive `re
 ADR-S098. No migration. Post-parity extension; existing routes keep their contract.
 
 1. **Modes and capabilities (C4).** `posMode` also accepts `restaurant`, `takeaway`, `bar` (same cafe terminal shell).
+   Since 2026-12-26 (owner) the web offers four modes: Retail POS (`retail`), ERP (`erp`: no till, the POS menu is hidden),
+   Restaurant/Cafe POS (`cafe`) and Hotel ERP (`hotel`: the restaurant's capabilities). The API still accepts the earlier
+   ones, and a company that saved one keeps it.
    `GET /pos/settings` adds `capabilities` (resolved: tables, courses, kds, autoFireOnSave, holdRecall, splitBySeat,
    blindClose) and `capabilityOverrides`; `PATCH /pos/settings` accepts `capabilities` (unknown key or non-boolean →
    400 "Unknown POS capability: x"). Existing modes keep today's behaviour (C5): only `restaurant` holds the kitchen.
