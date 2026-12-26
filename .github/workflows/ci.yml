@@ -250,7 +250,10 @@ jobs:
             ${{ runner.temp }}/translation-completeness.csv
       # Vitest unit tests of the web app's pure logic (src/**/*.test.ts); Node only, no browser.
       - run: pnpm web:test
+      # The type check needs a little more than the 2 GB of heap Node takes by default; as in infra/docker/Dockerfile.web.
       - run: pnpm web:build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
   docker:
     name: Docker images (build + scan)
