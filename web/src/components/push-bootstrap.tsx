@@ -6,9 +6,13 @@
  * the backend. Re-syncs on every login (push subscriptions are per-user ×
  * per-device, so a fresh access token refreshes the binding).
  *
+ * Only for people with `notifications:write`, which the server wants for it: this
+ * runs on every page, so anyone else got its refusal as a red message everywhere.
+ *
  * The component renders nothing — it's a side-effect-only mount.
  */
 import { useEffect } from 'react';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
 
@@ -22,10 +26,10 @@ function urlBase64ToUint8Array(base64: string): Uint8Array {
 }
 
 export function PushBootstrap() {
-  const isAuthed = useAuthStore((s) => !!s.accessToken);
+  const mayRegister = useAuthStore((s) => !!s.accessToken && s.hasPermission(PERMISSIONS.notifications.write));
 
   useEffect(() => {
-    if (!isAuthed) return;
+    if (!mayRegister) return;
     if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
     let cancelled = false;
@@ -46,11 +50,12 @@ export function PushBootstrap() {
           });
         }
         const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
+        // For the login of this browser, whoever is signed in at the till. Nobody asked for it, so a refusal stays quiet.
         await api.post('/push/subscribe', {
           endpoint: json.endpoint,
           keys: json.keys,
           userAgent: navigator.userAgent,
-        });
+        }, { headers: { 'X-Pos-User': false }, silentForbidden: true } as object);
       } catch (err) {
         // Silent — push is optional. Logged at debug level for diagnostics.
         // eslint-disable-next-line no-console
@@ -61,7 +66,7 @@ export function PushBootstrap() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthed]);
+  }, [mayRegister]);
 
   return null;
 }

@@ -91,7 +91,8 @@ outbox-ship 30 s, webhooks-retry 1 min, recurring-tick 10 min, cleanup-notificat
   reported alone (`property x should not exist`), not together with other violations.
 - `POST /auth/reset-password` with an invalid token is an unhandled error (500) in Nest (`throw new Error`); kept.
 - Webhook retries: like Nest, the tick only picks `pending` deliveries (a `failed` delivery is not retried).
-- `POST /push/subscribe` requires `notifications:write`, which is not in the permission catalog (Nest); kept.
+- `POST /push/subscribe` requires `notifications:write`, as in Nest. The web client registers a browser only for people who
+  hold it, and for the login of that browser, not for a PIN at the till; it runs on every page, so a refusal is not shown.
 - Global search: the pg_trgm pass fails (the extension is not in the schema) and falls back to the substring
   hits, exactly like Nest.
 - `/procurement/three-way-match/*` is ported in P4 together with the procurement tables.

@@ -2563,6 +2563,7 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
 - [x] GET /api/v1/procurement/suppliers/options: open to who receives goods
 - [x] Web: a page asks only for what the person may read (no red messages for the rest); stock forms offer open places only
   - also the lists of units, branches, staff and currencies on orders, bills, tasks and money accounts (`lists-by-permission.test.ts`)
+  - also the registration of the browser for notifications, which runs on every page (`push-bootstrap.test.ts`)
 - [x] Web till: "Today" after midnight, names on the sign-in list, a list that could not be loaded is asked for again
 - [x] Web till: the list of parked sales is current when it is opened, and says when a sale is parked at the other till; a page
   that is loaded again asks the server again
