@@ -2,6 +2,7 @@ package com.inventoryerp.accounting.web;
 
 import com.inventoryerp.accounting.application.CashFlowService;
 import com.inventoryerp.accounting.application.CashMovementReportService;
+import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.accounting.application.MoneyActivityService;
 import com.inventoryerp.accounting.application.MoneyOverviewService;
 import com.inventoryerp.kernel.common.JsNumbers;
@@ -69,13 +70,15 @@ public class CashFlowController {
     private final CashMovementReportService movementReport;
     private final MoneyActivityService moneyActivity;
     private final MoneyOverviewService moneyOverview;
+    private final CashSessionService sessions;
 
     public CashFlowController(CashFlowService cashFlow, CashMovementReportService movementReport,
-            MoneyActivityService moneyActivity, MoneyOverviewService moneyOverview) {
+            MoneyActivityService moneyActivity, MoneyOverviewService moneyOverview, CashSessionService sessions) {
         this.cashFlow = cashFlow;
         this.movementReport = movementReport;
         this.moneyActivity = moneyActivity;
         this.moneyOverview = moneyOverview;
+        this.sessions = sessions;
     }
 
     /** {@code ?a=x,y} and {@code ?a=x&a=y} both arrive as a list. */
@@ -125,7 +128,7 @@ public class CashFlowController {
     @GetMapping
     @RequirePermissions(Permissions.ACCOUNT__READ)
     public List<Map<String, Object>> listAccounts() {
-        return cashFlow.getCashAccounts();
+        return sessions.visibleMoneyAccounts(cashFlow.getCashAccounts());
     }
 
     @PostMapping
@@ -179,6 +182,7 @@ public class CashFlowController {
         if (!errors.isEmpty()) {
             throw QueryParams.validation(errors);
         }
+        sessions.requireDrawersVisible();
         return movementReport.report(new CashMovementReportService.Filters(query.getFirst("from"), query.getFirst("to"),
                 toList(query, "accountIds"), toList(query, "accountTypes"), toList(query, "categories"),
                 query.getFirst("direction"), query.getFirst("search"), minAmount, query.getFirst("groupBy"),
@@ -188,6 +192,7 @@ public class CashFlowController {
     @GetMapping("/overview")
     @RequirePermissions(Permissions.ACCOUNT__READ)
     public Map<String, Object> overview() {
+        sessions.requireDrawersVisible();
         return moneyOverview.overview();
     }
 
@@ -202,6 +207,7 @@ public class CashFlowController {
         if (!errors.isEmpty()) {
             throw QueryParams.validation(errors);
         }
+        sessions.requireDrawersVisible();
         return moneyActivity.list(new MoneyActivityService.Filters(query.getFirst("from"), query.getFirst("to"),
                 toList(query, "categories"), query.getFirst("accountId"), query.getFirst("branchId"),
                 query.getFirst("direction"), query.getFirst("search"), number(query, "page", 1), number(query, "pageSize", 25)));
@@ -222,6 +228,7 @@ public class CashFlowController {
         if (!errors.isEmpty()) {
             throw QueryParams.validation(errors);
         }
+        sessions.requireDrawersVisible();
         return cashFlow.getAllTransactions((int) number(query, "page", 1), (int) number(query, "pageSize", 25),
                 query.getFirst("type"), query.getFirst("search"));
     }
@@ -237,6 +244,7 @@ public class CashFlowController {
         if (!errors.isEmpty()) {
             throw QueryParams.validation(errors);
         }
+        sessions.requireDrawersVisible();
         return cashFlow.getTransactions(id, (int) number(query, "page", 1), (int) number(query, "pageSize", 25),
                 query.getFirst("from"), query.getFirst("to"));
     }

@@ -344,6 +344,15 @@ public class DebitNotesService {
         return rate;
     }
 
+    /**
+     * Decimals of the tax that a note's prices hold: those of the company's currency, as on its bills (UGX has none), so
+     * goods sent back take the very VAT with them that they came with; cents on a note in a foreign currency. A tax on
+     * top of the price keeps its cents on every note, as before.
+     */
+    private int taxScale(Map<String, Object> note) {
+        return noteRate(note).compareTo(BigDecimal.ONE) == 0 ? posting.baseScale() : 2;
+    }
+
     /** {@code amount} (note currency) in the functional currency, to the cent. */
     private static BigDecimal functional(BigDecimal amount, BigDecimal rate) {
         return rate.compareTo(BigDecimal.ONE) == 0 ? amount
@@ -417,20 +426,28 @@ public class DebitNotesService {
         // on a note to a customer; the AR / AP leg carries subtotal + tax.
         Map<String, BigDecimal> taxByAccount = new java.util.LinkedHashMap<>();
         BigDecimal noteTax = Money.ZERO;
+        BigDecimal noteNet = Money.ZERO;
+        List<BigDecimal> nets = new ArrayList<>();
         for (Map<String, Object> ln : noteLines) {
-            BigDecimal tax = lineTax(ln, outbound, taxByAccount);
+            BigDecimal tax = lineTax(ln, outbound, taxByAccount, taxScale(note));
+            BigDecimal price = Money.dec(ln.get("subtotal"));
+            BigDecimal net = priceHoldsTax(ln) ? price.subtract(tax) : price;
+            nets.add(net);
+            noteNet = noteNet.add(net);
             noteTax = noteTax.add(tax);
             // Dr AR (outbound) / Cr AP (inbound) per line, tagged with the partner so the sub-ledger and ageing see it.
-            String v = JsNumbers.dec(Money.dec(ln.get("subtotal")).add(tax));
+            String v = JsNumbers.dec(net.add(tax));
             String partnerId = (String) note.get("partnerId");
             postingLines.add(outbound ? new Line(counterAccount, v, null, partnerId, null, null, null, null)
                     : new Line(counterAccount, null, v, partnerId, null, null, null, null));
         }
         taxByAccount.forEach((acc, amt) -> postingLines.add(outbound ? Line.credit(acc, JsNumbers.dec(amt), "Output tax")
                 : Line.debit(acc, JsNumbers.dec(amt), "Input tax")));
-        BigDecimal noteTotal = Money.dec(note.get("subtotal")).add(noteTax);
+        BigDecimal noteTotal = noteNet.add(noteTax);
+        BigDecimal netTotal = noteNet;
         BigDecimal taxTotal = noteTax;
-        for (Map<String, Object> ln : noteLines) {
+        for (int i = 0; i < noteLines.size(); i++) {
+            Map<String, Object> ln = noteLines.get(i);
             String accountId = null;
             if (ln.get("productId") != null) {
                 Map<String, Object> product = SqlRows.one(jdbc.sql("SELECT c.\"incomeAccountId\", c.\"expenseAccountId\""
@@ -451,7 +468,7 @@ public class DebitNotesService {
             // B1 (post-parity): Nest credited the expense leg too, so an inbound note never balanced. A supplier's
             // debit note raises what we owe: Dr expense / Cr AP.
             // B5: exact decimal into the engine (a double lost precision on large amounts)
-            BigDecimal amt = Money.dec(ln.get("subtotal"));
+            BigDecimal amt = nets.get(i);
             postingLines.add(outbound ? Line.credit(accountId, amt, null) : Line.debit(accountId, amt, null));
             // Control-account policy (V518, "close now"): the income / expense side is configuration (product category,
             // mapping); on a designated AR / AP account it would move AR / AP with no open item behind it.
@@ -471,8 +488,9 @@ public class DebitNotesService {
         Map<String, Object> updated = tx.execute(st -> {
             Map<String, Object> row = markPosted(id, orgId);
             posting.post(request);
-            jdbc.sql("UPDATE \"DebitNote\" SET \"taxAmount\" = ?, \"totalAmount\" = ? WHERE id = ?")
-                    .params(taxTotal, noteTotal, id).update();
+            jdbc.sql("UPDATE \"DebitNote\" SET subtotal = ?, \"taxAmount\" = ?, \"totalAmount\" = ? WHERE id = ?")
+                    .params(netTotal, taxTotal, noteTotal, id).update();
+            row.put("subtotal", netTotal);
             row.put("taxAmount", taxTotal);
             row.put("totalAmount", noteTotal);
             BigDecimal raised = raiseReferencedDocument((String) note.get("documentId"), outbound, noteTotal);
@@ -485,13 +503,39 @@ public class DebitNotesService {
         return updated;
     }
 
-    /** Tax of one note line at its tax's rate (exclusive, rounded to cents), accumulated per GL account. */
-    private BigDecimal lineTax(Map<String, Object> ln, boolean outbound, Map<String, BigDecimal> byAccount) {
+    /**
+     * The line's price holds its tax (an inclusive one, like VAT in a shelf price): the tax is a part of the line, as
+     * on the invoice and the bill. It was put on top: a note of 13,000 posted 15,340.
+     */
+    private boolean priceHoldsTax(Map<String, Object> ln) {
+        return ln.get("taxId") != null && jdbc.sql("SELECT count(*) FROM \"Tax\" WHERE id = ? AND"
+                + " \"organizationId\" = ? AND \"isInclusive\" AND NOT \"isGroup\" AND type::text <> 'withholding'")
+                .params(ln.get("taxId"), org()).query(Long.class).single() > 0;
+    }
+
+    /**
+     * Whether the goods of a returned line went into stock at the price with its tax, without input VAT: an order line
+     * takes none from an inclusive tax, and the bill of its receipt adds none. Only a bill that received the goods
+     * itself took it.
+     */
+    private boolean receivedWithTaxInCost(Map<String, Object> ln, String documentId, String orgId) {
+        return documentId == null || jdbc.sql("SELECT count(*) FROM \"VendorBillReceiptMatch\" m JOIN"
+                        + " \"DocumentLine\" l ON l.id = m.\"documentLineId\" WHERE m.\"organizationId\" = ?"
+                        + " AND m.\"vendorBillId\" = ? AND m.vouchered AND l.\"productId\" = ?")
+                .params(orgId, documentId, ln.get("productId")).query(Long.class).single() > 0;
+    }
+
+    /**
+     * Tax of one note line at its tax's rate, accumulated per GL account: on top of the price, to the cent, or the part
+     * of it when the price holds the tax ({@link #priceHoldsTax}), to {@code scale} decimals ({@link #taxScale}).
+     */
+    private BigDecimal lineTax(Map<String, Object> ln, boolean outbound, Map<String, BigDecimal> byAccount, int scale) {
         if (ln.get("taxId") == null) {
             return Money.ZERO;
         }
-        Map<String, Object> tax = SqlRows.one(jdbc.sql("SELECT rate, \"accountId\", type::text AS type, \"isGroup\""
-                + " FROM \"Tax\" WHERE id = ? AND \"organizationId\" = ?").params(ln.get("taxId"), org()));
+        Map<String, Object> tax = SqlRows.one(jdbc.sql("SELECT rate, \"accountId\", type::text AS type, \"isGroup\","
+                + " \"isInclusive\" FROM \"Tax\" WHERE id = ? AND \"organizationId\" = ?")
+                .params(ln.get("taxId"), org()));
         if (tax == null || "withholding".equals(tax.get("type"))) {
             return Money.ZERO;
         }
@@ -518,8 +562,11 @@ public class DebitNotesService {
             }
             return total;
         }
-        BigDecimal amount = Money.dec(ln.get("subtotal")).multiply(Money.dec(tax.get("rate")))
-                .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+        BigDecimal taxRate = Money.dec(tax.get("rate"));
+        boolean held = Boolean.TRUE.equals(tax.get("isInclusive"));
+        BigDecimal of = held ? taxRate.add(BigDecimal.valueOf(100)) : BigDecimal.valueOf(100);
+        BigDecimal amount = Money.dec(ln.get("subtotal")).multiply(taxRate).divide(of, held ? scale : 2,
+                java.math.RoundingMode.HALF_UP);
         if (amount.signum() == 0) {
             return Money.ZERO;
         }
@@ -614,6 +661,7 @@ public class DebitNotesService {
         String documentId = (String) note.get("documentId");
         BigDecimal rate = noteRate(note);
         String foreignCurrency = rate.compareTo(BigDecimal.ONE) == 0 ? null : (String) note.get("currencyCode");
+        int taxScale = taxScale(note);
         Map<String, Object> updated = tx.execute(st -> {
             Map<String, Object> claimed = markPosted(id, orgId);
             if (documentId != null) {
@@ -632,8 +680,6 @@ public class DebitNotesService {
             String variance = returnVarianceAccount();
             for (Map<String, Object> ln : (List<Map<String, Object>>) note.get("lines")) {
                 BigDecimal price = Money.dec(ln.get("subtotal"));
-                noteSubtotal = noteSubtotal.add(price);
-                noteTax = noteTax.add(lineTax(ln, false, new java.util.LinkedHashMap<>()));
                 BigDecimal qty = Money.dec(ln.get("quantity"));
                 Map<String, Object> product = ln.get("productId") == null ? null : SqlRows.one(jdbc.sql("SELECT"
                         + " \"trackInventory\", \"batchTracking\", \"productType\"::text AS \"productType\" FROM"
@@ -642,6 +688,11 @@ public class DebitNotesService {
                 boolean isStock = product != null && Boolean.TRUE.equals(product.get("trackInventory"))
                         && ("stockable".equals(product.get("productType"))
                                 || "consumable".equals(product.get("productType")));
+                boolean holdsTax = priceHoldsTax(ln);
+                boolean taxTaken = !holdsTax || !isStock || !receivedWithTaxInCost(ln, documentId, orgId);
+                BigDecimal tax = taxTaken ? lineTax(ln, false, new java.util.LinkedHashMap<>(), taxScale) : Money.ZERO;
+                noteTax = noteTax.add(tax);
+                noteSubtotal = noteSubtotal.add(holdsTax ? price.subtract(tax) : price);
                 // Gap fix h03-F4: a return that names no bill takes the supplier's open (unbilled) receipt quantity, as
                 // a bill would. Goods of a receipt without an order clear its GRNI at the receipt cost and carry no
                 // supplier credit (they were never billed); goods of a purchase-order receipt reduce the payable its
@@ -660,7 +711,8 @@ public class DebitNotesService {
                         : Money.round(Money.div(price.multiply(qty.subtract(grniQty).max(Money.ZERO)), qty));
                 Map<String, Object> apLine = new java.util.HashMap<>(ln);
                 apLine.put("subtotal", apPrice);
-                BigDecimal apTax = lineTax(apLine, false, taxByAccount);
+                BigDecimal apTax = taxTaken ? lineTax(apLine, false, taxByAccount, taxScale) : Money.ZERO;
+                apPrice = holdsTax ? apPrice.subtract(apTax) : apPrice;
                 apForeign = apForeign.add(apPrice).add(apTax);
                 BigDecimal apPriceFunctional = functional(apPrice, rate);
                 apFunctional = apFunctional.add(apPriceFunctional);
@@ -730,8 +782,9 @@ public class DebitNotesService {
                         + note.get("noteNumber"), "debit_note", id, "debit_note_rtv:" + id, postingLines));
             }
             BigDecimal noteTotal = noteSubtotal.add(noteTax);
-            jdbc.sql("UPDATE \"DebitNote\" SET \"taxAmount\" = ?, \"totalAmount\" = ? WHERE id = ?")
-                    .params(noteTax, noteTotal, id).update();
+            jdbc.sql("UPDATE \"DebitNote\" SET subtotal = ?, \"taxAmount\" = ?, \"totalAmount\" = ? WHERE id = ?")
+                    .params(noteSubtotal, noteTax, noteTotal, id).update();
+            claimed.put("subtotal", noteSubtotal);
             claimed.put("taxAmount", noteTax);
             claimed.put("totalAmount", noteTotal);
             BigDecimal lowered = lowerReferencedBill(documentId, apForeign);

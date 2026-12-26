@@ -100,9 +100,10 @@ public class SupplierController {
         return suppliers.list(search, status, page, pageSize);
     }
 
-    /** Supplier picker for order entry (buyers need not see supplier master data). */
+    /** Supplier picker for buyers and for those who receive goods (neither need see supplier master data). */
     @GetMapping("/options")
-    @RequirePermissions(Permissions.PROCUREMENT__PURCHASE_ORDER__READ)
+    @RequirePermissions(value = {Permissions.PROCUREMENT__PURCHASE_ORDER__READ,
+            Permissions.PROCUREMENT__GOODS_RECEIPT__CREATE}, anyOf = true)
     public List<Map<String, Object>> options(@RequestParam(required = false) String search) {
         return suppliers.options(search);
     }

@@ -270,6 +270,30 @@ class ReadinessBlockersIT extends ApiTestSupport {
         assertThat(supplierAp(supplier)).isEqualByComparingTo("0");
     }
 
+    // ------------------------------------------------------------------ B1 at the store
+
+    @Test
+    @DisplayName("a storekeeper who may receive goods, but not read orders or suppliers, finds the supplier and books"
+            + " the delivery")
+    void storekeeperPicksTheSupplier() {
+        String supplier = partner("Store");
+        String goods = stockProduct();
+        String keeper = tokenWith("goods_receipt:read", "goods_receipt:create", "goods_receipt:post", "product:read",
+                "inventory_location:read");
+        assertThat(call("GET", "/procurement/purchase-orders", null, keeper).status()).isEqualTo(403);
+        assertThat(call("GET", "/procurement/suppliers", null, keeper).status()).isEqualTo(403);
+        Res options = call("GET", "/procurement/suppliers/options", null, keeper);
+        assertThat(options.status()).as(options.raw().body()).isEqualTo(200);
+        assertThat(call("GET", "/procurement/suppliers/options", null, tokenWith("inventory:read")).status())
+                .isEqualTo(403);
+        Res receipt = call("POST", "/procurement/goods-receipts/adhoc", Map.of("partnerId", supplier, "warehouseId",
+                warehouse, "receivedAt", today, "lines", List.of(Map.of("productId", goods, "description", "Item",
+                        "quantity", 5, "unitCost", 10))), Map.of("Authorization", "Bearer " + keeper, "Idempotency-Key",
+                UUID.randomUUID().toString()));
+        assertThat(receipt.status()).as(receipt.raw().body()).isEqualTo(200);
+        assertThat(onHand(goods)).isEqualByComparingTo("5");
+    }
+
     // ------------------------------------------------------------------ B4
 
     @Test

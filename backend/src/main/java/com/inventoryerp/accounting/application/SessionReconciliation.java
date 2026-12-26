@@ -688,6 +688,24 @@ public class SessionReconciliation {
         if (noReceiptTotal.signum() != 0) {
             totals.put("noReceiptReturns", plain(noReceiptTotal)); // part of refundedTotal
         }
+        // What lies between the net sales and the payment modes: goods of this shift that are still owed, and money that
+        // was paid for the sales of earlier shifts. Without them the closing summary did not add up.
+        BigDecimal owed = sumInvoices(invoices, "amountResidual");
+        if (owed.signum() != 0) {
+            totals.put("unpaidTotal", plain(owed));
+        }
+        BigDecimal olderDebts = BigDecimal.ZERO;
+        for (Map<String, Object> p : payments) {
+            if ("inbound".equals(p.get("direction"))) {
+                for (Map<String, Object> a : allocationsByPayment.getOrDefault((String) p.get("id"), List.of())) {
+                    olderDebts = olderDebts.add(invoiceIds.contains((String) a.get("invoiceId")) ? BigDecimal.ZERO
+                            : SqlRows.dec(a, "amount"));
+                }
+            }
+        }
+        if (olderDebts.signum() != 0) {
+            totals.put("olderDebtsPaid", plain(olderDebts));
+        }
         totals.put("saleCount", invoices.size());
         totals.put("salesTotal", plain(grossSales));
         totals.put("cashCollected", plain(movementTotal(movements, "sale")));
@@ -875,7 +893,7 @@ public class SessionReconciliation {
                 for (String k : List.of("expectedCash", "cashCollected", "cashRefunds")) {
                     ((Map<String, Object>) totals).put(k, null);
                 }
-                ((Map<String, Object>) totals).replaceAll((k, v) -> "changeForOtherCurrencies".equals(k) ? null : v);
+                ((Map<String, Object>) totals).replaceAll((k, v) -> CASH_CLUES.contains(k) ? null : v);
                 if (hideSales) {
                     ((Map<String, Object>) totals).replaceAll((k, v) -> SALES_TOTALS.contains(k) ? null : v);
                 }
@@ -888,6 +906,9 @@ public class SessionReconciliation {
         }
         return evidence;
     }
+
+    /** The totals, absent for most shifts, from which the cash can be worked out. */
+    private static final Set<String> CASH_CLUES = Set.of("changeForOtherCurrencies", "unpaidTotal", "olderDebtsPaid");
 
     /** The totals of a shift's report that tell how much it sold. */
     private static final Set<String> SALES_TOTALS = Set.of("grossSales", "netRevenue", "taxTotal", "netRevenueAfterRefunds",

@@ -339,10 +339,17 @@ public class PosOrdersService {
         Map<String, String> tableNames = new HashMap<>();
         Map<String, String> waiterNames = new HashMap<>();
         Map<String, String> partnerNames = new HashMap<>();
+        Map<String, String> registerNames = new HashMap<>();
         for (Map<String, Object> o : orders) {
             String tid = (String) o.get("tableId");
             String wid = (String) o.get("waiterId");
             String pid = (String) o.get("partnerId");
+            String sid = (String) o.get("cashSessionId");
+            if (sid != null && !registerNames.containsKey(sid)) {
+                registerNames.put(sid, jdbc.sql("SELECT r.name FROM \"CashSession\" s JOIN \"CashRegister\" r ON r.id ="
+                        + " s.\"cashRegisterId\" WHERE s.id = ? AND s.\"organizationId\" = ?").params(sid, orgId)
+                        .query(String.class).optional().orElse(null));
+            }
             if (tid != null && !tableNames.containsKey(tid)) {
                 tableNames.put(tid, jdbc.sql("SELECT name FROM \"PosTable\" WHERE id = ? AND \"organizationId\" = ?")
                         .params(tid, orgId).query(String.class).optional().orElse(null));
@@ -364,7 +371,9 @@ public class PosOrdersService {
                     "tableName", tid == null ? null : tableNames.get(tid), "waiterId", wid,
                     "waiterName", wid == null ? null : waiterNames.get(wid), "partnerId", pid,
                     "customerName", pid == null ? null : partnerNames.get(pid), "guestCount", o.get("guestCount"),
-                    "totalAmount", PosSql.js(o.get("totalAmount")));
+                    "totalAmount", PosSql.js(o.get("totalAmount")),
+                    // additive: a sale is paid at the till whose shift it was parked in
+                    "cashSessionId", sid, "registerName", sid == null ? null : registerNames.get(sid));
             rows.add(r);
         }
         return Obj.of("count", rows.size(), "rows", rows);

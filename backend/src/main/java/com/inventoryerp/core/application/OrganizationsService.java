@@ -3,6 +3,7 @@ package com.inventoryerp.core.application;
 import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.auth.OneTimeTokenService;
 import com.inventoryerp.kernel.auth.PasswordService;
+import com.inventoryerp.kernel.auth.UserAccounts;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.common.InventoryPostingRuleDefaults;
 import com.inventoryerp.kernel.common.WallClockDays;
@@ -65,6 +66,7 @@ public class OrganizationsService {
     private final ObjectProvider<AccountingBootstrap> accountingBootstrap;
     private final TransactionTemplate tx;
     private final SegregationOfDutiesService sod;
+    private final UserAccounts accounts;
     private List<String> sodDefaults; // not final: AcctC5IT switches the production defaults on
 
     /**
@@ -75,11 +77,12 @@ public class OrganizationsService {
 
     public OrganizationsService(JdbcClient jdbc, jakarta.persistence.EntityManager em, PasswordService passwords, OneTimeTokenService tokens,
             NotificationsService notifications, ObjectProvider<AccountingBootstrap> accountingBootstrap,
-            PlatformTransactionManager txm, SegregationOfDutiesService sod,
+            PlatformTransactionManager txm, SegregationOfDutiesService sod, UserAccounts accounts,
             @Value("${erp.sod.new-org-active-pairs:" + SegregationOfDutiesService.NEW_ORG_DEFAULTS + "}")
             String sodDefaults,
             @Value("${erp.accounting.new-org-strict-posting:true}") boolean strictPosting) {
         this.sod = sod;
+        this.accounts = accounts;
         this.strictPosting = strictPosting;
         this.sodDefaults = java.util.Arrays.stream(sodDefaults.split(",")).map(String::trim)
                 .filter(s -> !s.isEmpty()).toList();
@@ -279,11 +282,10 @@ public class OrganizationsService {
     public Map<String, Object> inviteUser(String email, String firstName, String lastName, String roleId) {
         String orgId = TenantContext.organizationId();
         String lower = email.toLowerCase();
-        boolean exists = jdbc.sql("SELECT count(*) FROM \"User\" WHERE \"organizationId\" = ? AND email = ?")
-                .params(orgId, lower).query(Long.class).single() > 0;
-        if (exists) {
+        if (accounts.emailTaken(orgId, lower, null)) {
             throw ApiException.conflict("A user with this email already exists in your organization");
         }
+        accounts.releaseEmailOfRemovedUser(orgId, lower);
         if (roleId != null && !roleId.isEmpty()) {
             assertGrantable(orgId, roleId);
         }

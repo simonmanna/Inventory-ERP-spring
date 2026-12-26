@@ -4,6 +4,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.auth.CredentialGuard;
 import com.inventoryerp.kernel.auth.PasswordService;
+import com.inventoryerp.kernel.auth.UserAccounts;
 import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.licensing.LicenseLimits;
 import com.inventoryerp.kernel.security.PermissionService;
@@ -54,10 +55,13 @@ public class UsersService {
     private final LicenseLimits licenseLimits;
 
     private final CredentialGuard credentialGuard;
+    private final UserAccounts accounts;
 
     public UsersService(JdbcClient jdbc, AuditService audit, EventBus events, PasswordService password,
-            PermissionService permissionCache, LicenseLimits licenseLimits, CredentialGuard credentialGuard) {
+            PermissionService permissionCache, LicenseLimits licenseLimits, CredentialGuard credentialGuard,
+            UserAccounts accounts) {
         this.credentialGuard = credentialGuard;
+        this.accounts = accounts;
         this.jdbc = jdbc;
         this.audit = audit;
         this.events = events;
@@ -65,6 +69,15 @@ public class UsersService {
         this.permissionCache = permissionCache;
         this.licenseLimits = licenseLimits;
     }
+
+    /**
+     * A user with the PIN lock that is on right now. Wrong PINs at a till lock the PIN and not the login, and are counted
+     * in {@code CredentialThrottle} (V442); the staff list has one "Locked" and one Unlock button for both, as when both
+     * were counted on the user.
+     */
+    private static final String USER_ROW = "SELECT u.*, (SELECT max(t.\"lockedUntil\") FROM \"CredentialThrottle\" t"
+            + " WHERE t.\"organizationId\" = u.\"organizationId\" AND t.subject = u.id"
+            + " AND t.\"lockedUntil\" > CURRENT_TIMESTAMP::timestamp(3)) AS \"pinLockedUntil\" FROM \"User\" u WHERE ";
 
     @Transactional(readOnly = true)
     public PageResult<Map<String, Object>> list(String search, Integer page, Integer pageSize, Boolean linked) {
@@ -85,7 +98,7 @@ public class UsersService {
         }
         params.put("limit", ps);
         params.put("offset", (p - 1) * ps);
-        List<Map<String, Object>> data = jdbc.sql("SELECT u.* FROM \"User\" u WHERE " + where
+        List<Map<String, Object>> data = jdbc.sql(USER_ROW + where
                         + " ORDER BY u.\"isActive\" DESC, u.\"firstName\" ASC LIMIT :limit OFFSET :offset")
                 .params(params)
                 .query((rs, n) -> safe(rs))
@@ -106,11 +119,10 @@ public class UsersService {
         if (orgId == null) {
             throw ApiException.forbidden("Tenant context required");
         }
-        boolean exists = jdbc.sql("SELECT count(*) FROM \"User\" WHERE \"organizationId\" = ? AND email = ? AND \"deletedAt\" IS NULL")
-                .params(orgId, dto.email()).query(Long.class).single() > 0;
-        if (exists) {
+        if (accounts.emailTaken(orgId, dto.email(), null)) {
             throw ApiException.conflict("A user with email \"" + dto.email() + "\" already exists");
         }
+        accounts.releaseEmailOfRemovedUser(orgId, dto.email());
         // Seat caps are checked where a seat is actually taken, not in a guard: only here is it
         // known that this request adds a user rather than editing one (docs/spec/licensing.md §1).
         if (dto.isActive() == null || dto.isActive()) {
@@ -143,12 +155,10 @@ public class UsersService {
         String orgId = TenantContext.organizationId();
         Map<String, Object> current = load(id).orElseThrow(() -> ApiException.notFound("User " + id + " not found"));
         if (dto.email() != null && !dto.email().equals(current.get("email"))) {
-            boolean collision = jdbc.sql("""
-                            SELECT count(*) FROM "User" WHERE "organizationId" = ? AND email = ? AND id <> ? AND "deletedAt" IS NULL""")
-                    .params(orgId, dto.email(), id).query(Long.class).single() > 0;
-            if (collision) {
+            if (accounts.emailTaken(orgId, dto.email(), id)) {
                 throw ApiException.conflict("Email \"" + dto.email() + "\" is already in use");
             }
+            accounts.releaseEmailOfRemovedUser(orgId, dto.email());
         }
         List<RoleRow> resolved = null;
         if (dto.roleIds() != null) {
@@ -247,6 +257,8 @@ public class UsersService {
                           "updatedAt" = now() WHERE id = ? AND "organizationId" = ? AND "deletedAt" IS NULL""")
                 .params(hash, id, orgId)
                 .update();
+        // The wrong tries are counted there since V442: the new PIN was refused for the rest of the 15 minutes.
+        credentialGuard.clear(orgId, id);
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("posPinSet", true);
         values.put("hadPin", existingPin != null);
@@ -329,7 +341,7 @@ public class UsersService {
 
     private java.util.Optional<Map<String, Object>> load(String id) {
         java.util.Optional<Map<String, Object>> row = jdbc.sql(
-                        "SELECT u.* FROM \"User\" u WHERE u.id = ? AND u.\"organizationId\" = ? AND u.\"deletedAt\" IS NULL")
+                        USER_ROW + "u.id = ? AND u.\"organizationId\" = ? AND u.\"deletedAt\" IS NULL")
                 .params(id, TenantContext.organizationId())
                 .query((rs, n) -> safe(rs))
                 .optional();
@@ -403,7 +415,9 @@ public class UsersService {
         u.put("isActive", rs.getBoolean("isActive"));
         u.put("lastLoginAt", instant(rs.getTimestamp("lastLoginAt")));
         u.put("failedLoginCount", rs.getInt("failedLoginCount"));
-        u.put("lockedUntil", instant(rs.getTimestamp("lockedUntil")));
+        Instant login = instant(rs.getTimestamp("lockedUntil"));
+        Instant pinLock = instant(rs.getTimestamp("pinLockedUntil"));
+        u.put("lockedUntil", pinLock != null && (login == null || pinLock.isAfter(login)) ? pinLock : login);
         String mfa = rs.getString("mfaSecret");
         u.put("mfaEnrolled", mfa != null && !mfa.isEmpty());
         String pin = rs.getString("pinHash");

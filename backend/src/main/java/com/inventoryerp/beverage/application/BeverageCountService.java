@@ -617,8 +617,9 @@ public class BeverageCountService {
         Map<String, Object> manager = a.approverId() != null
                 ? SqlRows.one(jdbc.sql("SELECT id, \"pinHash\" FROM \"User\" WHERE id = ? AND \"organizationId\" = ?"
                         + " AND \"isActive\" = true AND \"deletedAt\" IS NULL").params(a.approverId(), org()))
-                : SqlRows.one(jdbc.sql("SELECT id, \"pinHash\" FROM \"User\" WHERE email = ? AND \"organizationId\" = ?"
-                        + " AND \"isActive\" = true AND \"deletedAt\" IS NULL").params(a.approverEmail().toLowerCase(), org()));
+                : SqlRows.one(jdbc.sql("SELECT id, \"pinHash\" FROM \"User\" WHERE lower(email) = ? AND"
+                        + " \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                        .params(a.approverEmail().toLowerCase(), org()));
         if (manager == null) {
             throw ApiException.notFound("Approving manager not found");
         }

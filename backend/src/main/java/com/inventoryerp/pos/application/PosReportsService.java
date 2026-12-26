@@ -2,6 +2,7 @@ package com.inventoryerp.pos.application;
 
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.accounting.application.SessionReconciliation;
 import com.inventoryerp.accounting.domain.CashSession;
 import com.inventoryerp.invoicing.domain.Invoice;
@@ -167,6 +168,22 @@ public class PosReportsService {
             throw ApiException.badRequest("Report range cannot exceed " + MAX_RANGE_DAYS + " days");
         }
         return new Range(start, end);
+    }
+
+    /**
+     * The same days as a till counts them: a sale belongs to the trading day, which starts at 06:00 (its
+     * {@code businessDate}, {@link OrgDates#tradingDate}), so what else happened at the tills after midnight does too.
+     * Refunds, returns without a receipt, orders and handovers were counted by the calendar: a refund at 01:00 left the
+     * evening it was made on with too much and gave the next day a loss without a sale.
+     */
+    static Range tradingRange(Range r) {
+        java.time.Duration start = java.time.Duration.ofHours(OrgDates.TRADING_DAY_START_HOUR);
+        return new Range(r.start().plus(start), r.end().plus(start));
+    }
+
+    /** The trading day of an instant ({@link #tradingRange}). */
+    private static LocalDate tradingDay(Instant at) {
+        return local(at.minusSeconds(OrgDates.TRADING_DAY_START_HOUR * 3600L)).toLocalDate();
     }
 
     /** Longest report range (inclusive days) one request may cover. */
@@ -688,10 +705,6 @@ public class PosReportsService {
         long orders;
     }
 
-    private static String periodKey(Instant i, String groupBy) {
-        return periodKey(local(i).toLocalDate(), groupBy);
-    }
-
     private static String periodKey(LocalDate d, String groupBy) {
         if ("day".equals(groupBy)) {
             return d.toString();
@@ -725,7 +738,8 @@ public class PosReportsService {
             }
         }
         for (Map<String, Object> refund : refunds) {
-            Bucket cur = grouped.computeIfAbsent(periodKey(instant(refund.get("createdAt")), groupBy), k -> new Bucket());
+            Bucket cur = grouped.computeIfAbsent(periodKey(tradingDay(instant(refund.get("createdAt"))), groupBy),
+                    k -> new Bucket());
             Object itemsRaw = PosSql.java(refund.get("items"));
             BigDecimal net = BigDecimal.ZERO;
             BigDecimal tax = BigDecimal.ZERO;
@@ -821,21 +835,26 @@ public class PosReportsService {
                 || f.tableId() != null) {
             return List.of();
         }
+        Range days = tradingRange(r);
         return SqlRows.list(jdbc.sql("SELECT \"createdAt\", amount, subtotal, \"taxAmount\" FROM \"PosNoReceiptReturn\""
                         + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?"
                         + " AND (CAST(? AS text) IS NULL OR \"cashSessionId\" = CAST(? AS text))")
-                .params(java.util.Arrays.asList(orgId, Timestamp.from(r.start()), Timestamp.from(r.end()),
+                .params(java.util.Arrays.asList(orgId, Timestamp.from(days.start()), Timestamp.from(days.end()),
                         f.cashSessionId(), f.cashSessionId()))).stream()
                 .map(n -> Obj.of("createdAt", n.get("createdAt"), "amount", n.get("amount"), "items",
                         List.of(Obj.of("subtotal", n.get("subtotal"), "taxAmount", n.get("taxAmount"))))).toList();
     }
 
-    /** Refunds dated in the range, narrowed to parents that satisfy the active filters (same date window, as Nest). */
+    /**
+     * Refunds made on the trading days of the range, narrowed to parents that satisfy the active filters (same date
+     * window, as Nest).
+     */
     private List<Map<String, Object>> loadRefundsForScope(String orgId, Range r, Filters filters,
             List<Map<String, Object>> inRange) {
+        Range days = tradingRange(r);
         List<Map<String, Object>> refunds = SqlRows.list(jdbc.sql("SELECT * FROM \"PosRefund\" WHERE \"organizationId\" = ?"
-                + " AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(orgId, Timestamp.from(r.start()),
-                Timestamp.from(r.end())));
+                + " AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(orgId, Timestamp.from(days.start()),
+                Timestamp.from(days.end())));
         if (!filters.any() || refunds.isEmpty()) {
             return refunds;
         }
@@ -868,8 +887,13 @@ public class PosReportsService {
         int cap = (int) Math.min(200, Math.max(1, t == 0 ? 20 : t));
         List<Object> params = new ArrayList<>(List.of(orgId));
         String w = saleWhere(orgId, r, filters, params);
+        // What is left of a line after a return is that line's own share. The item's average price was taken off for
+        // it, so a bottle returned at its full price left too much under an item that also sells by the crate or at a
+        // discount.
         StringBuilder sql = new StringBuilder("SELECT ii.\"productId\", ii.\"menuItemId\", sum(ii.quantity) AS q,"
-                + " sum(ii.total) AS t, sum(ii.\"refundedQty\") AS rq FROM \"InvoiceItem\" ii JOIN \"Invoice\" i ON i.id ="
+                + " sum(CASE WHEN ii.quantity > 0 THEN ii.total * (ii.quantity - ii.\"refundedQty\") / ii.quantity"
+                + " ELSE ii.total END) AS t, sum(ii.\"refundedQty\") AS rq FROM \"InvoiceItem\" ii"
+                + " JOIN \"Invoice\" i ON i.id ="
                 + " ii.\"invoiceId\" WHERE ii.\"organizationId\" = ? AND ii.\"lineKind\" IS NULL AND " + w);
         if (categoryId != null) {
             int colon = categoryId.indexOf(':');
@@ -923,11 +947,8 @@ public class PosReportsService {
                 cur.ids()[1] = menuItemId;
             }
             BigDecimal q = dec(g.get("q"));
-            BigDecimal tot = dec(g.get("t"));
-            BigDecimal refunded = dec(g.get("rq"));
-            cur.qt()[0] = cur.qt()[0].add(q).subtract(refunded);
-            BigDecimal unitAvg = q.signum() > 0 ? Money.div(tot, q) : BigDecimal.ZERO;
-            cur.qt()[1] = cur.qt()[1].add(tot).subtract(unitAvg.multiply(refunded));
+            cur.qt()[0] = cur.qt()[0].add(q).subtract(dec(g.get("rq")));
+            cur.qt()[1] = cur.qt()[1].add(dec(g.get("t")));
         }
         Set<String> productIds = new LinkedHashSet<>();
         Set<String> menuItemIds = new LinkedHashSet<>();
@@ -1059,8 +1080,11 @@ public class PosReportsService {
             String registerId, String status) {
         String orgId = org();
         Range r = parseRange(fromDate, toDate);
-        StringBuilder w = new StringBuilder("\"organizationId\" = ? AND \"openedAt\" >= ? AND \"openedAt\" <= ?");
-        List<Object> params = new ArrayList<>(List.of(orgId, Timestamp.from(r.start()), Timestamp.from(r.end())));
+        // by the shift's business date, like its sales; a shift handed over after midnight was missing from its evening
+        StringBuilder w = new StringBuilder("\"organizationId\" = ? AND COALESCE(\"businessDate\","
+                + " company_day(\"openedAt\")) BETWEEN ? AND ?");
+        List<Object> params = new ArrayList<>(List.of(orgId, java.sql.Date.valueOf(localIso(r.start())),
+                java.sql.Date.valueOf(localIso(r.end()))));
         if (cashierId != null) {
             w.append(" AND \"userId\" = ?");
             params.add(cashierId);
@@ -1241,9 +1265,10 @@ public class PosReportsService {
             w.append(" AND \"orderNumber\" ILIKE ?");
             params.add(PosSql.contains(q));
         }
+        Range days = tradingRange(r);
         w.append(" AND \"createdAt\" >= ? AND \"createdAt\" <= ?");
-        params.add(Timestamp.from(r.start()));
-        params.add(Timestamp.from(r.end()));
+        params.add(Timestamp.from(days.start()));
+        params.add(Timestamp.from(days.end()));
         List<Map<String, Object>> orders = SqlRows.list(com.inventoryerp.pos.domain.Order.class, jdbc.sql(
                 "SELECT * FROM \"Order\" WHERE " + w + " ORDER BY \"createdAt\" DESC").params(params));
         Set<String> tableIds = new LinkedHashSet<>();

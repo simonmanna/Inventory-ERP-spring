@@ -492,6 +492,14 @@ public class InvoicingWorkflowsInitializer {
     /** Bill-vs-receipt differences below half a cent are rounding, not variance. */
     private static final BigDecimal VARIANCE_EPSILON = new BigDecimal("0.005");
 
+    /**
+     * An amount as the ledger keeps it, at six decimals. Price × quantity leaves a hair behind when the net price does
+     * not divide evenly (6,610 for 6 bottles): a bill whose differences cancel out was refused for a line of nought.
+     */
+    private static BigDecimal ledgerAmount(BigDecimal value) {
+        return value.setScale(6, java.math.RoundingMode.HALF_UP);
+    }
+
     private void postBill(Context ctx) {
         String id = (String) ctx.entity().get("id");
         Map<String, Object> full = builder.document(id);
@@ -566,11 +574,11 @@ public class InvoicingWorkflowsInitializer {
                         receiptTax = receiptTax.add(Money.div(v.multiply(poTaxRate(c)), BigDecimal.valueOf(100)));
                     }
                 }
-                BigDecimal diff = billUnit.multiply(match.voucheredQuantity()).subtract(receiptValue);
+                BigDecimal diff = ledgerAmount(billUnit.multiply(match.voucheredQuantity()).subtract(receiptValue));
                 if (diff.abs().compareTo(VARIANCE_EPSILON) > 0) {
                     voucheredVariance = voucheredVariance.add(diff);
                 }
-                BigDecimal taxDiff = regularTax(line).multiply(share).subtract(receiptTax);
+                BigDecimal taxDiff = ledgerAmount(regularTax(line).multiply(share).subtract(receiptTax));
                 if (taxDiff.abs().compareTo(VARIANCE_EPSILON) > 0) {
                     voucheredTaxDiff = voucheredTaxDiff.add(taxDiff);
                 }
@@ -616,7 +624,7 @@ public class InvoicingWorkflowsInitializer {
             g.itemLines().forEach(it -> post.add(new MutableLine(it.accountId(), it.amount(), null, partnerId,
                     it.accountId().equals(grni) ? "GRNI clearing" : "Expense", it.costCenterId(), it.glDimensions())));
             g.taxByAccount().forEach((acc, amt) -> post.add(new MutableLine(acc, amt, null, null, "Input tax")));
-            if (priceVariance.signum() != 0) {
+            if (ledgerAmount(priceVariance).signum() != 0) {
                 String ppv = priceVarianceAccount();
                 // The largest GRNI line absorbs the variance (lines split by analytic dimensions, ADR-S025).
                 MutableLine target = null;
