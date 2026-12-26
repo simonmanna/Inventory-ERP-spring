@@ -23,7 +23,7 @@ import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { Field, QuoteStatusPill } from '@/pages/crm/crm-ui';
 import type { QuoteStatus } from '@/features/crm/suite-api';
 import { MeasurementGrid, blankRow, qty } from './MeasurementGrid';
-import { CustomerDialog, QuoteDialog, SkirtingDialog } from './MeasurementDialogs';
+import { CustomerDialog, QuoteDialog, SendBackDialog, SkirtingDialog } from './MeasurementDialogs';
 
 const SELECT = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
 const HEADER = { prospectName: '', prospectPhone: '', siteText: '', stone: '', instructions: '', notes: '', plannedDate: '' };
@@ -58,7 +58,8 @@ export function MeasurementSheetPage() {
   const [paste, setPaste] = useState('');
   const [parsed, setParsed] = useState<ParsedText | null>(null);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<'skirting' | 'customer' | 'quote' | null>(null);
+  const [open, setOpen] = useState<'skirting' | 'customer' | 'quote' | 'back' | null>(null);
+  const [answer, setAnswer] = useState('');
   const [history, setHistory] = useState(false);
   const versions = useMeasurementVersions(id, history);
 
@@ -70,6 +71,7 @@ export function MeasurementSheetPage() {
     setPartner({ id: s.partnerId ?? '', name: s.partnerName ?? '' });
     setWho({ technicianId: s.technicianId ?? '', salespersonId: s.salespersonId ?? '' });
     setUnit(s.version!.unit); setGroups(toEdit(s.version!.groups)); setOriginal(s.version!.originalText ?? ''); setDirty(false);
+    if (!s.sentBack) setAnswer('');
   };
   useEffect(() => {
     if (sheet?.version && !dirty && shown.current !== `${sheet.id}:${sheet.revision}`) take(sheet);
@@ -185,15 +187,16 @@ export function MeasurementSheetPage() {
         <div className="ml-auto flex flex-wrap gap-2">
           {!readOnly && <Button disabled={busy} onClick={() => void save()}>{tx('Save')}</Button>}
           {sheet && !readOnly && <Button variant="secondary" disabled={busy || !t.rows || t.inferred > 0 || t.toCheck > 0} title={t.inferred > 0 || t.toCheck > 0 ? tx('Answer the amber rows first') : undefined}
-            onClick={() => void act('submit', {}, tx('Submitted to sales'))}>{tx('Submit')}</Button>}
+            onClick={() => void act('submit', sheet.sentBack ? { answer: answer.trim() || null } : {}, tx('Submitted to sales'))}>{tx('Submit')}</Button>}
           {sheet?.status === 'submitted' && canQuote && (sheet.partnerId
             ? <Button disabled={busy} onClick={() => setOpen('quote')}><FileText className="mr-1.5 h-4 w-4" />{tx('Create quotation')}</Button>
             : <Button disabled={busy} onClick={() => setOpen('customer')}>{tx('Link the customer')}</Button>)}
+          {sheet?.status === 'submitted' && canLink && sheet.technicianId && <Button variant="outline" disabled={busy} onClick={() => setOpen('back')}>{tx('Send back')}</Button>}
           {sheet?.status === 'submitted' && canWrite && <Button variant="outline" disabled={busy} onClick={async () => {
             const reason = await ask({ title: tx('Correct the measurements'), description: tx('This starts a new version. The submitted one stays as it is.'), label: tx('Why is it corrected?') });
             if (reason) void act('correct', { reason }, tx('New version in draft'));
           }}>{tx('Correct')}</Button>}
-          {sheet?.status === 'draft' && sheet.versionNo > 1 && canWrite && <Button variant="outline" disabled={busy} onClick={async () => {
+          {sheet?.status === 'draft' && sheet.versionNo > 1 && canWrite && (sales || !sheet.sentBack) && <Button variant="outline" disabled={busy} onClick={async () => {
             if ((await ask({ title: tx('Give up this correction?'), description: tx('The rows of this version are lost; the submitted version before it counts again.'), destructive: true, confirmLabel: tx('Give up') })) === null) return;
             setDirty(false); setBusy(true);
             try { const s = await measurementApi.act(sheet.id, 'discard-correction', { revision: sheet.revision }); qc.setQueryData(['measurements', 'sheet', s.id], s); take(s); }
@@ -208,12 +211,20 @@ export function MeasurementSheetPage() {
       </div>
 
       {sheet?.status === 'cancelled' && <p className="rounded-xl border p-3 text-sm"><b>{tx('Cancelled')}</b>: {sheet.cancelReason}</p>}
-      {sheet?.version?.correctionReason && <p className="rounded-xl border p-3 text-sm"><b>{tx('Corrected because')}</b>: {sheet.version.correctionReason}</p>}
+      {sheet?.version?.askedById && (
+        <div className={`space-y-2 rounded-xl border p-3 text-sm ${sheet.sentBack ? 'border-amber-300 bg-amber-50 text-amber-950 dark:bg-transparent dark:text-amber-200' : ''}`}>
+          <p><b>{tx('Question from {{name}}', { name: sheet.version.askedByName ?? '' })}</b>: {sheet.version.correctionReason}</p>
+          {sheet.version.askedRows.length > 0 && <ul className="ml-4 list-disc tabular-nums">{sheet.version.askedRows.map((r) => <li key={`${r.group}-${r.row}`}>{r.group} {r.row}: <span dir="ltr">{r.sideA} × {r.sideB} · {r.pieces}</span> {r.label}</li>)}</ul>}
+          {sheet.version.answer && <p><b>{tx('Answer')}</b>: {sheet.version.answer}</p>}
+          {sheet.sentBack && canWrite && <Field label={tx('Answer')} hint={tx('Needed only when no size is changed. It is sent with Submit.')}><Textarea rows={2} maxLength={1000} value={answer} onChange={(e) => setAnswer(e.target.value)} /></Field>}
+        </div>
+      )}
+      {sheet?.version?.correctionReason && !sheet.version.askedById && <p className="rounded-xl border p-3 text-sm"><b>{tx('Corrected because')}</b>: {sheet.version.correctionReason}</p>}
 
       <section className="grid gap-3 rounded-xl border bg-card p-4 shadow-sm md:grid-cols-3">
         {sales && (
           <Field label={tx('Customer')}>
-            {readOnly ? <div className="flex items-center gap-2 text-sm"><span>{partner.name || '—'}</span>{canLink && sheet?.status === 'submitted' && <Button variant="link" size="sm" onClick={() => setOpen('customer')}>{partner.id ? tx('Change') : tx('Link the customer')}</Button>}</div>
+            {readOnly ? <div className="flex items-center gap-2 text-sm"><span>{partner.name || '—'}</span>{canLink && sheet?.status === 'submitted' && <Button variant="link" size="sm" onClick={() => setOpen('customer')}>{partner.id ? tx('Change customer') : tx('Link the customer')}</Button>}</div>
               : <PartnerPicker type="customer" value={partner.id} label={partner.name} onPick={(pid, name) => { setPartner({ id: pid, name }); setDirty(true); }} />}
           </Field>
         )}
@@ -341,7 +352,7 @@ export function MeasurementSheetPage() {
           <button type="button" className="font-semibold" aria-expanded={history} onClick={() => setHistory((h) => !h)}>{tx('Versions')} ({sheet.versionNo})</button>
           {history && (versions.data ?? []).map((v) => (
             <details key={v.id} className="mt-2 rounded-md border p-2">
-              <summary className="cursor-pointer">{tx('version')} {v.versionNo} · {v.totals.rows} {tx('rows')} · {v.totals.pieces} {tx('pcs')} · {qty(v.totals.area)} m² · {v.submittedAt ? `${tx('submitted')} ${dateTime(v.submittedAt)}` : tx('Draft')}{v.correctionReason && ` · ${v.correctionReason}`}</summary>
+              <summary className="cursor-pointer">{tx('version')} {v.versionNo} · {v.totals.rows} {tx('rows')} · {v.totals.pieces} {tx('pcs')} · {qty(v.totals.area)} m² · {v.submittedAt ? `${tx('submitted')} ${dateTime(v.submittedAt)}` : tx('Draft')}{v.correctionReason && ` · ${v.askedById ? `${tx('Question from {{name}}', { name: v.askedByName ?? '' })}: ` : ''}${v.correctionReason}`}{v.answer && ` · ${tx('Answer')}: ${v.answer}`}</summary>
               {v.groups.map((g) => (
                 <div key={g.id} className="mt-2"><b>{g.name}</b>
                   <ul className="columns-2 text-xs tabular-nums sm:columns-3">{g.rows.map((r) => <li key={r.id}>{r.sideA} × {r.sideB} · {r.pieces} {r.label}</li>)}</ul>
@@ -353,6 +364,8 @@ export function MeasurementSheetPage() {
         </section>
       )}
 
+      {open === 'back' && sheet?.version && <SendBackDialog sheet={sheet} busy={busy} onClose={() => setOpen(null)}
+        onSend={(question, rowIds) => { setOpen(null); void act('send-back', { question, rowIds }, tx('Sent back')); }} />}
       {open === 'skirting' && sheet?.version && <SkirtingDialog sheet={sheet} onClose={() => setOpen(null)} onAdd={(g) => { change([...groups, ...g]); setOpen(null); }} />}
       {open === 'customer' && sheet && <CustomerDialog sheet={sheet} onClose={() => setOpen(null)} />}
       {open === 'quote' && sheet?.version && <QuoteDialog sheet={sheet} onClose={() => setOpen(null)} />}

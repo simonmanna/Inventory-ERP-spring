@@ -538,6 +538,114 @@ class SalesMeasurementIT extends ApiTestSupport {
         return new Res(r.statusCode(), mapper.readTree(r.body()), r);
     }
 
+    /** What {@code userId} was told about the sheet, oldest first: title | body. */
+    List<String> told(String userId, JsonNode sheet) {
+        return jdbc.sql("SELECT title || ' | ' || body FROM \"Notification\" WHERE \"organizationId\" = ? AND \"userId\" = ? AND"
+                + " payload ->> 'entityId' = ? AND payload ->> 'href' = ? AND channel = 'in_app' ORDER BY \"createdAt\"")
+                .params(demoOrg, userId, id(sheet), "/sales/measurements/" + id(sheet)).query(String.class).list();
+    }
+
+    static JsonNode good(Res r, int status) {
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(status);
+        return r.body();
+    }
+
+    @Test
+    @DisplayName("sales sends a sheet back with a question: a new version, answered or corrected by the technician; each is"
+            + " told, and nobody hears of what they did themselves")
+    void question() {
+        String[] tech = technician();
+        String[] sales = user(RoleTemplates.SALES.getFirst().permissions().toArray(String[]::new));
+        JsonNode s = good(call("POST", BASE, map("partnerId", customer, "technicianId", tech[1], "salespersonId", sales[1],
+                "plannedDate", "2027-01-05", "groups", List.of(group("Steps", row(2, 0.5, 4), row(1.8, 0.5, 3)))), sales[0]), 201);
+        String path = BASE + "/" + id(s);
+        s = good(call("POST", path + "/submit", map("revision", rev(s)), tech[0]), 200);
+        assertThat(told(tech[1], s)).singleElement().asString().startsWith("New job to measure").contains("planned 2027-01-05");
+        assertThat(told(sales[1], s)).singleElement().asString().startsWith("Measurements to quote").contains("Measure buyer");
+        String asked = s.get("version").get("groups").get(0).get("rows").get(1).get("id").asString();
+
+        Map<String, Object> ask = map("revision", rev(s), "question", "Row 2 looks short", "rowIds", List.of(asked));
+        assertThat(call("POST", path + "/send-back", ask, tech[0]).status()).as("only sales asks").isEqualTo(403);
+        refused(call("POST", path + "/send-back", map("revision", rev(s)), sales[0]), 400, "Write what");
+        refused(call("POST", path + "/send-back", map("revision", rev(s), "question", "x", "rowIds", List.of("other")), sales[0]),
+                400, "not on this sheet");
+        JsonNode b = good(call("POST", path + "/send-back", ask, sales[0]), 200);
+        refused(call("POST", path + "/send-back", ask, sales[0]), 409, "Someone else changed");
+        assertThat(b.get("status").asString()).isEqualTo("draft");
+        assertThat(b.get("sentBack").asBoolean()).isTrue();
+        assertThat(b.get("version").get("versionNo").asInt()).isEqualTo(2);
+        assertThat(b.get("version").get("correctionReason").asString()).isEqualTo("Row 2 looks short");
+        assertThat(b.get("version").get("askedByName").asString()).isNotBlank();
+        assertThat(b.get("version").get("askedRows")).singleElement().satisfies(r -> {
+            assertThat(r.get("group").asString()).isEqualTo("Steps");
+            assertThat(r.get("row").asInt()).isEqualTo(2);
+            assertThat(r.get("sideA").asDouble()).isEqualTo(1.8);
+        });
+        assertThat(told(tech[1], s)).last().asString().isEqualTo("Question about " + s.get("number").asString()
+                + " | Row 2 looks short");
+
+        refused(call("POST", path + "/discard-correction", map("revision", rev(b)), tech[0]), 403, "write an answer");
+        refused(call("POST", path + "/submit", map("revision", rev(b)), tech[0]), 400, "Nothing was changed");
+        JsonNode done = good(call("POST", path + "/submit", map("revision", rev(b), "answer", "Measured twice, it is right"),
+                tech[0]), 200);
+        assertThat(done.get("sentBack").asBoolean()).isFalse();
+        assertThat(done.get("version").get("answer").asString()).isEqualTo("Measured twice, it is right");
+        assertThat(told(sales[1], s)).last().asString().startsWith("Corrected measurements").contains("Answer: Measured twice");
+
+        // The second question is answered by a new size, without words
+        b = good(call("POST", path + "/send-back", map("revision", rev(done), "question", "And row 1?"), sales[0]), 200);
+        assertThat(b.get("version").get("askedRows")).isEmpty();
+        List<Map<String, Object>> g = groups(b.get("version"));
+        rows(g.get(0)).get(0).put("sideA", 2.1);
+        b = good(call("PUT", path, map("revision", rev(b), "groups", g), tech[0]), 200);
+        assertThat(b.get("sentBack").asBoolean()).as("saving keeps the question").isTrue();
+        done = good(call("POST", path + "/submit", map("revision", rev(b)), tech[0]), 200);
+
+        // The technician finds a mistake of their own; sales may take a question back
+        b = good(call("POST", path + "/correct", map("revision", rev(done), "reason", "Forgot the landing"), tech[0]), 200);
+        assertThat(b.get("sentBack").asBoolean()).isFalse();
+        assertThat(told(sales[1], s)).last().asString().startsWith("Being corrected").endsWith("| Forgot the landing");
+        done = good(call("POST", path + "/discard-correction", map("revision", rev(b)), tech[0]), 200);
+        b = good(call("POST", path + "/send-back", map("revision", rev(done), "question", "?"), sales[0]), 200);
+        done = good(call("POST", path + "/discard-correction", map("revision", rev(b)), sales[0]), 200);
+
+        good(call("POST", path + "/quotation", map("revision", rev(done), "groups", List.of(map("groupId", id(done.get("version")
+                .get("groups").get(0)), "productId", slab, "billBy", "area"))), sales[0]), 201);
+        assertThat(told(tech[1], s)).last().asString().startsWith("Quoted: ").doesNotContain("QT-");
+        assertThat(told(tech[1], s)).hasSize(5);
+        assertThat(told(sales[1], s)).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("a job without a salesperson is announced to those who quote, without the customer; the list tells when it"
+            + " was first submitted and first quoted")
+    void arrival() {
+        String[] tech = technician();
+        String[] sales = user(RoleTemplates.SALES.getFirst().permissions().toArray(String[]::new));
+        JsonNode s = good(call("POST", BASE, map("prospectName", "Secret " + sfx, "groups", List.of(group("Steps", row(2, 0.5,
+                4)))), tech[0]), 201);
+        assertThat(told(tech[1], s)).as("their own job").isEmpty();
+        assertThat(s.get("firstSubmittedAt").isNull()).isTrue();
+        String path = BASE + "/" + id(s);
+        s = good(call("POST", path + "/submit", map("revision", rev(s)), tech[0]), 200);
+        String first = s.get("firstSubmittedAt").asString();
+        assertThat(told(sales[1], s)).singleElement().asString().startsWith("Measurements to quote").doesNotContain("Secret");
+        s = ok(200, "POST", path + "/assign", map("revision", rev(s), "salespersonId", sales[1]));
+        assertThat(told(sales[1], s)).last().asString().contains("Secret");
+        refused(as("POST", path + "/send-back", map("revision", rev(ok(200, "POST", path + "/assign", map("revision", rev(s),
+                "technicianId", null))), "question", "x")), 400, "Choose who measures");
+        s = ok(200, "GET", path, null);
+        s = ok(200, "POST", path + "/customer", map("revision", rev(s), "partnerId", customer));
+        s = ok(200, "POST", path + "/correct", map("revision", rev(s), "reason", "Again"));
+        s = ok(200, "POST", path + "/submit", map("revision", rev(s)));
+        assertThat(s.get("firstSubmittedAt").asString()).as("counts from the first time").isEqualTo(first);
+        assertThat(s.get("firstQuotedAt").isNull()).isTrue();
+        ok(201, "POST", path + "/quotation", map("revision", rev(s), "groups", List.of(map("groupId", id(s.get("version")
+                .get("groups").get(0)), "productId", slab, "billBy", "area"))));
+        assertThat(ok(200, "GET", BASE + "?q=" + s.get("number").asString(), null).get("data").get(0).get("firstQuotedAt")
+                .isNull()).isFalse();
+    }
+
     @Test
     @DisplayName("photos: pictures only, a repeat gives the same one, only the job's people, none after submitting")
     void photos() throws Exception {
@@ -580,7 +688,7 @@ class SalesMeasurementIT extends ApiTestSupport {
     @Test
     @DisplayName("every route needs its permission, and another company sees nothing")
     void access() {
-        assertThat(assertAuthorizationMatrix(SalesMeasurementController.class)).isEqualTo(18);
+        assertThat(assertAuthorizationMatrix(SalesMeasurementController.class)).isEqualTo(19);
         JsonNode s = submitted();
         assertThat(call("GET", BASE + "/" + id(s), null, otherToken).status()).isEqualTo(404);
         assertThat(call("GET", BASE + "/" + id(s) + "/versions", null, otherToken).status()).isEqualTo(404);

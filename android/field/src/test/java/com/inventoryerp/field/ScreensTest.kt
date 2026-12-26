@@ -129,5 +129,28 @@ class ScreensTest {
         wait("Mrs Example")
         compose.onNodeWithText("Mrs Example").assertIsDisplayed()
         assertTrue(runBlocking { shop.dao.unsent() }.isEmpty())
+
+        // Sales asks; the operator answers in words
+        val id = erp.sheets.keys.single()
+        erp.officeAsks(id, "Row 1 looks short")
+        tap("Refresh")
+        tap("Question")
+        wait("Question from Seller")
+        wait("Row 1 looks short")
+        wait("write an answer")
+        compose.onNode(hasSetTextAction() and hasText("Answer")).performScrollTo().performTextInput("Measured twice")
+        compose.waitUntil(10_000) { jobs()[0].job.answer == "Measured twice" }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Send to the office") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Send to the office").performClick()
+        compose.waitUntil(10_000) { erp.sheets[id]!!.answer == "Measured twice" }
+
+        // The operator finds a mistake of their own in the job already sent
+        tap("Sent")
+        tap("Correct the measurements")
+        type("What was wrong?", "Forgot the riser")
+        tap("Correct the measurements")
+        compose.waitUntil(10_000) { erp.sheets[id]!!.reason == "Forgot the riser" }
+        wait("Add a group")
+        assertTrue(jobs().single().open)
     }
 }

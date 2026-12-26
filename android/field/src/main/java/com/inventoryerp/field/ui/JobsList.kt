@@ -43,6 +43,7 @@ fun stateText(j: JobRow): String = stringResource(
         j.quoted -> R.string.state_quoted
         j.status == "submitted" -> R.string.state_sent
         j.status == "cancelled" -> R.string.state_cancelled
+        j.job.question != null && j.status == "draft" -> R.string.state_question
         j.job.groups.isEmpty() && j.revision != null -> R.string.state_to_measure
         else -> R.string.state_draft
     },
@@ -98,7 +99,7 @@ private fun JobCard(j: JobRow, may: Boolean, open: () -> Unit) {
                 Text(job.title.ifBlank { stringResource(R.string.no_name) }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Text(
                     stateText(j), style = MaterialTheme.typography.labelLarge,
-                    color = if (j.conflict || j.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    color = if (j.conflict || j.problem != null || j.open && j.job.question != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
             }
             listOfNotNull(j.number, job.place.ifBlank { null }, job.plannedDate).takeIf { it.isNotEmpty() }
