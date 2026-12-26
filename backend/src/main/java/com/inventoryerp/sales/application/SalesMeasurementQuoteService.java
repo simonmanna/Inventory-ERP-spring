@@ -37,10 +37,11 @@ public class SalesMeasurementQuoteService {
     private final SalesQuotationService quotations;
     private final ProductSizingService sizing;
     private final AuditService audit;
+    private final SalesMeasurementNotices notices;
 
     public SalesMeasurementQuoteService(SalesDb db, SalesMeasurementService sheets, SalesMeasurementContent content,
             SalesQuotationMeasurements links, SalesQuotationService quotations, ProductSizingService sizing,
-            AuditService audit) {
+            AuditService audit, SalesMeasurementNotices notices) {
         this.db = db;
         this.sheets = sheets;
         this.content = content;
@@ -48,6 +49,7 @@ public class SalesMeasurementQuoteService {
         this.quotations = quotations;
         this.sizing = sizing;
         this.audit = audit;
+        this.notices = notices;
     }
 
     /**
@@ -117,6 +119,9 @@ public class SalesMeasurementQuoteService {
         links.write(id, sheetId, str(s.get("versionId")), name, !Boolean.FALSE.equals(in.get("printSizes")), billing);
         audit.recordWithCommand(AuditInput.of("SalesMeasurementSheet", sheetId, "update", null, Obj.of("quotationId", id,
                 "versionNo", s.get("versionNo"), "alternativeName", name, "billing", billing)));
+        if (live.isEmpty()) {
+            notices.quoted(s); // once for the job, not for every alternative
+        }
         return quotations.get(id);
     }
 

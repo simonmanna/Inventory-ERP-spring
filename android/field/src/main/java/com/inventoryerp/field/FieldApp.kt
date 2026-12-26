@@ -9,6 +9,7 @@ import com.inventoryerp.field.data.FieldDatabase
 import com.inventoryerp.field.data.Jobs
 import com.inventoryerp.field.data.KeyLostException
 import com.inventoryerp.field.data.KeystoreWrap
+import com.inventoryerp.field.data.News
 import com.inventoryerp.field.data.Phone
 import com.inventoryerp.field.data.PhoneClocks
 import com.inventoryerp.field.data.Sync
@@ -31,11 +32,11 @@ import kotlinx.serialization.json.put
 import java.io.File
 
 /** Everything that works on the phone's data while it is open. */
-class Workshop(val db: FieldDatabase, val vault: Vault, api: Api, clocks: Clocks, label: String) {
+class Workshop(val db: FieldDatabase, val vault: Vault, api: Api, clocks: Clocks, label: String, tell: (News) -> Unit = {}) {
     val dao = db.dao()
     val phone = Phone(dao, api, clocks, label)
     val jobs = Jobs(dao, vault, phone)
-    val sync = Sync(dao, vault, phone, jobs)
+    val sync = Sync(dao, vault, phone, jobs, tell)
 }
 
 sealed interface AppState {
@@ -66,7 +67,7 @@ class FieldApp : Application() {
         val vault = Vault(keyFile, photoDir, KeystoreWrap())
         try {
             val key = vault.open(saved = getDatabasePath(FieldDatabase.FILE).exists())
-            val shop = Workshop(FieldDatabase.open(this, key), vault, Api(), PhoneClocks(this), "${Build.MANUFACTURER} ${Build.MODEL}".take(80))
+            val shop = Workshop(FieldDatabase.open(this, key), vault, Api(), PhoneClocks(this), "${Build.MANUFACTURER} ${Build.MODEL}".take(80)) { Notices.job(this, it) }
             shop.phone.load()
             _state.value = AppState.Open(shop)
             if (shop.phone.state.value.person != null) Work.start(this)
@@ -117,7 +118,7 @@ class FieldApp : Application() {
     private suspend fun erase(vault: Vault) {
         deleteDatabase(FieldDatabase.FILE)
         vault.wipe()
-        Notices.clear(this)
+        Notices.clearAll(this)
         open()
     }
 

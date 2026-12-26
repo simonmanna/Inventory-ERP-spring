@@ -5,6 +5,8 @@
     <string name="add_group">Add a group</string>
     <string name="add_skirting">Add skirting</string>
     <string name="all_right">All counts are right</string>
+    <string name="answer">Answer</string>
+    <string name="answer_hint">Correct the sizes, add a photo, or write an answer. Then send.</string>
     <string name="back">Back</string>
     <string name="blocked">The office blocked this phone. The measurements on it stay locked until the office decides what happens with them. Keep the phone connected to the internet.</string>
     <string name="blocked_title">Phone blocked</string>
@@ -23,6 +25,9 @@
     <string name="confirm_counts">Nobody counted the pieces here. Is it one?</string>
     <string name="conflict_changed">The office changed this job while you were measuring. Your measurements are still here and were not sent.</string>
     <string name="conflict_gone">This job is no longer yours. Your measurements are still here and were not sent.</string>
+    <string name="correct">Correct the measurements</string>
+    <string name="correct_ask">A new version opens for you to change. The office keeps the one you sent and hears that you are correcting it.</string>
+    <string name="correct_why">What was wrong?</string>
     <string name="count_missing">Pieces not counted</string>
     <string name="customer_name">Customer name</string>
     <string name="customer_phone">Customer phone</string>
@@ -56,6 +61,10 @@
     <string name="missing_rows">Measure something first</string>
     <string name="my_jobs">My jobs</string>
     <string name="new_job">New job</string>
+    <string name="news_cancelled">The office cancelled this job</string>
+    <string name="news_new">New job to measure</string>
+    <string name="news_question">The office has a question</string>
+    <string name="news_quoted">A quotation was made for this job</string>
     <string name="next">Next</string>
     <string name="no_connection">No connection to the ERP. Everything stays on the phone.</string>
     <string name="no_jobs">No jobs yet. Start one with the button below.</string>
@@ -64,6 +73,7 @@
     <string name="not_allowed">Your account may not send measurements. Ask the office.</string>
     <string name="notes">Notes</string>
     <string name="notice_channel">Time without internet</string>
+    <string name="notice_jobs">Your jobs</string>
     <string name="offline_days">This phone locks in %d days. Connect to the internet before then.</string>
     <string name="offline_last_day">This phone locks within a day. Connect to the internet today.</string>
     <string name="offline_locked">This phone was too long without internet and is locked. Nothing is deleted. Connect to the internet to go on.</string>
@@ -72,6 +82,7 @@
     <string name="password">Password</string>
     <string name="photos">Photos: %d</string>
     <string name="pieces">Pieces</string>
+    <string name="question_from">Question from %s</string>
     <string name="refresh">Refresh</string>
     <string name="replaces">Measured for %s, which the office changed meanwhile.</string>
     <string name="running_metres">%s running m</string>
@@ -97,6 +108,7 @@
     <string name="state_decide">Your decision</string>
     <string name="state_draft">Draft</string>
     <string name="state_problem">Not sent</string>
+    <string name="state_question">Question</string>
     <string name="state_quoted">Quoted</string>
     <string name="state_sent">Sent</string>
     <string name="state_to_measure">To measure</string>

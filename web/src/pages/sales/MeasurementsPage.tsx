@@ -5,7 +5,7 @@ import { AddIcon } from '@/components/ui/add-icon';
 import { Button } from '@/components/ui/button';
 import { DataTable, type Column } from '@/components/data-table';
 import { DataTablePagination, FilterSelect, ListCard, ListPageHeader, ListToolbar, SearchInput, StatusPill, useListState } from '@/components/list';
-import { sheetStage, useMeasurementPeople, useMeasurements, type MeasureSheet } from '@/features/sales/measurements-api';
+import { quoteTime, sheetStage, useMeasurementPeople, useMeasurements, type MeasureSheet } from '@/features/sales/measurements-api';
 import { date } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
@@ -32,6 +32,10 @@ export function MeasurementsPage() {
     { key: 'technician', header: tx('Measures'), render: (s) => s.technicianName ?? '—' },
     { key: 'salesperson', header: tx('Quotes'), render: (s) => s.salespersonName ?? '—' },
     { key: 'planned', header: tx('Planned'), render: (s) => (s.plannedDate ? date(s.plannedDate) : '—') },
+    {
+      key: 'time', header: tx('Time to quote'),
+      render: (s) => { const q = quoteTime(s); return q ? <span className={q.waiting ? 'text-amber-800 dark:text-amber-300' : ''}>{q.text}{q.waiting && ` · ${tx('waiting')}`}</span> : '—'; },
+    },
     { key: 'status', header: tx('Status'), render: (s) => { const st = sheetStage(s); return <StatusPill tone={st.tone}>{st.label}</StatusPill>; } },
   ];
 

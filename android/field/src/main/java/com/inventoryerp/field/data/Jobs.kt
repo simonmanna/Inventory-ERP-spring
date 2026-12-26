@@ -81,12 +81,14 @@ class Jobs(private val dao: FieldDao, private val vault: Vault, private val phon
         if (!phone.mayMeasure()) throw PhoneLocked()
         val was = r.job
         val fresh = newId()
-        val note = listOf(was.notes, r.number?.let(remark).orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
+        val note = listOf(was.notesWithAnswer, r.number?.let(remark).orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
         dao.insert(
             JobRow(id = fresh, content = "{}", edited = true, createdAt = now(), updatedAt = now())
-                .with(was.copy(customer = was.title, site = was.place, notes = note, linkedCustomer = null, siteName = null, instructions = null, plannedDate = null)),
+                .with(was.copy(customer = was.title, site = was.place, notes = note, linkedCustomer = null, siteName = null, instructions = null, plannedDate = null,
+                    versionNo = 1, question = null, askedBy = null, askedRows = emptyList(), answer = "")),
         )
         dao.movePhotos(id, fresh)
+        dao.put(Setting(Sync.QUIET + id, "1"))
         drop(id) // the office's version comes back with the next list
         fresh
     }
@@ -94,6 +96,7 @@ class Jobs(private val dao: FieldDao, private val vault: Vault, private val phon
     /** Drop what was measured here for a job the office changed. The caller asked the operator first. */
     suspend fun useOffice(id: String) = lock.withLock {
         dao.job(id)?.takeIf { it.conflict } ?: throw JobClosed()
+        dao.put(Setting(Sync.QUIET + id, "1"))
         drop(id)
     }
 

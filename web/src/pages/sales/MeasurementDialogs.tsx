@@ -7,6 +7,7 @@ import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
 import { useProductOptions } from '@/features/crm/suite-api';
 import { useProductSizing } from '@/features/products/sizing';
@@ -25,6 +26,40 @@ import { Field } from '@/pages/crm/crm-ui';
 import { qty } from './MeasurementGrid';
 
 const WIDE = 'max-h-[90vh] w-[calc(100vw-2rem)] max-w-3xl overflow-y-auto';
+
+/** A question to the person who measured, about the whole sheet or some of its rows. It opens a new version. */
+export function SendBackDialog({ sheet, busy, onClose, onSend }: { sheet: MeasureSheet; busy: boolean; onClose: () => void; onSend: (question: string, rowIds: string[]) => void }) {
+  const [question, setQuestion] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={WIDE}>
+        <DialogHeader>
+          <DialogTitle>{tx('Send back with a question')}</DialogTitle>
+          <DialogDescription>{tx('{{name}} gets the question and can correct the sizes. The submitted version stays as it is.', { name: sheet.technicianName ?? '' })}</DialogDescription>
+        </DialogHeader>
+        <Field label={tx('What has to be checked?')}><Textarea rows={3} maxLength={500} value={question} onChange={(e) => setQuestion(e.target.value)} /></Field>
+        <p className="text-sm font-medium">{tx('Which rows? Leave empty for the whole sheet.')}</p>
+        <div className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-2 text-sm">
+          {sheet.version!.groups.map((g) => (
+            <div key={g.id}><b>{g.name}</b>
+              <div className="grid gap-x-4 sm:grid-cols-2">{g.rows.map((r, i) => (
+                <label key={r.id} className="flex items-center gap-2 py-0.5 tabular-nums">
+                  <input type="checkbox" checked={picked.includes(r.id!)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, r.id!] : p.filter((x) => x !== r.id)))} />
+                  {i + 1}. <span dir="ltr">{r.sideA} × {r.sideB} · {r.pieces}</span> {r.label}
+                </label>
+              ))}</div>
+            </div>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{tx('Cancel')}</Button>
+          <Button disabled={busy || !question.trim()} onClick={() => onSend(question.trim(), picked)}>{tx('Send back')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** Skirting along chosen rows: pick, preview, change, add. Nothing is added by itself. */
 export function SkirtingDialog({ sheet, onClose, onAdd }: { sheet: MeasureSheet; onClose: () => void; onAdd: (groups: EditGroup[]) => void }) {

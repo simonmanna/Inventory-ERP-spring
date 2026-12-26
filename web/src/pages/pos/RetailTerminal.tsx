@@ -66,6 +66,11 @@ import {
 } from '@/features/pos/retail-scan';
 import { isProductCode, matchNames, rankByName } from '@/features/pos/name-search';
 import { usePricedCart } from '@/features/pos/use-priced-cart';
+import { offlineCredit, offlineQuote } from '@/features/pos/offline-quote';
+import { useOfflineTill } from '@/features/pos/use-offline-till';
+import { orgCur } from '@/features/pos/currency';
+import { creditProblem } from '@/features/pos/payment-rules';
+import { useOnline } from '@/lib/offline/reachability';
 import { chargedPrices, pricesMoved } from '@/features/pos/priced-cart';
 import { asCopy, finishPrint, isAlreadyPrinted, type PrintAnswer } from '@/features/pos/print-ticket';
 import { approvalAsked, approvalFor, approvalsNeeded, belowCostRow, givenReason, namedIn, reasonMissing, type ApprovalKind, type SaleApproval } from '@/features/pos/sale-approval';
@@ -267,7 +272,11 @@ const RetailTerminal: React.FC = () => {
   const [showCustomer, setShowCustomer] = useState(false);
   const { data: storeCredit } = useStoreCredit(customer?.id);
   /* House-account standing — drives the Charge dialog's credit panel. */
-  const { data: creditInfo } = useCreditInfo(customer?.id, useCartStore((s) => s.orderId));
+  const { data: serverCredit } = useCreditInfo(customer?.id, useCartStore((s) => s.orderId));
+  /* ADR-S083: without a connection a registered till prices the cart and checks the credit from what it has synced. */
+  const connected = useOnline();
+  const offlineTill = useOfflineTill();
+  const creditInfo = !connected && offlineTill && customer?.id ? offlineCredit(offlineTill, customer.id) : serverCredit;
 
   /* ============== Discounts ============== */
   const [showDiscount, setShowDiscount] = useState(false);
@@ -367,11 +376,23 @@ const RetailTerminal: React.FC = () => {
   const transactionDiscountReason = useCartStore((s) => s.transactionDiscountReason);
   const estimatedTotal = useCartStore(selectTotal);
   const saleQuote = useSaleQuote(session?.id);
-  const total = saleQuote.data?.total ?? estimatedTotal;
+  const { data: posSettings } = usePosSettings();
+  const caps = useMemo(() => resolveCapabilities(posSettings), [posSettings]);
+  const deviceQuote = useMemo(() => (connected || !offlineTill || lines.length === 0 ? undefined : offlineQuote({
+    lines, data: offlineTill, customerId: customer?.id, pricelists: caps.pricelists, today: localDay(),
+    orderDiscount: { type: transactionDiscountType, percent: transactionDiscountPercent, amount: transactionDiscountAmount },
+    decimals: currencyDecimals(orgCur()),
+  })), [connected, offlineTill, lines, customer?.id, caps.pricelists, transactionDiscountType, transactionDiscountPercent, transactionDiscountAmount]);
+  /** The server's price of this very cart, else the device's own while there is no connection. */
+  const cartQuote = saleQuote.data ?? deviceQuote;
+  const total = cartQuote?.total ?? estimatedTotal;
+  /** For the wait before a payment: what the till shows now, and whether the device has read its prices. */
+  const offlineRef = useRef({ total, ready: true });
+  offlineRef.current = { total, ready: offlineTill !== undefined };
   const quoteRef = useRef(saleQuote);
   quoteRef.current = saleQuote;
   /** The cart at the prices the server charges (price lists, quantity prices): what every window of the till shows. */
-  const priced = usePricedCart(saleQuote.data);
+  const priced = usePricedCart(cartQuote);
   const pricedRef = useRef(priced);
   pricedRef.current = priced;
   const atChargedPrice = useCallback((l: CartLine): CartLine => ({ ...l, unitPrice: pricedRef.current.lines[l.lineId]?.unitPrice ?? l.unitPrice }), []);
@@ -390,10 +411,8 @@ const RetailTerminal: React.FC = () => {
   /* Audit#2 N-03 — the ONE discount-approval threshold, served by
    * GET /pos/settings. This terminal used to hardcode 10% / 50,000 and never
    * read the org's configured value at all. */
-  const { data: posSettings } = usePosSettings();
   const discountTier1 = Number(posSettings?.discountApproval?.tier1 ?? 10);
   const discountTier1Amount = Number(posSettings?.discountApproval?.tier1Amount ?? 0);
-  const caps = useMemo(() => resolveCapabilities(posSettings), [posSettings]);
   const retail = posSettings?.retail;
   /* Cash rounding (R-series): the server's cashTotal, or offline the same rounding from settings. */
   const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, retail?.cashRounding, serverUnreachable());
@@ -1125,8 +1144,13 @@ const RetailTerminal: React.FC = () => {
     const until = Date.now() + PRICE_WAIT_MS;
     let asked = 0;
     for (;;) {
-      // No connection: the cart total stands in, the sale is queued and the server prices it on replay.
-      if (serverUnreachable()) return true;
+      // No connection: the device prices the cart, the sale is queued and the server prices it again on replay.
+      if (serverUnreachable()) {
+        if (scanQueue.size === 0 && offlineRef.current.ready) return true;
+        if (Date.now() > until) return false;
+        await new Promise((r) => setTimeout(r, 50));
+        continue;
+      }
       const q = quoteRef.current;
       if (scanQueue.size === 0 && !q.isFetching) {
         if (q.data) return true;
@@ -1219,6 +1243,8 @@ const RetailTerminal: React.FC = () => {
   const onCreditSale = async () => {
     if (!customer?.id) { toast.error(tx('Select a customer to charge on account')); return; }
     if (!cartReadyToCommit(lines)) return;
+    const refused = serverUnreachable() ? creditProblem(creditInfo, total, fmt) : null;
+    if (refused) { toast.error(refused); return; }
     await onSettle({ tenders: [], transactionDiscountPercent: 0, settleMode: 'credit' });
   };
 
@@ -1265,7 +1291,8 @@ const RetailTerminal: React.FC = () => {
   const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
     if (useCartStore.getState().operationPending) throw stillConfirming(); // never paid twice
     if (!(await cartPriced())) throw new Error(tx('The server has not answered with a price yet. Try again.'));
-    if (!serverUnreachable() && Number(quoteRef.current.data?.total) !== Number(total)) {
+    // The connection may have gone while the payment window was open: the total agreed with the customer stands or is said to have moved.
+    if (Number(serverUnreachable() ? offlineRef.current.total : quoteRef.current.data?.total) !== Number(total)) {
       throw new Error(tx('The total changed. Check the amount and settle again.'));
     }
     // The order this cart is being opened as: the sale settles it, never a second one next to it.

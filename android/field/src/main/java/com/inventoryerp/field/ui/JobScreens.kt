@@ -146,6 +146,7 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
                     TextButton({ ask = "office" }) { Text(stringResource(R.string.use_office)) }
                 }
             } else row.problem?.let { Note(if (it == Problem.NOT_ALLOWED) stringResource(R.string.not_allowed) else it, Tone.STOP) }
+            if (job.question != null) Question(actions, row, photos.any { !it.sent })
             job.instructions?.let { Note(it, Tone.INFO) }
             listOf(R.string.site to job.place, R.string.customer_phone to job.phone, R.string.stone to job.stone, R.string.notes to job.notes)
                 .filter { it.second.isNotBlank() }.forEach { (label, v) -> Text(stringResource(label) + ": " + v) }
@@ -196,6 +197,9 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
                     missing.forEach { Text("• " + missingText(it), color = MaterialTheme.colorScheme.tertiary) }
                     BigButton(stringResource(R.string.send), missing.isEmpty()) { actions.act({ actions.send(); go(null) }) { jobs.send(id) } }
                 }
+                row.status == "submitted" && !row.conflict && row.pending == null ->
+                    if (ask == "correct") Correct({ why -> actions.act({ ask = "" }) { try { sync.correct(id, why) } finally { actions.send() } } }) { ask = "" }
+                    else OutlinedButton({ ask = "correct" }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.correct)) }
                 row.send && row.pending == null -> OutlinedButton({ actions.act { jobs.takeBack(id) } }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text(stringResource(R.string.take_back))
                 }
@@ -222,6 +226,34 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
             dropPhoto = null
         }
     }
+}
+
+/** Why a job that was sent is opened again. The words stay when there is no connection. */
+@Composable
+private fun Correct(yes: (String) -> Unit, no: () -> Unit) {
+    var why by rememberSaveable { mutableStateOf("") }
+    Text(stringResource(R.string.correct_ask))
+    Field(stringResource(R.string.correct_why), why) { why = it.take(500) }
+    BigButton(stringResource(R.string.correct), why.isNotBlank()) { yes(why) }
+    TextButton(no) { Text(stringResource(R.string.cancel)) }
+}
+
+/** What sales asked, and the operator's answer. A new size or photo is an answer too. */
+@Composable
+private fun Question(actions: Actions, row: JobRow, newPhoto: Boolean) {
+    val job = row.job
+    Note((listOf(stringResource(R.string.question_from, job.askedBy.orEmpty()), job.question!!) + job.askedRows.map { "• $it" }).joinToString("\n"))
+    if (!row.open) {
+        if (job.answer.isNotBlank()) Text(stringResource(R.string.answer) + ": " + job.answer)
+        return
+    }
+    // Kept on the phone with every letter, like the sizes
+    var answer by rememberSaveable(row.id, job.versionNo) { mutableStateOf(job.answer) }
+    Field(stringResource(R.string.answer), answer, lines = 2) {
+        answer = it.take(1000)
+        actions.act { jobs.edit(row.id) { j -> j.copy(answer = answer) } } // whichever of these runs last saves the latest words
+    }
+    if (answer.isBlank() && !row.edited && !newPhoto) Text(stringResource(R.string.answer_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
