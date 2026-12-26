@@ -1,3 +1,4 @@
+import { BY_VIEW_ORDER } from '@/features/products/api';
 import { useSearchPicker } from '@/lib/use-search-picker';
 
 /**
@@ -11,7 +12,7 @@ export function useProductSearch<P extends { id: string; code?: string | null; n
   return useSearchPicker<P>({
     key: 'products',
     url: '/products',
-    params: { sortBy: 'name', sortOrder: 'asc' },
+    params: BY_VIEW_ORDER,
     pageSize: opts.pageSize ?? 25,
     enabled: opts.enabled,
     toOption: (p) => ({ value: p.id, label: p.name, code: p.code ?? undefined }),

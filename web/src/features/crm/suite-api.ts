@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { BY_VIEW_ORDER } from '@/features/products/api';
 import { api } from '@/lib/api';
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';
@@ -800,7 +801,7 @@ export function useProductOptions() {
     queryFn: async () => {
       const all: ProductOption[] = [];
       for (let page = 1; page <= 40; page += 1) {
-        const rows = (await api.get<{ data: ProductOption[] }>('/products', { params: { page, pageSize: 500 } })).data.data;
+        const rows = (await api.get<{ data: ProductOption[] }>('/products', { params: { page, pageSize: 500, ...BY_VIEW_ORDER } })).data.data;
         all.push(...rows);
         if (rows.length < 500) break;
       }

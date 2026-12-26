@@ -157,10 +157,10 @@ export function useReceiveTransfer() {
     (v: {
       id: string; lines: ReceiveTransferLine[]; notes?: string;
       /** IPR S3: the transit-loss reason and approver, when damaged or short goods exceed the threshold. */
-      lossReason?: string; approvedById?: string; approverPin?: string;
+      lossReason?: string; approvedById?: string;
     }) =>
       idempotentPost<StockTransfer>(`/inventory/transfers/${v.id}/receive`, {
-        lines: v.lines, notes: v.notes, lossReason: v.lossReason, approvedById: v.approvedById, approverPin: v.approverPin,
+        lines: v.lines, notes: v.notes, lossReason: v.lossReason, approvedById: v.approvedById,
       }),
     (d) => (d.status === 'completed' ? `${d.transferCode} fully received` : `${d.transferCode} partially received`),
     tx('Failed to receive transfer'),

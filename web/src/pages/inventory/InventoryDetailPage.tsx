@@ -24,6 +24,7 @@ import { useInventoryItemDetail, type InventoryItemDetail } from '@/features/inv
 import { stockByLocation } from '@/features/inventory/variant-stock';
 import { ProductUnitEquivalents } from '@/features/products/unit-profile-card';
 import { tx } from '@/lib/i18n/tx';
+import { StatTile } from '@/features/inventory/stock-ui';
 import { LotsSerialsTab } from '@/features/inventory/lots-serials-tab';
 
 function getTotalQuantity(data: InventoryItemDetail): number {
@@ -257,7 +258,7 @@ function TabLocations({ data }: { data: InventoryItemDetail }) {
   );
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4 p-4 bg-white rounded-lg border shadow-sm">
+      <div className="flex items-center gap-4 p-4 bg-card rounded-xl border shadow-sm">
         <div>
           <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Total Across All Locations')}</p>
           <p className="text-2xl font-bold">{fmtQty(totalQty)}</p>
@@ -619,16 +620,16 @@ export default function InventoryDetailPage() {
 
   return (
     <TooltipProvider>
-      <div className="flex flex-col h-full">
-        <div className="px-6 py-4 border-b bg-white shadow-sm">
+      <div className="space-y-4">
+        <div className="rounded-xl border bg-card p-4 shadow-sm sm:p-5">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-3">
             <button onClick={() => navigate('/inventory')} className="hover:text-primary transition-colors font-medium">{tx('Inventory')}</button>
             <ChevronRight className="h-3 w-3" />
             <span className="font-semibold">{data.product.name}</span>
           </div>
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <Button variant="ghost" size="icon" onClick={() => navigate('/products')} className="h-8 w-8 flex-shrink-0 hover:bg-muted">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <Button variant="ghost" size="icon" aria-label={tx('Back')} onClick={() => navigate('/inventory')} className="h-8 w-8 flex-shrink-0 hover:bg-muted">
                 <ArrowLeft className="h-4 w-4" />
               </Button>
               <div className="p-2 bg-primary/10 rounded-lg flex-shrink-0"><Package className="h-5 w-5 text-primary" /></div>
@@ -672,51 +673,31 @@ export default function InventoryDetailPage() {
               </DropdownMenu>
             </div>
           </div>
-          <div className="flex items-center gap-6 mt-3 pt-3 border-t">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Qty On Hand:')}</span>
-              <span className={`font-bold text-sm ${isOutOfStock(data) ? 'text-destructive' : isLowStock(data) ? 'text-amber-600' : 'text-emerald-600'}`}>
-                {fmtQty(getTotalQuantity(data))}
-              </span>
-            </div>
-            <Separator orientation="vertical" className="h-4" />
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Unit Cost:')}</span>
-              <span className="font-semibold text-sm">{costCurrency(data.product.costPrice)}</span>
-            </div>
-            <Separator orientation="vertical" className="h-4" />
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{tx('Stock Value:')}</span>
-              <span className="font-bold text-sm text-emerald-600">{costCurrency(data.totalValue)}</span>
-            </div>
-          </div>
           {(isOutOfStock(data) || isLowStock(data)) && (
             <div className="mt-2"><StockStatusBanner data={data} /></div>
           )}
         </div>
 
-        <div className="flex-1 overflow-auto">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="h-full flex flex-col">
-            <div className="px-2 py-1 bg-gradient-to-r from-primary to-indigo-600 shadow-lg sticky top-0 z-10 mx-2 mt-1 rounded-xl border border-white/10">
-              <TabsList className="bg-transparent p-0 h-auto gap-2 rounded-none w-full justify-start border-none">
-                {tabs.map((tab) => (
-                  <TabsTrigger key={tab.id} value={tab.id}
-                    className="relative px-4 py-2 rounded-lg text-sm font-medium text-white/80 hover:bg-white/15 hover:text-white transition-all duration-300 data-[state=active]:bg-white data-[state=active]:text-indigo-600 data-[state=active]:shadow-lg data-[state=active]:font-bold data-[state=active]:scale-105"
-                  >
-                    <span className="flex items-center gap-2">
-                      <tab.icon className="h-4 w-4" />
-                      <span className="hidden sm:inline">{tab.label}</span>
-                      {tab.count !== null && tab.count !== undefined && tab.count > 0 && (
-                        <span className={`ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-tighter ${tab.id === activeTab ? 'bg-indigo-100 text-indigo-700' : 'bg-white/20 text-white'}`}>
-                          {tab.count}
-                        </span>
-                      )}
-                    </span>
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </div>
-            <div className="flex-1 overflow-auto py-2 px-2">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile icon={Package} tone={isOutOfStock(data) ? 'danger' : isLowStock(data) ? 'warning' : 'success'} label={tx('On Hand')} value={fmtQty(getTotalQuantity(data))} />
+          <StatTile icon={MapPin} tone="info" label={tx('Locations')} value={new Set(data.items.map((i) => i.location?.id)).size} />
+          <StatTile icon={Activity} tone="neutral" label={tx('Unit Cost')} value={costCurrency(data.product.costPrice)} />
+          <StatTile icon={BookOpen} tone="accent" label={tx('Stock Value')} value={costCurrency(data.totalValue)} />
+        </div>
+
+        <div>
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
+            <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border bg-card p-1 shadow-sm">
+              {tabs.map((tab) => (
+                <TabsTrigger key={tab.id} value={tab.id}
+                  className="shrink-0 gap-2 rounded-lg px-3 py-2 text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm">
+                  <tab.icon className="h-4 w-4" aria-hidden="true" />
+                  {tab.label}
+                  {!!tab.count && <span className="rounded-full bg-foreground/10 px-1.5 text-xs tabular-nums">{tab.count}</span>}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <div className="pt-4">
               <TabsContent value="overview" className="mt-0 outline-none"><TabOverview data={data} /></TabsContent>
               <TabsContent value="stock-moves" className="mt-0 outline-none"><TabStockMoves data={data} /></TabsContent>
               <TabsContent value="locations" className="mt-0 outline-none"><TabLocations data={data} /></TabsContent>

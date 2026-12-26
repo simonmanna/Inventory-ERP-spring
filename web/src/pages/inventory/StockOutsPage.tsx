@@ -1,27 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { CheckCircle2, Eye, Plus, Save, Trash2, Undo2, XCircle } from 'lucide-react';
+import { CheckCircle2, Eye, PackageMinus, Plus, Save, Trash2, Undo2, XCircle } from 'lucide-react';
 import { PERMISSIONS, STOCK_OUT_CATEGORIES, type StockOutCategory } from '@erp/shared';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { DataTablePagination } from '@/components/list/data-table-pagination';
+import {
+  DataTablePagination, DateRangeFilter, FilterChips, FilterSelect, ListCard, ListPageHeader, ListToolbar, dateRangeLabel, type ActiveChip,
+} from '@/components/list';
 import { ScanToAdd, type ScannedProduct } from '@/components/scan/scan-box';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
 import { costText } from '@/features/inventory/cost-visibility';
-import { DocDateRange, DocListCapNotice, docDateParams } from '@/features/inventory/doc-list';
-import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { DocListCapNotice, docDateParams } from '@/features/inventory/doc-list';
+import { locationOption, rememberLocation, useStockLocations } from '@/features/inventory/locations';
 import { LotField } from '@/features/inventory/lot-field';
 import { ReasonDialog } from '@/features/inventory/reason-dialog';
 import { scanInto } from '@/features/inventory/scan-lines';
 import { useStaffOptions } from '@/features/inventory/staff-options';
 import { fetchAllStockLevels, fmtQty } from '@/features/inventory/stock-levels';
+import {
+  EmptyState, Fact, Facts, FormField, LineTable, ListSkeleton, LoadProblem, StockDialog, StockStatus, stockStatusLabel, useStockDefaults,
+} from '@/features/inventory/stock-ui';
 import { NO_VARIANT, VariantSelect } from '@/features/products/variant-select';
 import { api } from '@/lib/api';
 import { apiErrorMessage, describeApiError, notifyApiError } from '@/lib/api-error';
@@ -53,15 +55,7 @@ const CATEGORY_LABELS: Record<StockOutCategory, string> = {
   complimentary: tx('Complimentary'),
   other: tx('Other'),
 };
-const STATUS_LABELS: Record<string, string> = {
-  pending: tx('Pending'), completed: tx('Posted'), cancelled: tx('Cancelled'), reversed: tx('Reversed'),
-};
-const STATUS_COLORS: Record<string, string> = {
-  pending: 'bg-amber-100 text-amber-700',
-  completed: 'bg-emerald-100 text-emerald-700',
-  cancelled: 'bg-red-100 text-red-700',
-  reversed: 'bg-slate-200 text-slate-700',
-};
+const STATUSES = ['pending', 'completed', 'cancelled', 'reversed'];
 const isPending = (s: string) => s === 'pending' || s === 'draft';
 const lineName = (i: StockOutItem) => (i.variantName ? `${i.productName} · ${i.variantName}` : i.productName);
 const cost = (v: string | number | null) => costText(v, true, (x) => formatMoney(Number(x)));
@@ -76,7 +70,7 @@ export function StockOutsPage() {
   const canCreate = has(PERMISSIONS.inventoryDoc.create);
   const canApprove = has(PERMISSIONS.inventoryDoc.approve);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [status, setStatus] = useState('all');
+  const [status, setStatus] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [creating, setCreating] = useState(false);
@@ -87,7 +81,7 @@ export function StockOutsPage() {
   const list = useQuery({
     queryKey: ['inventory-stock-outs', status, dateFrom, dateTo],
     queryFn: async () => (await api.get<StockOutRow[]>('/inventory/stock-outs', {
-      params: { ...docDateParams(dateFrom, dateTo), ...(status === 'all' ? {} : { status }) },
+      params: { ...docDateParams(dateFrom, dateTo), ...(status ? { status } : {}) },
     })).data,
   });
   const paged = useClientPage(list.data, 25, `${status}|${dateFrom}|${dateTo}`);
@@ -141,58 +135,52 @@ export function StockOutsPage() {
       {isPending(r.status) && (
         <>
           <Button size="sm" variant="outline" disabled={act.isPending} onClick={() => setConfirming({ action: 'approve', row: r })}>
-            <CheckCircle2 className="mr-1 h-3.5 w-3.5" />{tx('Approve & post')}
+            <CheckCircle2 className="me-1 h-3.5 w-3.5" />{tx('Approve & post')}
           </Button>
           <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => setConfirming({ action: 'cancel', row: r })}>
-            <XCircle className="mr-1 h-3.5 w-3.5" />{tx('Cancel')}
+            <XCircle className="me-1 h-3.5 w-3.5" />{tx('Cancel')}
           </Button>
         </>
       )}
       {r.status === 'completed' && (
         <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => setReversing(r)}>
-          <Undo2 className="mr-1 h-3.5 w-3.5" />{tx('Reverse')}
+          <Undo2 className="me-1 h-3.5 w-3.5" />{tx('Reverse')}
         </Button>
       )}
     </>
   );
 
+  const chips: ActiveChip[] = [
+    ...(status ? [{ key: 'status', label: stockStatusLabel(status), onRemove: () => setStatus('') }] : []),
+    ...(dateFrom || dateTo ? [{ key: 'date', label: dateRangeLabel(dateFrom, dateTo), onRemove: () => { setDateFrom(''); setDateTo(''); } }] : []),
+  ];
+  const clearAll = () => { setStatus(''); setDateFrom(''); setDateTo(''); };
+  const newButton = canCreate && (
+    <Button onClick={() => setCreating(true)}><Plus className="me-2 h-4 w-4" />{tx('New stock issue')}</Button>
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{tx('Stock Issues')}</h1>
-          <p className="text-sm text-muted-foreground">
-            {tx('Goods taken out of stock for own use, samples, training or gifts. Stock leaves when the document is approved.')}
-          </p>
-        </div>
-        {canCreate && (
-          <Button onClick={() => setCreating(true)}><Plus className="mr-2 h-4 w-4" />{tx('New stock issue')}</Button>
-        )}
-      </div>
+      <ListPageHeader icon={PackageMinus} title={tx('Stock Issues')} actions={newButton}
+        description={tx('Goods taken out of stock for own use, samples, training or gifts. Stock leaves when the document is approved.')} />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="h-9 w-40" aria-label={tx('Status')}><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{tx('All statuses')}</SelectItem>
-            {Object.entries(STATUS_LABELS).map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <DocDateRange from={dateFrom} to={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
-      </div>
+      <ListToolbar chips={<FilterChips chips={chips} onClearAll={clearAll} />}>
+        <FilterSelect value={status} onChange={setStatus} allLabel={tx('All statuses')}
+          options={STATUSES.map((s) => ({ value: s, label: stockStatusLabel(s) }))} />
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(a, b) => { setDateFrom(a); setDateTo(b); }} />
+      </ListToolbar>
 
-      {list.isLoading && <Skeleton className="h-48 w-full" />}
-      {list.isError && (
-        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {apiErrorMessage(list.error, tx('Could not load the stock issues'))}
-        </div>
-      )}
+      {list.isLoading && <ListSkeleton />}
+      {list.isError && <LoadProblem>{apiErrorMessage(list.error, tx('Could not load the stock issues'))}</LoadProblem>}
       <DocListCapNotice count={list.data?.length} />
       {list.data?.length === 0 && (
-        <Card><CardContent className="p-8 text-center text-muted-foreground">{tx('No stock issues for these filters.')}</CardContent></Card>
+        <EmptyState icon={PackageMinus} title={chips.length ? tx('No stock issues for these filters.') : tx('No stock issues yet')}
+          hint={tx('Take goods out of stock for own use, samples or training and keep the reason on record.')}
+          action={chips.length ? <Button size="sm" variant="outline" onClick={clearAll}>{tx('Clear filters')}</Button> : newButton} />
       )}
       {!!list.data?.length && (
-        <div className="overflow-x-auto rounded-md border">
+        <ListCard>
+          <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm">
             <thead>
               <tr className="border-b bg-muted/50 text-left">
@@ -208,7 +196,7 @@ export function StockOutsPage() {
             </thead>
             <tbody>
               {paged.pageRows.map((r) => (
-                <tr key={r.id} className="border-b hover:bg-muted/30">
+                <tr key={r.id} className="cursor-pointer border-b hover:bg-muted/30" onClick={() => setViewing(r)}>
                   <td className="px-3 py-2 font-mono text-xs font-medium">{r.outCode}</td>
                   <td className="whitespace-nowrap px-3 py-2">{dateTime(r.createdAt)}</td>
                   <td className="px-3 py-2">{locationName(r.locationId)}</td>
@@ -216,10 +204,10 @@ export function StockOutsPage() {
                   <td className="max-w-64 truncate px-3 py-2 text-muted-foreground" title={r.items.map(lineName).join(', ')}>
                     {r.items.map((i) => `${lineName(i)} × ${fmtQty(Number(i.qty))}`).join(', ')}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums">{r.postedAt ? cost(r.totalValue) : '—'}</td>
-                  <td className="px-3 py-2"><StatusTag status={r.status} /></td>
+                  <td className="px-3 py-2 text-right tabular-nums">{r.postedAt ? cost(r.totalValue) : '—'}</td>
+                  <td className="px-3 py-2"><StockStatus status={r.status} /></td>
                   <td className="px-3 py-2">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                       <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={tx('View')} onClick={() => setViewing(r)}>
                         <Eye className="h-4 w-4" />
                       </Button>
@@ -230,34 +218,33 @@ export function StockOutsPage() {
               ))}
             </tbody>
           </table>
+          </div>
           {paged.totalPages > 1 && (
             <DataTablePagination page={paged.page} pageSize={paged.pageSize} total={paged.total} totalPages={paged.totalPages}
               onPageChange={paged.setPage} onPageSizeChange={paged.setPageSize} pageSizeOptions={[25, 50, 100]} noun={tx('stock issue')} />
           )}
-        </div>
+        </ListCard>
       )}
 
       {creating && <NewStockOut canApprove={canApprove} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); refresh(); }} />}
 
-      <Dialog open={!!viewing} onOpenChange={(o) => { if (!o) setViewing(null); }}>
-        <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto">
+      <StockDialog open={!!viewing} onOpenChange={(o) => { if (!o) setViewing(null); }} icon={PackageMinus} size="md"
+        title={viewing?.outCode ?? ''} badge={viewing && <StockStatus status={viewing.status} />} footer={viewing && actions(viewing)}>
           {viewing && (
             <>
-              <DialogHeader><DialogTitle>{viewing.outCode}</DialogTitle></DialogHeader>
-              <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+              <Facts>
                 <Fact label={tx('Location')}>{locationName(viewing.locationId)}</Fact>
                 <Fact label={tx('Category')}>{CATEGORY_LABELS[viewing.category] ?? viewing.category}</Fact>
                 <Fact label={tx('Created')}>{dateTime(viewing.createdAt)}</Fact>
-                <Fact label={tx('Status')}><StatusTag status={viewing.status} /></Fact>
                 {viewing.postedAt && <Fact label={tx('Posted')}>{dateTime(viewing.postedAt)}</Fact>}
                 {viewing.postedAt && <Fact label={tx('Value')}>{cost(viewing.totalValue)}</Fact>}
                 {viewing.reason && <Fact label={tx('Reason')}>{viewing.reason}</Fact>}
-                {viewing.notes && <Fact label={tx('Notes')}>{viewing.notes}</Fact>}
+                {viewing.notes && <Fact wide label={tx('Notes')}>{viewing.notes}</Fact>}
                 {viewing.reversedAt && (
-                  <Fact label={tx('Reversed')}>{dateTime(viewing.reversedAt)}{viewing.reversalReason ? ` — ${viewing.reversalReason}` : ''}</Fact>
+                  <Fact wide label={tx('Reversed')}>{dateTime(viewing.reversedAt)}{viewing.reversalReason ? ` — ${viewing.reversalReason}` : ''}</Fact>
                 )}
-              </dl>
-              <div className="overflow-x-auto rounded-md border">
+              </Facts>
+              <LineTable>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b bg-muted/50 text-left">
@@ -271,19 +258,17 @@ export function StockOutsPage() {
                     {viewing.items.map((i) => (
                       <tr key={i.id} className="border-b last:border-0">
                         <td className="px-2 py-1.5">{lineName(i)}</td>
-                        <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qty))}{i.unit ? ` ${i.unit}` : ''}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{fmtQty(Number(i.qty))}{i.unit ? ` ${i.unit}` : ''}</td>
                         <td className="px-2 py-1.5 font-mono text-xs">{i.batchNumber ?? '—'}</td>
-                        <td className="px-2 py-1.5 text-right font-mono tabular-nums">{viewing.postedAt ? cost(i.totalCost) : '—'}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{viewing.postedAt ? cost(i.totalCost) : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
-              <DialogFooter className="gap-2">{actions(viewing)}</DialogFooter>
+              </LineTable>
             </>
           )}
-        </DialogContent>
-      </Dialog>
+      </StockDialog>
 
       <ConfirmDialog
         open={!!confirming}
@@ -314,23 +299,15 @@ export function StockOutsPage() {
   );
 }
 
-function StatusTag({ status }: { status: string }) {
-  return (
-    <span className={`inline-flex rounded px-2.5 py-0.5 text-xs font-semibold ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-700'}`}>
-      {STATUS_LABELS[status] ?? status}
-    </span>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div><dt className="inline text-muted-foreground">{label}: </dt><dd className="inline">{children}</dd></div>;
-}
-
 function NewStockOut({ canApprove, onClose, onSaved }: { canApprove: boolean; onClose: () => void; onSaved: () => void }) {
-  const [locationId, setLocationId] = useState('');
+  const start = useStockDefaults()();
+  const [chosenLocation, setLocationId] = useState<string>();
+  const locationId = chosenLocation ?? start.locationId;
   const [category, setCategory] = useState<StockOutCategory>('general_use');
-  const [responsibleId, setResponsibleId] = useState('');
-  const [approverId, setApproverId] = useState('');
+  const [responsible, setResponsibleId] = useState<string>();
+  const [approver, setApproverId] = useState<string>();
+  const responsibleId = responsible ?? start.responsibleId;
+  const approverId = approver ?? start.approverId;
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>(() => [blankLine()]);
@@ -384,31 +361,43 @@ function NewStockOut({ canApprove, onClose, onSaved }: { canApprove: boolean; on
   });
 
   return (
-    <Dialog open onOpenChange={(o) => { if (!o && !save.isPending) onClose(); }}>
-      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-3xl overflow-y-auto">
-        <DialogHeader><DialogTitle>{tx('New stock issue')}</DialogTitle></DialogHeader>
+    <StockDialog open onOpenChange={(o) => { if (!o && !save.isPending) onClose(); }} icon={PackageMinus} title={tx('New stock issue')}
+      description={tx('Choose where the goods leave from, then add the products.')}
+      footer={(
+        <>
+          <Button variant="outline" disabled={save.isPending} onClick={onClose}>{tx('Cancel')}</Button>
+          <Button variant="secondary" disabled={!ready || save.isPending} onClick={() => save.mutate(false)}>
+            <Save className="me-2 h-4 w-4" />{tx('Save as Pending')}
+          </Button>
+          {canApprove && (
+            <Button disabled={!ready || save.isPending} onClick={() => save.mutate(true)}>
+              <CheckCircle2 className="me-2 h-4 w-4" />{save.isPending ? tx('Saving…') : tx('Post stock issue')}
+            </Button>
+          )}
+        </>
+      )}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={tx('Location')} required>
+          <FormField label={tx('Location')} required>
             <SearchableSelect value={locationId} options={(locations.locations ?? []).map(locationOption)} footer={locations.footer}
               placeholder={tx('Select location')} searchPlaceholder={tx('Search locations…')}
-              onValueChange={(v) => { setLocationId(v); setLines([blankLine()]); }} />
-          </Field>
-          <Field label={tx('Category')}>
+              onValueChange={(v) => { setLocationId(v); rememberLocation(v); setLines([blankLine()]); }} />
+          </FormField>
+          <FormField label={tx('Category')}>
             <Select value={category} onValueChange={(v) => setCategory(v as StockOutCategory)}>
               <SelectTrigger aria-label={tx('Category')}><SelectValue /></SelectTrigger>
               <SelectContent>
                 {STOCK_OUT_CATEGORIES.map((c) => <SelectItem key={c} value={c}>{CATEGORY_LABELS[c]}</SelectItem>)}
               </SelectContent>
             </Select>
-          </Field>
-          <Field label={tx('Responsible Person')} required>
+          </FormField>
+          <FormField label={tx('Responsible Person')} required>
             <SearchableSelect value={responsibleId} onValueChange={setResponsibleId} options={staff}
               placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
-          </Field>
-          <Field label={tx('Approved By')} required>
+          </FormField>
+          <FormField label={tx('Approved By')} required>
             <SearchableSelect value={approverId} onValueChange={setApproverId} options={staff}
               placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
-          </Field>
+          </FormField>
         </div>
 
         {!locationId ? (
@@ -418,7 +407,7 @@ function NewStockOut({ canApprove, onClose, onSaved }: { canApprove: boolean; on
         ) : (
           <div className="space-y-2">
             <ScanToAdd onProduct={addScanned} />
-            <div className="overflow-x-auto rounded-md border">
+            <LineTable>
               <table className="w-full min-w-[600px] text-sm">
                 <thead>
                   <tr className="border-b bg-muted/50 text-left">
@@ -463,38 +452,17 @@ function NewStockOut({ canApprove, onClose, onSaved }: { canApprove: boolean; on
                   })}
                 </tbody>
               </table>
-            </div>
+            </LineTable>
             <Button size="sm" variant="outline" onClick={() => setLines((cur) => [...cur, blankLine()])}>
-              <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
+              <Plus className="me-1 h-3 w-3" />{tx('Add Item')}
             </Button>
           </div>
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={tx('Reason')}><Input value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} /></Field>
-          <Field label={tx('Notes')}><Input value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <FormField label={tx('Reason')}><Input value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} /></FormField>
+          <FormField label={tx('Notes')}><Input value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)} /></FormField>
         </div>
-        <DialogFooter className="gap-2">
-          <Button variant="outline" disabled={save.isPending} onClick={onClose}>{tx('Cancel')}</Button>
-          <Button variant="secondary" disabled={!ready || save.isPending} onClick={() => save.mutate(false)}>
-            <Save className="mr-2 h-4 w-4" />{tx('Save as Pending')}
-          </Button>
-          {canApprove && (
-            <Button disabled={!ready || save.isPending} onClick={() => save.mutate(true)}>
-              <CheckCircle2 className="mr-2 h-4 w-4" />{save.isPending ? tx('Saving…') : tx('Post stock issue')}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
-  return (
-    <div className="space-y-1">
-      <span className="text-sm font-medium">{label} {required && <span className="text-destructive">*</span>}</span>
-      {children}
-    </div>
+    </StockDialog>
   );
 }

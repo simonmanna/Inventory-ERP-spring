@@ -56,6 +56,11 @@ public abstract class BaseCrudService<T> {
     /** Prisma model name used in "X id not found". */
     protected abstract String entityName();
 
+    /** The order of a list sorted by {@code field}; a subclass may add what decides between equal values. */
+    protected List<Order> sorted(CriteriaBuilder cb, Root<T> root, String field, boolean asc) {
+        return List.of(asc ? cb.asc(root.get(field)) : cb.desc(root.get(field)));
+    }
+
     protected List<String> searchFields() {
         return List.of();
     }
@@ -89,7 +94,7 @@ public abstract class BaseCrudService<T> {
         List<Order> orders = new ArrayList<>();
         if (query.sortBy() != null && !query.sortBy().isEmpty()) {
             boolean asc = !"desc".equals(query.sortOrder());
-            orders.add(asc ? cb.asc(root.get(query.sortBy())) : cb.desc(root.get(query.sortBy())));
+            orders.addAll(sorted(cb, root, query.sortBy(), asc));
         } else {
             for (Sort s : defaultOrderBy()) {
                 orders.add(s.asc() ? cb.asc(root.get(s.field())) : cb.desc(root.get(s.field())));

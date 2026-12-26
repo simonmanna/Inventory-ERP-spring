@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ExternalLink, ArrowDownToLine, ArrowUpFromLine, Coins, List } from 'lucide-react';
+import { ListCard } from '@/components/list';
+import { QtyChange, StatTile, StockStatus } from '@/features/inventory/stock-ui';
+import { fmtQty } from '@/features/inventory/stock-levels';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { formatMoney, dateTime } from '@/lib/format';
@@ -100,8 +102,8 @@ export function StockMovementDetailPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button variant="ghost" size="sm" onClick={() => navigate('/inventory/ledger')}>
             <ArrowLeft className="mr-2 h-4 w-4" />{tx('Stock Ledger')}
           </Button>
@@ -122,33 +124,34 @@ export function StockMovementDetailPage() {
           <span className="font-mono text-xs">{source?.code ?? entry.referenceId ?? '—'}</span>
         </Field>
         <Field label={tx('Date')}>{dateTime(entry.createdAt)}</Field>
-        <Field label={tx('Status')}>{source?.status ? <Badge variant="outline">{source.status}</Badge> : '—'}</Field>
+        <Field label={tx('Status')}>{source?.status ? <StockStatus status={source.status} /> : '—'}</Field>
         <Field label={tx('Location')}>{entry.location.name} ({entry.location.code})</Field>
         <Field label={tx('Partner')}>{source?.partnerName ?? '—'}</Field>
         <Field label={tx('Performed by')}>{entry.performedBy ?? '—'}</Field>
-        <Field label={tx('Total value')}>{formatMoney(totals.totalValue)}</Field>
       </Card>
 
-      <Card className="grid gap-4 p-4 sm:grid-cols-3">
-        <Field label={tx('Lines')}>{totals.lines}</Field>
-        <Field label={tx('Quantity in')}><span className="text-emerald-600">+{totals.quantityIn}</span></Field>
-        <Field label={tx('Quantity out')}><span className="text-destructive">-{totals.quantityOut}</span></Field>
-      </Card>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile icon={List} tone="info" label={tx('Lines')} value={totals.lines} />
+        <StatTile icon={ArrowDownToLine} tone="success" label={tx('Quantity in')} value={`+${fmtQty(Number(totals.quantityIn))}`} />
+        <StatTile icon={ArrowUpFromLine} tone="danger" label={tx('Quantity out')} value={`-${fmtQty(Number(totals.quantityOut))}`} />
+        <StatTile icon={Coins} tone="accent" label={tx('Total value')} value={formatMoney(totals.totalValue)} />
+      </div>
 
-      <div className="rounded-md border overflow-x-auto">
-        <table className="w-full text-sm">
+      <ListCard>
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[980px] text-sm">
           <thead>
             <tr className="border-b bg-muted/50">
-              <th className="px-3 py-2 text-left font-medium whitespace-nowrap">{tx('Code')}</th>
-              <th className="px-3 py-2 text-left font-medium">{tx('Product')}</th>
-              <th className="px-3 py-2 text-left font-medium">{tx('Location')}</th>
-              <th className="px-3 py-2 text-left font-medium">{tx('Batch')}</th>
-              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">{tx('Qty Before')}</th>
-              <th className="px-3 py-2 text-right font-medium">{tx('Change')}</th>
-              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">{tx('Qty After')}</th>
-              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">{tx('Unit Cost')}</th>
-              <th className="px-3 py-2 text-right font-medium whitespace-nowrap">{tx('Total Value')}</th>
-              <th className="px-3 py-2 text-left font-medium">{tx('Notes')}</th>
+              <th className="px-3 py-2 text-start font-medium whitespace-nowrap">{tx('Code')}</th>
+              <th className="px-3 py-2 text-start font-medium">{tx('Product')}</th>
+              <th className="px-3 py-2 text-start font-medium">{tx('Location')}</th>
+              <th className="px-3 py-2 text-start font-medium">{tx('Batch')}</th>
+              <th className="px-3 py-2 text-end font-medium whitespace-nowrap">{tx('Qty Before')}</th>
+              <th className="px-3 py-2 text-end font-medium">{tx('Change')}</th>
+              <th className="px-3 py-2 text-end font-medium whitespace-nowrap">{tx('Qty After')}</th>
+              <th className="px-3 py-2 text-end font-medium whitespace-nowrap">{tx('Unit Cost')}</th>
+              <th className="px-3 py-2 text-end font-medium whitespace-nowrap">{tx('Total Value')}</th>
+              <th className="px-3 py-2 text-start font-medium">{tx('Notes')}</th>
             </tr>
           </thead>
           <tbody>
@@ -170,23 +173,18 @@ export function StockMovementDetailPage() {
                 </td>
                 <td className="px-3 py-2 text-muted-foreground">{line.location.code}</td>
                 <td className="px-3 py-2 text-xs text-muted-foreground">{line.batch?.batchNumber ?? '—'}</td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">{line.qtyBefore}</td>
-                <td
-                  className={`px-3 py-2 text-right font-mono tabular-nums ${
-                    line.quantityChange > 0 ? 'text-emerald-600' : line.quantityChange < 0 ? 'text-destructive' : ''
-                  }`}
-                >
-                  {line.quantityChange > 0 ? '+' : ''}{line.quantityChange}
-                </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">{line.balanceAfter}</td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">{formatMoney(line.unitCost)}</td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums">{formatMoney(line.totalValue)}</td>
+                <td className="px-3 py-2 text-end tabular-nums">{fmtQty(Number(line.qtyBefore))}</td>
+                <td className="px-3 py-2 text-end"><QtyChange value={Number(line.quantityChange)} text={fmtQty(Number(line.quantityChange))} /></td>
+                <td className="px-3 py-2 text-end tabular-nums">{fmtQty(Number(line.balanceAfter))}</td>
+                <td className="px-3 py-2 text-end tabular-nums">{formatMoney(line.unitCost)}</td>
+                <td className="px-3 py-2 text-end tabular-nums">{formatMoney(line.totalValue)}</td>
                 <td className="px-3 py-2 text-xs text-muted-foreground">{line.notes ?? '—'}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+        </div>
+      </ListCard>
     </div>
   );
 }

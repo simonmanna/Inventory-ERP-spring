@@ -221,3 +221,15 @@ Same treatment for the `/suppliers` screens (additive, not in the Nest reference
 - Tests: `invoicing/VendorBillListIT.supplierBalancesAndStats` (ties to the AP aging, tenant isolation, 200-id cap),
   `procurement/ProcurementSupplierPolicyIT` (authz matrix 28), `core/PartnerProfileIT.deleteGuard` (supplier bill /
   expense → 409).
+
+## Product view order (2026-12-25)
+
+`Product."viewOrder"` (V887_5, nullable, 0–999999): the place of a product in lists and pickers. Accepted by create and
+update (null clears it, an absent key leaves it) and returned with the product.
+
+- `GET /products?sortBy=viewOrder&sortOrder=asc|desc`: numbered products first, products without a number after them by
+  name, whichever way it is sorted. The default order of `GET /products` is unchanged.
+- `GET /products/search`, `GET /inventory/product-stock-levels` and the count sheets: by `viewOrder`, then by name.
+- The web pickers of quotations, sales orders, direct sales, invoices and credit notes ask for this order.
+- POS tiles and the Android app are unchanged; the Android app ignores the new field.
+- Test: `CoreIT.productViewOrder`.

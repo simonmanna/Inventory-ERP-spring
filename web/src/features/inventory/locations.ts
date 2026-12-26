@@ -35,8 +35,25 @@ export function useStockLocations(opts: { type?: string; enabled?: boolean } = {
   };
 }
 
-/** Where a page starts when the user has not chosen a location: the first one that is not goods in transit. */
+const LAST_LOCATION = 'erp-stock-location';
+
+/** Keeps the location the user chose last on this device, so the next form starts there. */
+export function rememberLocation(id: string) {
+  try { localStorage.setItem(LAST_LOCATION, id); } catch { /* private mode: nothing is remembered */ }
+}
+
+/** The location chosen last on this device, while the user still sees it. */
+export function lastLocation(locations?: StockLocation[]): StockLocation | undefined {
+  try {
+    const id = localStorage.getItem(LAST_LOCATION);
+    return id ? locations?.find((l) => l.id === id) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a page starts when the user has not chosen a location: the last one used, else the first that is not goods in transit. */
 export const defaultLocation = (locations?: StockLocation[]) =>
-  locations?.find((l) => l.type !== 'transit') ?? locations?.[0];
+  lastLocation(locations) ?? locations?.find((l) => l.type !== 'transit') ?? locations?.[0];
 
 export const locationOption = (l: StockLocation): SearchableSelectOption => ({ value: l.id, label: l.name, code: l.code });

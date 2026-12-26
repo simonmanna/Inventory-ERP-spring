@@ -1,18 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
-import {
-  Package, Search, AlertTriangle, TrendingDown,
-  Boxes, RefreshCw, MapPin, XCircle,
-} from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
+import { Link, useNavigate } from 'react-router';
+import { AlertTriangle, Boxes, MapPin, Package, PackageX, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select';
+  DataTablePagination, FilterChips, FilterSelect, ListCard, ListPageHeader, ListToolbar, SearchInput, StatusPill,
+  type ActiveChip,
+} from '@/components/list';
 import { useStockLocations } from '@/features/inventory/locations';
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
@@ -24,7 +18,7 @@ import { exportStockLevels } from '@/features/inventory/stock-export';
 import { apiErrorMessage } from '@/lib/api-error';
 import { useSeesCost } from '@/features/inventory/cost-visibility';
 import { fmtQty, stockLevelsQuery } from '@/features/inventory/stock-levels';
-import { DataTablePagination } from '@/components/list/data-table-pagination';
+import { EmptyState, ListSkeleton, LoadProblem, StatTile, StatTiles } from '@/features/inventory/stock-ui';
 
 interface ProductStockLevel {
   id: string;
@@ -56,7 +50,7 @@ const PRODUCT_TYPE_LABELS: Record<string, string> = {
 export function InventoryItemsPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
-  const [locationId, setLocationId] = useState('all');
+  const [locationId, setLocationId] = useState('');
   const [view, setView] = useState<'all' | 'low' | 'out'>('all');
   const debouncedSearch = useDebouncedValue(search, 350);
   // IIP D1: the list is paged on the server (was the first 25 products only); a filter change returns to page 1.
@@ -76,7 +70,7 @@ export function InventoryItemsPage() {
   const { locations } = useStockLocations();
 
   // IIP D6: services, fees and other non-stock products are left out (a product still holding stock stays listed).
-  const query = stockLevelsQuery({ search: debouncedSearch, locationId, view, page, pageSize });
+  const query = stockLevelsQuery({ search: debouncedSearch, locationId: locationId || 'all', view, page, pageSize });
 
   const seesCost = useSeesCost();
 
@@ -85,106 +79,65 @@ export function InventoryItemsPage() {
     queryFn: async () => (await api.get(`/inventory/product-stock-levels?${query}`)).data,
   });
 
+  const location = locations?.find((l) => l.id === locationId);
+  const chips: ActiveChip[] = [
+    ...(search ? [{ key: 'q', label: `“${search}”`, onRemove: () => setSearch('') }] : []),
+    ...(location ? [{ key: 'loc', label: `${location.code} — ${location.name}`, onRemove: () => setLocationId('') }] : []),
+    ...(view !== 'all' ? [{ key: 'view', label: view === 'low' ? tx('Low Stock') : tx('Out of Stock'), onRemove: () => setView('all') }] : []),
+  ];
+  const clearAll = () => { setSearch(''); setLocationId(''); setView('all'); };
+
   return (
-    <>
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-semibold">{tx('Stock Levels')}</h1>
-          <div className="flex items-center gap-2">
+    <div className="space-y-4">
+      <ListPageHeader
+        icon={Boxes}
+        title={tx('Stock Levels')}
+        description={tx('What you have on hand, per product and location. Click a product to see where it is and how it moved.')}
+        actions={(
+          <>
             <DirectStockActions />
             <ExportCsvButton onExport={() => exportStockLevels(new URLSearchParams(query))} />
-            <Button variant="outline" size="sm" onClick={() => items.refetch()}>
-              <RefreshCw className="mr-2 h-3 w-3" />{tx('Refresh')}
+            <Button variant="outline" size="sm" aria-label={tx('Refresh')} onClick={() => items.refetch()}>
+              <RefreshCw className={`h-4 w-4 ${items.isFetching ? 'animate-spin' : ''}`} />
             </Button>
-          </div>
-        </div>
+          </>
+        )}
+      />
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Card className="p-2">
-          <CardContent className="flex items-center gap-2 p-0">
-            <Package className="h-4 w-4 text-sky-600 shrink-0" />
-            <div className="flex w-full items-center justify-between gap-1">
-              <span className="text-xs text-muted-foreground">{tx('Total Products')}</span>
-              <span className="text-sm font-bold text-sky-600">{stats.data?.totalProducts ?? '—'}</span>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="p-2">
-          <CardContent className="flex items-center gap-2 p-0">
-            <Boxes className="h-4 w-4 text-emerald-600 shrink-0" />
-            <div className="flex w-full items-center justify-between gap-1">
-              <span className="text-xs text-muted-foreground">{tx('In Stock')}</span>
-              <span className="text-sm font-bold text-emerald-600">{stats.data?.totalItems ?? '—'}</span>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="p-2">
-          <CardContent className="flex items-center gap-2 p-0">
-            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-            <div className="flex w-full items-center justify-between gap-1">
-              <span className="text-xs text-muted-foreground">{tx('Low Stock')}</span>
-              <span className="text-sm font-bold text-amber-600">{stats.data?.lowStockCount ?? '—'}</span>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className="p-2">
-          <CardContent className="flex items-center gap-2 p-0">
-            <MapPin className="h-4 w-4 text-indigo-600 shrink-0" />
-            <div className="flex w-full items-center justify-between gap-1">
-              <span className="text-xs text-muted-foreground">{tx('Locations')}</span>
-              <span className="text-sm font-bold text-indigo-600">{stats.data?.totalLocations ?? '—'}</span>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <StatTiles>
+        <StatTile icon={Package} tone="info" label={tx('Total Products')} value={stats.data?.totalProducts ?? '—'} loading={stats.isLoading}
+          active={view === 'all'} onClick={() => setView('all')} />
+        <StatTile icon={Boxes} tone="success" label={tx('In Stock')} value={stats.data?.totalItems ?? '—'} loading={stats.isLoading} />
+        <StatTile icon={AlertTriangle} tone="warning" label={tx('Low Stock')} value={stats.data?.lowStockCount ?? '—'} loading={stats.isLoading}
+          active={view === 'low'} onClick={() => setView(view === 'low' ? 'all' : 'low')} />
+        <StatTile icon={MapPin} tone="accent" label={tx('Locations')} value={stats.data?.totalLocations ?? '—'} loading={stats.isLoading} />
+      </StatTiles>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            className="pl-8" placeholder={tx('Search products…')}
-            value={search} onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <Select value={locationId} onValueChange={setLocationId}>
-          <SelectTrigger className="w-44"><SelectValue placeholder={tx('All locations')} /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{tx('All locations')}</SelectItem>
-            {locations?.map((l) => (
-              <SelectItem key={l.id} value={l.id}>{l.code} — {l.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <div className="flex gap-1">
-          <Button size="sm" variant={view === 'all' ? 'default' : 'outline'} onClick={() => setView('all')}>{tx('All')}</Button>
-          <Button size="sm" variant={view === 'low' ? 'default' : 'outline'} onClick={() => setView('low')}>
-            <TrendingDown className="mr-1 h-3 w-3" />{tx('Low Stock')}
-          </Button>
-          <Button size="sm" variant={view === 'out' ? 'default' : 'outline'} onClick={() => setView('out')}>
-            <XCircle className="mr-1 h-3 w-3" />{tx('Out of Stock')}
-          </Button>
-        </div>
-      </div>
+      <ListToolbar chips={<FilterChips chips={chips} onClearAll={clearAll} />}>
+        <SearchInput value={search} onChange={setSearch} placeholder={tx('Search products…')} />
+        <FilterSelect value={locationId} onChange={setLocationId} allLabel={tx('All locations')} className="w-[190px]"
+          options={(locations ?? []).map((l) => ({ value: l.id, label: `${l.code} — ${l.name}` }))} />
+        <FilterSelect value={view === 'all' ? '' : view} onChange={(v) => setView((v || 'all') as typeof view)} allLabel={tx('Any stock level')}
+          options={[{ value: 'low', label: tx('Low Stock') }, { value: 'out', label: tx('Out of Stock') }]} />
+      </ListToolbar>
 
-      {items.isLoading && <Skeleton className="h-64 w-full" />}
-
-      {items.isError && (
-        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {apiErrorMessage(items.error, tx('Could not load stock levels'))}
-        </div>
+      {items.isLoading && <ListSkeleton rows={8} />}
+      {items.isError && <LoadProblem>{apiErrorMessage(items.error, tx('Could not load stock levels'))}</LoadProblem>}
+      {items.data?.data.length === 0 && (
+        <EmptyState icon={PackageX} title={tx('No products found')}
+          hint={chips.length ? tx('Nothing matches these filters.') : tx('Create products and receive stock to see it here.')}
+          action={chips.length ? <Button size="sm" variant="outline" onClick={clearAll}>{tx('Clear filters')}</Button> : undefined} />
       )}
 
-      {items.data && (
-        <>
-          <div className="overflow-x-auto rounded-md border">
-            <table className="w-full text-sm">
+      {!!items.data?.data.length && (
+        <ListCard>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] text-sm">
               <thead>
                 <tr className="border-b bg-muted/50">
                   <th className="px-3 py-2 text-left font-medium">{tx('Product')}</th>
-                  <th className="px-3 py-2 text-left font-medium">{tx('Code')}</th>
                   <th className="px-3 py-2 text-left font-medium">{tx('Type')}</th>
                   <th className="px-3 py-2 text-right font-medium">{tx('On Hand')}</th>
-                  <th className="px-3 py-2 text-left font-medium">{tx('Unit')}</th>
                   <th className="px-3 py-2 text-right font-medium">{tx('Min Qty')}</th>
                   {seesCost && <th className="px-3 py-2 text-right font-medium">{tx('Avg Cost')}</th>}
                   {seesCost && <th className="px-3 py-2 text-right font-medium">{tx('Total Value')}</th>}
@@ -192,43 +145,41 @@ export function InventoryItemsPage() {
                 </tr>
               </thead>
               <tbody>
-                {items.data.data.length === 0 && (
-                  <tr><td colSpan={seesCost ? 9 : 7} className="px-3 py-8 text-center text-muted-foreground">{tx('No products found')}</td></tr>
-                )}
                 {items.data.data.map((item) => {
                   // The server values stock by its costing method; the average-cost product is only a fallback.
                   const value = item.totalValue != null ? Number(item.totalValue) : Number(item.averageCost ?? 0) * item.totalQuantity;
                   return (
                     <tr key={item.id} className="border-b hover:bg-muted/30 cursor-pointer" onClick={() => navigate(`/inventory/items/${item.id}`)}>
-                      <td className="px-3 py-2 font-medium hover:text-primary hover:underline">{item.name}</td>
-                      <td className="px-3 py-2 text-muted-foreground">{item.code}</td>
+                      <td className="px-3 py-2.5">
+                        <Link to={`/inventory/items/${item.id}`} className="font-medium hover:text-primary hover:underline" onClick={(e) => e.stopPropagation()}>{item.name}</Link>
+                        <div className="font-mono text-xs text-muted-foreground">{item.code}</div>
+                      </td>
                       <td className="px-3 py-2">
-                        <Badge variant="outline" className="text-xs">{PRODUCT_TYPE_LABELS[item.productType] ?? item.productType}</Badge>
+                        <span className="text-muted-foreground">{PRODUCT_TYPE_LABELS[item.productType] ?? item.productType}</span>
                       </td>
-                      <td className={`px-3 py-2 text-right font-mono tabular-nums ${item.isOut ? 'text-destructive' : item.isLow ? 'text-amber-600' : ''}`}>
-                        {fmtQty(Number(item.totalQuantity))}
+                      <td className={`px-3 py-2 text-right font-semibold tabular-nums ${item.isOut ? 'text-destructive' : item.isLow ? 'text-amber-600' : ''}`}>
+                        {fmtQty(Number(item.totalQuantity))}{item.uom && <span className="ms-1 text-xs font-normal text-muted-foreground">{item.uom}</span>}
                       </td>
-                      <td className="px-3 py-2 text-muted-foreground">{item.uom ?? '—'}</td>
                       <td className="px-3 py-2 text-right text-muted-foreground">
                         {item.minQuantity != null ? fmtQty(Number(item.minQuantity)) : '—'}
                       </td>
                       {seesCost && (
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        <td className="px-3 py-2 text-right tabular-nums">
                           {formatMoney(item.averageCost)}
                         </td>
                       )}
                       {seesCost && (
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">
+                        <td className="px-3 py-2 text-right tabular-nums">
                           {formatMoney(value)}
                         </td>
                       )}
                       <td className="px-3 py-2 text-center">
                         {item.isOut ? (
-                          <Badge variant="destructive">{tx('Out of stock')}</Badge>
+                          <StatusPill tone="danger">{tx('Out of stock')}</StatusPill>
                         ) : item.isLow ? (
-                          <Badge variant="secondary" className="bg-amber-100 text-amber-800">{tx('Low stock')}</Badge>
+                          <StatusPill tone="warning">{tx('Low stock')}</StatusPill>
                         ) : (
-                          <Badge variant="default" className="bg-emerald-100 text-emerald-800">{tx('In stock')}</Badge>
+                          <StatusPill tone="success">{tx('In stock')}</StatusPill>
                         )}
                       </td>
                     </tr>
@@ -247,10 +198,8 @@ export function InventoryItemsPage() {
             pageSizeOptions={[25, 50, 100, 200]}
             noun="product"
           />
-        </>
+        </ListCard>
       )}
     </div>
-
-  </>
   );
 }

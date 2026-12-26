@@ -90,6 +90,7 @@ const schema = z.object({
   categoryId: z.string().optional().or(z.literal('')),
   salesPrice: z.string().optional().or(z.literal('')),
   costPrice: z.string().optional().or(z.literal('')),
+  viewOrder: z.string().regex(/^\d{0,6}$/, tx('Use a whole number from 0 to 999999')),
   trackInventory: z.boolean(),
   uomId: z.string().optional().or(z.literal('')),
   purchaseUomId: z.string().optional().or(z.literal('')),
@@ -227,7 +228,7 @@ export function ProductEditPage() {
     resolver: zodResolver(schema),
     defaultValues: {
       code: '', sku: '', name: '', productType: 'stockable', costingMethod: 'AVCO',
-      categoryId: '', salesPrice: '', costPrice: '', trackInventory: true,
+      categoryId: '', salesPrice: '', costPrice: '', viewOrder: '', trackInventory: true,
       ...UOM_DEFAULTS, ...INVENTORY_DEFAULTS, ...BEVERAGE_DEFAULTS,
     },
   });
@@ -298,6 +299,7 @@ export function ProductEditPage() {
       categoryId: p.categoryId ?? '',
       salesPrice: p.salesPrice ?? '',
       costPrice: p.costPrice ?? '',
+      viewOrder: p.viewOrder == null ? '' : String(p.viewOrder),
       trackInventory: p.trackInventory,
       uomId: p.uomId ?? '',
       purchaseUomId: p.purchaseUomId ?? '',
@@ -425,6 +427,7 @@ export function ProductEditPage() {
           .map((r) => ({ name: r.name.trim(), quantity: Number(r.quantity) || 0, barcode: r.barcode.trim() || undefined })),
         salesPrice: values.salesPrice ? Number(values.salesPrice) : undefined,
         costPrice: values.costPrice ? Number(values.costPrice) : undefined,
+        viewOrder: values.viewOrder === '' ? null : Number(values.viewOrder),
         image: imageFileIdRef.current || (previewSrc || undefined),
         measurementMethod: values.measurementMethod,
         containerVolumeMl: isWeight ? numOrUndef(values.containerVolumeMl) : undefined,
@@ -612,6 +615,12 @@ export function ProductEditPage() {
                         </SelectContent>
                       </Select>
                       <p className="text-[11px] text-muted-foreground">{tx('Which KDS screen this product\'s tickets route to.')}</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="product-view-order" className="text-sm font-medium">{tx('View order')}</Label>
+                      <Input id="product-view-order" type="number" min={0} max={999999} step={1} placeholder={tx('Not set')} {...form.register('viewOrder')} />
+                      {form.formState.errors.viewOrder && <p className="text-xs text-destructive">{form.formState.errors.viewOrder.message}</p>}
+                      <p className="text-[11px] text-muted-foreground">{tx('Lowest number first in product lists, quotations and sales. Products without a number follow by name.')}</p>
                     </div>
                   </div>
                   {/* Image upload */}

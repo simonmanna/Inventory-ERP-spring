@@ -1,31 +1,32 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { Plus, Trash2, Save, CheckCircle2, XCircle, Eye, RefreshCw, Undo2 } from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
+import { Plus, Trash2, Save, CheckCircle2, XCircle, Eye, RefreshCw, SlidersHorizontal, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useStaffOptions } from '@/features/inventory/staff-options';
 import { ReasonDialog, isStockDriftError } from '@/features/inventory/reason-dialog';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog';
 import { PERMISSIONS } from '@erp/shared';
-import { DataTablePagination } from '@/components/list/data-table-pagination';
+import {
+  DataTablePagination, DateRangeFilter, FilterChips, FilterSelect, ListCard, ListPageHeader, ListToolbar, dateRangeLabel, type ActiveChip,
+} from '@/components/list';
+import {
+  EmptyState, Fact, Facts, FormField, LineTable, ListSkeleton, LoadProblem, QtyChange, StockDialog, StockStatus, stockStatusLabel,
+  useStockDefaults,
+} from '@/features/inventory/stock-ui';
 import { api } from '@/lib/api';
 import { describeApiError, notifyApiError } from '@/lib/api-error';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { notify } from '@/lib/notify';
 import { dateTime } from '@/lib/format';
 import { useClientPage } from '@/lib/use-client-page';
-import { DocDateRange, DocListCapNotice, docDateParams } from '@/features/inventory/doc-list';
+import { DocListCapNotice, docDateParams } from '@/features/inventory/doc-list';
 import { useAuthStore } from '@/stores/auth.store';
-import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { locationOption, rememberLocation, useStockLocations } from '@/features/inventory/locations';
 
 import {
   type StockLevel, fetchAllStockLevels, fmtQty, apiErrorMessage as errMsg,
@@ -80,16 +81,7 @@ const ADJUSTMENT_REASONS = [
 ];
 const REASON_LABELS = Object.fromEntries(ADJUSTMENT_REASONS.map((r) => [r.value, r.label]));
 
-const STATUS_COLORS: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-700',
-  pending: 'bg-amber-100 text-amber-700',
-  approved: 'bg-emerald-100 text-emerald-700',
-  completed: 'bg-emerald-100 text-emerald-700',
-  rejected: 'bg-red-100 text-red-700',
-  cancelled: 'bg-red-100 text-red-700',
-  reversed: 'bg-slate-200 text-slate-700',
-};
-const STATUS_LABELS: Record<string, string> = { completed: 'posted' };
+const STATUSES = ['pending', 'completed', 'cancelled', 'reversed'];
 
 let lineSeq = 0;
 const blankLine = (): DraftLine => ({ key: ++lineSeq, productId: '', actual: '' });
@@ -102,7 +94,7 @@ export function StockAdjustmentsPage() {
   const canApprove = has(PERMISSIONS.inventoryDoc.approve);
   const [showForm, setShowForm] = useState(false);
   const [viewing, setViewing] = useState<AdjustmentRow | null>(null);
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -122,7 +114,7 @@ export function StockAdjustmentsPage() {
     queryKey: ['stock-adjustments', statusFilter, dateFrom, dateTo],
     queryFn: async () => {
       const params: Record<string, string> = { ...docDateParams(dateFrom, dateTo) };
-      if (statusFilter !== 'all') params.status = statusFilter;
+      if (statusFilter) params.status = statusFilter;
       return (await api.get<AdjustmentRow[]>('/inventory/adjustments', { params })).data;
     },
   });
@@ -179,12 +171,15 @@ export function StockAdjustmentsPage() {
     [stockLevels.data],
   );
 
+  const startValues = useStockDefaults();
   const resetForm = () => {
+    const start = startValues();
+    setLocationId((cur) => cur || start.locationId);
     setLines([blankLine()]);
     setNotes('');
     setReason('cycle_count');
-    setResponsibleId('');
-    setApprovedId('');
+    setResponsibleId(start.responsibleId);
+    setApprovedId(start.approverId);
   };
 
   const invalidateStock = () => {
@@ -317,85 +312,68 @@ export function StockAdjustmentsPage() {
 
   const isPending = (s: string) => s === 'pending' || s === 'draft';
 
+  const chips: ActiveChip[] = [
+    ...(statusFilter ? [{ key: 'status', label: stockStatusLabel(statusFilter), onRemove: () => setStatusFilter('') }] : []),
+    ...(dateFrom || dateTo ? [{ key: 'date', label: dateRangeLabel(dateFrom, dateTo), onRemove: () => { setDateFrom(''); setDateTo(''); } }] : []),
+  ];
+  const clearAll = () => { setStatusFilter(''); setDateFrom(''); setDateTo(''); };
+  const newButton = canCreate && (
+    <Button onClick={() => { resetForm(); setShowForm(true); }}>
+      <Plus className="me-2 h-4 w-4" />{tx('New Adjustment')}
+    </Button>
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">{tx('Stock Adjustments')}</h1>
-          <p className="text-sm text-muted-foreground">{tx('Correct stock levels, record damages, cycle counts')}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <DocDateRange from={dateFrom} to={dateTo} onFrom={setDateFrom} onTo={setDateTo} />
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{tx('All statuses')}</SelectItem>
-              <SelectItem value="pending">{tx('Pending')}</SelectItem>
-              <SelectItem value="completed">{tx('Posted')}</SelectItem>
-              <SelectItem value="cancelled">{tx('Cancelled')}</SelectItem>
-              <SelectItem value="reversed">{tx('Reversed')}</SelectItem>
-            </SelectContent>
-          </Select>
-          {canCreate && (
-            <Button onClick={() => { resetForm(); setShowForm(true); }}>
-              <Plus className="mr-2 h-4 w-4" />{tx('New Adjustment')}
-            </Button>
-          )}
-        </div>
-      </div>
+      <ListPageHeader icon={SlidersHorizontal} title={tx('Stock Adjustments')} actions={newButton}
+        description={tx('Set the stock to what is really on the shelf. Type the actual quantity; the difference is worked out for you.')} />
 
-      {adjustments.isLoading && <Skeleton className="h-48 w-full" />}
-      {adjustments.isError && (
-        <Card><CardContent className="p-8 text-center text-destructive">{errMsg(adjustments.error, tx('Failed to load adjustments'))}</CardContent></Card>
-      )}
+      <ListToolbar chips={<FilterChips chips={chips} onClearAll={clearAll} />}>
+        <FilterSelect value={statusFilter} onChange={setStatusFilter} allLabel={tx('All statuses')}
+          options={STATUSES.map((s) => ({ value: s, label: stockStatusLabel(s) }))} />
+        <DateRangeFilter from={dateFrom} to={dateTo} onChange={(a, b) => { setDateFrom(a); setDateTo(b); }} />
+      </ListToolbar>
+
+      {adjustments.isLoading && <ListSkeleton />}
+      {adjustments.isError && <LoadProblem>{errMsg(adjustments.error, tx('Failed to load adjustments'))}</LoadProblem>}
       <DocListCapNotice count={adjustments.data?.length} />
-      {adjustments.data && adjustments.data.length === 0 && (
-        <Card><CardContent className="p-8 text-center text-muted-foreground">
-          {statusFilter !== 'all' || dateFrom || dateTo ? tx('No adjustments for these filters.') : tx('No adjustments yet. Click "New Adjustment" to create one.')}
-        </CardContent></Card>
-      )}
-      {paged.totalPages > 1 && (
-        <p className="text-xs text-muted-foreground">
-          {tx('All {{count}} adjustments are loaded at once. Filter by status to narrow the list.', { count: paged.total.toLocaleString() })}
-        </p>
+      {adjustments.data?.length === 0 && (
+        <EmptyState icon={SlidersHorizontal} title={chips.length ? tx('No adjustments for these filters.') : tx('No adjustments yet')}
+          hint={tx('Use an adjustment when the shelf and the system do not agree.')}
+          action={chips.length ? <Button size="sm" variant="outline" onClick={clearAll}>{tx('Clear filters')}</Button> : newButton} />
       )}
       {adjustments.data && adjustments.data.length > 0 && (
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full text-sm">
+        <ListCard>
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-sm">
             <thead>
               <tr className="border-b bg-muted/50">
-                <th className="px-3 py-2 text-left">{tx('Adj #')}</th>
-                <th className="px-3 py-2 text-left">{tx('Date')}</th>
-                <th className="px-3 py-2 text-left">{tx('Location')}</th>
-                <th className="px-3 py-2 text-left">{tx('Reason')}</th>
-                <th className="px-3 py-2 text-right">{tx('Items')}</th>
-                <th className="px-3 py-2 text-right">{tx('Net Diff')}</th>
-                <th className="px-3 py-2 text-left">{tx('Status')}</th>
-                <th className="px-3 py-2 text-left">{tx('Notes')}</th>
-                <th className="px-3 py-2 text-right">{tx('Actions')}</th>
+                <th className="px-3 py-2 text-start">{tx('Adj #')}</th>
+                <th className="px-3 py-2 text-start">{tx('Date')}</th>
+                <th className="px-3 py-2 text-start">{tx('Location')}</th>
+                <th className="px-3 py-2 text-start">{tx('Reason')}</th>
+                <th className="px-3 py-2 text-end">{tx('Items')}</th>
+                <th className="px-3 py-2 text-end">{tx('Net Diff')}</th>
+                <th className="px-3 py-2 text-start">{tx('Status')}</th>
+                <th className="px-3 py-2 text-start">{tx('Notes')}</th>
+                <th className="px-3 py-2 text-end">{tx('Actions')}</th>
               </tr>
             </thead>
             <tbody>
               {paged.pageRows.map((adj) => {
                 const net = adj.items.reduce((s, i) => s + Number(i.qtyDiff), 0);
                 return (
-                  <tr key={adj.id} className="border-b hover:bg-muted/30">
+                  <tr key={adj.id} className="cursor-pointer border-b hover:bg-muted/30" onClick={() => setViewing(adj)}>
                     <td className="px-3 py-2 font-mono text-xs font-medium">{adj.adjCode}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{dateTime(adj.createdAt)}</td>
                     <td className="px-3 py-2">{adj.location ? `${adj.location.code} — ${adj.location.name}` : '—'}</td>
                     <td className="px-3 py-2"><Badge variant="outline" className="text-xs">{REASON_LABELS[adj.reason] ?? adj.reason}</Badge></td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums">{adj.items.length}</td>
-                    <td className={`px-3 py-2 text-right font-mono tabular-nums ${net > 0 ? 'text-emerald-600' : net < 0 ? 'text-destructive' : ''}`}>
-                      {net > 0 ? '+' : ''}{fmtQty(net)}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className={`inline-flex px-2.5 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[adj.status] ?? 'bg-gray-100 text-gray-700'}`}>
-                        {STATUS_LABELS[adj.status] ?? adj.status}
-                      </span>
-                    </td>
+                    <td className="px-3 py-2 text-end tabular-nums">{adj.items.length}</td>
+                    <td className="px-3 py-2 text-end"><QtyChange value={net} text={fmtQty(net)} /></td>
+                    <td className="px-3 py-2"><StockStatus status={adj.status} /></td>
                     <td className="px-3 py-2 max-w-48 truncate text-muted-foreground">{adj.notes ?? '—'}</td>
                     <td className="px-3 py-2">
-                      <div className="flex justify-end gap-1">
+                      <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                         <Button size="icon" variant="ghost" className="h-7 w-7" title={tx('View')} onClick={() => setViewing(adj)}>
                           <Eye className="h-4 w-4" />
                         </Button>
@@ -425,6 +403,7 @@ export function StockAdjustmentsPage() {
               })}
             </tbody>
           </table>
+          </div>
           {paged.totalPages > 1 && (
             <DataTablePagination
               page={paged.page} pageSize={paged.pageSize} total={paged.total} totalPages={paged.totalPages}
@@ -432,21 +411,33 @@ export function StockAdjustmentsPage() {
               noun={tx('adjustment')}
             />
           )}
-        </div>
+        </ListCard>
       )}
 
       {/* Create Adjustment Dialog */}
-      <Dialog open={showForm} onOpenChange={(o) => { if (!create.isPending) setShowForm(o); }}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>{tx('New Stock Adjustment')}</DialogTitle></DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="text-sm font-medium">{tx('Location')} <span className="text-destructive">*</span></label>
+      <StockDialog open={showForm} onOpenChange={(o) => { if (!create.isPending) setShowForm(o); }} icon={SlidersHorizontal}
+        title={tx('New Stock Adjustment')} description={tx('Add a product and type what is really there. Posting moves the stock to that quantity.')}
+        footer={(
+          <>
+            <span className="me-auto text-xs text-muted-foreground">{tx('{{n}} item(s)', { n: filled.length })}</span>
+            <Button variant="outline" disabled={create.isPending} onClick={() => setShowForm(false)}>{tx('Cancel')}</Button>
+            <Button variant="secondary" disabled={!canSubmit || create.isPending} onClick={() => create.mutate(false)}>
+              <Save className="me-2 h-4 w-4" />{tx('Save as Pending')}
+            </Button>
+            {canApprove && (
+              <Button disabled={!canSubmit || create.isPending} onClick={() => create.mutate(true)}>
+                <CheckCircle2 className="me-2 h-4 w-4" />{create.isPending ? tx('Saving…') : tx('Post Adjustment')}
+              </Button>
+            )}
+          </>
+        )}>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormField label={tx('Location')} required>
                 <SearchableSelect
                   value={locationId}
                   onValueChange={(v) => {
                     setLocationId(v);
+                    rememberLocation(v);
                     setLines((cur) => cur.map((l) => ({ ...l, batchNumber: '', lotOnHand: undefined })));
                   }}
                   options={locationOptions}
@@ -454,43 +445,25 @@ export function StockAdjustmentsPage() {
                   placeholder={tx('Select location')}
                   searchPlaceholder={tx('Search locations…')}
                 />
-              </div>
-              <div>
-                <label className="text-sm font-medium">{tx('Reason')}</label>
+              </FormField>
+              <FormField label={tx('Reason')}>
                 <Select value={reason} onValueChange={setReason}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={tx('Reason')}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {ADJUSTMENT_REASONS.map((r) => (
                       <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="text-sm font-medium">{tx('Responsible Person')} <span className="text-destructive">*</span></label>
-                <SearchableSelect
-                  value={responsibleId}
-                  onValueChange={setResponsibleId}
-                  options={staffOptions}
-                  placeholder={tx('Select staff…')}
-                  searchPlaceholder={tx('Search staff…')}
-                  emptyText={tx('No staff match')}
-                />
-              </div>
-              <div>
-                <label className="text-sm font-medium">{tx('Approved By')} <span className="text-destructive">*</span></label>
-                <SearchableSelect
-                  value={approvedId}
-                  onValueChange={setApprovedId}
-                  options={staffOptions}
-                  placeholder={tx('Select staff…')}
-                  searchPlaceholder={tx('Search staff…')}
-                  emptyText={tx('No staff match')}
-                />
-              </div>
+              </FormField>
+              <FormField label={tx('Responsible Person')} required>
+                <SearchableSelect value={responsibleId} onValueChange={setResponsibleId} options={staffOptions}
+                  placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+              </FormField>
+              <FormField label={tx('Approved By')} required>
+                <SearchableSelect value={approvedId} onValueChange={setApprovedId} options={staffOptions}
+                  placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+              </FormField>
             </div>
 
             <div className="space-y-2">
@@ -500,10 +473,10 @@ export function StockAdjustmentsPage() {
                   <Button size="sm" variant="ghost" disabled={!locationId || stockLevels.isFetching || variantStockFetching}
                     onClick={() => { stockLevels.refetch(); qc.invalidateQueries({ queryKey: ['inventory-variant-stock'] }); }}
                     title={tx('Reload system quantities')}>
-                    <RefreshCw className={`mr-1 h-3 w-3 ${stockLevels.isFetching || variantStockFetching ? 'animate-spin' : ''}`} />{tx('Refresh')}
+                    <RefreshCw className={`me-1 h-3 w-3 ${stockLevels.isFetching || variantStockFetching ? 'animate-spin' : ''}`} />{tx('Refresh')}
                   </Button>
                   <Button size="sm" variant="outline" disabled={!locationId} onClick={() => setLines((p) => [...p, blankLine()])}>
-                    <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
+                    <Plus className="me-1 h-3 w-3" />{tx('Add Item')}
                   </Button>
                 </div>
               </div>
@@ -518,14 +491,14 @@ export function StockAdjustmentsPage() {
                   {errMsg(stockLevels.error, tx('Failed to load stock levels'))}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-md border">
+                <LineTable>
                   <table className="w-full min-w-[560px] text-sm">
                     <thead>
                       <tr className="border-b bg-muted/50">
-                        <th className="px-2 py-1.5 text-left">{tx('Product')}</th>
-                        <th className="w-28 px-2 py-1.5 text-right">{tx('System')}</th>
-                        <th className="w-32 px-2 py-1.5 text-right">{tx('Actual')}</th>
-                        <th className="w-24 px-2 py-1.5 text-right">{tx('Diff')}</th>
+                        <th className="px-2 py-1.5 text-start">{tx('Product')}</th>
+                        <th className="w-28 px-2 py-1.5 text-end">{tx('System')}</th>
+                        <th className="w-32 px-2 py-1.5 text-end">{tx('Actual')}</th>
+                        <th className="w-24 px-2 py-1.5 text-end">{tx('Diff')}</th>
                         <th className="w-8"></th>
                       </tr>
                     </thead>
@@ -562,7 +535,7 @@ export function StockAdjustmentsPage() {
                               )}
                               {dup && <p className="mt-1 text-xs text-destructive">{isVariantLine ? tx('Variant already on another line') : tx('Product already on another line')}</p>}
                             </td>
-                            <td className="px-2 py-1.5 text-right font-mono tabular-nums text-muted-foreground">
+                            <td className="px-2 py-1.5 text-end tabular-nums text-muted-foreground">
                               {!ln.productId || (isVariantLine && !ln.variantId)
                                 ? '—'
                                 : system === undefined || (!isVariantLine && stockLevels.isFetching && !level)
@@ -572,13 +545,13 @@ export function StockAdjustmentsPage() {
                             <td className="px-2 py-1.5">
                               <Input
                                 type="number" min="0" step="any" inputMode="decimal"
-                                className="h-8 text-right tabular-nums"
+                                className="h-8 text-end tabular-nums"
                                 disabled={!ln.productId}
                                 value={ln.actual}
                                 onChange={(e) => updateLine(ln.key, { actual: e.target.value })}
                               />
                             </td>
-                            <td className={`px-2 py-1.5 text-right font-mono tabular-nums ${
+                            <td className={`px-2 py-1.5 text-end tabular-nums ${
                               diff > 0 ? 'text-emerald-600' : diff < 0 ? 'text-destructive' : ''
                             }`}>
                               {hasActual ? `${diff > 0 ? '+' : ''}${fmtQty(diff)}` : '—'}
@@ -594,7 +567,7 @@ export function StockAdjustmentsPage() {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </LineTable>
               )}
               {missingVariant && filled.some((l) => l.hasVariants) && (
                 <p className="text-xs text-destructive">{tx('Choose a variant on every line of a product with variants.')}</p>
@@ -602,50 +575,49 @@ export function StockAdjustmentsPage() {
               {invalidActual && <p className="text-xs text-destructive">{tx('Every selected product needs a counted quantity of 0 or more.')}</p>}
             </div>
 
-            <div>
-              <label className="text-sm font-medium">{tx('Notes')}</label>
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tx('Optional adjustment notes')} />
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" disabled={create.isPending} onClick={() => setShowForm(false)}>{tx('Cancel')}</Button>
-            <Button variant="secondary" disabled={!canSubmit || create.isPending} onClick={() => create.mutate(false)}>
-              <Save className="mr-2 h-4 w-4" />{tx('Save as Pending')}
-            </Button>
-            {canApprove && (
-              <Button disabled={!canSubmit || create.isPending} onClick={() => create.mutate(true)}>
-                <CheckCircle2 className="mr-2 h-4 w-4" />{create.isPending ? tx('Saving…') : tx('Post Adjustment')}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <FormField label={tx('Notes')} htmlFor="adj-notes">
+              <Input id="adj-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tx('Optional adjustment notes')} />
+            </FormField>
+      </StockDialog>
 
       {/* View Adjustment Dialog */}
-      <Dialog open={!!viewing} onOpenChange={(o) => { if (!o) setViewing(null); }}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-2xl max-h-[90vh] overflow-y-auto">
+      <StockDialog open={!!viewing} onOpenChange={(o) => { if (!o) setViewing(null); }} icon={SlidersHorizontal} size="md"
+        title={viewing?.adjCode ?? ''} badge={viewing && <StockStatus status={viewing.status} />}
+        footer={viewing && canApprove && (isPending(viewing.status) ? (
+          <>
+            <Button variant="outline" disabled={cancel.isPending}
+              onClick={() => { if (window.confirm(tx('Cancel {{adjCode}}?', { adjCode: viewing.adjCode }))) cancel.mutate(viewing.id); }}>
+              <XCircle className="me-2 h-4 w-4" />{tx('Cancel Adjustment')}
+            </Button>
+            <Button disabled={approve.isPending} onClick={() => approve.mutate({ id: viewing.id })}>
+              <CheckCircle2 className="me-2 h-4 w-4" />{approve.isPending ? tx('Posting…') : tx('Approve & Post')}
+            </Button>
+          </>
+        ) : viewing.status === 'completed' ? (
+          <Button variant="outline" onClick={() => setReversing(viewing)}>
+            <Undo2 className="me-2 h-4 w-4" />{tx('Reverse')}
+          </Button>
+        ) : null)}>
           {viewing && (
             <>
-              <DialogHeader><DialogTitle>{viewing.adjCode}</DialogTitle></DialogHeader>
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div><span className="text-muted-foreground">{tx('Location:')} </span>{viewing.location ? `${viewing.location.code} — ${viewing.location.name}` : '—'}</div>
-                <div><span className="text-muted-foreground">{tx('Reason:')} </span>{REASON_LABELS[viewing.reason] ?? viewing.reason}</div>
-                <div><span className="text-muted-foreground">{tx('Created:')} </span>{dateTime(viewing.createdAt)}</div>
-                <div><span className="text-muted-foreground">{tx('Status:')} </span>{STATUS_LABELS[viewing.status] ?? viewing.status}</div>
-                {viewing.postedAt && <div><span className="text-muted-foreground">{tx('Posted:')} </span>{dateTime(viewing.postedAt)}</div>}
-                {viewing.notes && <div className="col-span-2"><span className="text-muted-foreground">{tx('Notes:')} </span>{viewing.notes}</div>}
+              <Facts>
+                <Fact label={tx('Location')}>{viewing.location ? `${viewing.location.code} — ${viewing.location.name}` : '—'}</Fact>
+                <Fact label={tx('Reason')}>{REASON_LABELS[viewing.reason] ?? viewing.reason}</Fact>
+                <Fact label={tx('Created')}>{dateTime(viewing.createdAt)}</Fact>
+                {viewing.postedAt && <Fact label={tx('Posted')}>{dateTime(viewing.postedAt)}</Fact>}
+                {viewing.notes && <Fact wide label={tx('Notes')}>{viewing.notes}</Fact>}
                 {viewing.reversedAt && (
-                  <div className="col-span-2"><span className="text-muted-foreground">{tx('Reversed:')} </span>{dateTime(viewing.reversedAt)}{viewing.reversalReason ? ` — ${viewing.reversalReason}` : ''}</div>
+                  <Fact wide label={tx('Reversed')}>{dateTime(viewing.reversedAt)}{viewing.reversalReason ? ` — ${viewing.reversalReason}` : ''}</Fact>
                 )}
-              </div>
-              <div className="overflow-x-auto rounded-md border">
+              </Facts>
+              <LineTable>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b bg-muted/50">
-                      <th className="px-2 py-1.5 text-left">{tx('Product')}</th>
-                      <th className="px-2 py-1.5 text-right">{tx('System')}</th>
-                      <th className="px-2 py-1.5 text-right">{tx('Actual')}</th>
-                      <th className="px-2 py-1.5 text-right">{tx('Diff')}</th>
+                      <th className="px-2 py-1.5 text-start">{tx('Product')}</th>
+                      <th className="px-2 py-1.5 text-end">{tx('System')}</th>
+                      <th className="px-2 py-1.5 text-end">{tx('Actual')}</th>
+                      <th className="px-2 py-1.5 text-end">{tx('Diff')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -657,44 +629,23 @@ export function StockAdjustmentsPage() {
                             {i.productName}
                             {i.variantName ? <span className="ml-1 text-muted-foreground">· {i.variantName}</span> : null}
                           </td>
-                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qtySystem))}</td>
-                          <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtQty(Number(i.qtyActual))}</td>
-                          <td className={`px-2 py-1.5 text-right font-mono tabular-nums ${d > 0 ? 'text-emerald-600' : d < 0 ? 'text-destructive' : ''}`}>
-                            {d > 0 ? '+' : ''}{fmtQty(d)}
-                          </td>
+                          <td className="px-2 py-1.5 text-end tabular-nums">{fmtQty(Number(i.qtySystem))}</td>
+                          <td className="px-2 py-1.5 text-end tabular-nums">{fmtQty(Number(i.qtyActual))}</td>
+                          <td className="px-2 py-1.5 text-end"><QtyChange value={d} text={fmtQty(d)} /></td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-              </div>
+              </LineTable>
               {isPending(viewing.status) && (
                 <p className="text-xs text-muted-foreground">
                   {tx('System figures are a snapshot from when this was saved. Posting counts each product to its Actual quantity at the current on-hand.')}
                 </p>
               )}
-              <DialogFooter className="gap-2">
-                {canApprove && isPending(viewing.status) && (
-                  <>
-                    <Button variant="outline" disabled={cancel.isPending}
-                      onClick={() => { if (window.confirm(tx('Cancel {{adjCode}}?', { adjCode: viewing.adjCode }))) cancel.mutate(viewing.id); }}>
-                      <XCircle className="mr-2 h-4 w-4" />{tx('Cancel Adjustment')}
-                    </Button>
-                    <Button disabled={approve.isPending} onClick={() => approve.mutate({ id: viewing.id })}>
-                      <CheckCircle2 className="mr-2 h-4 w-4" />{approve.isPending ? tx('Posting…') : tx('Approve & Post')}
-                    </Button>
-                  </>
-                )}
-                {canApprove && viewing.status === 'completed' && (
-                  <Button variant="outline" onClick={() => setReversing(viewing)}>
-                    <Undo2 className="mr-2 h-4 w-4" />{tx('Reverse')}
-                  </Button>
-                )}
-              </DialogFooter>
             </>
           )}
-        </DialogContent>
-      </Dialog>
+      </StockDialog>
 
       <ReasonDialog
         open={!!drift}

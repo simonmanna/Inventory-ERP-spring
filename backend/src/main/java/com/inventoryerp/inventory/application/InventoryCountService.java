@@ -142,10 +142,13 @@ public class InventoryCountService {
                 + " AND \"organizationId\" = ? AND \"deletedAt\" IS NULL").params(id, org()));
     }
 
+    /** The sheet in the products' view order, then by name; the variants of a product stay together. */
     private List<Map<String, Object>> lines(String sessionId) {
-        return SqlRows.list(InventoryCountLine.class, jdbc.sql("SELECT * FROM \"InventoryCountLine\" WHERE"
-                + " \"sessionId\" = ? ORDER BY \"parentProductId\" ASC, \"productName\" ASC,"
-                + " \"batchNumber\" ASC NULLS LAST, id ASC").param(sessionId));
+        return SqlRows.list(InventoryCountLine.class, jdbc.sql("SELECT l.* FROM \"InventoryCountLine\" l"
+                + " LEFT JOIN \"Product\" p ON p.id = l.\"productId\" WHERE l.\"sessionId\" = ?"
+                + " ORDER BY p.\"viewOrder\" ASC NULLS LAST, COALESCE(l.\"parentProductName\", l.\"productName\") ASC,"
+                + " l.\"parentProductId\" ASC NULLS LAST, l.\"productName\" ASC, l.\"batchNumber\" ASC NULLS LAST,"
+                + " l.id ASC").param(sessionId));
     }
 
     /**
@@ -296,14 +299,12 @@ public class InventoryCountService {
 
     private record Scope(List<String> categoryIds, List<String> productIds) {}
 
+    /** The products to count. A cycle count without categories or products counts everything (owner, 2026-12-25). */
     private Scope resolveScope(String countType, List<String> categoryIds, List<String> productIds) {
         Scope scope = new Scope(List.copyOf(new LinkedHashSet<>(categoryIds == null ? List.of() : categoryIds)),
                 List.copyOf(new LinkedHashSet<>(productIds == null ? List.of() : productIds)));
         if ("spot".equals(countType) && scope.productIds().isEmpty()) {
             throw ApiException.badRequest("A spot count needs at least one product.");
-        }
-        if ("cycle".equals(countType) && scope.categoryIds().isEmpty() && scope.productIds().isEmpty()) {
-            throw ApiException.badRequest("A cycle count needs a scope: pick categories or products.");
         }
         if (!scope.categoryIds().isEmpty()) {
             long found = jdbc.sql("SELECT count(*) FROM \"ProductCategory\" WHERE id IN (:ids) AND \"organizationId\" = :org"
@@ -512,7 +513,7 @@ public class InventoryCountService {
             return get(str(draft, "id"), false);
         }
         boolean hasScope = (categoryIds == null ? 0 : categoryIds.size()) + (productIds == null ? 0 : productIds.size()) > 0;
-        Scope scope = ("cycle".equals(countType) || "spot".equals(countType)) && !hasScope ? null
+        Scope scope = "spot".equals(countType) && !hasScope ? null
                 : resolveScope(countType, categoryIds, productIds);
         List<Map<String, Object>> built = scope != null ? buildLines(locationId, scope, true) : List.of();
         List<Map<String, Object>> lines = new ArrayList<>();
@@ -563,7 +564,7 @@ public class InventoryCountService {
             }
             sql.append(" AND (").append(String.join(" OR ", or)).append(")");
         }
-        sql.append(" ORDER BY p.name ASC");
+        sql.append(" ORDER BY p.\"viewOrder\" ASC NULLS LAST, p.name ASC");
         var spec = jdbc.sql(sql.toString()).param("org", org());
         if (!scope.categoryIds().isEmpty()) {
             spec = spec.param("cats", scope.categoryIds());

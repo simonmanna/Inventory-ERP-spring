@@ -71,9 +71,10 @@ public class DirectStockService {
     /**
      * Attribution and approval proof. IPR S-4: under the separation-of-duties pair of the move ({@code
      * stock_adjustment} for a stock-in, {@code stock_write_off} for a stock-out) the person posting cannot name
-     * themselves as approver, even with the approver permission.
+     * themselves as approver, even with the approver permission. {@code askPin}: the movement comes from a till device,
+     * where another approver proves it with their PIN; the office screens only name the approver.
      */
-    private void assertAttribution(Request dto, boolean approvalNeeded, String pairKey, String kind) {
+    private void assertAttribution(Request dto, boolean approvalNeeded, String pairKey, String kind, boolean askPin) {
         String org = TenantContext.organizationId();
         staff.assertActiveStaff(org, StaffAttribution.people(dto.responsibleById(), dto.approvedById()));
         if (!approvalNeeded) {
@@ -83,33 +84,44 @@ public class DirectStockService {
         if (actor != null && actor.equals(dto.approvedById()) && sod.enforced(pairKey)) {
             sod.recordBlocked(pairKey, kind, dto.locationId(), actor, List.of(actor));
             throw ApiException.forbidden("Separation of duties: you cannot approve your own direct stock movement;"
-                    + " name another approver and enter their PIN");
+                    + " name another approver" + (askPin ? " and enter their PIN" : ""));
+        }
+        if (!askPin) {
+            staff.assertNamedApprover(org, actor, TenantContext.permissions(), dto.approvedById());
+            return;
         }
         staff.assertDirectStockApproval(org, actor, TenantContext.permissions(), dto.approvedById(),
                 dto.approverPin());
     }
 
-    /** {@link #directIn} from a user's screen (BR-1); offline sync calls {@link #directIn} and is not scoped. */
+    /**
+     * {@link #directIn} from a user's screen (BR-1), the approver named without a PIN; offline sync calls {@link
+     * #directIn} and is not scoped.
+     */
     @Transactional
     public Map<String, Object> directInChecked(Request dto) {
         scope.assertAllowed(dto.locationId());
-        return directIn(dto);
+        return directIn(dto, false);
     }
 
     /** {@link #directOut} from a user's screen (BR-1). */
     @Transactional
     public Map<String, Object> directOutChecked(Request dto) {
         scope.assertAllowed(dto.locationId());
-        return directOut(dto);
+        return directOut(dto, false);
     }
 
     /** Direct stock-in: a stock gain (Dr Stock Valuation / Cr Inventory Adjustment). */
     @Transactional
     public Map<String, Object> directIn(Request dto) {
+        return directIn(dto, true);
+    }
+
+    private Map<String, Object> directIn(Request dto, boolean askPin) {
         lookups.requireLocation(dto.locationId());
         boolean approvalNeeded = settings.resolveBool("inventory.stockInApprovalNeeded",
                 new SettingContext(null, null, dto.locationId()));
-        assertAttribution(dto, approvalNeeded, SegregationOfDutiesService.STOCK_ADJUSTMENT, "DirectStockIn");
+        assertAttribution(dto, approvalNeeded, SegregationOfDutiesService.STOCK_ADJUSTMENT, "DirectStockIn", askPin);
         Map<String, Map<String, Object>> products = products(dto.items());
         for (Line item : dto.items()) {
             Map<String, Object> prod = products.get(item.productId());
@@ -192,10 +204,14 @@ public class DirectStockService {
     /** Direct stock-out: a plain issue, refused when short unless negative stock is allowed. */
     @Transactional
     public Map<String, Object> directOut(Request dto) {
+        return directOut(dto, true);
+    }
+
+    private Map<String, Object> directOut(Request dto, boolean askPin) {
         lookups.requireLocation(dto.locationId());
         SettingContext ctx = new SettingContext(null, null, dto.locationId());
         boolean approvalNeeded = settings.resolveBool("inventory.stockOutApprovalNeeded", ctx);
-        assertAttribution(dto, approvalNeeded, SegregationOfDutiesService.STOCK_WRITE_OFF, "DirectStockOut");
+        assertAttribution(dto, approvalNeeded, SegregationOfDutiesService.STOCK_WRITE_OFF, "DirectStockOut", askPin);
         Map<String, Map<String, Object>> products = products(dto.items());
         for (Line item : dto.items()) {
             if (!products.containsKey(item.productId())) {

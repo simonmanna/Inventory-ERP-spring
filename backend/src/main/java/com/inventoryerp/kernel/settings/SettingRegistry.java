@@ -49,10 +49,10 @@ public final class SettingRegistry {
                 "When off, stock-out enforcement follows the item stock policy. Default keeps sales unblocked.",
                 true, null, true, ALL_LEVELS);
         def("inventory.stockInApprovalNeeded", "inventory", "bool", "Stock In Approval Needed",
-                "When on, a direct stock-in needs a named approver (with PIN unless self-approved). When off, it posts with attribution to the responsible staff only.",
+                "When on, a direct stock-in needs a named approver who may approve stock documents. When off, it posts with attribution to the responsible staff only.",
                 true, null, false, ORG_ONLY);
         def("inventory.stockOutApprovalNeeded", "inventory", "bool", "Stock Out Approval Needed",
-                "When on, a direct stock-out needs a named approver (with PIN unless self-approved). When off, it posts with attribution to the responsible staff only.",
+                "When on, a direct stock-out needs a named approver who may approve stock documents. When off, it posts with attribution to the responsible staff only.",
                 true, null, false, ORG_ONLY);
         def("inventory.atpMode", "inventory", "enum", "Available-to-Promise Mode",
                 "post_commit = sale proceeds, reservation is best-effort (default). "

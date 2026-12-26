@@ -23,6 +23,10 @@ import com.inventoryerp.shared.web.EntityJson;
 import com.inventoryerp.shared.web.PageQuery;
 import com.inventoryerp.shared.web.PageResult;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Nulls;
+import jakarta.persistence.criteria.Order;
+import jakarta.persistence.criteria.Root;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -88,6 +92,16 @@ public class ProductService extends BaseCrudService<Product> {
     @Override
     protected String entityName() {
         return "Product";
+    }
+
+    /** Sorted by {@code viewOrder}: products without a number come last whichever way, and equal ones go by name. */
+    @Override
+    protected List<Order> sorted(CriteriaBuilder cb, Root<Product> root, String field, boolean asc) {
+        if (!"viewOrder".equals(field)) {
+            return super.sorted(cb, root, field, asc);
+        }
+        return List.of(asc ? cb.asc(root.get(field), Nulls.LAST) : cb.desc(root.get(field), Nulls.LAST),
+                cb.asc(root.get("name")), cb.asc(root.get("id")));
     }
 
     @Override
@@ -376,7 +390,7 @@ public class ProductService extends BaseCrudService<Product> {
             jpql.append(" and (lower(p.name) like :q escape '\\' or lower(p.code) like :q escape '\\'"
                     + " or lower(p.sku) like :q escape '\\')");
         }
-        jpql.append(" order by p.name asc");
+        jpql.append(" order by p.viewOrder asc nulls last, p.name asc");
         var query = em.createQuery(jpql.toString(), Product.class).setParameter("org", TenantContext.organizationId());
         if (q != null && !q.isEmpty()) {
             query.setParameter("q", "%" + escapeLike(q.toLowerCase()) + "%");

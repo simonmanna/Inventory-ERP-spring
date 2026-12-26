@@ -1,19 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useMemo, useState } from 'react';
-import { Minus, Plus, XCircle } from 'lucide-react';
+import { PackageMinus, PackagePlus, Plus, XCircle } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
 import { useStaffOptions } from '@/features/inventory/staff-options';
-import { locationOption, useStockLocations } from '@/features/inventory/locations';
+import { locationOption, rememberLocation, useStockLocations } from '@/features/inventory/locations';
 import { useProductSearch } from '@/features/products/product-search';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
+import { FormField, LineTable, StockDialog, useStockDefaults } from '@/features/inventory/stock-ui';
 import { api } from '@/lib/api';
 import { notifyApiError } from '@/lib/api-error';
 import { idempotentPost } from '@/lib/idempotent-request';
@@ -78,9 +76,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   };
 
   const qc = useQueryClient();
-  // A named approver other than the signed-in user must prove the approval
-  // with their override PIN; the server rejects a bare approver id.
-  const myId = useAuthStore((s) => s.user?.id) ?? '';
 
   const invSettings = useQuery<{ key: string; value: unknown }[]>({
     queryKey: ['settings-effective', 'inventory'],
@@ -106,7 +101,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   const [inNotes, setInNotes] = useState('');
   const [inResponsibleId, setInResponsibleId] = useState('');
   const [inApprovedId, setInApprovedId] = useState('');
-  const [inApproverPin, setInApproverPin] = useState('');
   const [inLines, setInLines] = useState<InLine[]>(() => [blankIn()]);
 
   // Direct stock moves stock without a document: idempotentPost keeps one Idempotency-Key until the server gives a
@@ -130,7 +124,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
         locationId: inLocId,
         responsibleById: inResponsibleId,
         approvedById: inApprovedId || undefined,
-        ...(inApprovedId && inApprovedId !== myId && inApproverPin ? { approverPin: inApproverPin } : {}),
         items,
         notes: inNotes || undefined,
       });
@@ -142,7 +135,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
       setInNotes('');
       setInResponsibleId('');
       setInApprovedId('');
-      setInApproverPin('');
       setInLines([blankIn()]);
       invalidateAll();
     },
@@ -154,7 +146,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   const [outNotes, setOutNotes] = useState('');
   const [outResponsibleId, setOutResponsibleId] = useState('');
   const [outApprovedId, setOutApprovedId] = useState('');
-  const [outApproverPin, setOutApproverPin] = useState('');
   const [outLines, setOutLines] = useState<OutLine[]>(() => [blankOut()]);
 
   const directOut = useMutation({
@@ -173,7 +164,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
         locationId: outLocId,
         responsibleById: outResponsibleId,
         approvedById: outApprovedId || undefined,
-        ...(outApprovedId && outApprovedId !== myId && outApproverPin ? { approverPin: outApproverPin } : {}),
         items,
         notes: outNotes || undefined,
       });
@@ -185,7 +175,6 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
       setOutNotes('');
       setOutResponsibleId('');
       setOutApprovedId('');
-      setOutApproverPin('');
       setOutLines([blankOut()]);
       invalidateAll();
     },
@@ -223,92 +212,83 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
   const inBadSerials = inFilled.some((l) => isSerial(l.productId) && serialsOff(parseSerials(l.serials).length, l.quantity));
   const outBadSerials = outFilled.some((l) => isSerial(l.productId) && serialsOff(l.serials.length, l.quantity));
 
+  const startValues = useStockDefaults();
+  /** Opens a dialog with the usual people and location filled in; what was typed before stays. */
+  const openIn = () => {
+    const start = startValues();
+    setInLocId((cur) => cur || start.locationId);
+    setInResponsibleId((cur) => cur || start.responsibleId);
+    setInApprovedId((cur) => cur || start.approverId);
+    setInOpen(true);
+  };
+  const openOut = () => {
+    const start = startValues();
+    setOutLocId((cur) => cur || start.locationId);
+    setOutResponsibleId((cur) => cur || start.responsibleId);
+    setOutApprovedId((cur) => cur || start.approverId);
+    setOutOpen(true);
+  };
+
   if (!canMove) return null;
 
   return (
     <>
       <div className="flex items-center gap-2">
-        <Button size="sm" onClick={() => setInOpen(true)}>
-          <Plus className="mr-1 h-3 w-3" />{tx('Direct Stock In')}
+        <Button size="sm" onClick={openIn}>
+          <PackagePlus className="me-1.5 h-4 w-4" />{tx('Stock In')}
         </Button>
-        <Button size="sm" variant="secondary" onClick={() => setOutOpen(true)}>
-          <Minus className="mr-1 h-3 w-3" />{tx('Direct Stock Out')}
+        <Button size="sm" variant="outline" onClick={openOut}>
+          <PackageMinus className="me-1.5 h-4 w-4" />{tx('Stock Out')}
         </Button>
       </div>
 
     {/* Direct Stock In Dialog */}
-    <Dialog open={inOpen} onOpenChange={setInOpen}>
-      <DialogContent className="w-[calc(100vw-2rem)] max-w-[1120px] max-h-[92vh] gap-0 overflow-hidden p-0">
-        <div className="bg-[#3c8dbc] px-6 py-4 text-white">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg text-white">
-              <Plus className="h-5 w-5" /> {tx('Direct Stock In')}
-            </DialogTitle>
-          </DialogHeader>
-          <p className="mt-1 text-sm text-white/80">
-            {tx('Receive stock straight into a location. Posts an audited movement, valued at the cost you enter — leave cost blank to use the item\'s current average.')}
-          </p>
-        </div>
-
-        <div className="max-h-[calc(92vh-16rem)] space-y-4 overflow-y-auto p-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Location')} <span className="text-destructive">*</span>
-              </label>
+    <StockDialog open={inOpen} onOpenChange={setInOpen} size="xl" icon={PackagePlus} tone="success"
+      title={tx('Direct Stock In')}
+      description={tx('Put goods into a location without a purchase order. Leave the unit cost empty to use the current average cost.')}
+      footer={(
+        <>
+          <div className="me-auto text-xs text-muted-foreground">
+            {inFilledCount} {tx('item')}{inFilledCount !== 1 ? 's' : ''} · {inTotalQty} {tx('unit')}{inTotalQty !== 1 ? 's' : ''}
+            {inTotalValue > 0 && (
+              <> {tx('· valued')} <span className="font-semibold text-foreground">{formatMoney(inTotalValue)}</span></>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setInOpen(false)}>{tx('Cancel')}</Button>
+            <Button disabled={!inLocId || !inResponsibleId || (inApprovalNeeded && !inApprovedId) || inFilledCount === 0 || inBadSerials || directIn.isPending} onClick={() => directIn.mutate()}>
+              {directIn.isPending ? tx('Processing…') : tx('Complete Stock In')}
+            </Button>
+          </div>
+        </>
+      )}>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <FormField label={tx('Location')} required>
               <SearchableSelect
                 value={inLocId}
-                onValueChange={setInLocId}
+                onValueChange={(v) => { setInLocId(v); rememberLocation(v); }}
                 options={locationOptions}
                 footer={locations.footer}
                 placeholder={tx('Select location…')}
                 searchPlaceholder={tx('Search locations…')}
               />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Responsible Person')} <span className="text-destructive">*</span>
-              </label>
-              <SearchableSelect
-                value={inResponsibleId}
-                onValueChange={setInResponsibleId}
-                options={staffOptions}
-                placeholder={tx('Select staff…')}
-                searchPlaceholder={tx('Search staff…')}
-                emptyText={tx('No staff match')}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Approved By')} {inApprovalNeeded && <span className="text-destructive">*</span>}
-              </label>
-              <SearchableSelect
-                value={inApprovedId}
-                onValueChange={setInApprovedId}
-                options={staffOptions}
-                placeholder={tx('Select staff…')}
-                searchPlaceholder={tx('Search staff…')}
-                emptyText={tx('No staff match')}
-              />
-              {inApprovedId && inApprovedId !== myId && (
-                <Input type="password" inputMode="numeric" autoComplete="off" placeholder={tx('Approver PIN')} value={inApproverPin} onChange={(e) => setInApproverPin(e.target.value)} />
-              )}
-              {approvalUnknown && (
-                <p className="text-xs text-muted-foreground">
-                  {tx('Your company may require an approver: name one and enter their PIN, or the server refuses the movement.')}
-                </p>
-              )}
-            </div>
-            <div className="space-y-1.5 md:col-span-3">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Notes')} <span className="font-normal normal-case tracking-normal">{tx('(optional)')}</span>
-              </label>
-              <Input placeholder={tx('Reference, supplier, reason…')} value={inNotes} onChange={(e) => setInNotes(e.target.value)} />
-            </div>
+            </FormField>
+            <FormField label={tx('Responsible Person')} required>
+              <SearchableSelect value={inResponsibleId} onValueChange={setInResponsibleId} options={staffOptions}
+                placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+            </FormField>
+            <FormField label={tx('Approved By')} required={inApprovalNeeded}
+              hint={approvalUnknown ? tx('Your company may require an approver.') : undefined}>
+              <SearchableSelect value={inApprovedId} onValueChange={setInApprovedId} options={staffOptions}
+                placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+            </FormField>
+            <FormField label={tx('Notes')} htmlFor="direct-in-notes">
+              <Input id="direct-in-notes" placeholder={tx('Reference, supplier, reason…')} value={inNotes} onChange={(e) => setInNotes(e.target.value)} />
+            </FormField>
           </div>
 
-          <div className="overflow-hidden rounded-lg border">
-            <table className="w-full table-fixed text-sm">
+          <LineTable>
+            <table className="w-full min-w-[860px] table-fixed text-sm">
               <colgroup>
                 <col className="w-[30%]" />
                 <col className="w-[11%]" />
@@ -319,11 +299,11 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                 <col className="w-[52px]" />
               </colgroup>
               <thead>
-                <tr className="border-b bg-slate-50 text-left text-xs uppercase tracking-wider text-slate-600">
+                <tr className="border-b text-start text-xs uppercase tracking-wider">
                   <th className="px-3 py-2.5 font-semibold">{tx('Product')}</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">{tx('Qty')}</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">{tx('Unit Cost')}</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">{tx('Line Total')}</th>
+                  <th className="px-3 py-2.5 text-end font-semibold">{tx('Qty')}</th>
+                  <th className="px-3 py-2.5 text-end font-semibold">{tx('Unit Cost')}</th>
+                  <th className="px-3 py-2.5 text-end font-semibold">{tx('Line Total')}</th>
                   <th className="px-3 py-2.5 font-semibold">{tx('Batch #')}</th>
                   <th className="px-3 py-2.5 font-semibold">{tx('Expiry')}</th>
                   <th className="px-3 py-2.5" />
@@ -347,11 +327,11 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input type="number" min={0} step="any" className="text-right tabular-nums" value={line.quantity}
+                      <Input type="number" min={0} step="any" className="text-end tabular-nums" value={line.quantity}
                         onChange={(e) => updateIn(line.uid, { quantity: Number(e.target.value) })} />
                     </td>
                     <td className="px-2 py-2">
-                      <Input type="number" step="0.01" min={0} className="text-right tabular-nums" placeholder={tx('Avg cost')} value={line.unitCost}
+                      <Input type="number" step="0.01" min={0} className="text-end tabular-nums" placeholder={tx('Avg cost')} value={line.unitCost}
                         onChange={(e) => updateIn(line.uid, { unitCost: e.target.value })} />
                       {isZeroCost(line.unitCost) && (
                         <Input className="mt-1" placeholder={tx('Reason for zero cost')} maxLength={500}
@@ -359,10 +339,10 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                           onChange={(e) => updateIn(line.uid, { zeroCostReason: e.target.value })} />
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-600">
+                    <td className="px-3 py-2 text-end tabular-nums">
                       {line.unitCost && line.quantity > 0
                         ? formatMoney(Number(line.unitCost) * line.quantity)
-                        : <span className="text-slate-300">—</span>}
+                        : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-2 py-2">
                       <Input placeholder={tx('Optional')} value={line.batchNumber} onChange={(e) => updateIn(line.uid, { batchNumber: e.target.value })} />
@@ -371,7 +351,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       <Input type="date" value={line.expiryDate} onChange={(e) => updateIn(line.uid, { expiryDate: e.target.value })} />
                     </td>
                     <td className="px-2 py-2 text-center">
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-destructive" disabled={inLines.length <= 1} title={tx('Remove line')} onClick={() => setInLines((prev) => prev.filter((x) => x.uid !== line.uid))}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" disabled={inLines.length <= 1} title={tx('Remove line')} onClick={() => setInLines((prev) => prev.filter((x) => x.uid !== line.uid))}>
                         <XCircle className="h-4 w-4" />
                       </Button>
                     </td>
@@ -393,55 +373,36 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                 ))}
               </tbody>
             </table>
-            <div className="border-t bg-slate-50/60 px-3 py-2">
-              <Button variant="outline" size="sm" onClick={() => setInLines((prev) => [...prev, blankIn()])}>
-                <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-slate-50 px-6 py-3">
-          <div className="text-xs text-muted-foreground">
-            {inFilledCount} {tx('item')}{inFilledCount !== 1 ? 's' : ''} · {inTotalQty} {tx('unit')}{inTotalQty !== 1 ? 's' : ''}
-            {inTotalValue > 0 && (
-              <> {tx('· valued')} <span className="font-semibold text-slate-700">{formatMoney(inTotalValue)}</span></>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setInOpen(false)}>{tx('Cancel')}</Button>
-            <Button className="bg-[#3c8dbc] hover:bg-[#367fa9]" disabled={!inLocId || !inResponsibleId || (inApprovalNeeded && !inApprovedId) || (inApprovalNeeded && inApprovedId !== myId && !inApproverPin) || inFilledCount === 0 || inBadSerials || directIn.isPending} onClick={() => directIn.mutate()}>
-              {directIn.isPending ? tx('Processing…') : tx('Complete Stock In')}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+          </LineTable>
+          <Button variant="outline" size="sm" onClick={() => setInLines((prev) => [...prev, blankIn()])}>
+            <Plus className="me-1 h-3 w-3" />{tx('Add Item')}
+          </Button>
+    </StockDialog>
 
     {/* Direct Stock Out Dialog */}
-    <Dialog open={outOpen} onOpenChange={setOutOpen}>
-      <DialogContent className="w-[calc(100vw-2rem)] max-w-[1000px] max-h-[92vh] gap-0 overflow-hidden p-0">
-        <div className="bg-rose-600 px-6 py-4 text-white">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg text-white">
-              <Minus className="h-5 w-5" /> {tx('Direct Stock Out')}
-            </DialogTitle>
-          </DialogHeader>
-          <p className="mt-1 text-sm text-white/80">
-            {tx('Issue stock out of a location. FEFO and FIFO pick the batch for you; Manual needs the batch number. Cost comes from the batch, never from this form.')}
-          </p>
-        </div>
-
-        <div className="max-h-[calc(92vh-16rem)] space-y-4 overflow-y-auto p-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Location')} <span className="text-destructive">*</span>
-              </label>
+    <StockDialog open={outOpen} onOpenChange={setOutOpen} size="xl" icon={PackageMinus} tone="danger"
+      title={tx('Direct Stock Out')}
+      description={tx('Take goods out of a location. FEFO and FIFO pick the batch for you; Manual needs the batch number.')}
+      footer={(
+        <>
+          <div className="me-auto text-xs text-muted-foreground">
+            {outFilledCount} {tx('item')}{outFilledCount !== 1 ? 's' : ''} · {outTotalQty} {tx('unit')}{outTotalQty !== 1 ? 's' : ''} {tx('leaving stock')}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setOutOpen(false)}>{tx('Cancel')}</Button>
+            <Button disabled={!outLocId || !outResponsibleId || (outApprovalNeeded && !outApprovedId) || outFilledCount === 0 || outMissingBatch > 0 || outBadSerials || directOut.isPending} onClick={() => directOut.mutate()}>
+              {directOut.isPending ? tx('Processing…') : tx('Complete Stock Out')}
+            </Button>
+          </div>
+        </>
+      )}>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <FormField label={tx('Location')} required>
               <SearchableSelect
                 value={outLocId}
                 onValueChange={(v) => {
                   setOutLocId(v);
+                  rememberLocation(v);
                   setOutLines((cur) => cur.map((l) => ({ ...l, serials: [] }))); // units of the other location
                 }}
                 options={locationOptions}
@@ -449,51 +410,23 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                 placeholder={tx('Select location…')}
                 searchPlaceholder={tx('Search locations…')}
               />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Responsible Person')} <span className="text-destructive">*</span>
-              </label>
-              <SearchableSelect
-                value={outResponsibleId}
-                onValueChange={setOutResponsibleId}
-                options={staffOptions}
-                placeholder={tx('Select staff…')}
-                searchPlaceholder={tx('Search staff…')}
-                emptyText={tx('No staff match')}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Approved By')} {outApprovalNeeded && <span className="text-destructive">*</span>}
-              </label>
-              <SearchableSelect
-                value={outApprovedId}
-                onValueChange={setOutApprovedId}
-                options={staffOptions}
-                placeholder={tx('Select staff…')}
-                searchPlaceholder={tx('Search staff…')}
-                emptyText={tx('No staff match')}
-              />
-              {outApprovedId && outApprovedId !== myId && (
-                <Input type="password" inputMode="numeric" autoComplete="off" placeholder={tx('Approver PIN')} value={outApproverPin} onChange={(e) => setOutApproverPin(e.target.value)} />
-              )}
-              {approvalUnknown && (
-                <p className="text-xs text-muted-foreground">
-                  {tx('Your company may require an approver: name one and enter their PIN, or the server refuses the movement.')}
-                </p>
-              )}
-            </div>
-            <div className="space-y-1.5 md:col-span-3">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {tx('Notes')} <span className="font-normal normal-case tracking-normal">{tx('(optional)')}</span>
-              </label>
-              <Input placeholder={tx('Reason, department, reference…')} value={outNotes} onChange={(e) => setOutNotes(e.target.value)} />
-            </div>
+            </FormField>
+            <FormField label={tx('Responsible Person')} required>
+              <SearchableSelect value={outResponsibleId} onValueChange={setOutResponsibleId} options={staffOptions}
+                placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+            </FormField>
+            <FormField label={tx('Approved By')} required={outApprovalNeeded}
+              hint={approvalUnknown ? tx('Your company may require an approver.') : undefined}>
+              <SearchableSelect value={outApprovedId} onValueChange={setOutApprovedId} options={staffOptions}
+                placeholder={tx('Select staff…')} searchPlaceholder={tx('Search staff…')} emptyText={tx('No staff match')} />
+            </FormField>
+            <FormField label={tx('Notes')} htmlFor="direct-out-notes">
+              <Input id="direct-out-notes" placeholder={tx('Reference, reason…')} value={outNotes} onChange={(e) => setOutNotes(e.target.value)} />
+            </FormField>
           </div>
 
-          <div className="overflow-hidden rounded-lg border">
-            <table className="w-full table-fixed text-sm">
+          <LineTable>
+            <table className="w-full min-w-[860px] table-fixed text-sm">
               <colgroup>
                 <col className="w-[38%]" />
                 <col className="w-[13%]" />
@@ -502,9 +435,9 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                 <col className="w-[52px]" />
               </colgroup>
               <thead>
-                <tr className="border-b bg-slate-50 text-left text-xs uppercase tracking-wider text-slate-600">
+                <tr className="border-b text-start text-xs uppercase tracking-wider">
                   <th className="px-3 py-2.5 font-semibold">{tx('Product')}</th>
-                  <th className="px-3 py-2.5 text-right font-semibold">{tx('Qty')}</th>
+                  <th className="px-3 py-2.5 text-end font-semibold">{tx('Qty')}</th>
                   <th className="px-3 py-2.5 font-semibold">{tx('Strategy')}</th>
                   <th className="px-3 py-2.5 font-semibold">{tx('Batch #')}</th>
                   <th className="px-3 py-2.5" />
@@ -528,7 +461,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       />
                     </td>
                     <td className="px-2 py-2">
-                      <Input type="number" min={0} step="any" className="text-right tabular-nums" value={line.quantity}
+                      <Input type="number" min={0} step="any" className="text-end tabular-nums" value={line.quantity}
                         onChange={(e) => updateOut(line.uid, { quantity: Number(e.target.value) })} />
                     </td>
                     <td className="px-2 py-2">
@@ -552,7 +485,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                       />
                     </td>
                     <td className="px-2 py-2 text-center">
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-destructive" disabled={outLines.length <= 1} title={tx('Remove line')} onClick={() => setOutLines((prev) => prev.filter((x) => x.uid !== line.uid))}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" disabled={outLines.length <= 1} title={tx('Remove line')} onClick={() => setOutLines((prev) => prev.filter((x) => x.uid !== line.uid))}>
                         <XCircle className="h-4 w-4" />
                       </Button>
                     </td>
@@ -571,33 +504,17 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
                 ))}
               </tbody>
             </table>
-            <div className="border-t bg-slate-50/60 px-3 py-2">
-              <Button variant="outline" size="sm" onClick={() => setOutLines((prev) => [...prev, blankOut()])}>
-                <Plus className="mr-1 h-3 w-3" />{tx('Add Item')}
-              </Button>
-            </div>
-          </div>
+          </LineTable>
+          <Button variant="outline" size="sm" onClick={() => setOutLines((prev) => [...prev, blankOut()])}>
+            <Plus className="me-1 h-3 w-3" />{tx('Add Item')}
+          </Button>
 
           {outMissingBatch > 0 && (
             <p className="text-xs text-destructive">
               {outMissingBatch} {tx('line')}{outMissingBatch !== 1 ? 's' : ''} {tx('set to Manual still need a batch number.')}
             </p>
           )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-slate-50 px-6 py-3">
-          <div className="text-xs text-muted-foreground">
-            {outFilledCount} {tx('item')}{outFilledCount !== 1 ? 's' : ''} · {outTotalQty} {tx('unit')}{outTotalQty !== 1 ? 's' : ''} {tx('leaving stock')}
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setOutOpen(false)}>{tx('Cancel')}</Button>
-            <Button className="bg-rose-600 hover:bg-rose-700" disabled={!outLocId || !outResponsibleId || (outApprovalNeeded && !outApprovedId) || (outApprovalNeeded && outApprovedId !== myId && !outApproverPin) || outFilledCount === 0 || outMissingBatch > 0 || outBadSerials || directOut.isPending} onClick={() => directOut.mutate()}>
-              {directOut.isPending ? tx('Processing…') : tx('Complete Stock Out')}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+    </StockDialog>
   </>
   );
 }

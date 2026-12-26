@@ -216,6 +216,10 @@ public class Product {
     @Column(name = "canBeSold", nullable = false)
     private Boolean canBeSold = true;
 
+    /** Place in product lists and pickers, lowest first; null comes after the numbered products, by name. */
+    @Column(name = "viewOrder")
+    private Integer viewOrder;
+
     @Column(name = "rentalIsPooled", nullable = false)
     private Boolean rentalIsPooled;
 
@@ -763,6 +767,14 @@ public class Product {
 
     public void setVarianceToleranceG(BigDecimal varianceToleranceG) {
         this.varianceToleranceG = varianceToleranceG;
+    }
+
+    public Integer getViewOrder() {
+        return viewOrder;
+    }
+
+    public void setViewOrder(Integer viewOrder) {
+        this.viewOrder = viewOrder;
     }
 
     public Boolean getCanBeSold() {

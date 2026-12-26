@@ -81,7 +81,7 @@ public class StockDocService {
 
     /**
      * IPR S3: what a receipt that writes off damaged or short goods above the approval threshold must carry: the
-     * reason, and (when no approval workflow answers {@value #TRANSIT_LOSS_APPROVAL}) a named approver with their PIN.
+     * reason, and (when no approval workflow answers {@value #TRANSIT_LOSS_APPROVAL}) a named approver.
      */
     public record LossApproval(String lossReason, String approvedById, String approverPin) {
 
@@ -1133,7 +1133,7 @@ public class StockDocService {
      * {@link #receiveTransfer(String, List, String)} with the loss controls of IPR S3: when the damaged and short
      * quantities are worth more than {@value #TRANSIT_LOSS_THRESHOLD} (estimated at the transit location's cost), the
      * receipt needs a reason and an approval, either through the approval engine ({@value #TRANSIT_LOSS_APPROVAL},
-     * used once) or from a named approver with their PIN. Under the {@code stock_write_off} separation-of-duties pair
+     * used once) or from a named approver who holds the approver permission. Under the {@code stock_write_off} separation-of-duties pair
      * the receiver cannot approve their own loss.
      */
     @Transactional
@@ -1374,15 +1374,14 @@ public class StockDocService {
         }
         String approver = in.approvedById();
         if (approver == null || approver.isBlank()) {
-            throw ApiException.badRequest("Name the approver (approvedById) of the transit loss of " + code
-                    + " and enter their PIN");
+            throw ApiException.badRequest("Name the approver (approvedById) of the transit loss of " + code);
         }
         if (approver.equals(user) && sod.enforced(SegregationOfDutiesService.STOCK_WRITE_OFF)) {
             sod.recordBlocked(SegregationOfDutiesService.STOCK_WRITE_OFF, "StockTransfer", id, user, List.of(user));
             throw ApiException.forbidden("Separation of duties: the person receiving the transfer cannot also approve"
                     + " its transit loss (Stock write-off)");
         }
-        staff.assertDirectStockApproval(org(), user, TenantContext.permissions(), approver, in.approverPin());
+        staff.assertNamedApprover(org(), user, TenantContext.permissions(), approver);
         return new LossControl(true, now.receiptValue(), reason, approver, null);
     }
 

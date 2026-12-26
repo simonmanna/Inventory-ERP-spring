@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { BY_VIEW_ORDER } from '@/features/products/api';
 import { api } from '@/lib/api';
 import { locationsApi } from '@/lib/api/locations';
 
@@ -14,7 +15,7 @@ export function useProductOptions() {
   return useQuery({
     queryKey: ['manufacturing', 'product-options'],
     queryFn: async () => {
-      const res = await api.get<{ data: ProductOption[] }>('/products', { params: { pageSize: 500 } });
+      const res = await api.get<{ data: ProductOption[] }>('/products', { params: { pageSize: 500, ...BY_VIEW_ORDER } });
       return res.data.data;
     },
   });
