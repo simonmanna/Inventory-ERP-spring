@@ -966,7 +966,7 @@ export const PaymentDialog: React.FC<Props> = ({
               <div className="flex justify-between"><span>{tx('Tenders entered')}</span><span className="font-mono">{fmt(paid)}</span></div>
               <div className="flex justify-between font-bold text-emerald-600"><span>{tx('Remaining')}</span><span className="font-mono">{fmt(stillOwed)}</span></div>
               {owedInOther ? (
-                <div className="text-end font-mono text-[11px] text-slate-500" dir="ltr" data-testid="remaining-other">{owedInOther}</div>
+                <div className="text-end font-mono text-[11px] text-slate-500" data-testid="remaining-other"><span dir="ltr">{owedInOther}</span></div>
               ) : null}
               {change > 0 ? (
                 <div className="flex justify-between font-bold text-amber-600" data-testid="change-given"><span>{tx('Change')}</span><span className="font-mono">{fmt(given)}</span></div>
