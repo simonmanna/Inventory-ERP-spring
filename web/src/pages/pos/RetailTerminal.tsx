@@ -13,7 +13,8 @@ import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
 import { CategoryStrip } from './CategoryStrip';
 import { MenuGrid } from './MenuGrid';
-import { OrderPanel, type MoreAction } from './OrderPanel';
+import { OrderPanel } from './OrderPanel';
+import type { MoreAction } from './MoreActions';
 import { noReceiptRefundOptions } from '@/features/pos/retail-extras';
 import { PaymentDialog } from './PaymentDialog';
 import { DiscountDialog } from './DiscountDialog';
@@ -1526,25 +1527,25 @@ const RetailTerminal: React.FC = () => {
   // Till actions shown in the order panel's More dialog (moved off the top bar).
   const offlineNow = serverUnreachable();
   const tillActions: MoreAction[] = session ? [
-    { key: 'cash-in', icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setShowCashIn(true) },
-    { key: 'cash-out', icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setShowCashOut(true) },
-    { key: 'no-sale', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setShowNoSale(true) },
+    { key: 'cash-in', row: 'cash', icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setShowCashIn(true) },
+    { key: 'cash-out', row: 'cash', icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setShowCashOut(true) },
+    { key: 'no-sale', row: 'cash', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setShowNoSale(true) },
     ...tillCash.actions,
-    ...(canCheckout ? [{ key: 'gift-card', icon: Ticket, label: tx('Gift card'), disabled: offlineNow,
+    ...(canCheckout ? [{ key: 'gift-card', row: 'sale' as const, icon: Ticket, label: tx('Gift card'), disabled: offlineNow,
       title: offlineNow ? tx('Gift cards need a connection to the server.') : tx('Gift card'),
       onClick: () => setShowGiftCard(true) }] : []),
-    ...(canRefund && noReceiptRefundOptions(retail?.noReceiptReturns).length > 0
-      ? [{ key: 'no-receipt-return', icon: Undo2, label: tx('Return (no receipt)'), disabled: offlineNow,
-        title: offlineNow ? tx('Returns without a receipt need a connection to the server.') : tx('Return without a receipt'),
-        onClick: () => setShowNoReceiptReturn(true) }] : []),
     // Taking goods back needs the right to refund: a cashier without it is told whom to ask, not left to look for it.
-    { key: 'returns', icon: Undo2, label: tx('Return (with receipt)'), disabled: offlineNow,
+    { key: 'returns', row: 'returns', icon: Undo2, label: tx('Return (with receipt)'), disabled: offlineNow,
       title: offlineNow ? tx('Returns need a connection to the server.') : tx('Return on a receipt'),
       onClick: () => {
         if (canRefund) setShowReturns(true);
         else toast.info(tx('Returns are taken by a supervisor. Ask one to sign in on this till with their PIN.'), { duration: 8000 });
       } },
-    { key: 'customer-screen', icon: MonitorSmartphone, label: tx('Customer screen'),
+    ...(canRefund && noReceiptRefundOptions(retail?.noReceiptReturns).length > 0
+      ? [{ key: 'no-receipt-return', row: 'returns' as const, icon: Undo2, label: tx('Return (no receipt)'), disabled: offlineNow,
+        title: offlineNow ? tx('Returns without a receipt need a connection to the server.') : tx('Return without a receipt'),
+        onClick: () => setShowNoReceiptReturn(true) }] : []),
+    { key: 'customer-screen', row: 'till', icon: MonitorSmartphone, label: tx('Customer screen'),
       title: tx('Opens in a window of its own: move it to the monitor that faces the customer.'),
       onClick: () => { window.open('/pos/display', 'pos-customer-screen', 'popup,width=1024,height=600'); } },
   ] : [];

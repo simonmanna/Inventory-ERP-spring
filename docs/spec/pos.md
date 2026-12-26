@@ -1225,6 +1225,9 @@ Migration
    every cash-out does. A bank deposit is the existing `POST /cash-sessions/{id}/banking` from the open shift, which
    the shift's cashier may do alone. ⚑ That difference is the server's existing rule, kept as it is. Both need a
    connection. The cafe / restaurant till also gets Cash In, Cash Out and No sale, which only the retail till had.
+   The More window (`pages/pos/MoreActions.tsx`, 2026-12-26) has one row per subject: the picked item with its name, the
+   sale (cafe: order), the cash drawer, returns, the till. It is up to 58 rem wide and never taller than the screen; what
+   does not fit scrolls inside. A card names its row in `MoreAction.row`; without one it stands in the till's row.
 5. **Stock badge on the tiles** of both tills: the quantity left, amber at 5 or fewer, red "Out of stock" at zero;
    no badge for an item that is not stock-tracked. Refreshed every minute and after each sale. ⚑ The low level (5) is
    one constant in the web app (`LOW_STOCK_AT`), not a setting per product.

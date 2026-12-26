@@ -2571,6 +2571,11 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   `ReadinessBlockersIT.storekeeperPicksTheSupplier`; web `dates`, `staff-name`, `bill-text`, `day-cash`, `locations`,
   `payment-accounts-panel`, `currency-drawers`, `pos-ops`
 
+### The till's More window in rows (2026-12-26, branch `fix/till-more-window`; `docs/spec/pos.md`; web only)
+
+- [x] One row per subject with its cards side by side, wide, never taller than the screen; before, two cards to a line ran
+  over the top and the bottom of a till's screen. Both tills, all sizes, right-to-left. `more-actions.test.ts`.
+
 ### Retail till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; `docs/spec/pos-retail.md` "Till rehearsal"; no migration)
 - [x] No new route. Keys added: `GET /pos/settings` `receipt`; `GET /pos/customers/{id}/credit` `allowUnlimited`;
   `GET /cash-sessions/{id}/drop-targets` `expenses`, `wallets`, `owner`, `owed`; `GET /pos/auth/staff` `canSell`,
