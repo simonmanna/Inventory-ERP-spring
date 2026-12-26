@@ -300,13 +300,23 @@ public class PosSettingsService {
         return out;
     }
 
+    private ReceiptEquivalent equivalent;
+
+    /** The total in a second currency (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEquivalent(ReceiptEquivalent equivalent) {
+        this.equivalent = equivalent;
+    }
+
     /**
      * What a till reads when it starts: the settings, and the head and foot of its receipts, which it prints itself while
      * the server cannot be reached.
      */
     public Map<String, Object> getTillSettings() {
         Map<String, Object> out = getPosSettings();
-        out.put("receipt", receiptHeader.forTill());
+        Map<String, Object> receipt = new LinkedHashMap<>(receiptHeader.forTill());
+        receipt.put("equivalent", equivalent.forTill());
+        out.put("receipt", receipt);
         return out;
     }
 

@@ -39,6 +39,16 @@ describe('the receipt a till prints without the server', () => {
     expect(flat(text)).toContain('gift box');
   });
 
+  it('repeats the total in the second currency the company chose, and only then', () => {
+    const equivalent = { currency: 'USD', rate: 3750, decimals: 2 };
+    expect(flat(bill({ total: 75000, shop: { ...shop, equivalent } }))).toContain('TOTAL UGX 75,000 In USD (at 3,750) USD 20.00');
+    expect(flat(bill({ subtitle: 'More', previousSubtotal: 1, grandTotal: 5000000, shop: { ...shop, equivalent } }))).toContain('In USD (at 3,750) USD 1,333.33');
+    expect(bill({ total: 75000 })).not.toContain('USD');
+    expect(bill({ total: 75000, shop: { ...shop, equivalent: null } })).not.toContain('USD');
+    expect(bill({ total: 10, shop: { ...shop, equivalent } }), 'less than a cent').not.toContain('USD');
+    expect(bill({ type: 'kot', shop: { ...shop, equivalent } })).not.toContain('USD');
+  });
+
   it('prints a discount of 3.3 % as 3.3 %, in a currency without decimals too', () => {
     const line = { name: 'Cream liqueur', quantity: 1, unitPrice: 95000, discountPercent: 3.3 };
     expect(bill({ lines: [line], total: 91865 })).toContain('(discount 3.3%: -3,135)');

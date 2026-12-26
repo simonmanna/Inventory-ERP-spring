@@ -33,6 +33,9 @@ public class CompanySettingsService {
             new String[] {"fiscalYearStartMonth", "accounting.fiscalYearStartMonth"},
             new String[] {"allCurrencyCodes", "accounting.allCurrencyCodes"});
 
+    /** The second currency in which receipts and bills repeat their total; empty or absent = none. */
+    public static final String RECEIPT_CURRENCY = "receipt.secondCurrency";
+
     private final SettingsService settings;
     private final JdbcClient jdbc;
     private final JsonMapper mapper;
@@ -88,6 +91,7 @@ public class CompanySettingsService {
         out.put("baseCurrencyCode", currencyCode);
         Object fy = byKey.get("accounting.fiscalYearStartMonth");
         out.put("fiscalYearStartMonth", fy == null ? 1 : fy);
+        out.put("receiptCurrencyCode", orNull(settings.getValue(RECEIPT_CURRENCY)));
         out.put("_references", row("accounts", accounts, "journals", journals, "taxes", taxes, "currencies", currencies));
         return out;
     }
@@ -109,7 +113,32 @@ public class CompanySettingsService {
                     .params(dto.get("baseCurrencyCode"), orgId)
                     .update();
         }
+        if (dto.get("receiptCurrencyCode") instanceof String code) {
+            putReceiptCurrency(orgId, code.strip());
+        }
         return getCompanySettings();
+    }
+
+    /**
+     * After the base currency: the two must differ. The settings page sends every field, so a currency that was switched
+     * off since it was chosen does not stop the others from being saved.
+     */
+    private void putReceiptCurrency(String orgId, String code) {
+        Object saved = settings.getValue(RECEIPT_CURRENCY);
+        if (code.equals(saved == null ? "" : saved)) {
+            return;
+        }
+        if (!code.isEmpty()) {
+            if (jdbc.sql("SELECT count(*) FROM \"Currency\" WHERE code = ? AND \"isActive\" = true").param(code)
+                    .query(Long.class).single() == 0) {
+                throw ApiException.badRequest("Unknown receipt currency " + code);
+            }
+            if (code.equals(jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(orgId)
+                    .query(String.class).single())) {
+                throw ApiException.badRequest("The second currency on receipts must differ from the base currency");
+            }
+        }
+        settings.set(RECEIPT_CURRENCY, code, null, null);
     }
 
     @Transactional(readOnly = true)

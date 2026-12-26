@@ -83,6 +83,15 @@ reservation-no-show 1 min, reservation-refresh 5 min, stock-posting-drain 30 s, 
 
 ## Deviations
 
+**Second currency on receipts** (owner request 2026-12-26; not in Nest). Company Settings → General → "Second Currency on
+Receipts" (`PUT /settings/company` `receiptCurrencyCode`, `""` = none, absent = unchanged; setting
+`receipt.secondCurrency`, off by default). Receipts (text, HTML, PDF), bills and additional bills then print one row under
+the total: `In USD (at 4,500):   USD 22.22`. The rate is the one at which the tills take the currency (ADR-S106), else the
+company's exchange rate for sales; without either no row is printed. A sale keeps the rate of its own time, also on a
+reprint; an open order uses the rate of now. `GET /pos/settings` → `receipt.equivalent` gives a web till what it needs to
+print the row itself. The figure is information only: nothing is stored or posted. The Android till's own printout does
+not have the row yet. Tests: `PosReceiptEquivalentIT`, `bill-text.test.ts`.
+
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Receipts, kitchen
   peak hours, reservations, table reports and order filters use the company's day. The trading day of till reports
   still starts at 06:00; since 2026-12-26 it covers refunds, orders and shifts too ("Retail day, end to end").

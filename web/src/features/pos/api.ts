@@ -380,7 +380,9 @@ export function usePosSettings() {
       /** R-series retail settings (docs/spec/pos-retail.md); absent on an older API. */
       retail?: RetailSettings;
       /** The head and foot of the shop's receipts, for what the till prints by itself. */
-      receipt?: { businessName?: string | null; contact?: string[]; taxId?: string | null; footer?: string | null };
+      receipt?: { businessName?: string | null; contact?: string[]; taxId?: string | null; footer?: string | null;
+        /** The company's second currency on receipts with today's rate; null when none is chosen or it has no rate. */
+        equivalent?: { currency: string; rate: number | string; decimals: number } | null };
       /** ADR-S106: tills that take other currencies; absent on an older API. */
       multiCurrency?: MultiCurrencySettings;
     } & PosNavVisibility>('/pos/settings')).data),
