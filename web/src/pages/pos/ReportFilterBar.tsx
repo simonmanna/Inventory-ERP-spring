@@ -15,7 +15,7 @@ import { Label } from '@/components/ui/label';
 import type { ReportFilterOptions } from './types';
 import { todayIso, weekStartFromDay, monthStart, humanise } from './report-utils';
 import { tx } from '@/lib/i18n/tx';
-import { dayFromToday } from '@/lib/dates';
+import { addDays } from '@/lib/dates';
 
 /** Every filter the report suite understands. Tabs opt in by name. */
 export interface ReportFilterState {
@@ -100,11 +100,11 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
 
   const presets = [
     { label: tx('Today'), get: () => ({ f: todayIso(), t: todayIso() }) },
-    { label: tx('Yesterday'), get: () => ({ f: dayFromToday(-1), t: dayFromToday(-1) }) },
+    { label: tx('Yesterday'), get: () => ({ f: addDays(todayIso(), -1), t: addDays(todayIso(), -1) }) },
     { label: tx('This Week'), get: () => ({ f: weekStartFromDay(todayIso()), t: todayIso() }) },
-    { label: tx('Last 7 Days'), get: () => ({ f: dayFromToday(-6), t: todayIso() }) },
+    { label: tx('Last 7 Days'), get: () => ({ f: addDays(todayIso(), -6), t: todayIso() }) },
     { label: tx('This Month'), get: () => ({ f: monthStart(todayIso().slice(0, 7)), t: todayIso() }) },
-    { label: tx('Last 30 Days'), get: () => ({ f: dayFromToday(-29), t: todayIso() }) },
+    { label: tx('Last 30 Days'), get: () => ({ f: addDays(todayIso(), -29), t: todayIso() }) },
     { label: tx('This Year'), get: () => ({ f: todayIso().slice(0, 4) + '-01-01', t: todayIso() }) },
   ];
 
@@ -298,6 +298,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
             </button>
           );
         })}
+        <span className="ml-1 text-sm text-slate-500">{tx('A day runs from 06:00 to 06:00 the next morning.')}</span>
       </div>
 
       {(chips.length > 0 || rangeInvalid || typeof resultCount === 'number') && (

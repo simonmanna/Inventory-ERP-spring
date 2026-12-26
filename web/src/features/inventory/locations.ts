@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
@@ -23,9 +24,13 @@ export function useStockLocations(opts: { type?: string; enabled?: boolean } = {
     })).data,
   });
   const locations = query.data?.data;
+  const openLocations = useMemo(() => locations?.filter(isOpenPlace), [locations]);
   const capped = (query.data?.meta?.total ?? 0) > (locations?.length ?? 0);
   return {
+    /** All of them, for names, filters and history. */
     locations,
+    /** Those still in use: what a form offers. A closed place would take the goods, and no till would find them. */
+    openLocations,
     isLoading: query.isLoading,
     isError: query.isError,
     error: query.error,
@@ -52,8 +57,16 @@ export function lastLocation(locations?: StockLocation[]): StockLocation | undef
   }
 }
 
-/** Where a page starts when the user has not chosen a location: the last one used, else the first that is not goods in transit. */
-export const defaultLocation = (locations?: StockLocation[]) =>
-  lastLocation(locations) ?? locations?.find((l) => l.type !== 'transit') ?? locations?.[0];
+/** Goods in transit and the quarantine of refused deliveries: places of the system, where nobody starts a count. */
+const isSystemPlace = (l: StockLocation) => l.type === 'transit' || l.type === 'virtual';
+
+/** A place still in use; a closed one keeps its history but takes no new count. */
+export const isOpenPlace = (l: StockLocation) => l.isActive !== false;
+
+/** Where a page starts when the user has not chosen a location: the last one used, else the first real shop or store. */
+export const defaultLocation = (locations?: StockLocation[]) => {
+  const open = locations?.filter(isOpenPlace);
+  return lastLocation(open) ?? open?.find((l) => !isSystemPlace(l)) ?? open?.[0];
+};
 
 export const locationOption = (l: StockLocation): SearchableSelectOption => ({ value: l.id, label: l.name, code: l.code });

@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ACCOUNT_CLASSIFICATIONS } from '@erp/shared';
+import { ACCOUNT_CLASSIFICATIONS, PERMISSIONS } from '@erp/shared';
 import { ChevronDown, ChevronRight, Download, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,7 @@ import {
 } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
 import { companyClock, localDayOf } from '@/lib/dates';
+import { useAuthStore } from '@/stores/auth.store';
 
 const ANY = '__any__';
 
@@ -82,12 +83,14 @@ export function DetailedAccountingReportPage() {
   const [summaryOnly, setSummaryOnly] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
+  const has = useAuthStore((s) => s.hasPermission);
   const branches = useQuery({
     queryKey: ['branches', 'detailed-report'],
+    enabled: has(PERMISSIONS.branch.read),
     queryFn: async () => (await api.get('/branches', { params: { pageSize: 200 } })).data,
   });
-  const costCenters = useCostCenters();
-  const journals = useJournals();
+  const costCenters = useCostCenters(undefined, has(PERMISSIONS.costCenter.read));
+  const journals = useJournals(has(PERMISSIONS.journal.read));
 
   const params = {
     from,

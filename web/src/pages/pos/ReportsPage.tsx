@@ -122,6 +122,9 @@ const ShiftSelect: React.FC<{ shifts: ShiftChoice[]; value?: string; onChange: (
   )
 );
 
+/** Under the reports of sold lines: their total is higher than the Sales Report by what was brought back. */
+const broughtBack = () => tx('Goods brought back are still counted here; the Sales Report takes them off as refunds.');
+
 /** Built when drawn, in the language and the words of the business: a shop has cashiers, a café waiters. */
 const tabs = (shop: boolean): Array<{ id: TabId; label: string }> => [
   { id: 'sales', label: tx('Sales Report') },
@@ -443,6 +446,12 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         ) : null}
         <ReportCard title={tx('Net revenue')} value={hidden(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
         <ReportCard title={tx('Discounts')} value={fmt(t.discountTotal)} sub={tx('given this shift')} />
+        {t.unpaidTotal !== undefined ? (
+          <ReportCard title={tx('On credit, not paid yet')} value={hidden(t.unpaidTotal)} sub={tx('part of the sales, in no payment method')} />
+        ) : null}
+        {t.olderDebtsPaid !== undefined ? (
+          <ReportCard title={tx('Paid on older sales')} value={hidden(t.olderDebtsPaid)} sub={tx('in the payment methods, not in the sales')} />
+        ) : null}
         <ReportCard title={tx('Cash collected')} value={hidden(t.cashCollected)} sub={tx('cash taken into the drawer')} />
         {t.changeForOtherCurrencies != null ? (
           <ReportCard title={tx('Change for other currencies')} value={fmt(t.changeForOtherCurrencies)}
@@ -665,7 +674,7 @@ const TopItemsView: React.FC<{
       </div>
       <ReportTable<typeof items[number]>
         title={heading(tx('Top items'), range)}
-        note={tx('Ranked by gross line total (incl. tax). Menu items and catalogue products are both counted.')}
+        note={tx('Ranked by line total (incl. tax), without the goods brought back. Menu items and catalogue products are both counted.')}
         rows={items}
         loading={loading}
         exportName={`top-items-${suffix(range)}`}
@@ -744,7 +753,7 @@ export const SalesReportView: React.FC<{ rows: SalesReportRow[]; loading: boolea
       </div>
       <ReportTable
         title={heading(tx('Sales Report'), range)}
-        note={tx('One row per POS invoice. Refunded sales stay listed with the amount returned shown separately.')}
+        note={tx('One row per POS invoice. Refunded sales stay listed with the amount returned shown separately. Goods brought back without a receipt belong to no sale: they are in Daily Sales.')}
         rows={rows} loading={loading} columns={columns}
         exportName={`sales-report-${suffix(range)}`}
         emptyMessage={tx('No sales in this date range.')}
@@ -1118,9 +1127,9 @@ const WaiterReportView: React.FC<{ rows: WaiterReportRow[]; loading: boolean; ra
     <div className="space-y-4">
       <ReportTable<WaiterReportRow>
         title={heading(shop ? tx('Sold Lines by Cashier') : tx('Waiter Report'), range)}
-        note={shop
+        note={`${shop
           ? tx('One row per sold line, with the cashier of the sale. Totals include tax and any line discount.')
-          : tx('One row per sold line, attributed to the waiter on the invoice. Totals include tax and any line discount.')}
+          : tx('One row per sold line, attributed to the waiter on the invoice. Totals include tax and any line discount.')} ${broughtBack()}`}
         rows={rows} loading={loading}
         exportName={`waiter-report-${suffix(range)}`}
         emptyMessage={tx('No sales in this date range.')}
@@ -1159,7 +1168,7 @@ const ItemSalesView: React.FC<{
     <div className="space-y-4">
       <ReportTable<ItemSalesReport['rows'][number]>
         title={heading(tx('Item Sales'), range)}
-        note={tx('One row per item across the whole range. The unit price is the average actually charged (total ÷ quantity).')}
+        note={`${tx('One row per item across the whole range. The unit price is the average actually charged (total ÷ quantity).')} ${broughtBack()}`}
         rows={rows} loading={loading}
         exportName={`item-sales-${suffix(range)}`}
         emptyMessage={tx('No items sold for these filters.')}
@@ -1209,7 +1218,7 @@ const ItemsByGroupView: React.FC<{ rows: ItemsByGroupRow[]; loading: boolean; ra
       </div>
       <ReportTable<ItemsByGroupRow>
         title={heading(tx('Items by Group'), range)}
-        note={tx('Sold lines added up by the category of the item. An item without a category counts as "Uncategorised".')}
+        note={`${tx('Sold lines added up by the category of the item. An item without a category counts as "Uncategorised".')} ${broughtBack()}`}
         rows={rows} loading={loading}
         exportName={`items-by-group-${suffix(range)}`}
         emptyMessage={tx('No sales in this date range.')}
@@ -1263,9 +1272,9 @@ const OrderReportView: React.FC<{ rows: OrderReportRow[]; loading: boolean; rang
       </div>
       <ReportTable<OrderReportRow>
         title={heading(tx('Order Reports'), range)}
-        note={shop
+        note={`${shop
           ? tx('Every sale and every parked sale, so this total can be higher than the Sales Report. Deleted ones are hidden unless you tick "Include cancelled".')
-          : tx('Operational orders, including drafts that were never billed, so this total can be higher than the Sales Report. Cancelled orders are hidden unless you tick "Include cancelled".')}
+          : tx('Operational orders, including drafts that were never billed, so this total can be higher than the Sales Report. Cancelled orders are hidden unless you tick "Include cancelled".')} ${tx('The total of an order is before a discount given at the payment and before rounding.')}`}
         rows={rows} loading={loading}
         exportName={`order-report-${suffix(range)}`}
         emptyMessage={tx('No orders in this date range.')}
@@ -1303,9 +1312,9 @@ export const ItemsReportView: React.FC<{ items: SoldItem[]; loading: boolean; ra
     <div className="space-y-4">
       <ReportTable<SoldItem>
         title={heading(tx('Items Report'), range)}
-        note={shop
+        note={`${shop
           ? tx('Every sold line in the range. The total amount includes tax and the line discount.')
-          : tx('Every sold line in the range. The total amount includes tax and the line discount. "Served By" is who punched the line; "Order Waiter" is who owns the order. On a busy floor they differ.')}
+          : tx('Every sold line in the range. The total amount includes tax and the line discount. "Served By" is who punched the line; "Order Waiter" is who owns the order. On a busy floor they differ.')} ${broughtBack()}`}
         rows={items} loading={loading}
         exportName={`items-report-${suffix(range)}`}
         emptyMessage={tx('No sales in this date range.')}
@@ -1397,9 +1406,9 @@ const ItemsByServerView: React.FC<{
 
       <ReportTable<ItemsByServerRow>
         title={heading(shop ? tx('Item Sales by Cashier') : tx('Item Sales by Server'), range)}
-        note={shop
+        note={`${shop
           ? tx('Who rang up each item. The total includes tax and the line discount.')
-          : tx('Who punched each item, not who owns the order. The total includes tax and the line discount.')}
+          : tx('Who punched each item, not who owns the order. The total includes tax and the line discount.')} ${broughtBack()}`}
         rows={rows}
         loading={loading}
         exportName={`item-sales-by-server-${groupBy}-${suffix(range)}`}

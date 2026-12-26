@@ -122,7 +122,7 @@ export function StockAdjustmentsPage() {
   const paged = useClientPage(adjustments.data, 25, `${statusFilter}|${dateFrom}|${dateTo}`);
 
   const locations = useStockLocations();
-  const locationOptions = useMemo(() => (locations.locations ?? []).map(locationOption), [locations.locations]);
+  const locationOptions = useMemo(() => (locations.openLocations ?? []).map(locationOption), [locations.openLocations]);
 
   const stockLevels = useQuery<StockLevel[]>({
     queryKey: ['inventory-product-stock-levels', 'adjustment', locationId],

@@ -20,7 +20,7 @@ import { fmtQty } from '@/features/inventory/stock-levels';
 import { cn } from '@/lib/utils';
 import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchable-select';
 import { useProductSearch } from '@/features/products/product-search';
-import { defaultLocation, rememberLocation, useStockLocations } from '@/features/inventory/locations';
+import { defaultLocation, isOpenPlace, rememberLocation, useStockLocations } from '@/features/inventory/locations';
 import { api } from '@/lib/api';
 import { apiErrorMessage, notifyApiError } from '@/lib/api-error';
 import { idempotentPost } from '@/lib/idempotent-request';
@@ -585,7 +585,7 @@ export function InventoryCountPage() {
               <Select value={locationId} onValueChange={(v) => leaveCount(() => { setLocationId(v); rememberLocation(v); })}>
                 <SelectTrigger aria-label={tx('Location')}><SelectValue placeholder={tx('Store / Kitchen / Warehouse')} /></SelectTrigger>
                 <SelectContent>
-                  {locations.locations?.filter((l) => l.type !== 'transit').map((l) => (
+                  {locations.locations?.filter((l) => l.type !== 'transit' && (isOpenPlace(l) || l.id === locationId)).map((l) => (
                     <SelectItem key={l.id} value={l.id}>{l.code} — {l.name}</SelectItem>
                   ))}
                 </SelectContent>

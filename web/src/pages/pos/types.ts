@@ -158,6 +158,8 @@ export interface MovementsResponse {
 export interface SessionHistoryItem {
   id: string;
   cashRegister: { id: string; code: string; name: string };
+  /** Whose shift it is; absent from an older API. */
+  cashierName?: string | null;
   status: string;
   openedAt: string;
   closedAt: string | null;
@@ -174,6 +176,8 @@ export interface SessionHistoryItem {
 
 export interface DailyReconciliationRow {
   sessionId: string;
+  /** Absent from an older API. */
+  cashRegisterId?: string;
   cashRegisterName: string;
   cashierName: string;
   openedAt: string;
@@ -239,6 +243,10 @@ export interface XReport {
     taxAfterRefunds?: string;
     netSalesAfterRefunds?: string;
     discountTotal: string;
+    /** Of the sales of this shift: what is still owed (sold on credit); absent when nothing is. */
+    unpaidTotal?: string | null;
+    /** Money taken in this shift for sales of earlier ones; it is in `byMethod`, not in the sales. */
+    olderDebtsPaid?: string | null;
     /** Cash actually collected into the drawer. */
     cashCollected: string;
     /** ADR-S106: change given out of the drawer for payments in other currencies (absent without any, null in a blind close). */

@@ -8,11 +8,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Coffee, Loader2, AlertCircle, Store } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useOnline } from '@/lib/offline/reachability';
 import { useAuthStore } from '@/stores/auth.store';
 import { usePosSettings } from '@/features/pos/api';
 import { counterShop } from '@/features/pos/capabilities';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import { offlineStaff } from '@/features/pos/pos-sync';
+import { tillName } from '@/features/pos/staff-name';
 import { tx } from '@/lib/i18n/tx';
 
 const MIN_PIN = 4;
@@ -45,22 +47,33 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
   const [staff, setStaff] = useState<any[]>([]);
   const [staffLoading, setStaffLoading] = useState(true);
   const [offlineLogin, setOfflineLogin] = useState(false);
+  /** The list could not be read, which is not the same as "nobody has a PIN": a till opened while the server started
+   * said so, and stayed that way until somebody reloaded the page. */
+  const [notLoaded, setNotLoaded] = useState(false);
+  const [asked, setAsked] = useState(0);
+  const online = useOnline();
 
+  // Asked for again when the connection is back, and with "Try again".
   useEffect(() => {
+    let left = false;
     (async () => {
+      let list: any[] | null = null;
+      let fromDevice = false;
       try {
-        const res = await api.get('/pos/auth/staff');
-        setStaff(res.data);
+        list = (await api.get('/pos/auth/staff')).data;
       } catch (e: any) {
         // ADR-S083 O2: no answer on a registered device → the synced staff list; the PIN is checked on the device.
-        const synced = e?.response ? null : await offlineStaff();
-        if (synced) { setStaff(synced); setOfflineLogin(true); return; }
-        console.warn('Failed to load POS staff list');
-      } finally {
-        setStaffLoading(false);
+        list = e?.response ? null : await offlineStaff();
+        fromDevice = !!list;
       }
+      if (left) return;
+      if (list) setStaff(list);
+      setOfflineLogin(fromDevice);
+      setNotLoaded(!list);
+      setStaffLoading(false);
     })();
-  }, []);
+    return () => { left = true; };
+  }, [online, asked]);
 
   const activeUsers = staff.filter((u: any) => u.hasPin);
 
@@ -170,6 +183,16 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
           <div className="flex items-center gap-2 text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin" /> {tx('Loading staff…')}
           </div>
+        ) : activeUsers.length === 0 && notLoaded ? (
+          <div className="text-slate-300 text-center max-w-sm" role="alert">
+            <AlertCircle className="h-8 w-8 mx-auto mb-2 text-amber-300" />
+            <p>{tx('The staff list could not be loaded.')}</p>
+            {!online && <p className="text-xs mt-1">{tx('No connection to the server. The list appears as soon as it is back.')}</p>}
+            <button type="button" onClick={() => { setStaffLoading(true); setAsked((n) => n + 1); }}
+              className="mt-4 h-11 px-6 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold">
+              {tx('Try again')}
+            </button>
+          </div>
         ) : activeUsers.length === 0 ? (
           <div className="text-slate-400 text-center max-w-sm">
             <AlertCircle className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -188,7 +211,7 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
                   {(u.firstName?.[0] || '?').toUpperCase()}
                 </div>
                 <span className="text-sm font-semibold text-center leading-tight">
-                  {u.firstName}
+                  {tillName(u, activeUsers)}
                 </span>
               </button>
             ))}
@@ -213,7 +236,7 @@ const PosLoginScreen: React.FC<Props> = ({ onLoggedIn, onBeforeSubmit, onExit })
           {(selectedUser?.firstName?.[0] || '?').toUpperCase()}
         </div>
         <h2 className="text-xl font-bold text-white">
-          {selectedUser?.firstName}
+          {selectedUser ? tillName(selectedUser, activeUsers) : null}
         </h2>
         <p className="text-slate-400 text-sm mt-1">{tx('Enter your POS PIN')}</p>
       </div>

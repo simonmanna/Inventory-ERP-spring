@@ -378,7 +378,7 @@ function NewStockOut({ canApprove, onClose, onSaved }: { canApprove: boolean; on
       )}>
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField label={tx('Location')} required>
-            <SearchableSelect value={locationId} options={(locations.locations ?? []).map(locationOption)} footer={locations.footer}
+            <SearchableSelect value={locationId} options={(locations.openLocations ?? []).map(locationOption)} footer={locations.footer}
               placeholder={tx('Select location')} searchPlaceholder={tx('Search locations…')}
               onValueChange={(v) => { setLocationId(v); rememberLocation(v); setLines([blankLine()]); }} />
           </FormField>

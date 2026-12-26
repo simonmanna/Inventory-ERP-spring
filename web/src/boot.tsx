@@ -20,7 +20,10 @@ installServiceWorkerUpdater();
 // and keeps selling into the offline queue.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
+    {/* What the device kept is shown at once and asked for again: for 30 seconds (`staleTime`) a reload showed the old
+        state, also to somebody who reloaded the page to see whether a bill was posted by now. */}
+    <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}
+      onSuccess={() => { void queryClient.invalidateQueries(); }}>
       <ThemeProvider>
         <SidebarThemeProvider>
           <BrowserRouter>

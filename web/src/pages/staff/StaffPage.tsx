@@ -46,6 +46,9 @@ import { dateTime } from '@/lib/format';
 
 type LinkFilter = 'all' | 'linked' | 'unlinked';
 
+/** First and last name: a password or PIN must go to the right one of two people called Sarah. */
+const fullName = (u: UserSummary) => [u.firstName, u.lastName].filter(Boolean).join(' ');
+
 export function StaffPage() {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
@@ -126,7 +129,7 @@ export function StaffPage() {
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <span className="font-medium">
-              {u.firstName}
+              {fullName(u)}
             </span>
             {u.id === meId && (
               <Badge variant="outline" className="text-[10px]">
@@ -390,7 +393,7 @@ export function StaffPage() {
       {scopeTarget && (
         <DataAccessDialog
           userId={scopeTarget.id}
-          name={scopeTarget.firstName}
+          name={fullName(scopeTarget)}
           onClose={() => setScopeTarget(null)}
         />
       )}
@@ -398,7 +401,7 @@ export function StaffPage() {
       <SetPinDialog
         open={!!pinTarget}
         onOpenChange={(open) => !open && setPinTarget(null)}
-        personName={pinTarget?.firstName ?? ''}
+        personName={pinTarget ? fullName(pinTarget) : ''}
         hasPin={!!pinTarget?.hasPin}
         pending={setPin.isPending || clearPin.isPending}
         onSave={(pin) => setPin.mutateAsync({ id: pinTarget!.id, pin })}
@@ -411,7 +414,7 @@ export function StaffPage() {
             <DialogTitle>{tx('Delete user?')}</DialogTitle>
             <DialogDescription>
               {deleting
-                ? tx('{{firstName}} ({{email}}) will be deactivated. Their sessions will be revoked.', { firstName: deleting.firstName, email: deleting.email })
+                ? tx('{{firstName}} ({{email}}) will be deactivated. Their sessions will be revoked.', { firstName: fullName(deleting), email: deleting.email })
                 : ''}
             </DialogDescription>
           </DialogHeader>
@@ -432,7 +435,7 @@ export function StaffPage() {
             <DialogTitle>{tx('Reset password')}</DialogTitle>
             <DialogDescription>
               {resetTarget
-                ? tx('Set a new password for {{firstName}} ({{email}}). All active sessions will be revoked.', { firstName: resetTarget.firstName, email: resetTarget.email })
+                ? tx('Set a new password for {{firstName}} ({{email}}). All active sessions will be revoked.', { firstName: fullName(resetTarget), email: resetTarget.email })
                 : ''}
             </DialogDescription>
           </DialogHeader>

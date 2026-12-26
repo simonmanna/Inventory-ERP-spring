@@ -212,6 +212,18 @@ describe('the closing statement', () => {
       .toBe(n(usd.expected));
   });
 
+  it('names what was sold on credit and what came in for older sales: with them the modes add up to the sales', () => {
+    const text = buildClosingStatementText({
+      openingFloat: 0, counted: 0, expected: 0, difference: 0,
+      totals: { salesTotal: '468000', saleCount: 5, refundedTotal: '85000', netSalesAfterRefunds: '383000', unpaidTotal: '45000', olderDebtsPaid: '30000' },
+      byMethod: [{ method: 'cash', count: 5, total: '264000' }, { method: 'mobile_money', count: 1, total: '50000' }, { method: 'card', count: 1, total: '54000' }],
+    });
+    expect(text).toMatch(/On credit, not paid yet\s+45,000/);
+    expect(text).toMatch(/Paid on older sales\s+- 30,000/);
+    expect(264000 + 50000 + 54000 + 45000 - 30000).toBe(383000);
+    expect(buildClosingStatementText({ openingFloat: 0, totals: { salesTotal: '5000' } })).not.toMatch(/credit|older/);
+  });
+
   it('falls back to what the close answered', () => {
     expect(statementCurrencies(undefined, [{ currency: 'USD', expected: '47', counted: '46', difference: '-1' }])).toEqual([
       { currency: 'USD', expected: '47', counted: '46', difference: '-1' },

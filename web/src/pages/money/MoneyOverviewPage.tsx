@@ -113,6 +113,7 @@ export function MoneyOverviewPage() {
   const branchCount = useQuery<{ data: { id: string }[] }>({
     queryKey: ['branches-switch'],
     queryFn: async () => (await api.get('/branches', { params: { pageSize: 200 } })).data,
+    enabled: hasPermission(PERMISSIONS.branch.read),
     staleTime: 5 * 60_000,
   }).data?.data.length ?? 0;
   const todayLabel = data?.todayDate

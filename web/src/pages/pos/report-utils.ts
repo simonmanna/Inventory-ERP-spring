@@ -6,7 +6,7 @@
  * depending on which tab you were looking at.
  */
 import React from 'react';
-import { companyClock, companyZone, zoneOfDay } from '@/lib/dates';
+import { companyZone, tillDay, zoneOfDay } from '@/lib/dates';
 
 /**
  * Sum a money column without float drift.
@@ -33,7 +33,8 @@ export function isoLocal(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export const todayIso = (): string => isoLocal(companyClock());
+/** The day the tills are in: the reports count what is sold after midnight on the evening before. */
+export const todayIso = (): string => tillDay();
 
 /** Monday of the ISO week containing the given YYYY-MM-DD. */
 export function weekStartFromDay(isoDate: string): string {

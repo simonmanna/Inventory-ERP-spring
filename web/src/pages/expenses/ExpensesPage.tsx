@@ -1690,15 +1690,17 @@ export function ExpensesPage() {
   // EXP-R4: the user list (needs user.read) and the suppliers are optional extras: a failure there must not empty
   // the expense list.
   useEffect(() => {
-    usersApi
-      .getAll()
-      .then((d: any) => setUsers(Array.isArray(d) ? d : (d.data ?? [])))
-      .catch(() => setUsers([]));
+    if (hasPermission('user:read')) {
+      usersApi
+        .getAll()
+        .then((d: any) => setUsers(Array.isArray(d) ? d : (d.data ?? [])))
+        .catch(() => setUsers([]));
+    }
     suppliersApi
       .getAll()
       .then((d: any) => setSuppliers(Array.isArray(d) ? d : (d.data ?? [])))
       .catch(() => setSuppliers([]));
-  }, []);
+  }, [hasPermission]);
 
   const load = useCallback(async () => {
     setLoading(true);

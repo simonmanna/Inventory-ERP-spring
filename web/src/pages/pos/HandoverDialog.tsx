@@ -304,7 +304,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
                     <Input
                       type="number"
                       min={0}
-                      className="h-8 w-32 text-right font-mono text-xs"
+                      className="h-8 w-40 text-right font-mono text-xs"
                       placeholder={tx('Provider shows')}
                       value={accountCounts[a.accountId] ?? ''}
                       onChange={(e) => setAccountCounts((c) => ({ ...c, [a.accountId]: e.target.value }))}
@@ -320,9 +320,10 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
           <p className="text-xs text-slate-500">{tx('The counted cash carries over as the next cashier\'s opening float.')}</p>
         )}
 
-        {err ? <p className="text-sm text-rose-600">{err}</p> : null}
         </div>
 
+        {/* Outside the part that scrolls: below the wallets it was out of sight, and the button seemed to do nothing. */}
+        {err ? <p role="alert" className="shrink-0 text-sm font-medium text-rose-600">{err}</p> : null}
         <DialogFooter className="shrink-0 border-t border-slate-200 pt-4">
           <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
           <Button onClick={submit} disabled={handover.isPending} style={{ background: '#4f46e5' }}>

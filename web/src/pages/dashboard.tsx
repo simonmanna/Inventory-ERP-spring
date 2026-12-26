@@ -24,7 +24,7 @@ import { formatMoney, dateAs } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useSalesByHour, useSalesSummary, useTopItems, useItemsByGroup } from '@/pages/pos/api';
 import { tx } from '@/lib/i18n/tx';
-import { companyClock } from '@/lib/dates';
+import { companyClock, tillDay } from '@/lib/dates';
 
 /* ──────────────────────────────────────────────────────────────────────────
    Chart colours: the validated reference palette (dataviz skill), fixed order, own dark steps.
@@ -60,8 +60,12 @@ const RANGES: { id: RangeId; label: string }[] = [
   { id: 'mtd', label: tx('Month') },
 ];
 
+/**
+ * The days of the till figures. A till's day runs on after midnight, so at 01:00 "today" is still the evening's date
+ * (`tillDay`); by the calendar every tile would stand at zero while the shop is still selling.
+ */
 function resolveRange(id: RangeId) {
-  const today = companyClock();
+  const today = new Date(`${tillDay()}T00:00:00`);
   switch (id) {
     case 'today': return { from: localIso(today), to: localIso(today), days: 1 };
     case '7d': return { from: localIso(addDays(today, -6)), to: localIso(today), days: 7 };

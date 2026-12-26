@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { PAPER_COLUMNS, billPaid, billText, lineDiscount, offlineReceiptInfo, paperTime, wrapText, type BillInput } from '../bill-text';
+import {
+  PAPER_COLUMNS, billPaid, billText, lineDiscount, offlineReceiptInfo, onAccount, paperTime, wrapText, type BillInput,
+} from '../bill-text';
 
 const shop = { businessName: 'Corner Shop', contact: ['Plot 1, Main Street', 'Tel: 0700 000 000'], taxId: '1000000000', footer: 'Goods sold are not returned.\nThank you!' };
 const bill = (over: Partial<BillInput>): string => billText({
@@ -70,9 +72,17 @@ describe('the receipt a till prints without the server', () => {
     expect(text).toContain('Receipt: T1-000012');
     expect(text).toContain('Paid: Cash UGX 3,000');
     expect(text).toContain('Paid: Mobile Money UGX 2,000');
-    expect(text).toContain('Cash tendered UGX 10,000');
+    expect(text).toContain('Cash tendered UGX 8,000'); // the cash alone: 3,000 + 5,000 back
     expect(text).toContain('Change UGX 5,000');
     expect(text).not.toContain('Rounding');
+  });
+
+  it('says of a sale on account that it is not paid: the paper is no proof of payment', () => {
+    const text = flat(bill({ paid: onAccount(5000), customerName: 'Ann Doe' }));
+    expect(text).toContain('Customer: Ann Doe');
+    expect(text).toContain('On credit, not paid yet UGX 5,000');
+    expect(text).not.toMatch(/Paid:|Cash tendered|Change/);
+    expect(flat(bill({}))).not.toContain('On credit');
   });
 
   it('names money in another currency, the change as it is given and what that was rounded by', () => {

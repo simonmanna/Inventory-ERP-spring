@@ -305,7 +305,7 @@ function RuleDialog({ onClose }: { onClose: () => void }) {
   const { data: products } = useProducts({ page: 1, pageSize: 50, search: search || undefined });
   const { data: partners } = usePartners({ page: 1, pageSize: 1000 });
   const suppliers = (partners?.data ?? []).filter((p) => p.isSupplier);
-  const { locations } = useStockLocations();
+  const { openLocations: locations } = useStockLocations();
   const [form, setForm] = useState({
     productId: '', locationId: '', minQty: '', maxQty: '', reorderQty: '', supplierId: '', leadTimeDays: '0', autoRequisition: false,
     route: 'buy', sourceLocationId: '',

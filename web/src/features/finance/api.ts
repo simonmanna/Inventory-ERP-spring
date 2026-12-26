@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { PaginatedResult } from '@erp/shared';
+import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
 import { api } from '@/lib/api';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { apiMessage, notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
+import { useAuthStore } from '@/stores/auth.store';
 
 // ADR-S005 — budgets, opening balances, tax summary, statements, consolidation, invoice e-mail.
 
@@ -376,9 +377,12 @@ export interface BranchOption {
   name: string;
 }
 
+/** The branches to choose from; asked only by those who may read them. */
 export function useBranchOptions() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.branch.read));
   return useQuery({
     queryKey: ['branch-options'],
+    enabled: canRead,
     queryFn: async () => (await api.get<PaginatedResult<BranchOption>>('/branches', { params: { pageSize: 200 } })).data.data,
   });
 }

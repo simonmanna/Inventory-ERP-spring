@@ -123,7 +123,7 @@ export const ForceCloseCard: React.FC<{ session: CashSession; onDone: () => void
 
 export const BankClosedShiftCard: React.FC<{ registerId: string; lastClosed: SessionHistoryItem | null; onDone: () => void }> = ({ registerId, lastClosed, onDone }) => {
   const canBank = useAuthStore((s) => s.hasPermission('cash_session:reconcile'));
-  const { data: cashAccounts = [], refetch } = useCashAccounts();
+  const { data: cashAccounts = [], refetch } = useCashAccounts(canBank);
   const bankDeposit = useRecordBankDeposit();
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState('');

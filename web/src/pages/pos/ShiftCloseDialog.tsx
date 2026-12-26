@@ -394,6 +394,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const [problem, setProblem] = useState<Decoded | null>(null);
   const [result, setResult] = useState<CashSession | null>(null);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
 
   const closeShift = useCloseShift();
   const { data: paymentMethods = [] } = usePosPaymentMethods();
@@ -482,8 +483,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     }
   }, [open]);
 
+  // "Close shift" is pressed with the window scrolled down: what is wrong is brought into view, or nothing seems to happen.
   useEffect(() => {
     if (problem?.focusReason) reasonRef.current?.focus();
+    noticeRef.current?.scrollIntoView({ block: 'nearest' });
   }, [problem]);
 
   // ADR-S106: the drawers this shift keeps in other currencies (none for a till that takes only the company's own),
@@ -618,6 +621,15 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   }, [open]);
 
   if (!session) return null;
+
+  /* What the server (or the check before it) told us, in plain words. */
+  const notice = problem ? (
+    <div ref={noticeRef}>
+      <Notice tone={problem.tone} title={problem.title}>
+        <p>{problem.detail}</p>
+      </Notice>
+    </div>
+  ) : null;
 
   /* ADR-S106: every currency the drawer keeps is counted before the review, the same as the cash in the company's
    * currency. Says what is missing and answers true when the cashier has to go back to the count. */
@@ -838,12 +850,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
             </div>
           ) : null}
 
-          {/* Anything the server told us, in plain words */}
-          {problem ? (
-            <Notice tone={problem.tone} title={problem.title}>
-              <p>{problem.detail}</p>
-            </Notice>
-          ) : null}
+          {/* The question why the drawer is out has the notice next to it (below) */}
+          {problem?.focusReason && step === 'confirm' ? null : notice}
 
           {/* ---------------------------------------------------------- check */}
           {step === 'check' ? (
@@ -1249,6 +1257,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 </div>
               ) : null}
 
+              {problem?.focusReason ? notice : null}
               <div>
                 <Label className="text-sm font-bold">
                   {tx('If the drawer or a wallet doesn’t balance, why?')}{' '}

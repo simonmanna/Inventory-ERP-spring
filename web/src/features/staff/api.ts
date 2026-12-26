@@ -39,9 +39,10 @@ export function usePermissionCatalog() {
 // Roles
 // ============================================================================
 
-export function useRoles() {
+export function useRoles(enabled = true) {
   return useQuery({
     queryKey: ['staff', 'roles'],
+    enabled,
     queryFn: async () => (await api.get<Role[]>('/roles')).data,
   });
 }

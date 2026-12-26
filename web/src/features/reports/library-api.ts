@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { PaginatedResult } from '@erp/shared';
+import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
 
 /** Financial report library (FR-0, ADR-S043). */
 
@@ -229,51 +230,58 @@ export function useDeleteSchedule() {
   });
 }
 
+/** The lists behind the filters of a report: a filter the person may not read stays empty, without a refusal. */
 export function useBranchOptions(enabled: boolean) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.branch.read));
   return useQuery({
     queryKey: [...KEY, 'branches'],
     queryFn: async () => (await api.get<PaginatedResult<Option>>('/branches', { params: { pageSize: 200 } })).data.data,
-    enabled,
+    enabled: enabled && canRead,
   });
 }
 
 export function useCostCenterOptions(enabled: boolean) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.costCenter.read));
   return useQuery({
     queryKey: [...KEY, 'cost-centers'],
     queryFn: async () => (await api.get<PaginatedResult<Option>>('/cost-centers', { params: { pageSize: 200 } })).data.data,
-    enabled,
+    enabled: enabled && canRead,
   });
 }
 
 export function useAccountOptions(enabled: boolean) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.account.read));
   return useQuery({
     queryKey: [...KEY, 'accounts'],
     queryFn: async () => (await api.get<PaginatedResult<Option>>('/accounts', { params: { pageSize: 200 } })).data.data,
-    enabled,
+    enabled: enabled && canRead,
   });
 }
 
 export function usePartnerOptions(enabled: boolean) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.partner.read));
   return useQuery({
     queryKey: [...KEY, 'partners'],
     queryFn: async () => (await api.get<PaginatedResult<Option>>('/partners', { params: { pageSize: 200 } })).data.data,
-    enabled,
+    enabled: enabled && canRead,
   });
 }
 
 export function useJournalOptions(enabled: boolean) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.journal.read));
   return useQuery({
     queryKey: [...KEY, 'journals'],
     queryFn: async () => (await api.get<PaginatedResult<Option>>('/journals', { params: { pageSize: 100 } })).data.data,
-    enabled,
+    enabled: enabled && canRead,
   });
 }
 
 export function useBudgetOptions(enabled: boolean) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.budget.read));
   return useQuery({
     queryKey: [...KEY, 'budgets'],
     queryFn: async () => (await api.get<PaginatedResult<Option>>('/budgets', { params: { pageSize: 100 } })).data.data,
-    enabled,
+    enabled: enabled && canRead,
   });
 }
 

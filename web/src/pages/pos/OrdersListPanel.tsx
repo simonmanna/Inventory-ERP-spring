@@ -54,6 +54,8 @@ interface Props {
   onClose: () => void;
   /** A shop's till: parked sales, without tables, guests and order types. */
   retail?: boolean;
+  /** The shift of this till: a sale that was parked at another one says so, and is not opened to be refused at payment. */
+  sessionId?: string;
 }
 
 /** Why an order is given up: one tap, or in the cashier's own words. */
@@ -109,15 +111,18 @@ const DeleteOrderDialog: React.FC<{ row: OpenOrderRow | null; retail?: boolean; 
   );
 };
 
-export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOrder, onNewOrder, onDeletedActive, onClose, retail = false }) => {
+export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOrder, onNewOrder, onDeletedActive, onClose, retail = false, sessionId }) => {
   const [filter, setFilter] = useState<TypeFilter>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
 
-  const { data, isLoading } = useOrdersList(
+  const { data, isLoading, refetch } = useOrdersList(
     { orderType: filter === 'all' ? undefined : filter, search: search.trim() || undefined },
     open,
   );
+  // The till keeps this list for its counter, up to ten seconds old: a sale parked a moment ago stood here with the
+  // amount of its first item. Opened, it is asked for again.
+  useEffect(() => { if (open) void refetch(); }, [open, refetch]);
   const [toDelete, setToDelete] = useState<OpenOrderRow | null>(null);
 
   const rows = data?.rows ?? [];
@@ -131,6 +136,15 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
   const onDelete = (e: React.MouseEvent, row: OpenOrderRow) => {
     e.stopPropagation();
     setToDelete(row);
+  };
+
+  /** The other till a sale is parked at; null for one that can be paid here. */
+  const otherTill = (row: OpenOrderRow) =>
+    sessionId && row.cashSessionId && row.cashSessionId !== sessionId ? row.registerName || tx('another till') : null;
+  const onPick = (row: OpenOrderRow) => {
+    const till = otherTill(row);
+    if (!till) { onOpenOrder(row.id); return; }
+    toast.info(tx('{{orderNumber}} is parked at {{till}}. Open it there: a sale is paid at the till it was parked at.', { orderNumber: row.orderNumber, till }));
   };
 
   if (!open) return null;
@@ -227,7 +241,7 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
               <button
                 key={row.id}
                 type="button"
-                onClick={() => onOpenOrder(row.id)}
+                onClick={() => onPick(row)}
                 className={
                   'w-full flex items-center gap-2 sm:gap-4 px-4 py-3 border-b border-slate-100 text-start hover:bg-teal-50/60 transition-colors ' +
                   (isActive ? 'bg-teal-50' : 'bg-white')
@@ -257,6 +271,9 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
                     ) : null}
                     {row.tableName ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-700">{row.tableName}</span>
+                    ) : null}
+                    {otherTill(row) ? (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">{tx('Parked at {{till}}', { till: otherTill(row)! })}</span>
                     ) : null}
                   </div>
                 </div>

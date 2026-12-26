@@ -84,6 +84,7 @@ const UOM_DEFAULTS = {
 const schema = z.object({
   code: z.string().min(1, tx('Code is required')),
   sku: z.string().optional().or(z.literal('')),
+  barcode: z.string().max(64).optional().or(z.literal('')),
   name: z.string().min(1, tx('Name is required')),
   productType: z.string().min(1),
   costingMethod: z.string(),
@@ -227,7 +228,7 @@ export function ProductEditPage() {
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      code: '', sku: '', name: '', productType: 'stockable', costingMethod: 'AVCO',
+      code: '', sku: '', barcode: '', name: '', productType: 'stockable', costingMethod: 'AVCO',
       categoryId: '', salesPrice: '', costPrice: '', viewOrder: '', trackInventory: true,
       ...UOM_DEFAULTS, ...INVENTORY_DEFAULTS, ...BEVERAGE_DEFAULTS,
     },
@@ -293,6 +294,7 @@ export function ProductEditPage() {
     form.reset({
       code: p.code,
       sku: p.sku ?? '',
+      barcode: p.barcode ?? '',
       name: p.name,
       productType: p.productType,
       costingMethod: p.costingMethod ?? 'AVCO',
@@ -397,6 +399,7 @@ export function ProductEditPage() {
       const payload = {
         ...values,
         sku: values.sku || undefined,
+        barcode: values.barcode?.trim() || null,
         manufacturingRole: values.manufacturingRole || undefined,
         categoryId: values.categoryId || undefined,
         uomId: values.uomId || undefined,
@@ -552,7 +555,7 @@ export function ProductEditPage() {
                   <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{tx('Basic Information')}</CardTitle>
                 </CardHeader>
                 <CardContent className="px-5 py-4 space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
                     <div className="space-y-1.5">
                       <Label htmlFor="code" className="text-sm font-medium">{tx('Code *')}</Label>
                       <Input id="code" placeholder={tx('PRD-001')} {...form.register('code')} />
@@ -563,6 +566,12 @@ export function ProductEditPage() {
                     <div className="space-y-1.5">
                       <Label className="text-sm font-medium">{tx('SKU')}</Label>
                       <Input placeholder={tx('SKU-001')} {...form.register('sku')} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="barcode" className="text-sm font-medium">{tx('Barcode')}</Label>
+                      {/* A scanner ends each code with Enter, which would save the half-filled form. */}
+                      <Input id="barcode" placeholder={tx('Barcode (optional)')} autoComplete="off" {...form.register('barcode')}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
                     </div>
                   </div>
                   <div className="space-y-1.5">

@@ -208,7 +208,8 @@ export function InvoiceCreatePage() {
   const taxList = taxQuery.data?.data ?? [];
   const { data: paymentTerms } = usePaymentTerms();
   const { data: fiscalPositions } = useFiscalPositions();
-  const { data: journalsData } = useJournals();
+  const seesJournals = useAuthStore((s) => s.hasPermission(PERMISSIONS.journal.read));
+  const { data: journalsData } = useJournals(seesJournals);
   // Salespeople are logins, as on sales orders: reports, targets and commissions count by login.
   const { data: salespeople } = useCrmUsers(useAuthStore((s) => s.hasPermission(PERMISSIONS.user.read)));
   const createInvoice = useCreateInvoice();

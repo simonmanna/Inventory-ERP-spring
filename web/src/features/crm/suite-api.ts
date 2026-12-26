@@ -834,8 +834,11 @@ export function useTaxOptions() {
 }
 
 export function useCategoryOptions(kind: 'partner' | 'product') {
+  const canRead = useAuthStore((s) => s.hasPermission(
+    kind === 'partner' ? PERMISSIONS.partnerCategory.read : PERMISSIONS.productCategory.read));
   return useQuery({
     queryKey: ['crm-suite', 'categories', kind],
+    enabled: canRead,
     queryFn: async () => {
       const res = await api.get<Array<{ id: string; name: string }> | { data: Array<{ id: string; name: string }> }>(
         kind === 'partner' ? '/partner-categories' : '/product-categories', { params: { pageSize: 200 } });

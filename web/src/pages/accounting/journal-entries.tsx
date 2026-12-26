@@ -36,7 +36,7 @@ export function JournalEntriesPage() {
   const filterSearch = searchParams.get('search') || '';
 
   const [page, setPage] = useState(1);
-  const { data: journalsData } = useJournals();
+  const { data: journalsData } = useJournals(hasPermission(PERMISSIONS.journal.read));
   const journals = journalsData?.data ?? [];
   // The URL keeps the readable journal code; the API filters by journal id.
   const filterJournalId = filterJournalCode ? journals.find((j) => j.code === filterJournalCode)?.id : undefined;

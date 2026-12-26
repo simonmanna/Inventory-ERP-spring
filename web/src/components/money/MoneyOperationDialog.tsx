@@ -94,7 +94,8 @@ export function MoneyOperationDialog({
   // ADR-S076: a foreign-currency account moves money in its own currency; its balance is shown in that currency.
   const foreign = (a?: CashAccount) => !!a && !!a.currencyState && a.currencyState !== 'functional';
   const ccyOf = (a?: CashAccount) => (foreign(a) ? a!.currencyCode ?? currency : currency);
-  const available = (a: CashAccount) => (foreign(a) ? a.foreignBalance ?? '0' : a.balance);
+  // null: the drawer of an open shift, whose cash is not told to someone who counts blind
+  const available = (a: CashAccount) => (a.balance === null || !foreign(a) ? a.balance : a.foreignBalance ?? '0');
   const sourceCcy = ccyOf(source);
   const destCcy = ccyOf(destination);
   const crossCurrency = mode === 'transfer' && !!source && !!destination && sourceCcy !== destCcy;
@@ -102,10 +103,10 @@ export function MoneyOperationDialog({
   const r = Number(rate);
   const got = Number(received);
   const needsFunds = mode === 'out' || mode === 'transfer';
-  const insufficient = needsFunds && source && n > Number(available(source));
+  const insufficient = needsFunds && source && available(source) !== null && n > Number(available(source));
   const pending = deposit.isPending || withdraw.isPending || transfer.isPending;
   const fmt = (v: string | number, ccy: string | null | undefined = currency) => formatAmount(v, ccy ?? currency);
-  const fmtAcct = (a: CashAccount) => fmt(available(a), ccyOf(a));
+  const fmtAcct = (a: CashAccount) => { const held = available(a); return held === null ? '—' : fmt(held, ccyOf(a)); };
 
   const detailsValid = n > 0 && !!accountId && !!date && !insufficient && !undesignated && (!rate || r > 0) && (
     mode === 'transfer'

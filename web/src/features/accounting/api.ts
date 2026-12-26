@@ -131,8 +131,10 @@ export function useAccountTree(opts: { includeBalances?: boolean; includeInactiv
 }
 
 export function useAccountCategories() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.accountCategory.read));
   return useQuery({
     queryKey: ['account-categories'],
+    enabled: canRead,
     queryFn: async () =>
       (await api.get<AccountCategory[]>('/account-categories/usage')).data,
   });
@@ -1054,9 +1056,10 @@ export interface CostCenter {
   validTo?: string | null;
 }
 
-export function useCostCenters(params?: { page?: number; type?: string }) {
+export function useCostCenters(params?: { page?: number; type?: string }, enabled = true) {
   return useQuery({
     queryKey: ['cost-centers', params],
+    enabled,
     queryFn: async () =>
       (await api.get<PaginatedResult<CostCenter>>('/cost-centers', { params })).data,
   });
@@ -1393,9 +1396,10 @@ export interface Journal {
   _count?: { entries: number };
 }
 
-export function useJournals() {
+export function useJournals(enabled = true) {
   return useQuery({
     queryKey: ['journals'],
+    enabled,
     queryFn: async () =>
       (await api.get<PaginatedResult<Journal>>('/journals', { params: { pageSize: 100 } })).data,
   });
@@ -1410,8 +1414,11 @@ export interface CompanySettingsData {
   };
 }
 
+/** Only for those who may read them: without, a form starts without the company's defaults. */
 export function useCompanySettings() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.setting.read));
   return useQuery({
+    enabled: canRead,
     // Shares the cache with CompanySettingsPage (same endpoint / invalidations).
     queryKey: ['settings-company'],
     queryFn: async () => (await api.get<CompanySettingsData>('/settings/company')).data,
@@ -1568,7 +1575,8 @@ export interface CashAccount {
   code: string;
   name: string;
   accountType: string;
-  balance: string;
+  /** `null`: the drawer of an open shift, for a cashier who has to count it without knowing. */
+  balance: string | null;
   bankName: string | null;
   accountNumber: string | null;
   isDefault: boolean;

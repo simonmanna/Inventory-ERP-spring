@@ -44,7 +44,7 @@ interface UserDialogProps {
 
 export function UserDialog({ open, onOpenChange, user }: UserDialogProps) {
   const isEdit = !!user;
-  const roles = useRoles();
+  const roles = useRoles(open);
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
 
