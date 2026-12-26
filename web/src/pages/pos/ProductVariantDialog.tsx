@@ -22,7 +22,7 @@ interface Props {
  * one tap adds that variant to the cart.
  */
 export const ProductVariantDialog: React.FC<Props> = ({ product, onClose, onPick }) => {
-  const { data: variants = [], isLoading } = useTillVariantOptions(product?.id, !!product);
+  const { data: variants = [], isLoading, isError } = useTillVariantOptions(product?.id, !!product);
 
   return (
     <Dialog open={!!product} onOpenChange={(o) => !o && onClose()}>
@@ -38,7 +38,9 @@ export const ProductVariantDialog: React.FC<Props> = ({ product, onClose, onPick
           {isLoading ? (
             <p className="text-sm text-muted-foreground">{tx('Loading products…')}</p>
           ) : variants.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{tx('No variants')}</p>
+            <p className="text-sm text-muted-foreground">
+              {isError ? tx('The sizes of this product could not be loaded. Try again when the connection is back.') : tx('No variants')}
+            </p>
           ) : (
             variants.map((v) => (
               <button

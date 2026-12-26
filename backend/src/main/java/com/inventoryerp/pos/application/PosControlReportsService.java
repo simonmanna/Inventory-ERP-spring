@@ -101,7 +101,8 @@ public class PosControlReportsService {
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> shiftHandovers(String fromDate, String toDate, String registerId) {
-        Range r = PosReportsService.parseRange(fromDate, toDate);
+        // a handover after midnight belongs to the evening it was made on, like the sales of both shifts
+        Range r = PosReportsService.tradingRange(PosReportsService.parseRange(fromDate, toDate));
         List<Object> params = new ArrayList<>(List.of(org(), Timestamp.from(r.start()), Timestamp.from(r.end())));
         if (registerId != null) {
             params.add(registerId);

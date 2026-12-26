@@ -83,10 +83,15 @@ public class PosGlReconciliationService {
                 + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(\"discountTotal\"), 0) AS discount, count(*) AS n"
                 + " FROM \"Invoice\" WHERE \"organizationId\" = ? AND \"issueDate\" >= ? AND \"issueDate\" <= ?"
                 + " AND \"orderId\" IS NOT NULL AND status::text IN ('posted', 'paid', 'refunded')").params(org, f, t));
-        // W2: a no-receipt return takes revenue and tax back like a refund, without a PosRefund row
-        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT count(*) AS n, coalesce(sum(amount - \"taxAmount\"), 0) AS revenue,"
-                + " coalesce(sum(\"taxAmount\"), 0) AS tax, coalesce(sum(amount), 0) AS total FROM \"PosNoReceiptReturn\""
-                + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ?").params(org, f, t));
+        // W2: a no-receipt return takes revenue and tax back like a refund, without a PosRefund row. It is posted on
+        // the day of its shift, so after midnight on the day before: it counts on the day of its entry, or both days
+        // would show a difference that is none.
+        Map<String, Object> noReceipt = SqlRows.one(jdbc.sql("SELECT count(*) AS n,"
+                + " coalesce(sum(n.amount - n.\"taxAmount\"), 0) AS revenue,"
+                + " coalesce(sum(n.\"taxAmount\"), 0) AS tax, coalesce(sum(n.amount), 0) AS total"
+                + " FROM \"PosNoReceiptReturn\" n LEFT JOIN \"JournalEntry\" e ON e.id = n.\"journalEntryId\""
+                + " WHERE n.\"organizationId\" = ? AND COALESCE(e.\"postingDate\", n.\"createdAt\") >= ?"
+                + " AND COALESCE(e.\"postingDate\", n.\"createdAt\") <= ?").params(org, f, t));
         Map<String, Object> backlog = new LinkedHashMap<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT status, count(*) AS n FROM \"StockPostingJob\""
                 + " WHERE \"organizationId\" = ? AND \"createdAt\" >= ? AND \"createdAt\" <= ? GROUP BY status").params(org, f, t))) {

@@ -93,8 +93,9 @@ public class OneTimeTokenService {
             return Map.of("ok", true);
         }
         String userId = jdbc.sql("""
-                        SELECT id FROM "User" WHERE "organizationId" = ? AND email = ? AND "isActive" = true LIMIT 1""")
-                .params(org.id(), email)
+                        SELECT id FROM "User" WHERE "organizationId" = ? AND lower(email) = lower(?)
+                          AND "isActive" = true ORDER BY (email = ?) DESC LIMIT 1""")
+                .params(org.id(), email, email)
                 .query(String.class)
                 .optional()
                 .orElse(null);

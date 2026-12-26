@@ -187,10 +187,10 @@ export function useStockDefaults() {
   const myId = useAuthStore((s) => s.user?.id) ?? '';
   const mayApprove = useAuthStore((s) => s.hasPermission)(PERMISSIONS.inventoryDoc.approve);
   const staff = useStaffOptions().data;
-  const { locations } = useStockLocations();
+  const { openLocations } = useStockLocations();
   return useCallback(() => {
     const me = staff?.some((s) => s.value === myId) ? myId : '';
-    const usable = (locations ?? []).filter((l: StockLocation) => l.type !== 'transit');
+    const usable = (openLocations ?? []).filter((l: StockLocation) => l.type !== 'transit');
     return { responsibleId: me, approverId: mayApprove ? me : '', locationId: (usable.length === 1 ? usable[0] : lastLocation(usable))?.id ?? '' };
-  }, [staff, myId, mayApprove, locations]);
+  }, [staff, myId, mayApprove, openLocations]);
 }

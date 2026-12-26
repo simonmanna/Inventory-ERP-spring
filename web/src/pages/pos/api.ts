@@ -779,6 +779,9 @@ export interface OpenOrderRow {
   customerName: string | null;
   guestCount: number | null;
   totalAmount: number;
+  /** The shift the order was opened in and its till: it is paid there, and refused at any other. */
+  cashSessionId?: string | null;
+  registerName?: string | null;
 }
 
 export interface OpenOrdersFeed { count: number; rows: OpenOrderRow[]; }

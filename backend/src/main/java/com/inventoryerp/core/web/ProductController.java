@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,7 @@ public class ProductController {
             @NotNull(message = "must be a string") @NotBlank(message = "should not be empty") String code,
             @NotNull(message = "must be a string") @NotBlank(message = "should not be empty") String name,
             String sku,
+            @Size(max = 64, message = "must be shorter than or equal to 64 characters") String barcode,
             String description,
             @OneOf({"stockable", "consumable", "service", "fee", "subscription", "asset"}) String productType,
             String categoryId,
@@ -108,6 +110,7 @@ public class ProductController {
             String code,
             String name,
             String sku,
+            @Size(max = 64, message = "must be shorter than or equal to 64 characters") String barcode,
             String description,
             @OneOf({"stockable", "consumable", "service", "fee", "subscription", "asset"}) String productType,
             String categoryId,

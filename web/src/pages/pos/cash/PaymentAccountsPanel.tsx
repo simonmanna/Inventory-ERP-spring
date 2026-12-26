@@ -16,6 +16,8 @@
 import React from 'react';
 import { Link } from 'react-router';
 import { Check, Minus, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
 import { useCashAccounts } from '@/features/accounting/api';
 import { usePaymentAccounts } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation, type ReconAccount, type ReconCurrency } from '@/features/pos/session-reconciliation';
@@ -82,7 +84,9 @@ interface Props {
 }
 
 export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) => {
-  const { data: cashAccounts = [], isLoading } = useCashAccounts();
+  // A cashier need not know the company's accounts: without that right only the figures of the shift are shown.
+  const seesAccounts = useAuthStore((s) => s.hasPermission(PERMISSIONS.account.read));
+  const { data: cashAccounts = [], isLoading } = useCashAccounts(seesAccounts);
   const { data: posAccounts = [] } = usePaymentAccounts();
   const { data: recon } = useSessionReconciliation(session?.id);
 
@@ -191,6 +195,38 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
   const tenderTotal = cashSales + nonCashSales;
   const pct = (part: number) => (!cashHidden && tenderTotal > 0 ? `${Math.round((part / tenderTotal) * 100)}% of tenders taken` : '—');
 
+  const tiles = session ? (
+    <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Tile
+        label={tx('Opening float')}
+        value={`${orgCur()} ${money(session.openingFloat)}`}
+        sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
+        icon={<span className="text-lg leading-none">💵</span>}
+      />
+      <Tile
+        label={tx('Total sales')}
+        value={salesHidden ? hiddenText : `${orgCur()} ${money(salesTotal)}`}
+        sub={salesHidden || cashHidden ? tx('{{n}} sales', { n: num(totals?.saleCount) }) : tx('{{count}} transactions · {{amount}} tendered', { count: num(totals?.saleCount), amount: `${orgCur()} ${money(tenderTotal)}` })}
+        icon={<span className="text-lg leading-none">🧾</span>}
+      />
+      <Tile
+        label={tx('Cash sales')}
+        value={cashHidden ? hiddenText : `${orgCur()} ${money(cashSales)}`}
+        sub={pct(cashSales)}
+        tone="emerald"
+        icon={<span className="text-lg leading-none">🟢</span>}
+      />
+      <Tile
+        label={tx('Non-cash sales')}
+        value={`${orgCur()} ${money(nonCashSales)}`}
+        sub={pct(nonCashSales)}
+        tone="blue"
+        icon={<span className="text-lg leading-none">💳</span>}
+      />
+    </div>
+  ) : null;
+  if (!seesAccounts) return tiles && <div className="rounded-xl border border-slate-200 bg-white">{tiles}</div>;
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white">
       {/* Header */}
@@ -216,37 +252,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
         </div>
       </div>
 
-      {/* Shift summary tiles */}
-      {session ? (
-        <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Tile
-            label={tx('Opening float')}
-            value={`${orgCur()} ${money(session.openingFloat)}`}
-            sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
-            icon={<span className="text-lg leading-none">💵</span>}
-          />
-          <Tile
-            label={tx('Total sales')}
-            value={salesHidden ? hiddenText : `${orgCur()} ${money(salesTotal)}`}
-            sub={salesHidden || cashHidden ? tx('{{n}} sales', { n: num(totals?.saleCount) }) : tx('{{count}} transactions · {{amount}} tendered', { count: num(totals?.saleCount), amount: `${orgCur()} ${money(tenderTotal)}` })}
-            icon={<span className="text-lg leading-none">🧾</span>}
-          />
-          <Tile
-            label={tx('Cash sales')}
-            value={cashHidden ? hiddenText : `${orgCur()} ${money(cashSales)}`}
-            sub={pct(cashSales)}
-            tone="emerald"
-            icon={<span className="text-lg leading-none">🟢</span>}
-          />
-          <Tile
-            label={tx('Non-cash sales')}
-            value={`${orgCur()} ${money(nonCashSales)}`}
-            sub={pct(nonCashSales)}
-            tone="blue"
-            icon={<span className="text-lg leading-none">💳</span>}
-          />
-        </div>
-      ) : null}
+      {tiles && <div className="border-b border-slate-100">{tiles}</div>}
 
       {/* Table */}
       <div className="overflow-x-auto">
@@ -363,7 +369,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
                       ) : null}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-500">
-                      {row.ledger != null ? <span dir="ltr">{row.fmt(row.ledger)}</span> : money(row.acc.balance)}
+                      {row.ledger != null ? <span dir="ltr">{row.fmt(row.ledger)}</span> : row.acc.balance === null ? '—' : money(row.acc.balance)}
                     </td>
                   </tr>
                 );

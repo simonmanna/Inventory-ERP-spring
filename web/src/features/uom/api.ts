@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { PaginatedResult } from '@erp/shared';
+import { PERMISSIONS, type PaginatedResult } from '@erp/shared';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/stores/auth.store';
 
 export interface Uom {
   id: string;
@@ -48,9 +49,12 @@ export function useUoms() {
   });
 }
 
+/** Asked only by those who may read them: a stock-keeper sees the units without their groups. */
 export function useUomCategories() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.uomCategory.read));
   return useQuery({
     queryKey: ['uom-categories'],
+    enabled: canRead,
     queryFn: async () =>
       (await api.get<PaginatedResult<UomCategory>>('/uom-categories', { params: { pageSize: 200 } })).data?.data ?? [],
   });

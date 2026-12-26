@@ -262,13 +262,15 @@ public class PosReceiptsService {
     /**
      * What a sale paid in several ways was paid with ({@code payments}: label and amount). The receipt said only
      * "MIXED". Tenders in another currency have their own rows ({@link #attachCurrencyLines}); absent for a sale paid
-     * in one way.
+     * in one way. {@code cashTendered} is the cash part of {@code amountTendered}, which counts every tender: 50,000 by
+     * mobile money and a note of 50,000 read "Cash tendered 100,000".
      */
     private void attachPayments(Map<String, Object> inv, String invoiceId, String orgId) {
         if (!"mixed".equals(String.valueOf(inv.get("paymentMode")).toLowerCase())) {
             return;
         }
         List<Map<String, Object>> payments = new ArrayList<>();
+        BigDecimal[] byOtherMeans = {BigDecimal.ZERO};
         jdbc.sql("SELECT p.\"paymentMethod\"::text AS method, coalesce((SELECT m.label FROM \"PosPaymentMethod\" m WHERE"
                         + " m.\"organizationId\" = p.\"organizationId\" AND m.\"accountId\" = p.\"accountId\" AND"
                         + " m.\"deletedAt\" IS NULL ORDER BY m.\"isActive\" DESC, m.\"sortOrder\", m.id LIMIT 1), c.name) AS"
@@ -277,11 +279,19 @@ public class PosReceiptsService {
                         + " p.direction = 'inbound' AND p.\"tenderCurrencyId\" IS NULL AND p.status <> 'cancelled'"
                         + " ORDER BY p.\"createdAt\", p.id")
                 .params(orgId, invoiceId)
-                .query((rs, n) -> payments.add(Obj.of("label", paymentLabel(rs.getString("method"), rs.getString("name")),
-                        "amount", PosSql.js(rs.getBigDecimal("amount")))))
+                .query((rs, n) -> {
+                    if (!"cash".equals(rs.getString("method"))) {
+                        byOtherMeans[0] = byOtherMeans[0].add(rs.getBigDecimal("amount"));
+                    }
+                    return payments.add(Obj.of("label", paymentLabel(rs.getString("method"), rs.getString("name")),
+                            "amount", PosSql.js(rs.getBigDecimal("amount"))));
+                })
                 .list();
         if (!payments.isEmpty()) {
             inv.put("payments", payments);
+        }
+        if (inv.get("amountTendered") != null && byOtherMeans[0].signum() > 0) {
+            inv.put("cashTendered", PosSql.js(PosSql.dec(inv.get("amountTendered")).subtract(byOtherMeans[0])));
         }
     }
 
@@ -713,7 +723,8 @@ public class PosReceiptsService {
         double paid = num(inv.get("amountPaid"));
         // also when less was handed over and the rest rounded off; not for the last part of a bill paid in several
         if (tendered > paid + 0.001 || (rounded.signum() != 0 && tendered + rounded.doubleValue() > paid - 0.001)) {
-            out.add(two("Cash tendered:", ugx(tendered), w));
+            out.add(two("Cash tendered:", ugx(inv.get("cashTendered") != null ? num(inv.get("cashTendered")) : tendered),
+                    w));
         }
         if (rounded.signum() != 0) {
             out.add(two("Rounding:", signed(rounded), w));
@@ -726,6 +737,11 @@ public class PosReceiptsService {
         if (change > 0 || rounded.signum() != 0) {
             out.add(two("Change:", ugx(change), w));
             out.addAll(changeLines(inv));
+        }
+        // sold on account, or paid in part: the customer's paper says in one figure what is still owed
+        BigDecimal owed = PosSql.dec(inv.get("amountResidual"));
+        if (owed.signum() > 0 && "posted".equals(String.valueOf(inv.get("status")))) {
+            out.add(two("Balance due:", ugx(owed), w));
         }
         return out;
     }

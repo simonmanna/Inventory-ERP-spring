@@ -87,6 +87,10 @@ public class ThreeWayMatchService {
      * the net (ex-tax) lines of the PO's posted or paid bills, plus {@code includeBillId} when a draft bill is being
      * validated before posting. Product lines match bill lines of the same product (spread over the PO lines of that
      * product in line order); lines without a product share the bills' product-less net amount by ordered value.
+     *
+     * <p>An order price that holds its tax (an inclusive tax, which adds none on the order line) is compared with the
+     * billed amount including tax. It was compared with the net one, so every bill at the very price of the order was
+     * blocked for being the tax lower.
      */
     @Transactional
     public List<Map<String, Object>> recomputeForOrder(String purchaseOrderId, String includeBillId) {
@@ -97,47 +101,53 @@ public class ThreeWayMatchService {
             log.warn("recomputeForOrder: PO {} not found in org {}", purchaseOrderId, org);
             return List.of();
         }
-        List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT * FROM \"PurchaseOrderLine\" WHERE"
-                + " \"organizationId\" = ? AND \"purchaseOrderId\" = ? ORDER BY \"lineNumber\" ASC")
-                .params(org, purchaseOrderId));
+        List<Map<String, Object>> lines = SqlRows.list(jdbc.sql("SELECT l.*, COALESCE(l.\"taxRate\", 0) = 0 AND EXISTS"
+                + " (SELECT 1 FROM \"Tax\" t WHERE t.id = l.\"taxId\" AND t.\"organizationId\" = l.\"organizationId\""
+                + " AND t.\"isInclusive\" AND t.type::text <> 'withholding') AS \"priceHoldsTax\" FROM"
+                + " \"PurchaseOrderLine\" l WHERE l.\"organizationId\" = ? AND l.\"purchaseOrderId\" = ?"
+                + " ORDER BY l.\"lineNumber\" ASC").params(org, purchaseOrderId));
         if (lines.isEmpty()) {
             return List.of();
         }
         // Bill lines (net) of the bills linked to this order.
         List<Map<String, Object>> billLines = SqlRows.list(jdbc.sql("SELECT dl.\"productId\", dl.\"variantId\", dl.quantity,"
-                + " dl.subtotal, dl.\"uomFactor\", d.id AS \"billId\", (SELECT count(*) FROM \"VendorBillLink\" k2 WHERE"
-                + " k2.\"organizationId\" = d.\"organizationId\" AND k2.\"vendorBillId\" = d.id) AS \"linkCount\""
+                + " dl.subtotal, dl.\"taxAmount\", dl.\"uomFactor\", d.id AS \"billId\","
+                + " (SELECT count(*) FROM \"VendorBillLink\" k2 WHERE k2.\"organizationId\" = d.\"organizationId\""
+                + " AND k2.\"vendorBillId\" = d.id) AS \"linkCount\""
                 + " FROM \"DocumentLine\" dl JOIN \"Document\" d ON d.id = dl.\"documentId\" WHERE"
                 + " d.\"organizationId\" = ? AND d.\"documentType\" = 'vendor_bill'"
                 + " AND (d.status IN ('posted', 'paid') OR d.id = ?::text) AND d.id IN (SELECT \"vendorBillId\" FROM"
                 + " \"VendorBillLink\" WHERE \"organizationId\" = ? AND \"purchaseOrderId\" = ?)")
                 .params(org, includeBillId, org, purchaseOrderId));
-        // productId|variantId -> {qty, net}; ADR-S058: each variant matches on its own (prices differ per variant),
-        // bill lines without a variant stay under productId| and feed the product's lines as before.
+        // productId|variantId -> {qty, net, with tax}; ADR-S058: each variant matches on its own (prices differ per
+        // variant), bill lines without a variant stay under productId| and feed the product's lines as before.
         Map<String, BigDecimal[]> billedByProduct = new HashMap<>();
-        BigDecimal unlinkedNet = BigDecimal.ZERO;
+        BigDecimal[] unlinked = {BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
         for (Map<String, Object> bl : billLines) {
             Object pid = bl.get("productId");
+            BigDecimal net = n(bl.get("subtotal"));
+            BigDecimal gross = net.add(n(bl.get("taxAmount")));
             if (pid == null) {
-                unlinkedNet = unlinkedNet.add(n(bl.get("subtotal")));
+                unlinked[NET] = unlinked[NET].add(net);
+                unlinked[GROSS] = unlinked[GROSS].add(gross);
                 continue;
             }
             // Purchase readiness (2026-11-27): bill quantities are compared in base units (a bill in boxes matches an
             // order in pieces), and a bill linked to several orders counts each line once, spread over those orders.
             BigDecimal factor = n(bl.get("uomFactor")).signum() > 0 ? n(bl.get("uomFactor")) : BigDecimal.ONE;
             BigDecimal baseQty = n(bl.get("quantity")).multiply(factor);
-            BigDecimal net = n(bl.get("subtotal"));
             if (n(bl.get("linkCount")).compareTo(BigDecimal.ONE) > 0 && baseQty.signum() > 0) {
                 BigDecimal share = multiOrderShare(org, (String) bl.get("billId"), pid.toString(), purchaseOrderId,
                         baseQty);
                 net = net.multiply(share).divide(baseQty, 6, RoundingMode.HALF_UP);
+                gross = gross.multiply(share).divide(baseQty, 6, RoundingMode.HALF_UP);
                 baseQty = share;
             }
             BigDecimal[] acc = billedByProduct.computeIfAbsent(key(pid, bl.get("variantId")), k -> new BigDecimal[] {
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO});
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
             acc[0] = acc[0].add(baseQty);
-            acc[1] = acc[1].add(net);
+            acc[NET] = acc[NET].add(net);
+            acc[GROSS] = acc[GROSS].add(gross);
         }
         BigDecimal productlessOrdered = BigDecimal.ZERO;
         for (Map<String, Object> l : lines) {
@@ -161,6 +171,7 @@ public class ThreeWayMatchService {
             BigDecimal orderedQty = n(line.get("quantity"));
             BigDecimal billedQty;
             BigDecimal billedAmount;
+            int basis = Boolean.TRUE.equals(line.get("priceHoldsTax")) ? GROSS : NET;
             Object pid = line.get("productId");
             if (pid != null) {
                 Object vid = line.get("variantId");
@@ -182,16 +193,20 @@ public class ThreeWayMatchService {
                     boolean lastOfProduct = lines.stream().filter(o -> pid.equals(o.get("productId"))
                             && (!exact || vid.equals(o.get("variantId")))).reduce((a, b) -> b).orElse(line) == line;
                     BigDecimal take = lastOfProduct ? acc[0] : acc[0].min(orderedBase);
-                    BigDecimal unit = acc[1].divide(acc[0], 10, RoundingMode.HALF_UP);
-                    billedAmount = unit.multiply(take).setScale(6, RoundingMode.HALF_UP);
+                    BigDecimal[] taken = new BigDecimal[3];
+                    for (int i : new int[] {NET, GROSS}) {
+                        BigDecimal unit = acc[i].divide(acc[0], 10, RoundingMode.HALF_UP);
+                        taken[i] = unit.multiply(take).setScale(6, RoundingMode.HALF_UP);
+                        acc[i] = acc[i].subtract(taken[i]);
+                    }
+                    billedAmount = taken[basis];
                     billedQty = take.divide(lineFactor, 6, RoundingMode.HALF_UP);
-                    acc[1] = acc[1].subtract(billedAmount);
                     acc[0] = acc[0].subtract(take);
                 }
             } else {
                 BigDecimal value = orderedQty.multiply(unitPrice);
-                billedAmount = productlessOrdered.signum() > 0
-                        ? unlinkedNet.multiply(value).divide(productlessOrdered, 6, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+                billedAmount = productlessOrdered.signum() <= 0 ? BigDecimal.ZERO
+                        : unlinked[basis].multiply(value).divide(productlessOrdered, 6, RoundingMode.HALF_UP);
                 billedQty = unitPrice.signum() > 0 ? billedAmount.divide(unitPrice, 6, RoundingMode.HALF_UP)
                         : BigDecimal.ZERO;
             }
@@ -245,6 +260,10 @@ public class ThreeWayMatchService {
         events.publish("three_way_match.computed", payload);
         return results;
     }
+
+    /** Places of a billed amount before and with its tax, after the quantity. */
+    private static final int NET = 1;
+    private static final int GROSS = 2;
 
     private static BigDecimal scale(BigDecimal v) {
         return v.setScale(6, RoundingMode.HALF_UP);

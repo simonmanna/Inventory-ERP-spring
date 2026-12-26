@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { Plus, Trash2 } from 'lucide-react';
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -58,6 +60,7 @@ const finite = (n: number | undefined): number | undefined => (Number.isFinite(n
 export function VendorBillEditPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const canPost = useAuthStore((s) => s.hasPermission(PERMISSIONS.expense.post));
   const partners = usePartners({ page: 1, pageSize: 200 });
   const products = useProducts({ page: 1, pageSize: 200 });
   const accounts = useAccounts();
@@ -196,17 +199,22 @@ export function VendorBillEditPage() {
   return (
     <form onSubmit={onSubmit} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{id ? tx('Edit vendor bill') : tx('New vendor bill')}</h1>
+        <div>
+          <h1 className="text-2xl font-semibold">{id ? tx('Edit vendor bill') : tx('New vendor bill')}</h1>
+          {!canPost && <p className="text-sm text-muted-foreground">{tx('Saved as a draft. Someone with the right to post bills posts it.')}</p>}
+        </div>
         <div className="flex gap-2">
           <Button type="button" variant="ghost" onClick={() => navigate(id ? `/vendor-bills/${id}` : '/vendor-bills')}>
             {tx('Cancel')}
           </Button>
-          <Button type="submit" name="action" value="save" variant="outline" disabled={busy}>
+          <Button type="submit" name="action" value="save" variant={canPost ? 'outline' : 'default'} disabled={busy}>
             {tx('Save draft')}
           </Button>
-          <Button type="submit" name="action" value="post" disabled={busy}>
-            {tx('Save & Post')}
-          </Button>
+          {canPost && (
+            <Button type="submit" name="action" value="post" disabled={busy}>
+              {tx('Save & Post')}
+            </Button>
+          )}
         </div>
       </div>
 

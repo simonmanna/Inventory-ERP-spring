@@ -112,6 +112,18 @@ export function dayFromToday(days: number): string {
   return addDays(localDay(), days);
 }
 
+/** A till's day starts at this hour of the company's clock (the server's `OrgDates.TRADING_DAY_START_HOUR`). */
+const TILL_DAY_START_HOUR = 6;
+
+/**
+ * The day a till counts a moment in (now when omitted), as YYYY-MM-DD. What is sold after midnight belongs to the
+ * evening before, so at 01:00 the till's "today" is still yesterday's date.
+ */
+export function tillDay(at: Date = new Date()): string {
+  const clock = companyClock(at);
+  return addDays(localDay(clock), clock.getHours() < TILL_DAY_START_HOUR ? -1 : 0);
+}
+
 /** Calendar date (YYYY-MM-DD) of an instant in a zone. */
 export function ymdInZone(timeZone: string, at: Date = new Date()): string {
   const [y, m, d] = wall(at, timeZone);

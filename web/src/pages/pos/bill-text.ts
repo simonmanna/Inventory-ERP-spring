@@ -43,6 +43,7 @@ export interface ReceiptLine {
 export interface BillPaid {
   /** `handed`: what was handed over in another currency ("USD 35"); `amount` is always in the company's. */
   tenders: Array<{ method: string; amount: number; handed?: string }>;
+  /** Everything handed over: the cash, and what was paid in another way. */
   tendered: number;
   /** The change as it is given; `rounding` is what that is more (or less) than was due. */
   change: number;
@@ -51,7 +52,12 @@ export interface BillPaid {
   changeText?: string;
   /** The tip that came with the payment (ADR-S100): no part of the bill, nor of the change. */
   tip?: number;
+  /** Sold on account: what the customer still owes. Without it the paper reads as if the goods were paid. */
+  owed?: number;
 }
+
+/** A sale on account: nothing was paid. */
+export const onAccount = (billed: number): BillPaid => ({ tenders: [], tendered: 0, change: 0, owed: billed });
 
 /** What the till's own receipt says was paid, for a sale the server has not answered yet. */
 export function billPaid(input: {
@@ -231,7 +237,9 @@ export function billText(p: BillInput): string {
     const label = p.methodLabel ?? ((m: string) => m.replace(/_/g, ' '));
     for (const t of p.paid.tenders) out.push(two(`${tx('Paid')}: ${label(t.method)}${t.handed ? ` ${t.handed}` : ''}`, amount(t.amount)));
     const { change, rounding, tip, tendered } = p.paid;
-    if (rounding || tendered > p.paid.tenders.reduce((s, t) => s + t.amount, 0) + 0.001) out.push(two(tx('Cash tendered'), amount(tendered)));
+    if (rounding || tendered > p.paid.tenders.reduce((s, t) => s + t.amount, 0) + 0.001) {
+      out.push(two(tx('Cash tendered'), amount(tendered - p.paid.tenders.reduce((s, t) => s + (t.method === 'cash' ? 0 : t.amount), 0))));
+    }
     if (rounding) out.push(two(tx('Rounding'), amount(rounding)));
     if (tip) out.push(two(tx('Tip'), amount(tip)));
     if (change > 0 || rounding) {
@@ -239,6 +247,7 @@ export function billText(p: BillInput): string {
       if (p.paid.changeText) out.push(`  ${p.paid.changeText}`);
     }
   }
+  if (p.paid?.owed) out.push(two(tx('On credit, not paid yet'), amount(p.paid.owed)));
   out.push('-'.repeat(W));
   for (const row of (p.shop.footer?.trim() || tx('Thank you for your visit!')).split('\n')) middle(row);
   return out.join('\n');

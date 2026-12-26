@@ -187,8 +187,16 @@ public class SequenceService {
         }
     }
 
+    /**
+     * One request at a time creates a sequence. The first numbers of a new year are asked for by several tills at once;
+     * without the lock the second CREATE could be refused as a duplicate in the moment after the first request had
+     * committed and before Postgres had told the other connections, and the {@code nextval} that follows did not find
+     * the sequence: a sale or posting failed. The lock is given back after they have been told, so the second request
+     * finds the sequence and creates nothing. It waits no longer than before: a CREATE of the same name waits as well.
+     */
     private static String createSql(String name) {
-        return "CREATE SEQUENCE IF NOT EXISTS \"" + name + "\" INCREMENT BY 1 START WITH 1";
+        return "DO $create$ BEGIN PERFORM pg_advisory_xact_lock(hashtext('" + name + "'));"
+                + " CREATE SEQUENCE IF NOT EXISTS \"" + name + "\" INCREMENT BY 1 START WITH 1; END $create$";
     }
 
     private static boolean duplicate(RuntimeException err) {

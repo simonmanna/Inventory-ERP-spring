@@ -690,14 +690,21 @@ public class CashSessionService {
                         "carriedFromSessionId", outgoing.get("id")));
             }
             String incomingId = UUID.randomUUID().toString();
-            Object businessDate = outgoing.get("businessDate");
+            // The new shift belongs to the evening it continues, or to today when the old one was left open since an
+            // earlier day: it kept the old date, and a whole day's cash was booked on the day before.
+            java.time.LocalDate businessDate = (java.time.LocalDate) outgoing.get("businessDate");
+            java.time.LocalDate today = OrgDates.tradingDate(Instant.now(), OrgDates.orgTimezone(jdbc, organizationId))
+                    .atZone(java.time.ZoneOffset.UTC).toLocalDate();
+            if (businessDate != null && businessDate.isBefore(today)) {
+                businessDate = today;
+            }
             jdbc.sql("INSERT INTO \"CashSession\" (id, \"organizationId\", \"cashRegisterId\", \"drawerAccountId\","
                             + " \"registerLocationId\", \"branchId\", \"businessDate\", \"userId\", status, \"openingFloat\","
                             + " \"openingAccounts\", \"openingDenomination\", notes, \"openedAt\", \"updatedAt\")"
                             + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?::jsonb, ?::jsonb, ?, now(), now())")
                     .params(incomingId, organizationId, outgoing.get("cashRegisterId"), outgoing.get("drawerAccountId"),
                             outgoing.get("registerLocationId"), outgoing.get("branchId"),
-                            businessDate == null ? null : java.sql.Date.valueOf((java.time.LocalDate) businessDate),
+                            businessDate == null ? null : java.sql.Date.valueOf(businessDate),
                             dto.incomingUserId(), opening, EntityJson.toJson(openingAccounts),
                             sanitizeDenomination(dto.closingDenomination()),
                             dto.notes() != null ? dto.notes() : "Opened by handover from session " + outgoing.get("id"))
@@ -1347,7 +1354,8 @@ public class CashSessionService {
             long total = c.query(Long.class).single();
             List<Map<String, Object>> data = new ArrayList<>();
             for (Map<String, Object> s : SqlRows.list(q)) {
-                data.add(body("id", s.get("id"), "cashRegister", registerBrief(s.get("cashRegisterId")), "status", s.get("status"),
+                data.add(body("id", s.get("id"), "cashRegister", registerBrief(s.get("cashRegisterId")),
+                        "cashierName", cashierName(s), "status", s.get("status"),
                         "openedAt", s.get("openedAt"), "closedAt", s.get("closedAt"),
                         "openingFloat", plain(SqlRows.dec(s, "openingFloat")), "closingCounted", decOrNull(s, "closingCounted"),
                         "closingExpected", decOrNull(s, "closingExpected"), "closingDifference", decOrNull(s, "closingDifference"),
@@ -1703,11 +1711,10 @@ public class CashSessionService {
     /** Reconcile every closed session of a business date (open sessions block; unresolved ones are skipped). */
     public Map<String, Object> dailyReset(String dateStr) {
         String organizationId = org();
-        Instant[] range = orgDayRange(dateStr);
+        java.sql.Date day = shiftDay(dateStr);
         List<Map<String, Object>> sessions = inTx(() -> SqlRows.list(jdbc.sql("SELECT s.*, r.name AS register_name FROM \"CashSession\" s"
-                + " JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND s.\"openedAt\" >= ?"
-                + " AND s.\"openedAt\" < ? ORDER BY s.\"openedAt\" ASC")
-                .params(organizationId, FiscalPeriodControl.ts(range[0]), FiscalPeriodControl.ts(range[1]))));
+                + " JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND "
+                + SHIFT_DAY + " = ? ORDER BY s.\"openedAt\" ASC").params(organizationId, day)));
         List<Map<String, Object>> open = sessions.stream().filter(s -> "open".equals(s.get("status"))).toList();
         if (!open.isEmpty()) {
             throw bad(body("code", "OPEN_SESSIONS_BLOCK_RESET", "message",
@@ -1762,12 +1769,11 @@ public class CashSessionService {
     /** Daily reconciliation report for a business date. */
     public Map<String, Object> dailyReconciliation(String dateStr) {
         String organizationId = org();
-        Instant[] range = orgDayRange(dateStr);
+        java.sql.Date day = shiftDay(dateStr);
         return inTx(() -> {
             List<Map<String, Object>> sessions = SqlRows.list(jdbc.sql("SELECT s.*, r.name AS register_name FROM \"CashSession\" s"
-                    + " JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND s.\"openedAt\" >= ?"
-                    + " AND s.\"openedAt\" < ? ORDER BY s.\"openedAt\" ASC")
-                    .params(organizationId, FiscalPeriodControl.ts(range[0]), FiscalPeriodControl.ts(range[1])));
+                    + " JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND "
+                    + SHIFT_DAY + " = ? ORDER BY s.\"openedAt\" ASC").params(organizationId, day));
             List<Map<String, Object>> rows = new ArrayList<>();
             BigDecimal gOpening = BigDecimal.ZERO;
             BigDecimal gSales = BigDecimal.ZERO;
@@ -1809,7 +1815,11 @@ public class CashSessionService {
                     }
                 }
                 BigDecimal opening = SqlRows.dec(s, "openingFloat");
-                BigDecimal expected = opening.add(sales).add(payIns).add(adjustments).subtract(payOuts).subtract(refunds);
+                // A "Bank deposit:" movement is made while the shift is open, before the count, so it is out of the
+                // drawer (a deposit after the close is a journal without a movement). It was left out, and the report
+                // showed every deposit as missing cash.
+                BigDecimal expected = opening.add(sales).add(payIns).add(adjustments).subtract(payOuts)
+                        .subtract(refunds).subtract(banked);
                 BigDecimal actual = s.get("closingCounted") == null ? null : SqlRows.dec(s, "closingCounted");
                 BigDecimal variance = actual == null ? null : actual.subtract(expected);
                 gOpening = gOpening.add(opening);
@@ -1819,10 +1829,9 @@ public class CashSessionService {
                 gRefunds = gRefunds.add(refunds);
                 gBanked = gBanked.add(banked);
                 gAdjust = gAdjust.add(adjustments);
-                String cashier = s.get("userId") == null ? null : jdbc.sql("SELECT \"firstName\" || coalesce(' ' ||"
-                        + " nullif(\"lastName\", ''), '') FROM \"User\" WHERE id = ?").param(s.get("userId"))
-                        .query(String.class).optional().orElse(null);
-                rows.add(body("sessionId", s.get("id"), "cashRegisterName", s.get("register_name"),
+                String cashier = cashierName(s);
+                rows.add(body("sessionId", s.get("id"), "cashRegisterId", s.get("cashRegisterId"),
+                        "cashRegisterName", s.get("register_name"),
                         "cashierName", cashier == null ? "(unknown)" : cashier, "openedAt", s.get("openedAt"),
                         "closedAt", s.get("closedAt"), "openingFloat", plain(opening),
                         "salesTotal", blind ? null : plain(sales),
@@ -1831,7 +1840,8 @@ public class CashSessionService {
                         "variance", variance == null ? null : plain(variance), "varianceReason", s.get("varianceReason"),
                         "bankedAmount", plain(banked)));
             }
-            BigDecimal gExpected = gOpening.add(gSales).add(gPayIns).add(gAdjust).subtract(gPayOuts).subtract(gRefunds);
+            BigDecimal gExpected = gOpening.add(gSales).add(gPayIns).add(gAdjust).subtract(gPayOuts).subtract(gRefunds)
+                    .subtract(gBanked);
             return body("date", dateStr.trim().substring(0, Math.min(10, dateStr.trim().length())), "sessionCount", sessions.size(),
                     "sessions", rows, "totals", body("openingFloat", plain(gOpening),
                             "salesTotal", anyBlind ? null : plain(gSales), "payInsTotal", plain(gPayIns), "payOutsTotal",
@@ -1839,6 +1849,13 @@ public class CashSessionService {
                             plain(gBanked), "adjustmentsTotal", plain(gAdjust), "expectedCash",
                             anyBlind ? null : plain(gExpected)));
         });
+    }
+
+    /** The name of the cashier a shift belongs to; {@code null} for a shift of nobody. */
+    private String cashierName(Map<String, Object> session) {
+        return session.get("userId") == null ? null : jdbc.sql("SELECT \"firstName\" || coalesce(' ' ||"
+                        + " nullif(\"lastName\", ''), '') FROM \"User\" WHERE id = ?").param(session.get("userId"))
+                .query(String.class).optional().orElse(null);
     }
 
     /** Live reconciliation for the close dialog. */
@@ -1896,6 +1913,44 @@ public class CashSessionService {
             }
             return out;
         });
+    }
+
+    /**
+     * The drawers of open shifts whose cash the money pages must not tell the caller: someone who closes a till, and
+     * closes it blind ({@link #blindFor}). Who never closes a till (an accountant) reads the money pages as before.
+     */
+    private Set<String> blindDrawers() {
+        if (!TenantContext.permissions().contains(Permissions.CASH_SESSION__CLOSE)) {
+            return Set.of();
+        }
+        return inTx(() -> !blindFor(Map.of("status", "open")) ? Set.of() : new HashSet<>(jdbc.sql("""
+                        SELECT "drawerAccountId" FROM "CashSession"
+                        WHERE "organizationId" = :org AND status = 'open' AND "drawerAccountId" IS NOT NULL
+                        UNION
+                        SELECT c."accountId" FROM "CashSessionCurrency" c JOIN "CashSession" s ON s.id = c."cashSessionId"
+                        WHERE s."organizationId" = :org AND s.status = 'open'""").param("org", org())
+                .query(String.class).list()));
+    }
+
+    /** The money accounts as the caller may see them: a drawer that the caller counts blind shows no balance. */
+    public List<Map<String, Object>> visibleMoneyAccounts(List<Map<String, Object>> accounts) {
+        Set<String> hidden = blindDrawers();
+        for (Map<String, Object> a : accounts) {
+            if (hidden.contains(a.get("id"))) {
+                for (String figure : List.of("balance", "foreignBalance", "todayIn", "todayOut")) {
+                    a.replace(figure, null);
+                }
+            }
+        }
+        return accounts;
+    }
+
+    /** Refuses what adds up the money of the drawers while one is open that the caller has to count blind. */
+    public void requireDrawersVisible() {
+        if (!blindDrawers().isEmpty()) {
+            throw ApiException.forbidden("This page shows what the open tills hold. You count your till without knowing"
+                    + " that, so the page opens for you when all tills are closed.");
+        }
     }
 
     /** {@link #expectedCash} for the caller: {@code null} when the caller closes blind ({@link #blindFor}). */
@@ -2006,12 +2061,19 @@ public class CashSessionService {
         return s;
     }
 
-    private Instant[] orgDayRange(String dateStr) {
+    /**
+     * The day a shift {@code s} belongs to: its business date, which starts at 06:00 ({@link OrgDates#tradingDate}), so
+     * a shift handed over after midnight counts on the evening it continues; for an old shift without one the day it
+     * was opened on.
+     */
+    private static final String SHIFT_DAY = "COALESCE(s.\"businessDate\", company_day(s.\"openedAt\"))";
+
+    private java.sql.Date shiftDay(String dateStr) {
         String d = dateStr == null ? "" : dateStr.trim();
         if (!d.matches("^(\\d{4})-(\\d{2})-(\\d{2})$")) {
             throw ApiException.badRequest("Invalid date — expected YYYY-MM-DD");
         }
-        return OrgDates.zonedDayRange(d, OrgDates.orgTimezone(jdbc, org()));
+        return java.sql.Date.valueOf(java.time.LocalDate.parse(d));
     }
 
     /** Denomination map → JSON (null when empty). */
@@ -2075,8 +2137,9 @@ public class CashSessionService {
                 ? SqlRows.one(jdbc.sql("SELECT id, \"pinHash\" FROM \"User\" WHERE id = ? AND \"organizationId\" = ?"
                         + " AND \"isActive\" = true AND \"deletedAt\" IS NULL").params(approverId, orgId))
                 : approverEmail != null
-                        ? SqlRows.one(jdbc.sql("SELECT id, \"pinHash\" FROM \"User\" WHERE email = ? AND \"organizationId\" = ?"
-                                + " AND \"isActive\" = true AND \"deletedAt\" IS NULL").params(approverEmail.toLowerCase(), orgId))
+                        ? SqlRows.one(jdbc.sql("SELECT id, \"pinHash\" FROM \"User\" WHERE lower(email) = ? AND"
+                                + " \"organizationId\" = ? AND \"isActive\" = true AND \"deletedAt\" IS NULL")
+                                .params(approverEmail.toLowerCase(), orgId))
                         : null;
         if (approverId == null && approverEmail == null) {
             throw bad(body("code", "MANAGER_APPROVAL_REQUIRED", "message", actionLabel + " requires manager approval"));

@@ -36,6 +36,7 @@ import {
 } from '@/features/invoicing/api';
 import { isPostingAccount, isReceivablePayableControl, useAccounts, useCashAccounts } from '@/features/accounting/api';
 import { tx } from '@/lib/i18n/tx';
+import { SupplierBankAccountSelect } from '@/features/procurement/supplier-bank-account-select';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { localDay } from '@/lib/dates';
 
@@ -111,6 +112,7 @@ export function VendorBillDetailPage() {
   const [voidReason, setVoidReason] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('bank');
+  const [supplierBankAccountId, setSupplierBankAccountId] = useState('');
   const [accountId, setAccountId] = useState('');
   const [hold, setHold] = useState<PostHold | null>(null);
   const [overrides, setOverrides] = useState<PostExpenseOptions>({});
@@ -169,6 +171,7 @@ export function VendorBillDetailPage() {
         amount: Number(amount),
         paymentMethod: method,
         accountId: accountId || undefined,
+        supplierBankAccountId: method === 'bank' && supplierBankAccountId ? supplierBankAccountId : undefined,
         allocations: [{ documentId: bill.id, amount: Number(amount) }],
       });
       setPayOpen(false);
@@ -369,6 +372,14 @@ export function VendorBillDetailPage() {
                 <option value="cheque">{tx('Cheque')}</option>
               </select>
             </div>
+            {method === 'bank' && (
+              <SupplierBankAccountSelect
+                id="bill-pay-bank-account"
+                partnerId={bill.partnerId}
+                value={supplierBankAccountId}
+                onChange={setSupplierBankAccountId}
+              />
+            )}
             <div className="space-y-2">
               <Label htmlFor="account">{tx('Account')}</Label>
               <select

@@ -458,8 +458,8 @@ class PosBelowCostIT extends ApiTestSupport {
         Res done = keyed(pricer, "POST", "/pos/shift/handover", handover);
         assertThat(done.status()).as(done.raw().body()).isEqualTo(200);
 
-        String day = demoToday().toString();
-        String path = "/pos/reports/shift-handovers?fromDate=" + day + "&toDate=" + day + "&registerId=" + till;
+        String path = "/pos/reports/shift-handovers?fromDate=" + demoSalesFrom() + "&toDate=" + demoToday()
+                + "&registerId=" + till;
         assertThat(call("GET", path, null, cashier).status()).isEqualTo(403);
         Res listed = call("GET", path, null, pricer);
         assertThat(listed.status()).as(listed.raw().body()).isEqualTo(200);

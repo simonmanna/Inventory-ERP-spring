@@ -6,12 +6,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
+import { PERMISSIONS } from '@erp/shared';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
+import { useAuthStore } from '@/stores/auth.store';
 
 interface Discrepancy {
   id: string; kind: string; status: string; description: string; reason: string | null; quantity: number | null;
@@ -33,7 +35,8 @@ export function OfflineDiscrepanciesPage() {
   const [kind, setKind] = useState('');
   const [status, setStatus] = useState('open');
   const [deviceId, setDeviceId] = useState('');
-  const devices = useQuery({ queryKey: ['pos-devices'], queryFn: async (): Promise<Device[]> => (await api.get('/sync/devices')).data });
+  const seesDevices = useAuthStore((s) => s.hasPermission(PERMISSIONS.organization.read));
+  const devices = useQuery({ queryKey: ['pos-devices'], enabled: seesDevices, queryFn: async (): Promise<Device[]> => (await api.get('/sync/devices')).data });
   const q = useQuery({
     queryKey: ['sync-stock-discrepancies', kind, status, deviceId],
     queryFn: async (): Promise<Discrepancy[]> => (await api.get('/sync/stock-discrepancies', { params: {

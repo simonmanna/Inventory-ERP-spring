@@ -56,7 +56,7 @@ import { ShiftOpenDialog } from './ShiftOpenDialog';
 import { JoinOpenTill } from './JoinOpenTill';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
-import { billPaid, offlineReceiptInfo, type BillPaid } from './bill-text';
+import { billPaid, offlineReceiptInfo, onAccount, type BillPaid } from './bill-text';
 import { usePricedCart } from '@/features/pos/use-priced-cart';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import { TableSelectorDialog } from './TableSelectorDialog';
@@ -1776,7 +1776,7 @@ const TerminalPage: React.FC = () => {
     const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal, cashRule);
     /** For the receipt this till prints itself when the server cannot be reached. */
     const offlineReceipt = (discountPercent: number) => ({
-      total: billed, rounding: billed - total, discountPercent, paid: isCredit ? undefined : billPaid(input, billed),
+      total: billed, rounding: billed - total, discountPercent, paid: isCredit ? onAccount(billed) : billPaid(input, billed),
     });
     /* Credit collects nothing, so there is no change to announce — say who now
      * owes what instead. */

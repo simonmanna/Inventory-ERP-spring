@@ -21,18 +21,19 @@ import { useSetTillDrawer, useTillCurrencySetup, useTillDrawers } from '@/featur
 
 type RegisterRow = RegisterConfig & { defaultAccount?: { id: string; code: string; name: string } | null; location?: { id: string; name: string } | null };
 
-function useBranches() {
+function useBranches(enabled: boolean) {
   return useQuery({
     queryKey: ['branches-switch'],
+    enabled,
     queryFn: async () => (await api.get<{ data: { id: string; code: string; name: string }[] }>('/branches', { params: { pageSize: 200 } })).data,
   });
 }
 
 function RegisterDialog({ open, onClose, editing }: { open: boolean; onClose: () => void; editing: RegisterRow | null }) {
   const save = useSaveRegister();
-  const { data: branches } = useBranches();
+  const { data: branches } = useBranches(open);
   const { data: locations } = useQuery({ queryKey: ['locations-for-registers'], queryFn: () => locationsApi.list({ pageSize: 200 }), enabled: open });
-  const { data: accounts = [] } = useCashAccounts();
+  const { data: accounts = [] } = useCashAccounts(open);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [branchId, setBranchId] = useState('');

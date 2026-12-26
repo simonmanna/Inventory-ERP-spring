@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Search, SlidersHorizontal, X } from 'lucide-react';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
 import { useCashAccounts } from '@/features/accounting/api';
 import { useMoneyActivity, type MoneyDirection } from '@/features/money/api';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
+import { useAuthStore } from '@/stores/auth.store';
 
 /** Period presets, counted in the organisation's calendar (not the browser's, not UTC). */
 const DATE_PRESETS: { key: string; label: string; range: (today: string) => { from?: string; to?: string } }[] = [
@@ -66,8 +68,10 @@ export function MoneyActivityPage() {
     ...range, categories, direction, accountId: accountId || undefined, branchId: branchId || undefined, search, page, pageSize: 25,
   });
   const { data: accounts = [] } = useCashAccounts();
+  const seesBranches = useAuthStore((s) => s.hasPermission(PERMISSIONS.branch.read));
   const { data: branchData } = useQuery<{ data: BranchOption[] }>({
     queryKey: ['branches-switch'],
+    enabled: seesBranches,
     queryFn: async () => (await api.get('/branches', { params: { pageSize: 200 } })).data,
     staleTime: 5 * 60_000,
   });

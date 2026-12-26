@@ -7,6 +7,7 @@ export interface Product {
   id: string;
   code: string;
   sku: string | null;
+  barcode?: string | null;
   name: string;
   productType: string;
   costingMethod: string;
@@ -97,6 +98,7 @@ export interface ListParams {
 export interface CreateProductInput {
   code: string;
   sku?: string;
+  barcode?: string | null;
   name: string;
   productType: string;
   costingMethod?: string;
@@ -180,9 +182,10 @@ export function useUpdateProduct() {
   });
 }
 
-export function useProductCategories() {
+export function useProductCategories(enabled = true) {
   return useQuery({
     queryKey: ['product-categories'],
+    enabled,
     queryFn: async () =>
       (await api.get<PaginatedResult<ProductCategory>>('/product-categories', { params: { pageSize: 200 } })).data?.data ?? [],
     staleTime: 5 * 60 * 1000,

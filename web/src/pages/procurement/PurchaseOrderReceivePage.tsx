@@ -126,7 +126,7 @@ export function PurchaseOrderReceivePage() {
               className="mt-1"
               value={warehouseId}
               onValueChange={setWarehouseId}
-              options={(warehouses.locations ?? []).map(locationOption)}
+              options={(warehouses.openLocations ?? []).map(locationOption)}
               footer={warehouses.footer}
               placeholder={tx('Select…')}
               searchPlaceholder={tx('Search warehouses…')}

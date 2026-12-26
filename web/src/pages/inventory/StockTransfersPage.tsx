@@ -133,7 +133,7 @@ export function StockTransfersPage() {
 
   const locMap = new Map(locations.locations?.map((l) => [l.id, l]));
   // The transit location is system-managed: never a pickable source or destination.
-  const locationOptions = (locations.locations ?? []).filter((l) => l.type !== 'transit').map(locationOption);
+  const locationOptions = (locations.openLocations ?? []).filter((l) => l.type !== 'transit').map(locationOption);
 
   const updateLine = (uid: string, patch: Partial<TransferLine>) =>
     setLines((cur) => cur.map((x) => (x.uid === uid ? { ...x, ...patch } : x)));

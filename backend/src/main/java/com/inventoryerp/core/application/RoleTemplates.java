@@ -9,7 +9,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * SF-13 (sales flow audit 2026-12-01): editable sales role templates every organization starts with, so the
  * order-to-cash steps can be split between people (separation of duties). V791 created the same templates for the
  * organizations that existed then; keep the two in step when a template changes. V879 added the permissions of the move
- * from the old books (ADR-S108) to the templates that carry them here, V887_2 those of site measurements (ADR-S111).
+ * from the old books (ADR-S108) to the templates that carry them here, V887_2 those of site measurements (ADR-S111),
+ * V887_6 the lists that the forms of the finance templates need (journals, products).
  */
 public final class RoleTemplates {
 
@@ -79,7 +80,7 @@ public final class RoleTemplates {
                     List.of("journal_entry:read", "journal_entry:create", "account:read", "invoice:read",
                     "invoice:create", "invoice:update", "payment:read", "payment:create", "expense:read",
                     "expense:create", "bank_account:read", "bank_account:update", "partner:read", "currency:read",
-                    "tax:read", "fiscal_period:read", "opening_balance:create")),
+                    "tax:read", "fiscal_period:read", "opening_balance:create", "journal:read", "product:read")),
             new Template("Accountant",
                     "Finance template: posts and reverses journals, posts invoices, allocates payments, settles VAT,"
                             + " signs off bank reconciliations, maintains rates",
@@ -87,7 +88,8 @@ public final class RoleTemplates {
                     "invoice:read", "invoice:post", "payment:read", "payment:allocate", "expense:read",
                     "bank_account:read", "bank_reconciliation:approve", "partner:read", "currency:read",
                     "currency:update", "currency:approve", "tax:read", "tax:settle", "fiscal_period:read",
-                    "report:accounting", "report:ar", "opening_balance:create", "opening_balance:approve")),
+                    "report:accounting", "report:ar", "opening_balance:create", "opening_balance:approve",
+                    "journal:read")),
             new Template("Finance Manager",
                     "Finance template: closes, locks and reopens periods, closes the year, overrides the integrity"
                             + " gate with a reason, approves rate overrides",
@@ -99,7 +101,7 @@ public final class RoleTemplates {
                     "fiscal_period:close", "fiscal_period:lock", "fiscal_period:reopen",
                     "fiscal_period:close_override", "fiscal_year:close",
                     "report:accounting", "report:ar", "opening_balance:create", "opening_balance:approve",
-                    "opening_balance:close")));
+                    "opening_balance:close", "journal:read")));
 
     /**
      * Operations templates (owner request 2026-12-14, V854): the counter and the store next to the sales and finance

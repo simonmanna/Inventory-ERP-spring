@@ -1,5 +1,7 @@
 package com.inventoryerp.kernel.auth;
 
+import com.inventoryerp.kernel.audit.AuditService;
+import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -55,15 +57,51 @@ public class UserAccounts {
             u."mfaSecret", u."mfaSecretIv", u."mfaSecretTag", u."failedLoginCount", u."lockedUntil" """;
 
     private final JdbcClient jdbc;
+    private final AuditService audit;
 
-    public UserAccounts(JdbcClient jdbc) {
+    public UserAccounts(JdbcClient jdbc, AuditService audit) {
         this.jdbc = jdbc;
+        this.audit = audit;
     }
 
-    /** By email within an organization (active only when {@code activeOnly}). */
+    /**
+     * By email within an organization (active only when {@code activeOnly}), whatever its capitals: a phone starts a
+     * line with one, and the right password was refused. The exact spelling goes first, for two accounts made before
+     * {@link #emailTaken} refused an email that differs in capitals only.
+     */
     public Optional<UserWithRoles> byEmail(String organizationId, String email, boolean activeOnly) {
-        return one("u.\"organizationId\" = ? AND u.email = ?" + (activeOnly ? " AND u.\"isActive\" = true" : ""),
+        String active = activeOnly ? " AND u.\"isActive\" = true" : "";
+        Optional<UserWithRoles> exact = one("u.\"organizationId\" = ? AND u.email = ?" + active, organizationId, email);
+        return exact.isPresent() ? exact : one("u.\"organizationId\" = ? AND lower(u.email) = lower(?)" + active,
                 organizationId, email);
+    }
+
+    /** Whether another user of the organization has the email, whatever its capitals: one address is one person. */
+    public boolean emailTaken(String organizationId, String email, String exceptUserId) {
+        return jdbc.sql("""
+                        SELECT count(*) FROM "User" WHERE "organizationId" = ? AND lower(email) = lower(?)
+                          AND id <> COALESCE(?::text, '') AND "deletedAt" IS NULL""")
+                .params(organizationId, email, exceptUserId).query(Long.class).single() > 0;
+    }
+
+    /**
+     * A removed user keeps the row for the history, and with it the email, which is unique in the organization: someone
+     * who came back, or was removed by mistake, could not be entered again and the answer named no reason. The old row
+     * gives the address up; its audit trail says which it was. In the transaction that gives the email to someone.
+     */
+    public void releaseEmailOfRemovedUser(String organizationId, String email) {
+        record Removed(String id, String email) {}
+        for (Removed old : jdbc.sql("""
+                        SELECT id, email FROM "User" WHERE "organizationId" = ? AND lower(email) = lower(?)
+                          AND "deletedAt" IS NOT NULL FOR UPDATE""")
+                .params(organizationId, email)
+                .query((rs, n) -> new Removed(rs.getString("id"), rs.getString("email"))).list()) {
+            String released = "removed-" + old.id().substring(0, Math.min(8, old.id().length())) + "-" + old.email();
+            jdbc.sql("UPDATE \"User\" SET email = ?, \"updatedAt\" = now() WHERE id = ? AND \"organizationId\" = ?")
+                    .params(released, old.id(), organizationId).update();
+            audit.recordInTx(AuditInput.of("User", old.id(), "update", Map.of("email", old.email()),
+                    Map.of("email", released)));
+        }
     }
 
     /** By id within an organization (active only when {@code activeOnly}). */

@@ -565,10 +565,8 @@ class PosSaleIT extends ApiTestSupport {
         JsonNode byServer = ok(200, "GET", "/pos/reports/items-by-server" + range + "&groupBy=shift", null);
         assertThat(byServer.get("groupBy").asString()).isEqualTo("shift");
         ok(200, "GET", "/pos/reports/filter-options" + range, null);
-        // Shifts are picked by their opening instant, i.e. the calendar day.
-        String calendarDay = demoToday().toString();
-        JsonNode shifts = ok(200, "GET", "/pos/reports/cashier-shift-summary?fromDate=" + calendarDay + "&toDate="
-                + calendarDay + "&registerId=" + registerId, null);
+        // A shift belongs to the trading day it was opened in, like its sales: one opened at 02:00 to the evening before.
+        JsonNode shifts = ok(200, "GET", "/pos/reports/cashier-shift-summary" + range + "&registerId=" + registerId, null);
         assertThat(shifts.get(0).get("sessionId").asString()).isEqualTo(sessionId);
         JsonNode x = ok(200, "GET", "/pos/reports/x-report?cashSessionId=" + sessionId, null);
         assertThat(x.has("issues")).isTrue();

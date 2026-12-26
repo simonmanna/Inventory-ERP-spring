@@ -55,7 +55,7 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
 
   // Every location (the default page held only the 25 newest), loaded when a dialog opens.
   const locations = useStockLocations({ enabled: canMove && dialogOpen });
-  const locationOptions = useMemo(() => (locations.locations ?? []).map(locationOption), [locations.locations]);
+  const locationOptions = useMemo(() => (locations.openLocations ?? []).map(locationOption), [locations.openLocations]);
 
   const staffOptionsQuery = useStaffOptions();
   const staffOptions = staffOptionsQuery.data ?? [];
@@ -77,15 +77,16 @@ export function DirectStockActions({ invalidateKeys = [] }: DirectStockActionsPr
 
   const qc = useQueryClient();
 
+  const canReadSettings = has(PERMISSIONS.setting.read);
   const invSettings = useQuery<{ key: string; value: unknown }[]>({
     queryKey: ['settings-effective', 'inventory'],
     queryFn: async () => (await api.get('/settings/effective?group=inventory')).data,
-    enabled: canMove,
+    enabled: canMove && canReadSettings,
     staleTime: 60_000,
   });
   const settingOn = (key: string) => Boolean(invSettings.data?.find((s) => s.key === key)?.value);
   // Reading the settings needs `setting:read`, which most stock roles lack: say so instead of "no approval needed".
-  const approvalUnknown = invSettings.isError;
+  const approvalUnknown = !canReadSettings || invSettings.isError;
   const inApprovalNeeded = settingOn('inventory.stockInApprovalNeeded');
   const outApprovalNeeded = settingOn('inventory.stockOutApprovalNeeded');
 

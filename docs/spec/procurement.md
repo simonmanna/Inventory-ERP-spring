@@ -964,3 +964,41 @@ receipt / order line); left for a separate decision.
   `PurchaseOrderLine` quantity > 0, `unitPrice` ≥ 0, `taxRate` 0–100. Added `NOT VALID` then validated when the
   existing rows comply; on a database with old violating rows the constraint stays `NOT VALID` (new rows are still
   checked) — fix the rows and run `ALTER TABLE … VALIDATE CONSTRAINT …`.
+
+## Prices that hold their tax (2026-12-26, branch `fix/retail-pos-e2e`; awaiting owner approval)
+
+A wholesaler quotes prices with the VAT in them, so the order line carries an inclusive tax. Such a line has no tax of
+its own (H10b): the goods go into stock at the whole price and no input VAT is claimed. Three places did not follow:
+
+- **Three-way match.** The order price (with VAT) was compared with the net price of the bill, so every bill at the
+  very price of the order was blocked for being the VAT lower. For an order line with an inclusive tax and no rate the
+  billed amount including tax is compared (`ThreeWayMatchService.recomputeForOrder`). All other lines are compared net,
+  as before.
+- **Posting the bill.** 6 bottles for 7,800 are 6,610 net, and 6,610 / 6 × 6 is 6,610 and a hair. The bill's differences
+  from the receipt cancel out, but the hair was left as a line of nought and the bill was refused ("A line must have
+  either a debit or a credit"). The differences are now taken at the ledger's six decimals
+  (`InvoicingWorkflowsInitializer.postBill`).
+- **Debit notes.** The tax of a line was always put on top of its price: a return of 13,000 took 15,340 off the debt.
+  The tax is now the part of the price that it is (`price × rate / (100 + rate)`), rounded like the bill, both ways, and
+  `subtotal` + `taxAmount` = `totalAmount` = what the lines say. Goods that came in at the whole price, without input
+  VAT (from an order, or no bill named), take no VAT back when they go: the whole price comes off the debt and out of
+  the stock. Goods received by the bill itself did take input VAT, and it goes back with them. The part is
+  rounded to the decimals of the company's currency, as on the bill, so nothing of the VAT stays behind; a note in a
+  foreign currency keeps its cents. Exclusive taxes and tax groups are added on top, to the cent, as before.
+
+Tests: `VatInPricePurchaseIT` (5).
+
+## Receiving, billing and paying by three people (2026-12-26, branch `fix/retail-pos-e2e`; awaiting owner approval)
+
+In a shop the storekeeper receives, the accountant enters the bill, the owner posts it and the accountant pays. Three
+steps of that way were closed:
+
+- `GET /procurement/suppliers/options` is open to `goods_receipt:create` too (or `purchase_order:read`, as before). Goods
+  received without an order need their supplier, and a storekeeper without the order right had an empty list.
+- The bill page offers *Save & Post* only with `expense:post`. Anyone else saves the draft and reads that someone with the
+  right posts it; before, the draft was saved and the posting refused.
+- *Pay supplier* on a bill asks for the supplier's bank account when the method is a bank transfer
+  (`SupplierBankAccountSelect`, as on the supplier payments page). The server demands a verified one, and the window had no
+  field for it, so a bill could not be paid by bank from there.
+
+Test: `ReadinessBlockersIT.storekeeperPicksTheSupplier`.

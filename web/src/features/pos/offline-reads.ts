@@ -6,7 +6,7 @@
  * payment methods), else from that last good answer. A refusal (any HTTP status) is never masked.
  */
 import type { SyncEngine } from '@/lib/offline/engine';
-import { menuFromRows } from './offline-shapes';
+import { menuFromRows, variantsFromRows } from './offline-shapes';
 import { posEngine } from './pos-sync';
 
 
@@ -30,6 +30,10 @@ export async function offlineRead<T>(key: string, fetch: () => Promise<T>,
 
 export async function menuFromScopes<T>(engine: SyncEngine): Promise<T | undefined> {
   return menuFromRows(await engine.store.getRows('menuItems'), await engine.store.getRows('menuCategories')) as T | undefined;
+}
+
+export async function variantsFromScopes<T>(engine: SyncEngine, productId: string): Promise<T | undefined> {
+  return variantsFromRows(await engine.store.getRows('productVariants'), productId) as T | undefined;
 }
 
 export async function paymentMethodsFromScopes<T>(engine: SyncEngine): Promise<T | undefined> {

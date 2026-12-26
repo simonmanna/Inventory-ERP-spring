@@ -247,7 +247,7 @@ export function PurchaseOrderCreatePage() {
               <SearchableSelect
                 value={warehouseId}
                 onValueChange={setWarehouseId}
-                options={(warehouses.locations ?? []).map(locationOption)}
+                options={(warehouses.openLocations ?? []).map(locationOption)}
                 footer={warehouses.footer}
                 placeholder={tx('Select warehouse…')}
                 searchPlaceholder={tx('Search warehouses…')}

@@ -169,6 +169,24 @@ class PosRetailShopDayIT extends ApiTestSupport {
         head.get("contact").forEach(c -> assertThat(text).contains(c.asString().replace("Tel: ", "Telephone: ")));
     }
 
+    @Test
+    @Order(2)
+    @DisplayName("a receipt paid partly by mobile money says how much of it was cash: that, less the change, is the cash paid")
+    void splitReceipt() {
+        String wallet = ok(201, "POST", "/accounts", Map.of("code", "SHD-MOMO-" + suffix, "name", "Wallet " + suffix,
+                "categoryId", jdbc.sql("SELECT id FROM \"AccountCategory\" WHERE key = 'mobile_money'")
+                        .query(String.class).single())).get("id").asString();
+        String invoiceId = money(200, "POST", "/pos/checkout", Map.of("cashSessionId", till1, "lines",
+                List.of(line(colaId, "Cola 300 ml", 1, 4400)), "amountTendered", 7000, "tenders",
+                List.of(Map.of("method", "mobile_money", "amount", 2000, "accountId", wallet, "reference", "S-" + suffix),
+                        Map.of("method", "cash", "amount", 2400)))).get("invoiceId").asString();
+        assertThat(oneLine(receipt(invoiceId))).contains("Paid: UGX 4,400").contains("Cash: UGX 2,400")
+                .doesNotContain("Balance due").contains("Cash tendered: UGX 5,000").contains("Change: UGX 2,600").doesNotContain("7,000");
+        JsonNode detail = ok(200, "GET", "/pos/receipts/" + invoiceId, null);
+        assertThat(figure(detail, "amountTendered")).isEqualByComparingTo("7000");
+        assertThat(figure(detail, "cashTendered")).isEqualByComparingTo("5000");
+    }
+
     BigDecimal figure(JsonNode node, String name) {
         return new BigDecimal(node.path(name).asString("0"));
     }
@@ -251,6 +269,14 @@ class PosRetailShopDayIT extends ApiTestSupport {
         String others = park(till2);
         assertThat(held(till1)).as("parked at the other till").isZero();
         assertThat(held(till2)).isEqualTo(1);
+        // the list of parked sales is the shop's: it says at which till each one waits, for it is paid there
+        JsonNode row = ok(200, "GET", "/pos/orders/open", null).get("rows").valueStream()
+                .filter(r -> others.equals(r.get("id").asString())).findFirst().orElseThrow();
+        assertThat(row.get("cashSessionId").asString()).isEqualTo(till2);
+        assertThat(row.get("registerName").asString()).isNotBlank();
+        assertThat(keyed("POST", "/pos/orders/" + others + "/settle", Map.of("cashSessionId", till1, "tenders",
+                List.of(Map.of("method", "cash", "amount", 4400)))).body().get("message").asString())
+                .isEqualTo("This order belongs to a different register session");
 
         String own = park(till1);
         assertThat(held(till1)).isEqualTo(1);
@@ -411,6 +437,47 @@ class PosRetailShopDayIT extends ApiTestSupport {
         assertThat(figure(order, "totalAmount")).isEqualByComparingTo("4600");
         assertThat(figure(money(200, "POST", "/pos/orders/" + id + "/settle", payment), "total"))
                 .isEqualByComparingTo("4600");
+    }
+
+    @Test
+    @Order(3)
+    @DisplayName("a shift's report names what was sold on credit and what came in for older sales: with both, its payment"
+            + " modes add up to its sales")
+    void creditInTheShiftReport() {
+        allowUnlimited(true);
+        List<String> own = new java.util.ArrayList<>();
+        try {
+            String before = openAdminShift("SHDA-" + suffix, own);
+            String older = onAccount(before);
+            String shift = openAdminShift("SHDB-" + suffix, own);
+            onAccount(shift);
+            money(200, "POST", "/pos/checkout", Map.of("cashSessionId", shift, "lines",
+                    List.of(line(colaId, "Cola 300 ml", 1, 4400)), "tenders", List.of(Map.of("method", "cash", "amount", 4400))));
+            money(200, "POST", "/pos/invoices/" + older + "/payments", Map.of("cashSessionId", shift, "allowPartial", true,
+                    "tenders", List.of(Map.of("method", "cash", "amount", 3000))));
+
+            JsonNode report = ok(200, "GET", "/pos/reports/x-report?cashSessionId=" + shift, null);
+            JsonNode totals = report.get("totals");
+            assertThat(figure(totals, "netSalesAfterRefunds")).isEqualByComparingTo("8800");
+            assertThat(figure(totals, "unpaidTotal")).isEqualByComparingTo("4400");
+            assertThat(figure(totals, "olderDebtsPaid")).isEqualByComparingTo("3000");
+            BigDecimal modes = report.get("byMethod").valueStream().map(m -> figure(m, "total"))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            assertThat(modes.add(figure(totals, "unpaidTotal")).subtract(figure(totals, "olderDebtsPaid")))
+                    .isEqualByComparingTo("8800");
+            // the older shift still says what its own sales are owed; a shift paid in full names neither
+            assertThat(figure(ok(200, "GET", "/pos/reports/x-report?cashSessionId=" + before, null).get("totals"),
+                    "unpaidTotal")).isEqualByComparingTo("1400");
+            // the customer's paper says what is still owed, not only that nothing or a part was paid
+            assertThat(oneLine(receipt(older))).contains("Paid: UGX 3,000").contains("Balance due: UGX 1,400");
+        } finally {
+            forceCloseSessions(own);
+        }
+    }
+
+    String onAccount(String shift) {
+        return money(200, "POST", "/pos/checkout", Map.of("cashSessionId", shift, "partnerId", customerId, "settleMode",
+                "credit", "lines", List.of(line(colaId, "Cola 300 ml", 1, 4400)))).get("invoiceId").asString();
     }
 
     void allowUnlimited(boolean on) {

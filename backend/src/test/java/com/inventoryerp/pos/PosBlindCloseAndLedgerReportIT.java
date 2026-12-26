@@ -3,6 +3,7 @@ package com.inventoryerp.pos;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
+import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.accounting.application.PostingRequest;
 import com.inventoryerp.accounting.application.PostingService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
@@ -10,6 +11,7 @@ import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -148,7 +150,8 @@ class PosBlindCloseAndLedgerReportIT extends ApiTestSupport {
         String balance = "/cash-registers/" + registerId + "/drawer-balance";
         String openedAt = ok(200, "GET", "/cash-sessions/" + sessionId, null).get("openedAt").asString();
         String zone = jdbc.sql("SELECT timezone FROM \"Organization\" WHERE id = ?").param(demoOrg).query(String.class).single();
-        String daily = "/cash-sessions/report/daily?date=" + Instant.parse(openedAt).atZone(ZoneId.of(zone)).toLocalDate();
+        String daily = "/cash-sessions/report/daily?date=" + OrgDates.tradingDate(Instant.parse(openedAt), ZoneId.of(zone))
+                .atOffset(ZoneOffset.UTC).toLocalDate();
 
         ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true)));
         for (String path : List.of(open, movements)) {
@@ -173,6 +176,45 @@ class PosBlindCloseAndLedgerReportIT extends ApiTestSupport {
         ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", false)));
         assertThat(shift(call("GET", daily, null, cashier).body()).get("expectedCash").isNull()).isFalse();
         assertThat(call("GET", movements, null, cashier).body().get("movements").get(0).get("runningTotal").isNull()).isFalse();
+    }
+
+    @Test
+    @DisplayName("blind close: the money pages do not tell a cashier what the open drawer holds; an accountant reads them")
+    void moneyPagesStayBlind() {
+        sell();
+        String cashier = tokenHolding("cash_session:open", "cash_session:close", "account:read");
+        String accountant = tokenHolding("account:read");
+        String drawer = jdbc.sql("SELECT \"drawerAccountId\" FROM \"CashSession\" WHERE id = ?").param(sessionId)
+                .query(String.class).single();
+        List<String> pages = List.of("/overview", "/activity", "/report", "/transactions", "/" + drawer + "/transactions");
+
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", true)));
+        for (String page : pages) {
+            Res r = call("GET", "/accounts/cash-flow" + page, null, cashier);
+            assertThat(r.status()).as(page + " " + r.raw().body()).isEqualTo(403);
+            assertThat(r.body().get("message").asString()).startsWith("This page shows what the open tills hold.");
+            assertThat(call("GET", "/accounts/cash-flow" + page, null, accountant).status()).as(page).isEqualTo(200);
+        }
+        JsonNode mine = account(call("GET", "/accounts/cash-flow", null, cashier).body(), drawer);
+        for (String figure : List.of("balance", "todayIn", "todayOut")) {
+            assertThat(mine.get(figure).isNull()).as(figure).isTrue();
+        }
+        assertThat(account(call("GET", "/accounts/cash-flow", null, accountant).body(), drawer).get("balance").isNull())
+                .isFalse();
+
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("blindClose", false)));
+        assertThat(call("GET", "/accounts/cash-flow/overview", null, cashier).status()).isEqualTo(200);
+        assertThat(account(call("GET", "/accounts/cash-flow", null, cashier).body(), drawer).get("balance").isNull())
+                .isFalse();
+    }
+
+    private static JsonNode account(JsonNode accounts, String id) {
+        for (JsonNode a : accounts) {
+            if (id.equals(a.get("id").asString())) {
+                return a;
+            }
+        }
+        throw new AssertionError("the drawer is not in the list");
     }
 
     private JsonNode shift(JsonNode day) {

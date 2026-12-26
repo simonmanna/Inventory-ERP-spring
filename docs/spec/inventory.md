@@ -1273,3 +1273,11 @@ Organisation-level checks are skipped under a location filter.
 `GET /inventory/reports/feature-usage` (`inventory_valuation:read`, refused for branch-restricted users): features in
 use with bounded counts and the promoted P2s. Read-only data checks for a restored copy:
 `docs/audits/2026-11-27-inventory-data-checks.sql`. Tests: `InventoryIntegrityP0IT`, `InventoryLedgerImmutabilityTest`.
+
+## Places a form offers (web, 2026-12-26, branch `fix/retail-pos-e2e`)
+
+`useStockLocations` gives every place (names, filters, history) and `openLocations`, those still in use. The forms that
+receive, move, count, adjust, reserve or write off goods offer the open ones only: a closed place accepts the goods, but no
+till finds them there. A stock count starts at the place used last on the device, else at the first open shop or store. It
+started at the first code of the list, which is `SALES-QUARANTINE` in a company without a code before it. Test:
+`features/inventory/__tests__/locations.test.ts`.

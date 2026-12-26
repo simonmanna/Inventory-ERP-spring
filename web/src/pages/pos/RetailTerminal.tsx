@@ -25,7 +25,7 @@ import { DiscountReasonDialog } from './DiscountReasonDialog';
 import { ShiftOpenDialog } from './ShiftOpenDialog';
 import { ShiftCloseDialog } from './ShiftCloseDialog';
 import { ReceiptPreview, type ReceiptLine } from './ReceiptPreview';
-import { billPaid, offlineReceiptInfo, type BillPaid } from './bill-text';
+import { billPaid, offlineReceiptInfo, onAccount, type BillPaid } from './bill-text';
 import { ReceiptPreviewDialog } from './ReceiptPreviewDialog';
 import { VoidItemDialog } from './VoidItemDialog';
 import { CancelOrderDialog } from './CancelOrderDialog';
@@ -89,7 +89,7 @@ import { apiErrorMessage } from '@/lib/api-error';
 import PosLoginScreen from './PosLoginScreen';
 import { api, resolveAssetUrl, serverUnreachable } from '@/lib/api';
 import { currencyDecimals, dateAs } from '@/lib/format';
-import { localDay, localDayOf } from '@/lib/dates';
+import { localDay, tillDay } from '@/lib/dates';
 import './pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 
@@ -446,6 +446,11 @@ const RetailTerminal: React.FC = () => {
   /** On a phone the products and the sale take turns on the screen; a wider screen shows both. */
   const [phonePane, setPhonePane] = useState<'products' | 'sale'>('products');
   useEffect(() => { if (search || showOrders || lines.length === 0) setPhonePane('products'); }, [search, showOrders, lines.length === 0]);
+  /** The box at the top looks for items: typing there while the parked sales are open brings the items back. */
+  const searchItems = useCallback((text: string) => {
+    setSearch(text);
+    if (text.trim()) setShowOrders(false);
+  }, []);
 
   /* The shift open on this till is another cashier's, and this shop does not share a drawer: the server takes no payment
    * from anybody else on it. Said at once, not after the customer has handed over the money. */
@@ -458,8 +463,8 @@ const RetailTerminal: React.FC = () => {
   /** The way out: the till this person already runs, or a shift of their own on another register. */
   const { data: openTills } = useOpenTills(othersShift);
   const myTill = othersShift ? openTills?.find((t) => t.userId === posUser?.userId) : undefined;
-  /** Which till this is and who is signed in on it; a shift left open since another day stands out. */
-  const shiftIsOld = !!session?.openedAt && localDayOf(session.openedAt) !== localDay();
+  /** Which till this is and who is signed in on it; a shift left open since another day stands out (not at midnight). */
+  const shiftIsOld = !!session?.openedAt && tillDay(new Date(session.openedAt)) !== tillDay();
   const tillPill = session ? {
     name: session.cashRegister?.name ?? tx('Till'), person: posUser?.firstName, attention: shiftIsOld || othersShift,
     note: shiftIsOld
@@ -544,13 +549,16 @@ const RetailTerminal: React.FC = () => {
 
   useEffect(() => {
     if (!orderId || serverUnreachable()) return;
-    // Called back after its prices moved: saved again now, so the payment is not refused with the money in hand.
+    const sig = orderSig(lines);
+    // Called back after its prices moved: saved again now, so the payment is not refused with the money in hand. A cart
+    // that was changed since has new prices from the cashier (a price by hand, the customer) and is saved for that.
     if (parkedPrices.current && pricesMoved(parkedPrices.current, chargedPrices(lines, saleQuote.data))) {
       parkedPrices.current = null;
-      orderSaveSig.current = '';
-      toast.info(tx('Prices changed while this sale was parked. The total shown is the new one.'), { duration: 8000 });
+      if (sig === orderSaveSig.current) {
+        orderSaveSig.current = '';
+        toast.info(tx('Prices changed while this sale was parked. The total shown is the new one.'), { duration: 8000 });
+      }
     }
-    const sig = orderSig(lines);
     if (sig === orderSaveSig.current) return;
     if (refusedSave.current === `${orderId}|${sig}`) return;
     const save = async () => {
@@ -571,6 +579,7 @@ const RetailTerminal: React.FC = () => {
           setTabVersion((saved as any).version);
         }
         orderSaveSig.current = sig;
+        parkedPrices.current = null; // the order holds today's prices now
         autosaveErrorShown.current = null;
         refusedSave.current = null;
       } catch (e: any) {
@@ -1351,7 +1360,7 @@ const RetailTerminal: React.FC = () => {
         lines: saleLines, total: billed, invoiceNumber: number,
         discountPercent: transactionDiscountPercent, discountAmount: priced.discount, customerName: customer?.name,
         tax: priced.tax, rounding: billed - total, info: offlineReceiptInfo(number, posUser?.firstName),
-        paid: isCredit ? undefined : paid,
+        paid: isCredit ? onAccount(billed) : paid,
       });
       if (!isCredit) setDisplayPaid({ invoiceNumber: number, total: billed, tendered: paid.tendered, change: paid.change, changeText: paid.changeText });
       forgetQtyEdits();
@@ -1566,7 +1575,7 @@ const RetailTerminal: React.FC = () => {
 
       <Topbar
         search={search}
-        onSearch={setSearch}
+        onSearch={searchItems}
         searchRef={searchRef}
         onSearchKeyDown={onSearchKeyDown}
         searchPlaceholder={tx('Scan a barcode, or type a name…')}
@@ -1668,6 +1677,7 @@ const RetailTerminal: React.FC = () => {
           <div className="pos-menus-pro">
             <OrdersListPanel
               retail
+              sessionId={session?.id}
               open={showOrders}
               activeOrderId={orderId}
               onOpenOrder={openOrder}

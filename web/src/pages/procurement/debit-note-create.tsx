@@ -183,7 +183,7 @@ export function DebitNoteCreatePage() {
                 className="mt-1"
                 value={locationId}
                 onValueChange={setLocationId}
-                options={(warehouses.locations ?? []).map(locationOption)}
+                options={(warehouses.openLocations ?? []).map(locationOption)}
                 footer={warehouses.footer}
                 placeholder={tx('Default warehouse')}
                 clearLabel={tx('Default warehouse')}

@@ -131,7 +131,7 @@ export function InventoryIntegrityPage() {
   const has = useAuthStore((s) => s.hasPermission);
   const sections = visibleSections(has);
   const [locationId, setLocationId] = useState('');
-  const { locations } = useStockLocations({ enabled: sections.integrity });
+  const { locations } = useStockLocations({ enabled: sections.integrity && has('inventory_location:read') });
 
   const report = useQuery({
     queryKey: ['inventory-integrity', locationId || null],

@@ -40,8 +40,8 @@ export function MarginFloorsPage() {
           <tbody>
             {(data ?? []).map((f) => (
               <tr key={f.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => canManage && setEdit({ ...f })}>
-                <td className="px-3 py-2">{f.productName ?? productCats.data?.find((c) => c.id === f.productCategoryId)?.name ?? tx('All products')}</td>
-                <td className="px-3 py-2">{partnerCats.data?.find((c) => c.id === f.partnerCategoryId)?.name ?? tx('All customers')}</td>
+                <td className="px-3 py-2">{f.productName ?? (f.productCategoryId ? productCats.data?.find((c) => c.id === f.productCategoryId)?.name ?? '…' : tx('All products'))}</td>
+                <td className="px-3 py-2">{f.partnerCategoryId ? partnerCats.data?.find((c) => c.id === f.partnerCategoryId)?.name ?? '…' : tx('All customers')}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{Number(f.minMarginPercent)}%</td>
                 <td className="px-3 py-2 text-xs">{f.validFrom ?? '…'} → {f.validTo ?? '…'}</td>
                 <td className="px-3 py-2">{canManage && <button className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={(e) => { e.stopPropagation(); del.mutate(f.id!, { onError: err }); }}><Trash2 className="h-4 w-4" /></button>}</td>

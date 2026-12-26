@@ -26,6 +26,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +35,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -631,6 +635,36 @@ class KernelIT {
             String next = new TransactionTemplate(txm).execute(s -> sequences.next(key, "STK/", 6));
             assertThat(next).isEqualTo("STK/000002");
         });
+    }
+
+    /** The first documents of a new year: every yearly series begins with requests that come at the same time. */
+    @Test
+    @DisplayName("the first numbers of a new series, taken by several requests at once: each gets its own, none fails")
+    void firstNumbersOfANewSeriesAtOnce() throws Exception {
+        String series = "first_" + UUID.randomUUID().toString().substring(0, 6) + "_";
+        try (var pool = Executors.newFixedThreadPool(6)) {
+            String name = SequenceService.seqName(demoOrg, series);
+            Future<String> second = new TransactionTemplate(txm).execute(s -> {
+                jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(?))::text").param(name).query(String.class).single();
+                Future<String> waiting = pool.submit(() -> TenantContext.run(TenantStore.organization(demoOrg),
+                        () -> sequences.next(series, "", 1)));
+                assertThatThrownBy(() -> waiting.get(400, TimeUnit.MILLISECONDS))
+                        .as("it waits while another request creates the series").isInstanceOf(TimeoutException.class);
+                return waiting;
+            });
+            assertThat(second.get(20, TimeUnit.SECONDS)).isEqualTo("1");
+            for (int i = 0; i < 60; i++) {
+                String key = series + i;
+                List<Callable<String>> requests = Collections.nCopies(6, () -> TenantContext.run(
+                        TenantStore.organization(demoOrg),
+                        () -> new TransactionTemplate(txm).execute(s -> sequences.next(key, "", 1))));
+                List<String> numbers = new ArrayList<>();
+                for (var f : pool.invokeAll(requests)) {
+                    numbers.add(f.get());
+                }
+                assertThat(numbers).as(key).containsExactlyInAnyOrder("1", "2", "3", "4", "5", "6");
+            }
+        }
     }
 
     @Test

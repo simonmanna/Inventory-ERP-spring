@@ -1791,9 +1791,19 @@ public class PosInvoiceService {
             TransactionTemplate outside = new TransactionTemplate(tx.getTransactionManager());
             outside.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
             outside.executeWithoutResult(st -> {
+                long until = System.nanoTime() + RUNNING_JOB_WAIT_MS * 1_000_000L;
                 for (String job : pendingStockPostingJobs(invoiceId)) {
                     try {
                         processStockPostingJob(job);
+                        // The worker holds the job at this very moment (it runs every 30 seconds): it is done in a
+                        // blink, so the void of a sale rung up seconds ago waits for it instead of being refused.
+                        while (stockJobRunning(job) && System.nanoTime() < until) {
+                            Thread.sleep(100);
+                            processStockPostingJob(job);
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
                     } catch (RuntimeException e) {
                         log.warn("stock posting {} before refund failed: {}", job, e.toString());
                     }
@@ -1802,6 +1812,17 @@ public class PosInvoiceService {
         }
         return refundAs(invoiceId, reason, overrideById, overridePin, stockDisposition, cashSessionId, linesIn,
                 refundTo, refundPolicy);
+    }
+
+    /** How long a refund waits for the worker that is booking the stock of its sale right now. */
+    private static final long RUNNING_JOB_WAIT_MS = 5_000L;
+
+    /** The job is held by another runner that is still at work (not by a claim that went stale). */
+    private boolean stockJobRunning(String jobId) {
+        return jdbc.sql("SELECT count(*) FROM \"StockPostingJob\" WHERE id = ? AND \"organizationId\" = ?"
+                        + " AND status = 'processing' AND \"claimedAt\" >= ?")
+                .params(jobId, org(), java.sql.Timestamp.from(Instant.now().minusMillis(STALE_CLAIM_MS)))
+                .query(Long.class).single() > 0;
     }
 
     /**

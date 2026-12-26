@@ -1,7 +1,7 @@
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { offlineRead } from './offline-reads';
+import { offlineRead, variantsFromScopes } from './offline-reads';
 import { fetchAllPages } from './paging';
 import { submitSaleOperation } from '@/features/pos/offline-queue';
 /**
@@ -127,7 +127,10 @@ export function useTillVariantOptions(productId: string | undefined, enabled = t
     queryKey: ['pos-till-variants', productId],
     enabled: !!productId && enabled,
     staleTime: 30_000,
-    queryFn: async () => (await api.get<TillVariantOption[]>('/pos/catalog/variants', { params: { productId } })).data ?? [],
+    networkMode: 'always', // offlineRead serves the synced sizes (ADR-S083 O2): "No variants" stopped the sale
+    queryFn: () => offlineRead(`pos-till-variants:${productId}`,
+      async () => (await api.get<TillVariantOption[]>('/pos/catalog/variants', { params: { productId } })).data ?? [],
+      (engine) => variantsFromScopes<TillVariantOption[]>(engine, productId!)),
   });
 }
 

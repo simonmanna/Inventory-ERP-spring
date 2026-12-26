@@ -62,7 +62,7 @@ export function StockReservationsPage() {
   const qc = useQueryClient();
   const canMove = useAuthStore((s) => s.hasPermission('inventory:move'));
   const [creating, setCreating] = useState(false);
-  const { locations } = useStockLocations();
+  const { locations, openLocations } = useStockLocations();
   const { data, isLoading, isError } = useQuery({
     queryKey: ['inventory-reservations', list.page, list.pageSize, list.search, list.filters],
     queryFn: async () =>
@@ -129,7 +129,7 @@ export function StockReservationsPage() {
         <DataTablePagination page={meta.page} pageSize={list.pageSize} total={meta.total} totalPages={meta.totalPages}
           onPageChange={list.setPage} onPageSizeChange={list.setPageSize} noun="reservation" />
       )}
-      {creating && <NewReservation locations={locations ?? []} onClose={() => setCreating(false)} />}
+      {creating && <NewReservation locations={openLocations ?? []} onClose={() => setCreating(false)} />}
     </div>
   );
 }

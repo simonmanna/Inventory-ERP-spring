@@ -39,7 +39,7 @@ const PrintersPage: React.FC = () => {
   const { data: branches = [] } = useBranchOptions();
   const { data: devices = [] } = useQuery({
     queryKey: ['pos-devices'] as const,
-    enabled: canEdit,
+    enabled: canEdit && hasPermission(PERMISSIONS.organization.read),
     queryFn: async (): Promise<DeviceOption[]> => (await api.get('/sync/devices')).data ?? [],
   });
   const save = useSavePrinter();

@@ -7,11 +7,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { MOVE_TYPES } from './shared';
 import { tx } from '@/lib/i18n/tx';
 import { companyClock } from '@/lib/dates';
+import { useAuthStore } from '@/stores/auth.store';
 
 // ---------------------------------------------------------------------------
 // Date presets — always LOCAL calendar days (the API interprets them the same way)
@@ -154,6 +156,7 @@ interface Lookup { id: string; code?: string; name: string; parentId?: string | 
 const listOf = <T,>(d: unknown): T[] => (Array.isArray(d) ? d : ((d as { data?: T[] })?.data ?? []));
 
 export function useLookups() {
+  const seesCategories = useAuthStore((s) => s.hasPermission(PERMISSIONS.productCategory.read));
   const locations = useQuery<Lookup[]>({
     queryKey: ['inventory-locations', 'report-lookup'],
     queryFn: async () => listOf<Lookup>((await api.get('/inventory/locations?pageSize=200')).data),
@@ -161,6 +164,7 @@ export function useLookups() {
   });
   const categories = useQuery<Lookup[]>({
     queryKey: ['product-categories', 'report-lookup'],
+    enabled: seesCategories,
     queryFn: async () => listOf<Lookup>((await api.get('/product-categories?pageSize=1000')).data),
     staleTime: 5 * 60_000,
   });

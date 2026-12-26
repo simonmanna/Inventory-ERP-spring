@@ -2542,6 +2542,32 @@ in every report, filter, due date and receipt, in Java, SQL and the web.
   `PosTillCatalogIT` (7), `PosReceiptHeaderTest`, web `w5-join-till.test.ts`
 - Tests: `PosTillCatalogIT` (6), `PosSaleIT` route matrix
 
+### Retail day, end to end (2026-12-26, branch `fix/retail-pos-e2e`; `docs/spec/pos.md`, `procurement.md`, `inventory.md`,
+`core.md`, `accounting.md`, `kernel.md`; migration V887_6: two read rights for the standard finance roles)
+- [x] No new route; the new fields are additive (`barcode`, `cashTendered`, `cashSessionId`, `registerName`, `cashierName`,
+  `cashRegisterId`, `totals.unpaidTotal`, `totals.olderDebtsPaid`). Purchase, stock, till, cash, ledger and reports of a
+  shop followed through
+- [x] GET /api/v1/pos/reports/sales-summary, order-report, cashier-shift-summary, shift-handovers, /cash-sessions/report/daily:
+  what a till does after midnight counts on its trading day (06:00 to 06:00), as the sales already did
+- [x] GET /api/v1/cash-sessions/report/daily: bank deposits during the shift are not missing cash; top-items after a return;
+  /reports/accounting/pos-gl-reconciliation after midnight; a handed-over shift gets its own day
+- [x] POST /api/v1/pos/sales/{id}/void, /pos/invoices/{id}/refund: wait for the stock job that is running
+- [x] Purchase prices that hold their tax: three-way match and debit notes (both directions)
+- [x] Users: one email is one person whatever its capitals, a removed user can be entered again; a locked till PIN shows in
+  GET /users and ends with a new PIN
+- [x] The first number of a new series (a new year) is given to one request at a time
+- [x] Products: an own barcode on the product page; one code names one thing
+- [x] Roles: Bookkeeper, Accountant and Finance Manager get `journal:read`, the Bookkeeper `product:read` (V887_6)
+- [x] GET /api/v1/procurement/suppliers/options: open to who receives goods
+- [x] Web: a page asks only for what the person may read (no red messages for the rest); stock forms offer open places only
+- [x] Web till: "Today" after midnight, names on the sign-in list, a list that could not be loaded is asked for again
+- [x] Web till: the list of parked sales is current when it is opened, and says when a sale is parked at the other till; a page
+  that is loaded again asks the server again
+- Tests: `PosShopEveningIT` (6), `VatInPricePurchaseIT` (5), `UserEmailIT` (3), `PinLockIT`, `ProductBarcodeIT` (3),
+  `KernelIT.firstNumbersOfANewSeriesAtOnce`, `AcctC5IT.bookkeeperDraftsAnEntry`,
+  `ReadinessBlockersIT.storekeeperPicksTheSupplier`; web `dates`, `staff-name`, `bill-text`, `day-cash`, `locations`,
+  `payment-accounts-panel`, `currency-drawers`, `pos-ops`
+
 ### Retail till rehearsal (2026-12-22, branch `fix/retail-till-rehearsal`; `docs/spec/pos-retail.md` "Till rehearsal"; no migration)
 - [x] No new route. Keys added: `GET /pos/settings` `receipt`; `GET /pos/customers/{id}/credit` `allowUnlimited`;
   `GET /cash-sessions/{id}/drop-targets` `expenses`, `wallets`, `owner`, `owed`; `GET /pos/auth/staff` `canSell`,

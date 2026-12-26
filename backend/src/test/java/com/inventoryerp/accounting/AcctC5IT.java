@@ -89,6 +89,41 @@ class AcctC5IT extends AccountingFixtures {
     }
 
     @Test
+    @DisplayName("the Bookkeeper template is enough to write a journal entry and a bill: the lists its forms load, then"
+            + " the draft; it does not post it, the Accountant template does")
+    void bookkeeperDraftsAnEntry() {
+        Books b = freshBooks();
+        String bookkeeper = holderOf(b, "Bookkeeper");
+        for (String list : List.of("/accounts", "/partners", "/products", "/taxes", "/vendor-bills", "/invoices")) {
+            assertThat(call("GET", list, null, bookkeeper).status()).as(list).isEqualTo(200);
+        }
+        Res journals = call("GET", "/journals?pageSize=100", null, bookkeeper);
+        assertThat(journals.status()).as(journals.raw().body()).isEqualTo(200);
+        assertThat(journals.body().get("data").findValuesAsString("code")).contains("GEN");
+        Res draft = call("POST", "/journal-entries", Map.of("journalCode", "GEN", "date", today(), "description",
+                "Bank charges", "lines", List.of(
+                        Map.of("accountId", account(b.org(), accountCodeOfSection(b.org(), "revenue")), "credit", 40),
+                        Map.of("accountId", account(b.org(), CASH), "debit", 40))), keyed(bookkeeper));
+        assertThat(draft.status()).as(draft.raw().body()).isEqualTo(200);
+        String post = "/journal-entries/" + draft.body().get("id").asString() + "/post";
+        assertThat(call("POST", post, null, keyed(bookkeeper)).status()).isEqualTo(403);
+        Res posted = call("POST", post, null, keyed(holderOf(b, "Accountant")));
+        assertThat(posted.status()).as(posted.raw().body()).isEqualTo(200);
+    }
+
+    private String holderOf(Books b, String template) {
+        String role = jdbc.sql("SELECT id FROM \"Role\" WHERE \"organizationId\" = ? AND name = ?")
+                .params(b.org(), template).query(String.class).single();
+        String email = template.toLowerCase().replace(' ', '-') + "@" + b.code() + ".test";
+        createUser(b.org(), email, "C5user@12345", role);
+        return login(b.code(), email, "C5user@12345");
+    }
+
+    private static Map<String, String> keyed(String bearer) {
+        return Map.of("Authorization", "Bearer " + bearer, "Idempotency-Key", UUID.randomUUID().toString());
+    }
+
+    @Test
     @DisplayName("SoD: a new organisation starts with the finance pairs on; the author of a journal or a VAT"
             + " settlement cannot reverse it, another user can")
     void financeSodDefaults() {

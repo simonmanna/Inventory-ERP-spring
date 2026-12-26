@@ -142,7 +142,7 @@ export function ProductsPage() {
   };
   const { data, isLoading, isFetching } = useProducts({ page: list.page, pageSize: list.pageSize, ...query });
   const deleteProduct = useDeleteProduct();
-  const { data: categories = [] } = useProductCategories();
+  const { data: categories = [] } = useProductCategories(hasPermission(PERMISSIONS.productCategory.read));
   const createCategory = useCreateProductCategory();
   const updateCategory = useUpdateProductCategory();
   const deleteCategory = useDeleteProductCategory();

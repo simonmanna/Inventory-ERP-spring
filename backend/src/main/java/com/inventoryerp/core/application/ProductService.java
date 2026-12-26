@@ -177,16 +177,26 @@ public class ProductService extends BaseCrudService<Product> {
         return out;
     }
 
-    /** Create; {@code packagings} rows are written after the insert (so the response lists none). */
+    /**
+     * Create; {@code packagings} rows are written after the insert (so the response lists none). For the imports and the
+     * sync, which look after their codes themselves: in a file one product may take over the code of a size or pack that
+     * a later row retires.
+     */
     @Transactional
     public Map<String, Object> create(Record dto, List<Packaging> packagings) {
-        return create(dto, packagings, null);
+        return insert(EntityPatch.data(dto, "packagings", "units"), packagings, null);
     }
 
     /** Create with the product's extra units ({@code units} null: derive from the legacy {@code uomConversion}). */
     @Transactional
     public Map<String, Object> create(Record dto, List<Packaging> packagings, List<Unit> units) {
-        Map<String, Object> data = applyBeverageComputation(EntityPatch.data(dto, "packagings", "units"), null);
+        Map<String, Object> data = EntityPatch.data(dto, "packagings", "units");
+        applyBarcode(data, null);
+        return insert(data, packagings, units);
+    }
+
+    private Map<String, Object> insert(Map<String, Object> given, List<Packaging> packagings, List<Unit> units) {
+        Map<String, Object> data = applyBeverageComputation(given, null);
         applyCostingPolicy(data, null);
         applyOrgInventoryDefaults(data);
         applyInventoryConfig(data, null);
@@ -205,15 +215,18 @@ public class ProductService extends BaseCrudService<Product> {
         return product;
     }
 
+    /** Update by an import or the sync (see {@link #create(Record, List)}). */
     @Transactional
     public Map<String, Object> update(String id, Record dto, List<Packaging> packagings) {
-        return update(id, dto, packagings, null);
+        return updateData(id, EntityPatch.data(dto, "packagings", "units"), packagings, null);
     }
 
     /** Update; a non-null {@code units} list replaces the product's extra units. */
     @Transactional
     public Map<String, Object> update(String id, Record dto, List<Packaging> packagings, List<Unit> units) {
-        return updateData(id, EntityPatch.data(dto, "packagings", "units"), packagings, units);
+        Map<String, Object> data = EntityPatch.data(dto, "packagings", "units");
+        applyBarcode(data, data.containsKey("barcode") ? require(id) : null);
+        return updateData(id, data, packagings, units);
     }
 
     /** Master-data fields a PLM engineering change order may set (ADR-S086). */
@@ -279,6 +292,38 @@ public class ProductService extends BaseCrudService<Product> {
             audit.record(AuditInput.of("Product", id, "update", null, product));
         });
         return product;
+    }
+
+    /**
+     * The code on the piece itself, as the scanner reads it: no blanks around it, nothing typed clears it. One code names
+     * one thing in the company, so a code that another product (also a deleted or inactive one), size or pack carries is
+     * refused by name, not by the database.
+     */
+    private void applyBarcode(Map<String, Object> data, Product existing) {
+        if (!data.containsKey("barcode")) {
+            return;
+        }
+        String code = data.get("barcode") == null ? "" : data.get("barcode").toString().trim();
+        data.put("barcode", code.isEmpty() ? null : code);
+        if (code.isEmpty() || existing != null && code.equals(existing.getBarcode())) {
+            return;
+        }
+        String org = TenantContext.organizationId();
+        @SuppressWarnings("unchecked")
+        List<Object[]> owners = em.createNativeQuery("SELECT code, name, \"isActive\" FROM \"Product\""
+                        + " WHERE \"organizationId\" = :org AND barcode = :code AND id <> :id"
+                        + " UNION ALL SELECT p.code, p.name || ' (' || v.name || ')', v.\"isActive\" FROM \"ProductVariant\" v"
+                        + " JOIN \"Product\" p ON p.id = v.\"productId\" WHERE v.\"organizationId\" = :org"
+                        + " AND v.barcode = :code AND v.\"deletedAt\" IS NULL"
+                        + " UNION ALL SELECT p.code, p.name || ' (' || k.name || ')', k.\"isActive\" FROM \"ProductPackaging\" k"
+                        + " JOIN \"Product\" p ON p.id = k.\"productId\" WHERE k.\"organizationId\" = :org AND k.barcode = :code")
+                .setParameter("org", org).setParameter("code", code)
+                .setParameter("id", existing == null ? "" : existing.getId()).getResultList();
+        if (!owners.isEmpty()) {
+            Object[] o = owners.getFirst();
+            throw ApiException.conflict("Barcode " + code + " is already used by product " + o[0] + " " + o[1]
+                    + (Boolean.TRUE.equals(o[2]) ? "" : ", which is inactive"));
+        }
     }
 
     @Override

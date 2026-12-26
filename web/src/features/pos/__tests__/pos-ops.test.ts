@@ -7,7 +7,8 @@ import { FakeServer } from '@/lib/offline/__tests__/fake-server';
 import {
   attentionOps, NeedsConnectionError, openOfflineShifts, opFor, provisionalNumber, recordOffline, refusal, resolveForRest,
 } from '../pos-ops';
-import { menuFromRows } from '../offline-shapes';
+import { menuFromRows, variantsFromRows } from '../offline-shapes';
+import { variantsFromScopes } from '../offline-reads';
 import { DEFAULT_POLICY } from '@/lib/offline/types';
 
 let n = 0;
@@ -118,5 +119,21 @@ describe('POS writes as sync ops (ADR-S083 O2)', () => {
     expect(menu?.items.map((i) => i.id)).toEqual(['a', 'b']);
     expect(menu?.categories.map((c) => c.id)).toEqual(['c1', 'c2']);
     expect(menuFromRows([], [])).toBeUndefined();
+  });
+
+  it('offers the sizes of a product from the pulled scope when the server does not answer', async () => {
+    const rows = [
+      { id: 'v3', productId: 'p1', name: '700 ml', sku: 'A-700', barcode: '111', price: 85000, isActive: true },
+      { id: 'v1', productId: 'p1', name: '350 ml', price: 45000 },
+      { id: 'gone', productId: 'p1', name: '1 L', price: 100000, deletedAt: '2026-01-01' },
+      { id: 'off', productId: 'p1', name: '50 ml', price: 9000, isActive: false },
+      { id: 'other', productId: 'p2', name: '350 ml', price: 1 },
+    ];
+    expect(variantsFromRows(rows, 'p1')).toMatchObject([
+      { id: 'v1', name: '350 ml', salesPrice: 45000 }, { id: 'v3', name: '700 ml', sku: 'A-700', barcode: '111', salesPrice: 85000 },
+    ]);
+    expect(variantsFromRows(rows, 'p3')).toBeUndefined();
+    const { engine } = await device();
+    expect(await variantsFromScopes(engine, 'p1')).toBeUndefined();
   });
 });

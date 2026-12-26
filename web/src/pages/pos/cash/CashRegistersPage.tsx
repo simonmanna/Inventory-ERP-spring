@@ -53,13 +53,11 @@ import type {
 import '../pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 import { PERMISSIONS } from '@erp/shared';
-import { localDay } from '@/lib/dates';
-import { dateAs, dateTime } from '@/lib/format';
+import { tillDay } from '@/lib/dates';
+import { dateAs, dateTime, timeOfDay } from '@/lib/format';
+import { dayCash } from './day-cash';
 
 const fmt = (n: number | string | null | undefined) => (n == null ? '—' : `${orgCur()} ${Number(n).toLocaleString()}`);
-
-
-const todayIso = () => localDay();
 
 type Tab = 'register' | 'history' | 'reconciliation';
 
@@ -160,7 +158,7 @@ const CashRegistersPage: React.FC = () => {
         )
       )}
 
-      {tab === 'history' && <SessionHistoryView registerId={registerId} />}
+      {tab === 'history' && <SessionHistoryView registerId={registerId} registerName={selectedRegister?.name} />}
       {tab === 'reconciliation' && <ReconciliationView />}
     </div>
   );
@@ -740,6 +738,10 @@ const sessionStatusClass = (status: string) =>
     : status === 'reconciled' ? 'bg-blue-100 text-blue-800'
       : 'bg-slate-100 text-slate-600';
 
+/** What the cashier wrote about the difference, then the reviewer's note: in view where the manager decides. */
+const VarianceReason: React.FC<{ text?: string | null }> = ({ text }) =>
+  text ? <div className="mt-1 max-w-[180px] whitespace-normal text-xs text-slate-500">{text}</div> : null;
+
 /* ==========================================================================
    Register Session List (past sessions for a register)
    ========================================================================== */
@@ -751,7 +753,7 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
 
   const handleApprove = async (sessionId: string, reason: string) => {
     try {
-      const note = window.prompt('Review note (why the variance is accepted)', reason ? `Accepted: ${reason}` : '');
+      const note = window.prompt(tx('Review note (why the variance is accepted)'), reason ? tx('Accepted: {{reason}}', { reason }) : '');
       if (note == null || !note.trim()) return;
       await updateVariance.mutateAsync({ sessionId, reason: note.trim(), status: 'approved' });
       toast.success(tx('Variance approved'));
@@ -762,7 +764,7 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
 
   const handleReject = async (sessionId: string, _reason: string) => {
     try {
-      const note = window.prompt('Review note (why the variance is rejected and what happens next)', '');
+      const note = window.prompt(tx('Review note (why the variance is rejected and what happens next)'), '');
       if (note == null || !note.trim()) return;
       await updateVariance.mutateAsync({ sessionId, reason: note.trim(), status: 'rejected' });
       toast.success(tx('Variance rejected'));
@@ -839,6 +841,7 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
                     ) : (
                       <span className="text-slate-400">—</span>
                     )}
+                    <VarianceReason text={s.varianceReason} />
                   </td>
                   <td className="py-2 pr-3 text-sm">{s.movementCount}</td>
                 </tr>
@@ -862,7 +865,7 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
    Session History View (full page)
    ========================================================================== */
 
-const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) => {
+const SessionHistoryView: React.FC<{ registerId: string; registerName?: string }> = ({ registerId, registerName }) => {
   const [page, setPage] = useState(1);
   const { data, isLoading } = useSessionHistory(page, 20, registerId);
   const updateVariance = useUpdateVariance();
@@ -873,7 +876,7 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
 
   const handleApprove = async (sessionId: string, reason: string) => {
     try {
-      const note = window.prompt('Review note (why the variance is accepted)', reason ? `Accepted: ${reason}` : '');
+      const note = window.prompt(tx('Review note (why the variance is accepted)'), reason ? tx('Accepted: {{reason}}', { reason }) : '');
       if (note == null || !note.trim()) return;
       await updateVariance.mutateAsync({ sessionId, reason: note.trim(), status: 'approved' });
       toast.success(tx('Variance approved'));
@@ -884,7 +887,7 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
 
   const handleReject = async (sessionId: string, _reason: string) => {
     try {
-      const note = window.prompt('Review note (why the variance is rejected and what happens next)', '');
+      const note = window.prompt(tx('Review note (why the variance is rejected and what happens next)'), '');
       if (note == null || !note.trim()) return;
       await updateVariance.mutateAsync({ sessionId, reason: note.trim(), status: 'rejected' });
       toast.success(tx('Variance rejected'));
@@ -914,7 +917,7 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
   return (
     <div className="space-y-4">
       <div className="pos-report-card">
-        <h3>{tx('All Sessions')} {registerId ? ` — ${registerId}` : ''}</h3>
+        <h3>{tx('All Sessions')}{registerName ? ` — ${registerName}` : ''}</h3>
         {isLoading ? (
           <div className="text-sm text-slate-500">{tx('Loading…')}</div>
         ) : !data || data.data.length === 0 ? (
@@ -925,7 +928,7 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left border-b border-slate-200 text-slate-600">
-                    <th className="py-2 pr-3">{tx('Register')}</th>
+                    <th className="py-2 pr-3">{tx('Cashier')}</th>
                     <th className="py-2 pr-3">{tx('Opened')}</th>
                     <th className="py-2 pr-3">{tx('Closed')}</th>
                     <th className="py-2 pr-3">{tx('Status')}</th>
@@ -933,9 +936,9 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
                     <th className="py-2 pr-3 text-right">{tx('Expected')}</th>
                     <th className="py-2 pr-3 text-right">{tx('Counted')}</th>
                     <th className="py-2 pr-3 text-right">{tx('Variance')}</th>
-                    <th className="py-2 pr-3">{tx('Variance')}</th>
+                    <th className="py-2 pr-3">{tx('Review')}</th>
                     <th className="py-2 pr-3">{tx('Notes')}</th>
-                    <th className="py-2 pr-3">{tx('Actions')}</th>
+                    <th className="sticky right-0 bg-card py-2 pl-3">{tx('Actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -945,7 +948,7 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
                     const needsApproval = varStatus === 'pending_review';
                     return (
                       <tr key={s.id} className="border-b border-slate-100">
-                        <td className="py-2 pr-3 text-sm font-semibold">{s.cashRegister.code}</td>
+                        <td className="py-2 pr-3 text-sm font-semibold">{s.cashierName ?? '—'}</td>
                         <td className="py-2 pr-3 text-sm font-mono">{dateTime(s.openedAt)}</td>
                         <td className="py-2 pr-3 text-sm font-mono">{s.closedAt ? dateTime(s.closedAt) : '—'}</td>
                         <td className="py-2 pr-3">
@@ -977,9 +980,10 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
+                          <VarianceReason text={s.varianceReason} />
                         </td>
-                        <td className="py-2 pr-3 text-sm text-slate-500 max-w-[150px] truncate">{s.notes || '—'}</td>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pr-3 text-sm text-slate-500 max-w-[150px] truncate" title={s.notes || undefined}>{s.notes || '—'}</td>
+                        <td className="sticky right-0 whitespace-nowrap bg-card py-2 pl-3">
                           <button className="p-1 rounded hover:bg-blue-100 text-blue-600" title={tx('View transactions')} onClick={() => setViewingSessionId(s.id)}>
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -1027,13 +1031,14 @@ const SessionHistoryView: React.FC<{ registerId: string }> = ({ registerId }) =>
    ========================================================================== */
 
 const ReconciliationView: React.FC = () => {
-  const [date, setDate] = useState(todayIso());
+  const [date, setDate] = useState(() => tillDay());
   const { data, isLoading, refetch } = useDailyReconciliation(date);
   const reconcileDay = useReconcileDay();
   const canReconcile = useAuthStore((st) => st.hasPermission(PERMISSIONS.cashSession.reconcile));
   const [dayResult, setDayResult] = useState<ReconcileDayResult | null>(null);
 
   const t = data?.totals;
+  const cash = useMemo(() => dayCash(data?.sessions ?? []), [data]);
 
   // Wave D9: reconcile every closed shift opened on this day in one step; the answer names the shifts left out.
   const handleReconcileDay = async () => {
@@ -1091,9 +1096,11 @@ const ReconciliationView: React.FC = () => {
                 <UnsettledTenderNotice />
                 {/* Summary cards */}
                 <div className="pos-report-grid">
-                  <ReportCard title={tx('Opening float')} value={fmt(t!.openingFloat)} sub={`${data.sessionCount} session${data.sessionCount === 1 ? '' : 's'}`} />
+                  <ReportCard title={tx('Opening float')} value={fmt(cash.opening)}
+                    sub={tx('{{tills}} till(s), {{shifts}} shift(s): each till as its first shift began', { tills: cash.tills, shifts: data.sessionCount })} />
                   <ReportCard title={tx('Cash sales')} value={fmt(t!.salesTotal)} />
-                  <ReportCard title={tx('Expected cash')} value={fmt(t!.expectedCash)} accent />
+                  <ReportCard title={tx('Expected cash')} value={fmt(cash.expected)}
+                    sub={tx('each till at the end of its last shift')} accent />
                 </div>
 
           {/* Session breakdown */}
@@ -1105,6 +1112,7 @@ const ReconciliationView: React.FC = () => {
                   <thead>
                     <tr className="text-left border-b border-slate-200 text-slate-600">
                       <th className="py-2 pr-3">{tx('Register')}</th>
+                      <th className="py-2 pr-3">{tx('Cashier')}</th>
                       <th className="py-2 pr-3">{tx('Float')}</th>
                       <th className="py-2 pr-3 text-right">{tx('Sales')}</th>
                       <th className="py-2 pr-3 text-right">{tx('Pay In')}</th>
@@ -1122,6 +1130,12 @@ const ReconciliationView: React.FC = () => {
                       return (
                         <tr key={s.sessionId} className="border-b border-slate-100">
                           <td className="py-2 pr-3 font-semibold text-sm">{s.cashRegisterName}</td>
+                          <td className="py-2 pr-3 text-sm">
+                            {s.cashierName}
+                            <div className="whitespace-nowrap text-xs text-slate-500">
+                              {timeOfDay(s.openedAt)} – {s.closedAt ? timeOfDay(s.closedAt) : tx('open')}
+                            </div>
+                          </td>
                           <td className="py-2 pr-3 font-mono text-sm">{fmt(s.openingFloat)}</td>
                           <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.salesTotal)}</td>
                           <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.payInsTotal)}</td>

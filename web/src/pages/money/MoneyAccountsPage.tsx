@@ -149,11 +149,11 @@ export function MoneyAccountsPage() {
 
   const list = accounts as CashAccount[];
   const totals = useMemo(() => {
-    const m = new Map<string, { count: number; balance: number }>();
+    const m = new Map<string, { count: number; balance: number | null }>();
     for (const a of list) {
       const g = groupOf(a) ?? 'other';
       const cur = m.get(g) ?? { count: 0, balance: 0 };
-      cur.count += 1; cur.balance += Number(a.balance);
+      cur.count += 1; cur.balance = cur.balance === null || a.balance === null ? null : cur.balance + Number(a.balance);
       m.set(g, cur);
     }
     return m;
@@ -217,7 +217,7 @@ export function MoneyAccountsPage() {
                     <AccountTypeIcon type={g} className="h-7 w-7" /> {accountTypeLabel(g)}
                     <span className="text-xs font-normal text-muted-foreground">{t?.count ?? rows.length} {tx('account')}{(t?.count ?? rows.length) === 1 ? '' : 's'}</span>
                   </h2>
-                  <span className="text-sm text-muted-foreground">{tx('Total')} <MoneyAmount value={t?.balance ?? 0} className="font-semibold text-foreground" /></span>
+                  <span className="text-sm text-muted-foreground">{tx('Total')} <MoneyAmount value={t ? t.balance : 0} className="font-semibold text-foreground" /></span>
                 </div>
                 <ul className="divide-y rounded-xl border bg-card">
                   {rows.map((a) => (

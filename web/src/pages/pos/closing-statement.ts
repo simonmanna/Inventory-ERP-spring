@@ -134,6 +134,9 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
     out.push(two(methodLabel(m.method).slice(0, 30), cur(m.total)));
     if (m.count) out.push(`   ${m.count} transaction${m.count === 1 ? '' : 's'}`);
   }
+  // With these the modes add up to the sales: what was sold on credit, and money that came in for earlier sales.
+  if (Number(totals.unpaidTotal ?? 0) !== 0) out.push(two(tx('On credit, not paid yet'), cur(totals.unpaidTotal)));
+  if (Number(totals.olderDebtsPaid ?? 0) !== 0) out.push(two(tx('Paid on older sales'), '-' + cur(totals.olderDebtsPaid)));
   // ADR-S106: one block per drawer, each in its own currency. The company's own gets one when other money was taken: not
   // all of the cash sales above is in it then, and its change for that money is in no other line.
   const own = ownDrawer(p);

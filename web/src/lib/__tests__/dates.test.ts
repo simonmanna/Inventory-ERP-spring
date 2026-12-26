@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '@/stores/auth.store';
 import {
   companyClock, companyInstant, companyZone, dayFromToday, firstOfMonth, firstOfYear, lastOfMonth, localDay, localDayOf,
+  tillDay,
 } from '../dates';
 import { date, dateAs, dateTime, timeOfDay } from '../format';
 
@@ -39,6 +40,21 @@ describe.each(DEVICES)('on a device set to %s', (tz, noonUtc) => {
     expect(localDay()).toBe(today);
     expect(firstOfMonth()).toBe(month);
     expect(firstOfYear()).toBe(year);
+  });
+
+  // The till's day starts at 06:00: an evening's sales stay together, also over New Year.
+  it.each([
+    ['Africa/Kampala', '2026-12-31T20:59:59Z', '2026-12-31'], // 23:59
+    ['Africa/Kampala', '2026-12-31T22:30:00Z', '2026-12-31'], // 01:30 at night
+    ['Africa/Kampala', '2027-01-01T02:59:59Z', '2026-12-31'], // 05:59
+    ['Africa/Kampala', '2027-01-01T03:00:00Z', '2027-01-01'], // 06:00
+    ['America/New_York', '2027-01-01T10:59:59Z', '2026-12-31'],
+    ['America/New_York', '2027-01-01T11:00:00Z', '2027-01-01'],
+  ])('%s at %s: the till is in the day %s', (zone, at, day) => {
+    company(zone);
+    expect(tillDay(new Date(at))).toBe(day);
+    vi.setSystemTime(new Date(at));
+    expect(tillDay()).toBe(day);
   });
 
   it('counts days from the company\'s today and ends the month on its last day', () => {
