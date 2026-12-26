@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/i18n/tx', () => ({ tx: (s: string) => s }));
-import { posModeAllows } from '@/lib/features';
-import { counterShop, isClosedOrderError, isPriceMovedError, isStaleOrderError, nextCourse, resolveCapabilities, terminalShell, unsentCourses, withBlindClose } from '../capabilities';
+import { posModeAllows, sectionEnabled } from '@/lib/features';
+import { counterShop, isClosedOrderError, isPriceMovedError, isStaleOrderError, nextCourse, posModeOptions, resolveCapabilities, terminalShell, unsentCourses, withBlindClose } from '../capabilities';
 
 // ADR-S098 / C4: screens read capabilities; older APIs (no `capabilities`) fall back to the mode profile (C5).
 describe('POS capabilities', () => {
@@ -42,7 +42,26 @@ describe('POS capabilities', () => {
   });
 
   it('only retail tills are a counter shop, as the API decides (PosCapabilitiesTest)', () => {
-    expect(['cafe', 'retail', 'rental', 'restaurant', 'takeaway', 'bar', undefined].filter(counterShop)).toEqual(['retail']);
+    expect(['cafe', 'retail', 'rental', 'restaurant', 'takeaway', 'bar', 'erp', 'hotel', undefined].filter(counterShop)).toEqual(['retail', 'erp']);
+  });
+
+  it('offers four modes and keeps an earlier one for a company that saved it', () => {
+    const labels = (saved?: string) => posModeOptions(saved).map((o) => o.label);
+    const four = ['Retail POS', 'ERP', 'Restaurant/Cafe POS', 'Hotel ERP'];
+    for (const m of [undefined, 'cafe', 'retail', 'erp', 'hotel', 'restaurant', 'takeaway', 'bar']) {
+      expect(labels(m)).toEqual(four);
+      if (m) expect(posModeOptions(m).some((o) => o.value === m)).toBe(true); // saving the page changes nothing
+    }
+    expect(labels('rental')).toEqual([...four, 'Rental']);
+  });
+
+  it('ERP hides the Point of Sale menu; a hotel has the restaurant till', () => {
+    expect(sectionEnabled({}, 'POS', undefined, 'erp')).toBe(false);
+    expect(sectionEnabled({}, 'Sales', undefined, 'erp')).toBe(true);
+    for (const m of ['retail', 'cafe', 'hotel', undefined]) expect(sectionEnabled({}, 'POS', undefined, m)).toBe(true);
+    expect(posModeAllows(['cafe'], 'erp')).toBe(false);
+    expect(posModeAllows(['cafe'], 'hotel')).toBe(true);
+    expect(resolveCapabilities({ posMode: 'hotel' })).toEqual(resolveCapabilities({ posMode: 'restaurant' }));
   });
 
   it('lists courses with unsent quantity, uncoursed first', () => {

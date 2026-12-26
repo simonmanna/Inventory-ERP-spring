@@ -1,5 +1,5 @@
 import { tx } from '@/lib/i18n/tx';
-import { terminalShell } from '@/features/pos/capabilities';
+import { terminalShell, usesTill } from '@/features/pos/capabilities';
 /**
  * Developer-configurable module features.
  *
@@ -141,6 +141,7 @@ export const sectionEnabled = (
   catalog?: CatalogModule[] | null,
 ): boolean => {
   if (!title) return true;
+  if (title === 'POS' && !usesTill(posMode)) return false;
   const key = SECTION_FEATURE_KEY[title];
   if (key && !featureAvailable(features, licensed, key)) return false;
   if (key && !serverModuleAvailable(catalog, key)) return false;

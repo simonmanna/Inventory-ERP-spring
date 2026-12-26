@@ -36,7 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PosController {
 
     public record UpdatePosSettingsRequest(
-            @OneOf({"cafe", "retail", "rental", "restaurant", "takeaway", "bar"}) String posMode,
+            @OneOf({"cafe", "retail", "rental", "restaurant", "takeaway", "bar", "erp", "hotel"}) String posMode,
             Boolean sharedDrawer,
             @OneOf({"offline", "online"}) String connectionMode,
             Boolean showClosingAmounts,
