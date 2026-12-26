@@ -31,6 +31,12 @@ export interface ReportColumn<T> {
   className?: string;
 }
 
+/** The words of a cell, for the files. */
+function wordsOf(node: React.ReactNode): string {
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) return wordsOf(node.props.children);
+  return React.Children.toArray(node).map((n) => (React.isValidElement(n) ? wordsOf(n) : String(n))).join('');
+}
+
 /** Set for a shop: its reports have no tables or order types, and nobody there is a waiter. */
 export const ShopReports = React.createContext(false);
 
@@ -84,14 +90,15 @@ export function ReportTable<T>({
   const { sorted, sortKey, dir, toggle } = useTableSort(rows, accessors, initialSortKey, initialSortDir);
 
   // Exports follow the SORTED, filtered view — what the user is looking at is
-  // what lands in the file.
+  // what lands in the file. The PDF ends with the totals too; the CSV holds rows only, so that they can be added up again.
   const exportable = columns.filter((c) => c.text);
   const headers = exportable.map((c) => c.header);
   const handleCSV = () => exportCSV(`${exportName}.csv`, headers, sorted.map((r) => exportable.map((c) => c.text!(r))));
-  const handlePDF = () =>
-    exportPDF(`${exportName}.pdf`, exportTitle ?? title, headers, sorted.map((r) => exportable.map((c) => (c.pdf ?? c.text!)(r))));
-
   const hasFooter = columns.some((c) => c.footer);
+  const handlePDF = () =>
+    exportPDF(`${exportName}.pdf`, exportTitle ?? title, headers, sorted.map((r) => exportable.map((c) => (c.pdf ?? c.text!)(r))), {
+      foot: hasFooter ? [exportable.map((c) => wordsOf(c.footer?.(sorted)))] : undefined,
+    });
   const alignClass = (a?: string) => (a === 'right' ? 'text-right' : a === 'center' ? 'text-center' : '');
 
   return (

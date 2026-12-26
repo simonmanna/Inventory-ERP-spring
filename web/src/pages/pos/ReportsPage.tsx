@@ -698,7 +698,7 @@ const TopItemsView: React.FC<{
 
 /* ============== Sales Report ============== */
 
-const SalesReportView: React.FC<{ rows: SalesReportRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
+export const SalesReportView: React.FC<{ rows: SalesReportRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
   const navigate = useNavigate();
   const gross = sumMoney(rows, (r) => r.totalAmount);
   const refunded = sumMoney(rows, (r) => r.amountRefunded ?? 0);
@@ -1297,7 +1297,7 @@ const OrderReportView: React.FC<{ rows: OrderReportRow[]; loading: boolean; rang
 
 /* ============== Items Report ============== */
 
-const ItemsReportView: React.FC<{ items: SoldItem[]; loading: boolean; range: Range }> = ({ items, loading, range }) => {
+export const ItemsReportView: React.FC<{ items: SoldItem[]; loading: boolean; range: Range }> = ({ items, loading, range }) => {
   const shop = useContext(ShopReports);
   return (
     <div className="space-y-4">
