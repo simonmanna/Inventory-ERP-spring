@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { PERMISSIONS } from '@erp/shared';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/stores/auth.store';
 
 export interface Option {
   id: string;
@@ -8,8 +10,10 @@ export interface Option {
 
 /** Branch choices for a condition; empty when the viewer cannot read branches. */
 export function useBranchChoices() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.branch.read));
   return useQuery<Option[]>({
     queryKey: ['approval-controls', 'branches'],
+    enabled: canRead,
     retry: false,
     queryFn: async () => (await api.get('/branches', { params: { pageSize: 200 } })).data.data ?? [],
   });

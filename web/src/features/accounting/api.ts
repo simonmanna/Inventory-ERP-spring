@@ -1121,9 +1121,12 @@ export interface CurrencyRate {
   reason?: string | null;
 }
 
+/** Asked only by those who may read them: the list of money accounts is open to people who may not. */
 export function useCurrencies() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.currency.read));
   return useQuery({
     queryKey: ['currencies'],
+    enabled: canRead,
     queryFn: async () => (await api.get<Currency[]>('/currencies')).data,
   });
 }
@@ -1376,11 +1379,13 @@ export function useJournalEntries(params: {
   });
 }
 
+/** Asked only by those who may read the journal: a bill is open to people who may not. */
 export function useJournalEntry(id: string | undefined) {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.journalEntry.read));
   return useQuery({
     queryKey: ['journal-entry', id],
     queryFn: async () => (await api.get<JournalEntryDetail>(`/journal-entries/${id}`)).data,
-    enabled: !!id,
+    enabled: canRead && !!id,
   });
 }
 

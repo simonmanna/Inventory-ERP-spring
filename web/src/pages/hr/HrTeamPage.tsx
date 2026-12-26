@@ -12,11 +12,20 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { notify } from '@/lib/notify';
 import { apiErrorMessage } from '@/lib/api-error';
+import { PERMISSIONS } from '@erp/shared';
+import { useAuthStore } from '@/stores/auth.store';
+import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
 import { timeOfDay, date as fmtDate } from '@/lib/format';
 
 const time = timeOfDay;
 const date = (d: string | null) => (d ? fmtDate(d) : '—');
+
+/** A team member's name; it leads to the employee file only for those who may read it. A line manager needs no HR rights. */
+function MemberName({ id, name, className }: { id: string; name: string; className?: string }) {
+  const canOpen = useAuthStore((s) => s.hasPermission(PERMISSIONS.hr.read));
+  return canOpen ? <Link to={`/hr/employees/${id}`} className={cn(className, 'hover:underline')}>{name}</Link> : <span className={className}>{name}</span>;
+}
 
 const TODAY_STYLE: Record<string, string> = {
   PRESENT: 'bg-emerald-100 text-emerald-800',
@@ -115,9 +124,7 @@ export function HrTeamPage() {
                     {today.rows.map((r) => (
                       <tr key={r.employeeId} className="border-b last:border-0">
                         <td className="py-2">
-                          <Link to={`/hr/employees/${r.employeeId}`} className="hover:underline">
-                            {r.firstName} {r.lastName ?? ''}
-                          </Link>
+                          <MemberName id={r.employeeId} name={`${r.firstName} ${r.lastName ?? ''}`} />
                           <span className="block text-xs text-muted-foreground">
                             {r.employeeCode}
                           </span>
@@ -151,9 +158,7 @@ export function HrTeamPage() {
                   {team.rows.map((m: any) => (
                     <li key={m.id} className="flex items-center justify-between py-2.5">
                       <div>
-                        <Link to={`/hr/employees/${m.id}`} className="text-sm hover:underline">
-                          {m.firstName} {m.lastName ?? ''}
-                        </Link>
+                        <MemberName id={m.id} name={`${m.firstName} ${m.lastName ?? ''}`} className="text-sm" />
                         <span className="block text-xs text-muted-foreground">
                           {m.position?.name ?? tx('No position')}
                           {m.department?.name ? ` · ${m.department.name}` : ''}

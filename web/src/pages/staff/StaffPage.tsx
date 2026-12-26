@@ -68,6 +68,7 @@ export function StaffPage() {
   const canCreate = auth.hasPermission(PERMISSIONS.user.create);
   const canUpdate = auth.hasPermission(PERMISSIONS.user.update);
   const canDelete = auth.hasPermission(PERMISSIONS.user.delete);
+  const canOpenEmployee = auth.hasPermission(PERMISSIONS.hr.read);
 
   const users = useUsers({
     page,
@@ -161,21 +162,28 @@ export function StaffPage() {
       // The Staff screen and the HR employee list used to be two unrelated
       // lists of the same people. This column is the join made visible: it says
       // which workforce record a login belongs to, or that it belongs to none.
-      render: (u) =>
-        u.employee ? (
+      render: (u) => {
+        if (!u.employee) return <span className="text-xs text-muted-foreground">{tx('Not linked')}</span>;
+        const record = (
+          <>
+            <div className="text-sm">
+              {u.employee.firstName} {u.employee.lastName ?? ''}
+            </div>
+            <div className="text-xs text-muted-foreground">{u.employee.employeeCode}</div>
+          </>
+        );
+        return canOpenEmployee ? (
           <Link
             to={`/hr/employees/${u.employee.id}`}
             className="space-y-0.5 hover:underline"
             title={tx('Open the Employee 360 record')}
           >
-            <div className="text-sm">
-              {u.employee.firstName} {u.employee.lastName ?? ''}
-            </div>
-            <div className="text-xs text-muted-foreground">{u.employee.employeeCode}</div>
+            {record}
           </Link>
         ) : (
-          <span className="text-xs text-muted-foreground">{tx('Not linked')}</span>
-        ),
+          <div className="space-y-0.5">{record}</div>
+        );
+      },
     },
     {
       key: 'status',

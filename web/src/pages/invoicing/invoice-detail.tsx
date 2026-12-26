@@ -106,6 +106,7 @@ export function InvoiceDetailPage() {
   const { data: cashAccounts = [] } = useCashAccounts(payOpen && canPickAccount);
   const uploadProof = useUploadRecordAttachments();
 
+  const mayJournal = has(PERMISSIONS.journalEntry.read);
   const entry = useJournalEntry(inv?.journalEntryId ?? undefined);
   const receiptRows = (inv?.allocations ?? [])
     .filter(a => a.payment?.direction === 'inbound')
@@ -266,7 +267,7 @@ export function InvoiceDetailPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <SmartButton icon={<Wallet className="h-4 w-4" />} count={receiptRows.length} label={tx('Payments')} disabled={!receiptRows.length} onClick={() => setActiveTab('payments')} />
-          <SmartButton icon={<BookOpen className="h-4 w-4" />} count={inv.journalEntryId ? 1 : 0} label={tx('Journal Items')} disabled={!inv.journalEntryId} onClick={() => setActiveTab('journal')} />
+          {mayJournal && <SmartButton icon={<BookOpen className="h-4 w-4" />} count={inv.journalEntryId ? 1 : 0} label={tx('Journal Items')} disabled={!inv.journalEntryId} onClick={() => setActiveTab('journal')} />}
         </div>
       </div>
 
@@ -308,7 +309,7 @@ export function InvoiceDetailPage() {
           <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b bg-transparent p-0 px-5">
             {([
               ['lines', tx('Invoice Lines')], ...(isPosInvoice ? [] : [['delivery', tx('Delivery & fulfilment')] as const]),
-              ['journal', tx('Journal Items')], ['info', tx('Other Info')],
+              ...(mayJournal ? [['journal', tx('Journal Items')] as const] : []), ['info', tx('Other Info')],
               ['payments', `${tx('Payments')}${receiptRows.length ? ` (${receiptRows.length})` : ''}`], ['attachments', tx('Attachments')],
             ] as const).map(([v, label]) => (
               <TabsTrigger key={v} value={v} className="-mb-px rounded-none rounded-t-md border border-transparent px-4 py-2 data-[state=active]:border-border data-[state=active]:border-b-card data-[state=active]:bg-card data-[state=active]:shadow-none">{label}</TabsTrigger>
