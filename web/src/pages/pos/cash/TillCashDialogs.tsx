@@ -20,7 +20,7 @@ import { orgCur } from '@/features/pos/currency';
 import { cashAmountProblem, dropReason } from '@/features/pos/till-cash';
 import { tx } from '@/lib/i18n/tx';
 import { useDropTargets, useRecordBankDeposit, useRecordMovement, type DropTarget } from '../api';
-import type { MoreAction } from '../OrderPanel';
+import type { MoreAction } from '../MoreActions';
 import { CashInOutButton, NoSaleButton } from './CashRegistersPage';
 import { OverrideDialog } from '../OverrideDialog';
 import { DrawerCurrencyChips, heldIn } from './DrawerCurrencyChips';
@@ -237,14 +237,14 @@ export function useTillCashActions(sessionId: string | undefined, opts: { onDone
 
   const actions: MoreAction[] = !sessionId ? [] : [
     ...(basics ? [
-      { key: 'cash-in', icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setOpenDialog('cash-in') },
-      { key: 'cash-out', icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setOpenDialog('cash-out') },
-      { key: 'no-sale', icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setOpenDialog('no-sale') },
+      { key: 'cash-in', row: 'cash' as const, icon: Plus, label: tx('Cash In'), title: tx('Put cash into the drawer'), onClick: () => setOpenDialog('cash-in') },
+      { key: 'cash-out', row: 'cash' as const, icon: Minus, label: tx('Cash Out'), title: tx('Take cash out of the drawer'), onClick: () => setOpenDialog('cash-out') },
+      { key: 'no-sale', row: 'cash' as const, icon: Banknote, label: tx('No sale'), title: tx('No sale (open drawer)'), onClick: () => setOpenDialog('no-sale') },
     ] : []),
-    { key: 'safe-drop', icon: Vault, label: tx('Safe drop'), disabled: offline,
+    { key: 'safe-drop', row: 'cash', icon: Vault, label: tx('Safe drop'), disabled: offline,
       title: offline ? tx('A safe drop needs a connection to the server.') : tx('Move drawer cash to the safe'),
       onClick: () => setOpenDialog('safe-drop') },
-    { key: 'bank-deposit', icon: Landmark, label: tx('Bank deposit'), disabled: offline,
+    { key: 'bank-deposit', row: 'cash', icon: Landmark, label: tx('Bank deposit'), disabled: offline,
       title: offline ? tx('A bank deposit needs a connection to the server.') : tx('Bank cash from the drawer'),
       onClick: () => setOpenDialog('bank-deposit') },
   ];

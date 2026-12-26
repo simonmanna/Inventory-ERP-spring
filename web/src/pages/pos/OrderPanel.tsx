@@ -35,6 +35,7 @@ import {
   Ban,
   User,
   Layers,
+  ListRestart,
   Loader2,
 } from "lucide-react";
 import { nextCourse, unsentCourses } from "@/features/pos/capabilities";
@@ -42,14 +43,9 @@ import { selectItemCount, useCartStore } from "@/features/pos/cart.store";
 import type { QuotedCart } from "@/features/pos/priced-cart";
 import { usePricedCart } from "@/features/pos/use-priced-cart";
 import { badgeQty } from "@/features/pos/stock-badge";
+import { MoreActionsDialog, moreRows, type MoreAction } from "./MoreActions";
 import type { CartLine } from "@/features/pos/types";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import { tx } from '@/lib/i18n/tx';
 
 export type OrderTypeOption = 'dine-in' | 'takeaway' | 'delivery';
@@ -119,16 +115,6 @@ interface Props {
   payPending?: boolean;
 }
 
-/** An extra tile the host terminal adds to the More Actions dialog. */
-export interface MoreAction {
-  key: string;
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  title?: string;
-  disabled?: boolean;
-  onClick: () => void;
-}
-
 // Use the organization currency like every sibling POS component — OrderPanel
 // was the lone hard-coded UGX, so an org on another currency showed two symbols
 // on one screen.
@@ -146,27 +132,6 @@ const orderTypes = (): Array<{ key: OrderTypeOption; label: string }> => [
 ];
 
 type NumMode = 'qty' | 'disc' | 'price';
-
-/** One tile in the More Actions card grid. */
-const MoreCard: React.FC<{
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  tone?: 'danger';
-  disabled?: boolean;
-  title?: string;
-  onClick: () => void;
-}> = ({ icon: Icon, label, tone, disabled, title, onClick }) => (
-  <button
-    type="button"
-    className={`pos-more-card${tone ? ` ${tone}` : ''}`}
-    disabled={disabled}
-    title={title ?? label}
-    onClick={onClick}
-  >
-    <Icon className="h-5 w-5" />
-    <span>{label}</span>
-  </button>
-);
 
 export const OrderPanel: React.FC<Props> = ({
   quote,
@@ -369,6 +334,32 @@ export const OrderPanel: React.FC<Props> = ({
 
   const noSel = !selectedLine;
 
+  /* The More window. A card is only built when it has something to act on: a picked line, a sale with goods in it. */
+  const line = selectedLine;
+  const more = !moreOpen ? [] : moreRows({
+    cafe: !hideCafeFeatures,
+    itemName: line ? [line.name, line.variantName && !line.name.includes(line.variantName) ? line.variantName : ''].filter(Boolean).join(' ') : undefined,
+    item: !line ? [] : [
+      { key: 'note', icon: StickyNote, label: tx('Note'), onClick: () => onNote(line) },
+      ...(onVoidItem ? [{ key: 'void-item', icon: AlertTriangle, tone: 'danger' as const, label: tx('Void Item'), title: tx('Void the selected item'), onClick: () => onVoidItem(line) }] : []),
+      ...(onRemove ? [{ key: 'delete', icon: Trash2, tone: 'danger' as const, label: tx('Delete'), onClick: () => onRemove(line) }] : []),
+    ],
+    sale: [
+      ...(empty ? [] : [{ key: 'discount', icon: Percent, label: tx('Discount %'), disabled: !canDiscount,
+        title: canDiscount ? tx('Order discount') : tx('Requires discount permission'), onClick: onAddDiscount }]),
+      ...(!empty && onHold ? [{ key: 'hold', icon: Pause, label: tx('Hold'), title: tx('Park this order'), onClick: onHold }] : []),
+      // A shop calls a parked sale back before anything is on the counter.
+      ...(onHeldOrders && (hideCafeFeatures || !empty) ? [{ key: 'held', icon: ListRestart, label: tx('Held'), title: tx('Recall a parked order'), onClick: onHeldOrders }] : []),
+      ...(!empty && !hideCafeFeatures && onMoveItems ? [{ key: 'move', icon: ArrowLeftRight, label: tx('Move'), title: tx('Move items to another table'), onClick: onMoveItems }] : []),
+      ...(!empty && !hideCafeFeatures && onSplit ? [{ key: 'split', icon: SplitIcon, label: tx('Split'), title: tx('Split the bill'), onClick: onSplit }] : []),
+      // Merge is the one action that is useful on an EMPTY table: the items come in from the tables being folded in.
+      ...(!hideCafeFeatures && onMergeTables ? [{ key: 'merge', icon: MergeIcon, label: tx('Merge Tables'), title: tx('Join other tables onto this one'), onClick: onMergeTables }] : []),
+      ...(!empty && onVoidOrder ? [{ key: 'void', icon: Ban, tone: 'danger' as const, label: tx('Void'), title: tx('Void the whole order and free this table'), onClick: onVoidOrder }] : []),
+    ],
+    till: hideCafeFeatures && onHandover
+      ? [{ key: 'handover', icon: ArrowLeftRight, label: tx('Handover'), title: tx('Hand over shift'), onClick: onHandover }] : [],
+  }, moreActions);
+
   return (
     <div className="pos-order-pro">
       {/* Header */}
@@ -527,58 +518,7 @@ export const OrderPanel: React.FC<Props> = ({
                 <MoreHorizontal className="h-4 w-4" /><span>{tx('More')}</span>
               </button>
             </DialogTrigger>
-            <DialogContent className="max-w-lg">
-              <DialogHeader>
-                <DialogTitle>{tx('More Actions')}</DialogTitle>
-              </DialogHeader>
-              <div className="grid grid-cols-2 gap-3 p-1">
-                {/* Line actions (require selection) */}
-                {!noSel && (
-                  <MoreCard icon={StickyNote} label={tx('Note')} onClick={() => { setMoreOpen(false); if (selectedLine) onNote(selectedLine); }} />
-                )}
-                {!noSel && onVoidItem && (
-                  <MoreCard icon={AlertTriangle} label={tx('Void Item')} tone="danger" title={tx('Void the selected item')} onClick={() => { setMoreOpen(false); if (selectedLine) onVoidItem(selectedLine); }} />
-                )}
-                {!noSel && onRemove && (
-                  <MoreCard icon={Trash2} label={tx('Delete')} tone="danger" onClick={() => { setMoreOpen(false); if (selectedLine) onRemove(selectedLine); }} />
-                )}
-                {/* Merge — the one action that is useful on an EMPTY table, since
-                    the items come in from the tables being folded in. */}
-                {!hideCafeFeatures && onMergeTables && (
-                  <MoreCard icon={MergeIcon} label={tx('Merge Tables')} title={tx('Join other tables onto this one')} onClick={() => { setMoreOpen(false); onMergeTables(); }} />
-                )}
-                {/* Order-level actions */}
-                {!empty && (
-                  <>
-                    {onVoidOrder && (
-                      <MoreCard icon={Ban} label={tx('Void')} tone="danger" title={tx('Void the whole order and free this table')} onClick={() => { setMoreOpen(false); onVoidOrder(); }} />
-                    )}
-                    <MoreCard icon={Percent} label={tx('Discount %')} disabled={!canDiscount} title={canDiscount ? tx('Order discount') : tx('Requires discount permission')} onClick={() => { setMoreOpen(false); onAddDiscount(); }} />
-                    {!hideCafeFeatures && onMoveItems && (
-                      <MoreCard icon={ArrowLeftRight} label={tx('Move')} title={tx('Move items to another table')} onClick={() => { setMoreOpen(false); onMoveItems(); }} />
-                    )}
-                    {!hideCafeFeatures && onSplit && (
-                      <MoreCard icon={SplitIcon} label={tx('Split')} title={tx('Split the bill')} onClick={() => { setMoreOpen(false); onSplit(); }} />
-                    )}
-                    {onHold && (
-                      <MoreCard icon={Pause} label={tx('Hold')} title={tx('Park this order')} onClick={() => { setMoreOpen(false); onHold(); }} />
-                    )}
-                  </>
-                )}
-                {/* A shop calls a parked sale back, or hands the shift over, before anything is on the counter. */}
-                {onHeldOrders && (hideCafeFeatures || !empty) && (
-                  <MoreCard icon={Pause} label={tx('Held')} title={tx('Recall a parked order')} onClick={() => { setMoreOpen(false); onHeldOrders(); }} />
-                )}
-                {hideCafeFeatures && onHandover && (
-                  <MoreCard icon={ArrowLeftRight} label={tx('Handover')} title={tx('Hand over shift')} onClick={() => { setMoreOpen(false); onHandover(); }} />
-                )}
-                {/* Host till actions (retail) — available with an empty cart too. */}
-                {moreActions?.map((a) => (
-                  <MoreCard key={a.key} icon={a.icon} label={a.label} title={a.title} disabled={a.disabled}
-                    onClick={() => { setMoreOpen(false); a.onClick(); }} />
-                ))}
-              </div>
-            </DialogContent>
+            <MoreActionsDialog rows={more} onPicked={() => setMoreOpen(false)} />
           </Dialog>
         </div>
 
