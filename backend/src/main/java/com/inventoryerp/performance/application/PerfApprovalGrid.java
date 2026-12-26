@@ -5,17 +5,22 @@ import static com.inventoryerp.performance.application.PerfDb.org;
 import com.inventoryerp.kernel.approvals.ApprovalAdminService;
 import com.inventoryerp.kernel.approvals.ApprovalAdminService.RuleOptions;
 import com.inventoryerp.kernel.approvals.ApprovalAdminService.Step;
+import com.inventoryerp.kernel.approvals.ApprovalAssignees;
 import com.inventoryerp.kernel.approvals.ApprovalHubService;
 import com.inventoryerp.kernel.approvals.ApprovalRuleEditor;
 import com.inventoryerp.kernel.approvals.ApprovalsService;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,8 +32,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class PerfApprovalGrid {
 
     static final List<String> LEVELS = List.of("employee", "team", "department", "company");
+    /** Whose holders the approver {@code permission} of a step stands for. */
+    private static final List<String> MAY_APPROVE = List.of(Permissions.PERFORMANCE__APPROVE);
 
-    /** One step of a cell. {@code approver} is department_manager, line_manager, role or user. */
+    /**
+     * One step of a cell. {@code approver} is department_manager, line_manager, role, user, or permission: the holders of
+     * {@code performance:approve}.
+     */
     public record StepInput(String approver, List<String> roleIds, List<String> userIds, int requiredCount) {}
 
     /** The steps of one cell in their order; none means "To be chosen". */
@@ -38,24 +48,30 @@ public class PerfApprovalGrid {
     private final ApprovalRuleEditor editor;
     private final ApprovalsService approvals;
     private final ApprovalHubService hub;
+    private final ApprovalAssignees people;
     private final PerfDb db;
 
     PerfApprovalGrid(ApprovalAdminService rules, ApprovalRuleEditor editor, ApprovalsService approvals,
-            ApprovalHubService hub, PerfDb db) {
+            ApprovalHubService hub, ApprovalAssignees people, PerfDb db) {
         this.rules = rules;
         this.editor = editor;
         this.approvals = approvals;
         this.hub = hub;
+        this.people = people;
         this.db = db;
     }
 
-    /** Employees and teams: the department manager. Departments and the company stay empty (APR-13). */
+    /**
+     * Employees and teams: the department manager. Departments and the company: whoever holds the permission to approve,
+     * because nobody else is known to be above them (APR-13).
+     */
     void createDefaults() {
-        for (String level : List.of("employee", "team")) {
+        for (String level : LEVELS) {
+            String approver = "employee".equals(level) || "team".equals(level) ? ApprovalsService.DEPARTMENT_MANAGER
+                    : ApprovalsService.PERMISSION;
             for (String type : PerfApprovals.TYPES) {
                 rules.createWorkflow(name(level, type), type, null, null, null, false, true, List.of(step(1,
-                        new StepInput(ApprovalsService.DEPARTMENT_MANAGER, null, null, 1))),
-                        new RuleOptions(null, condition(level), null, null));
+                        new StepInput(approver, null, null, 1))), new RuleOptions(null, condition(level), null, null));
             }
         }
     }
@@ -73,16 +89,19 @@ public class PerfApprovalGrid {
             case ApprovalsService.DEPARTMENT_MANAGER -> "Department manager";
             case ApprovalsService.LINE_MANAGER -> "Line manager";
             case ApprovalsService.ROLE -> "Role";
+            case ApprovalsService.PERMISSION -> "Permission to approve";
             default -> "Named people";
         };
-        return new Step(order, name, List.of(), in.requiredCount(), null, null, null, null, in.approver(), null,
+        return new Step(order, name, ApprovalsService.PERMISSION.equals(in.approver()) ? MAY_APPROVE : List.of(),
+                in.requiredCount(), null, null, null, null, in.approver(), null,
                 ApprovalsService.USER.equals(in.approver()) ? in.userIds() : null,
                 ApprovalsService.ROLE.equals(in.approver()) ? in.roleIds() : null);
     }
 
     /**
-     * The grid: every cell with its steps and what is missing, rules for these documents that are not a cell, requests
-     * nobody can decide on (APR-10), and who is missing in the organisation for the defaults to work.
+     * The grid: every cell with its steps and what is missing, the people who may decide on everything (APR-14), rules for
+     * these documents that are not a cell, requests nobody can decide on (APR-10), and who is missing in the organisation
+     * for the defaults to work.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> get() {
@@ -101,8 +120,17 @@ public class PerfApprovalGrid {
         }
         List<Map<String, Object>> others = active.stream().filter(r -> !used.contains(r.get("id")))
                 .map(r -> Obj.of("id", r.get("id"), "name", r.get("name"), "entityType", r.get("entityType"))).toList();
-        return Obj.of("cells", cells, "otherRules", others, "stuck", hub.stuck(PerfApprovals.TYPES), "missing",
-                missing());
+        return Obj.of("cells", cells, "approvers", approvers(), "otherRules", others, "stuck",
+                hub.stuck(PerfApprovals.TYPES), "missing", missing());
+    }
+
+    /** Who may decide on everything, by name; {@code own}: their own proposals too. */
+    private List<Map<String, Object>> approvers() {
+        Set<String> own = people.holdersOf(List.of(Permissions.PERFORMANCE__APPROVE_OWN));
+        return people.users(approvals.decidersOfAll(PerfApprovals.TARGETS)).values().stream()
+                .sorted(Comparator.comparing(p -> p.name().toLowerCase(Locale.ROOT)))
+                .map(p -> Obj.of("id", p.id(), "name", p.name().isEmpty() ? p.email() : p.name(), "own",
+                        own.contains(p.id()))).toList();
     }
 
     private List<Map<String, Object>> activeRules() {
@@ -127,8 +155,10 @@ public class PerfApprovalGrid {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> steps(Map<String, Object> rule) {
         return ((List<Map<String, Object>>) rule.get("steps")).stream().map(s -> Obj.of("approver",
-                s.get("approverScope"), "name", s.get("name"), "roleIds", list(s.get("approverRoleIds")), "userIds",
-                list(s.get("approverUserIds")), "requiredCount", s.get("requiredCount"))).toList();
+                s.get("approverScope") == null ? ApprovalsService.PERMISSION : s.get("approverScope"), "name",
+                s.get("name"), "permissions", list(s.get("approverPermissions")), "roleIds",
+                list(s.get("approverRoleIds")), "userIds", list(s.get("approverUserIds")), "requiredCount",
+                s.get("requiredCount"))).toList();
     }
 
     private static Object list(Object v) {
@@ -200,7 +230,9 @@ public class PerfApprovalGrid {
             Map<String, Object> n = now.get(i);
             if (!Objects.equals(n.get("approver"), s.approver()) || ((Number) n.get("requiredCount")).intValue()
                     != s.requiredCount() || !text(n.get("roleIds")).equals(text(s.roleIds()))
-                    || !text(n.get("userIds")).equals(text(s.userIds()))) {
+                    || !text(n.get("userIds")).equals(text(s.userIds()))
+                    || ApprovalsService.PERMISSION.equals(s.approver())
+                            && !text(n.get("permissions")).equals(text(MAY_APPROVE))) {
                 return false;
             }
         }

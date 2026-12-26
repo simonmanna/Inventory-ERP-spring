@@ -37,6 +37,14 @@ enum ApprovalBlock {
                 + " send the request back";
     }
 
+    /** The rule itself is sound, it only names nobody who can decide. */
+    boolean nobodyNamed() {
+        return switch (this) {
+            case NO_DEPARTMENT_HEAD, NO_LINE_MANAGER, NO_ASSIGNED_USER, NO_ROLE_HOLDER -> true;
+            default -> false;
+        };
+    }
+
     static String codeOf(ApprovalBlock block) {
         return block == null ? null : block.code;
     }

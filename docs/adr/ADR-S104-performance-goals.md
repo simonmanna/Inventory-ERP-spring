@@ -122,13 +122,15 @@ rates stay off the scorecards until the client's attendance rules are confirmed 
 3. **A required reason on rejection**, per document type. It is switched on for performance documents; every other
    document type keeps its current behaviour.
 
-Performance documents need a named approver. When none can be found, submitting is refused with a message saying what to
+Performance documents need an approver: the one the rule names, or a holder of `performance:approve`, who may decide
+beside them and in their place (spec APR-14). When there is neither, submitting is refused with a message saying what to
 set up (spec APR-5).
 
 The stricter rules belong to document types, not to this module: a module names its types with a `StrictApprovals` bean,
 and the engine then refuses a submission nobody can decide on, keeps the people in the snapshot key `makerIds` and their
-delegates away from the decision, asks for a reason on a rejection and offers delegation. Types nobody names keep the
-behaviour of ADR-S061.
+delegates away from the decision, asks for a reason on a rejection and offers delegation. The bean also names the two
+permissions that widen this: who decides on everything, and who may decide on their own documents. Types nobody names keep
+the behaviour of ADR-S061.
 
 ### 8. HR reads the result, payroll never does
 
@@ -137,8 +139,8 @@ change. No code path leads from `performance` to payroll, salaries, commissions 
 
 ### 9. Security
 
-Six permissions, and a visibility rule based on who manages whom, both enforced in the backend (spec section 13). Every
-table has `organizationId`, row-level security and a filter in every query. A person can only put an automatic KPI on a
+Seven permissions, and a visibility rule based on who manages whom, both enforced in the backend (spec section 13). A
+company changes at any time which role holds which of them; administrators start with all (spec SEC-9). Every table has `organizationId`, row-level security and a filter in every query. A person can only put an automatic KPI on a
 scorecard when they are already allowed to see that data.
 
 ### 10. Data integrity and concurrency
@@ -203,4 +205,5 @@ needs the owner's word.
 |---|---|---|---|
 | Architecture (this ADR) | Owner | 2026-12-19 | Approved as the architectural baseline |
 | Functional specification (`docs/spec/performance.md`) | Owner | 2026-12-19 | Approved as the functional baseline |
+| Permissions that can be changed, administrators start with all of them (spec 19.7) | Owner | 2026-12-20 | Approving became a permission, also of one's own proposals |
 | Defaults and changed points (spec section 19) | Owner | 2026-12-19 | Q7 answered: company time. Q1, Q5 and Q6 wait for the client (spec 19.5) |

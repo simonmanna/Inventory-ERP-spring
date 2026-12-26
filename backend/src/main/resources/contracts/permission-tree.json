@@ -1089,6 +1089,7 @@
     "manage": "performance:manage",
     "manageAll": "performance:manage_all",
     "approve": "performance:approve",
+    "approveOwn": "performance:approve_own",
     "configure": "performance:configure"
   },
   "decision": {

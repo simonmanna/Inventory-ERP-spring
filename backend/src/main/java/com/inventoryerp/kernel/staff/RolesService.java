@@ -12,7 +12,9 @@ import com.inventoryerp.shared.events.DomainEvents;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -127,6 +129,38 @@ public class RolesService {
                 throw ApiException.conflict("Role \"" + dto.name() + "\" already exists");
             }
         }
+        return save(current, dto);
+    }
+
+    /**
+     * Adds and takes away the permissions named and leaves every other one as it is, for a module with a screen of its own
+     * for its permissions. The role is locked and only differences are sent, so nobody undoes what somebody else changed in
+     * the meantime. Answers whether anything changed.
+     */
+    @Transactional
+    public boolean change(String id, Collection<String> add, Collection<String> remove) {
+        List<Role> rows = em.createQuery("select r from Role r where r.id = :id and r.organizationId = :org", Role.class)
+                .setParameter("id", id)
+                .setParameter("org", TenantContext.organizationId())
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+        if (rows.isEmpty()) {
+            throw ApiException.notFound("Role " + id + " not found");
+        }
+        Role role = rows.getFirst();
+        List<String> now = role.getPermissions() == null ? List.of() : role.getPermissions();
+        List<String> next = new ArrayList<>(now);
+        next.removeAll(remove);
+        add.stream().filter(k -> !next.contains(k)).forEach(next::add);
+        if (new HashSet<>(next).equals(new HashSet<>(now))) {
+            return false;
+        }
+        save(role, new UpdateRole(null, null, next));
+        return true;
+    }
+
+    private Map<String, Object> save(Role current, UpdateRole dto) {
+        String id = current.getId();
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("name", current.getName());
         before.put("permissions", current.getPermissions() == null ? null : List.copyOf(current.getPermissions()));

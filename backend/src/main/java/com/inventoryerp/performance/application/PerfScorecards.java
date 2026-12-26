@@ -465,15 +465,18 @@ class PerfScorecards {
     }
 
     /**
-     * APR-11: who submitted, approved or rejected, when, for whom, and why; oldest first. What was said about an evaluation
-     * that was not approved stays with the people who worked on it.
+     * APR-11: who submitted, approved or rejected, when, for whom, and why; oldest first. {@code own}: it was a document of
+     * their own, or of the person they stood in for (APR-4). What was said about an evaluation that was not approved stays
+     * with the people who worked on it.
      */
     private List<Map<String, Object>> approvalHistory(String scorecardId, boolean early) {
         Map<Object, Map<String, Object>> requests = new LinkedHashMap<>();
         for (Map<String, Object> r : db.rows("SELECT r.id, r.\"entityType\", r.status::text AS status, r.\"createdAt\","
                 + " r.\"decidedAt\", " + user("c") + " AS \"submittedBy\", d.id AS \"decisionId\", d.\"stepOrder\","
                 + " d.status::text AS decision, d.comment, d.\"decidedAt\" AS \"stepAt\", " + user("a")
-                + " AS \"decidedBy\", " + user("b") + " AS \"onBehalfOf\" FROM \"ApprovalRequest\" r LEFT JOIN \"User\" c"
+                + " AS \"decidedBy\", " + user("b") + " AS \"onBehalfOf\", ARRAY[d.\"approverId\", d.\"onBehalfOfId\"]"
+                + " && (string_to_array(r.snapshot->>'makerIds', ',') || r.\"createdById\") AS own FROM"
+                + " \"ApprovalRequest\" r LEFT JOIN \"User\" c"
                 + " ON c.id = r.\"createdById\" LEFT JOIN \"ApprovalDecision\" d ON d.\"requestId\" = r.id LEFT JOIN"
                 + " \"User\" a ON a.id = d.\"approverId\" LEFT JOIN \"User\" b ON b.id = d.\"onBehalfOfId\" WHERE"
                 + " r.\"entityId\" = ? AND r.\"entityType\" = ANY(?) AND r.\"organizationId\" = ? AND (? OR"
@@ -487,7 +490,7 @@ class PerfScorecards {
                 List<Object> decisions = (List<Object>) request.get("decisions");
                 decisions.add(Obj.of("step", r.get("stepOrder"), "decision", r.get("decision"), "comment",
                         r.get("comment"), "decidedAt", r.get("stepAt"), "decidedBy", r.get("decidedBy"), "onBehalfOf",
-                        r.get("onBehalfOf")));
+                        r.get("onBehalfOf"), "own", Boolean.TRUE.equals(r.get("own"))));
             }
         }
         return List.copyOf(requests.values());
@@ -522,14 +525,13 @@ class PerfScorecards {
             if (manages) {
                 out.add("evaluate");
             }
-            if (viewer.employeeId() != null && viewer.employeeId().equals(card.get("responsibleId"))
-                    && viewer.has(Permissions.PERFORMANCE__SELF)) {
+            if (viewer.answersFor(card) && viewer.has(Permissions.PERFORMANCE__SELF)) {
                 out.add("comment");
             }
         }
         if (LIVE.contains(status) || "closed".equals(status)) {
             out.add("refresh");
-            if (viewer.has(Permissions.PERFORMANCE__APPROVE)) {
+            if (viewer.undoes(card)) {
                 out.add("closed".equals(status) ? "reopen" : "cancel");
             }
         }

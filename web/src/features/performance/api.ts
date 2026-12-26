@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { api, resolveAssetUrl } from '@/lib/api';
+import { api, ownPermissions, resolveAssetUrl } from '@/lib/api';
 import type { Paged } from '@/features/hr/teams-api';
+import { useAuthStore } from '@/stores/auth.store';
 
 /** Performance and goals (ADR-S104, docs/spec/performance.md). Every list and figure comes ready from the server. */
 
@@ -174,6 +175,8 @@ export interface ApprovalRecord {
     decidedAt: string;
     decidedBy: string | null;
     onBehalfOf: string | null;
+    /** They prepared the document themselves or answer for it, and may approve their own (APR-4). */
+    own: boolean;
   }[];
 }
 
@@ -468,7 +471,8 @@ export interface Band {
   score: number;
 }
 
-export type Approver = 'department_manager' | 'line_manager' | 'role' | 'user';
+/** `permission`: the holders of `performance:approve`. */
+export type Approver = 'department_manager' | 'line_manager' | 'role' | 'user' | 'permission';
 export type ApprovalDocument = 'performance_targets' | 'performance_target_change' | 'performance_evaluation';
 
 export interface GridStep {
@@ -476,6 +480,8 @@ export interface GridStep {
   name?: string;
   roleIds: string[];
   userIds: string[];
+  /** Only for the approver `permission`. */
+  permissions?: string[];
   requiredCount: number;
 }
 
@@ -489,12 +495,30 @@ export interface GridCell {
 
 export interface ApprovalGrid {
   cells: GridCell[];
+  /** Who may decide on everything beside these rules (APR-14); `own`: also on their own proposals. */
+  approvers: { id: string; name: string; own: boolean }[];
   otherRules: { id: string; name: string; entityType: string }[];
   /** Requests nobody can decide on (APR-10). */
   stuck: { requestId: string; entityType: string; entityId: string; reference: string | null; createdAt: string; reason: string }[];
   missing: { departments: Ref[]; teams: Ref[]; employeesWithoutLineManager: number };
   /** Only after saving: changes that wait for a second person. */
   held?: number;
+}
+
+/** What a role may do in this module, and how many people who can sign in have the role. */
+export interface RolePermissions {
+  id: string;
+  name: string;
+  isSystem: boolean;
+  users: number;
+  permissions: string[];
+}
+
+/** The permissions a role gets and loses; the ones not named stay as they are. */
+export interface RoleChange {
+  id: string;
+  add: string[];
+  remove: string[];
 }
 
 /** Where a row of results is heading; results are percentages, the change is in points. */
@@ -752,6 +776,10 @@ export const useRatingBands = () =>
 export const useApprovalGrid = () =>
   useQuery<ApprovalGrid>({ queryKey: [...ROOT, 'approval-setup'], queryFn: () => get('/performance/approval-setup') });
 
+/** Asked again whenever the list is opened: roles also change under Staff, and by other people. */
+export const useRolePermissions = () =>
+  useQuery<RolePermissions[]>({ queryKey: [...ROOT, 'permissions'], queryFn: () => get('/performance/permissions'), staleTime: 0 });
+
 // ---- writing ----
 
 const refreshAll = (qc: QueryClient) =>
@@ -912,6 +940,23 @@ export const useSaveReasons = () =>
 export const useSaveApprovalGrid = () =>
   useSetupWrite('approval-setup', async (cells: { level: Level; entityType: ApprovalDocument; steps: Omit<GridStep, 'name'>[] }[]) =>
     (await api.put<ApprovalGrid>('/performance/approval-setup', { cells })).data);
+
+/** What roles may do here. The person who saves may have changed their own rights, so those are read again as well. */
+export function useSaveRolePermissions() {
+  const qc = useQueryClient();
+  const setPermissions = useAuthStore((s) => s.setPermissions);
+  return useMutation({
+    mutationFn: async (roles: RoleChange[]) => {
+      const { data: saved } = await api.patch<RolePermissions[]>('/performance/permissions', { roles });
+      return { saved, own: await ownPermissions() };
+    },
+    onSuccess: ({ saved, own }) => {
+      qc.setQueryData([...ROOT, 'permissions'], saved);
+      if (own) setPermissions(own);
+      return Promise.all([refreshAll(qc), qc.invalidateQueries({ queryKey: ['staff'] })]);
+    },
+  });
+}
 
 export function useSaveKpi() {
   const qc = useQueryClient();

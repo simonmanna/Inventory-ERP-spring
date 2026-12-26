@@ -1443,8 +1443,10 @@ export const PERMISSIONS = {
     manage: 'performance:manage',
     /// The same for everyone.
     manageAll: 'performance:manage_all',
-    /// Reopen a closed scorecard, cancel an active one. Deciding on targets needs no permission: the rules name who may.
+    /// Approve or reject whatever waits, beside the approver the rules name; reopen a closed scorecard, cancel an active one.
     approve: 'performance:approve',
+    /// An approver may decide on what they prepared themselves or answer for; without it somebody else has to.
+    approveOwn: 'performance:approve_own',
     /// KPI library, rating bands, reasons and settings.
     configure: 'performance:configure',
   },

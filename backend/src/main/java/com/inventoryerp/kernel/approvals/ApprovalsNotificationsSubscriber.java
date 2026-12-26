@@ -22,9 +22,9 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Wires approval events to in-app notifications (port of {@code approvals-notifications.subscriber.ts}):
- * requested / step_advanced → the people {@link ApprovalsService#deciders} lets decide the current step, or the rule
- * administrators when nobody can, and whoever stands in for those people; decided → the requester. Runs in the outbox worker (no tenant context, so it enters
- * the event's organization), deduplicated by {@code payload.dedupeKey}.
+ * requested / step_advanced → the people the current step is announced to ({@link ApprovalsService#toTell}), or the rule
+ * administrators when nobody can decide, and whoever stands in for those people; decided → the requester. Runs in the outbox
+ * worker (no tenant context, so it enters the event's organization), deduplicated by {@code payload.dedupeKey}.
  */
 @Component
 public class ApprovalsNotificationsSubscriber {
@@ -82,8 +82,7 @@ public class ApprovalsNotificationsSubscriber {
             return;
         }
         String name = waiting.stageName() == null || waiting.stageName().isEmpty() ? "" : " — " + waiting.stageName();
-        Set<String> people = approvals.eligible(deciders);
-        people.remove(waiting.requesterId());
+        Set<String> people = approvals.toTell(entityType, deciders, waiting.requiredCount(), waiting.requesterId());
         for (String userId : people) {
             send(orgId, userId, "approval.pending:", requestId, waiting, "Approval needed: " + document,
                     "A " + document + " is awaiting your approval (step " + waiting.stepOrder() + name + ").");

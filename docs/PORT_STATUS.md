@@ -2311,6 +2311,10 @@ acceptance gate. Migrations: V865, V866 and V868 (V867 is not used).
   `PerfTrendTest`, `PerfReportsIT`, `PerfWordsTest`, `report-words.test.ts`
 - [x] GET /api/v1/performance/trends, …/trends/owner — PerfController; GET /api/v1/performance/scorecards/:id/pdf —
   PerfScorecardViewController
+- [x] Permissions a company can change (spec SEC-9, owner 2026-12-20, no migration): Setup → Permissions, approving as a
+  permission, administrators start with all of them. Tests: `PerfPermissionsIT`, `StrictApprovalsIT`,
+  `CorePermissionSyncIT`, `PermissionCacheIT`, `rights.test.ts`
+- [x] GET/PATCH /api/v1/performance/permissions — PerfSetupController
 
 ## Quality control (ADR-S087, extension: no Nest counterpart)
 

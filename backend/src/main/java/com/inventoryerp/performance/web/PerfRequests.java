@@ -10,6 +10,7 @@ import com.inventoryerp.performance.application.PerfReasons.ReasonInput;
 import com.inventoryerp.performance.application.PerfScorecardService.GoalInput;
 import com.inventoryerp.performance.application.PerfScorecardService.SourceInput;
 import com.inventoryerp.performance.application.PerfKpiService.KpiInput;
+import com.inventoryerp.performance.application.PerfPermissions.RoleInput;
 import com.inventoryerp.performance.application.PerfSetup.Band;
 import com.inventoryerp.performance.application.PerfSetup.SettingsInput;
 import com.inventoryerp.shared.validation.OneOf;
@@ -287,6 +288,20 @@ final class PerfRequests {
         }
     }
 
+    record PermissionsRequest(@NotEmpty(message = EMPTY) @Size(max = 200, message = "must contain no more than 200 elements")
+            @Valid List<RolePermissionsRequest> roles) {
+
+        List<RoleInput> toInput() {
+            return roles.stream().map(r -> new RoleInput(r.id(), r.add() == null ? List.of() : r.add(),
+                    r.remove() == null ? List.of() : r.remove())).toList();
+        }
+    }
+
+    /** The permissions of this module the role gets and loses; the ones not named stay as they are. */
+    record RolePermissionsRequest(@NotBlank(message = EMPTY) String id,
+            @Size(max = 20, message = "must contain no more than 20 elements") List<@NotNull(message = EMPTY) String> add,
+            @Size(max = 20, message = "must contain no more than 20 elements") List<@NotNull(message = EMPTY) String> remove) {}
+
     /** One cell of the approval grid; no steps means "To be chosen" (APR-13). */
     record CellRequest(
             @NotNull(message = LEVEL) @OneOf(value = {"company", "department", "team", "employee"}, message = LEVEL)
@@ -296,8 +311,9 @@ final class PerfRequests {
             @Valid List<StepRequest> steps) {}
 
     record StepRequest(
-            @NotNull(message = EMPTY) @OneOf(value = {"department_manager", "line_manager", "role", "user"}, message =
-                    "must be one of the following values: department_manager, line_manager, role, user") String approver,
+            @NotNull(message = EMPTY) @OneOf(value = {"department_manager", "line_manager", "role", "user", "permission"},
+                    message = "must be one of the following values: department_manager, line_manager, role, user, permission")
+            String approver,
             List<String> roleIds,
             List<String> userIds,
             @Min(value = 1, message = "must be between 1 and 10") @Max(value = 10, message = "must be between 1 and 10")

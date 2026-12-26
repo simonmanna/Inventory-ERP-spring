@@ -59,7 +59,10 @@ class PerfScorecardIT extends PerfTestSupport {
         assertThat(decide(lena, submitted, "approved", null).status()).isEqualTo(400);
         assertThat(decide(alice, submitted, "approved", null).status()).isEqualTo(400);
         assertThat(decide(grace, submitted, "approved", null).status()).isEqualTo(400);
-        assertThat(decide(boss, submitted, "approved", null).status()).isEqualTo(400);
+        P everythingElse = login("Ida", role("Back office", "performance:read", "performance:manage_all",
+                "performance:approve_own", "approvals:manage"));
+        assertThat(decide(everythingElse, submitted, "approved", null).status()).as("seeing it is not deciding")
+                .isEqualTo(400);
         assertThat(card(lena, id).get("status").asString()).isEqualTo("submitted");
 
         JsonNode active = approve(samuel, id);
@@ -139,8 +142,14 @@ class PerfScorecardIT extends PerfTestSupport {
     }
 
     @Test
-    @DisplayName("APR-5, APR-13: department and company targets wait until somebody chose the approver")
-    void noApproverNoSubmission() {
+    @DisplayName("APR-5, APR-13: department targets go to the holders of the permission until somebody is chosen")
+    void departmentTargets() {
+        String first = draft(samuel, "department", sales, "year", lastMonth, clientGoals()).get("id").asString();
+        assertThat(decide(samuel, act(samuel, first, "submit"), "approved", null).status()).isEqualTo(400);
+        assertThat(approve(boss, first).get("status").asString()).isEqualTo("active");
+
+        // the cell is emptied: nobody is asked, not even a holder of the permission
+        req(boss, 200, "PUT", "/performance/approval-setup", body("cells", List.of(cell("department", TARGETS))));
         String id = draft(samuel, "department", sales, "quarter", lastMonth, clientGoals()).get("id").asString();
         Res refused = call("POST", CARDS + "/" + id + "/submit", body("version", card(samuel, id).get("version").asInt()),
                 samuel.token());
@@ -180,7 +189,9 @@ class PerfScorecardIT extends PerfTestSupport {
         req(boss, 200, "PUT", "/performance/approval-setup", body("cells", List.of(
                 cell("company", TARGETS, "approver", "role", "roleIds", List.of(director)))));
         String id = draft(grace, "company", null, "year", lastMonth, List.of(goal(revenue, 900000))).get("id").asString();
-        refusedStart(grace, id, "Nobody can approve this yet.");
+        act(grace, id, "submit");
+        assertThat(card(boss, id).get("actions").toString()).as("APR-14: nobody has that role yet").contains("decide");
+        act(grace, id, "withdraw");
         P dan = login("Dan", director);
         act(grace, id, "submit");
         assertThat(approve(dan, id).get("status").asString()).isEqualTo("active");

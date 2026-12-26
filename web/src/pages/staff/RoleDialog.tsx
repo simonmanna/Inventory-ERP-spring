@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { usePermissionCatalog, useCreateRole, useUpdateRole } from '@/features/staff/api';
 import type { Role } from '@/features/staff/types';
+import { perfPermissionName } from '@/features/performance/permissions';
 import { tx } from '@/lib/i18n/tx';
 
 const schema = z.object({
@@ -211,7 +212,7 @@ export function RoleDialog({ open, onOpenChange, role }: RoleDialogProps) {
                                   checked={on}
                                   onChange={(e) => togglePerm(p.key, e.target.checked)}
                                 />
-                                <span className="flex-1">{p.action}</span>
+                                <span className="flex-1">{perfPermissionName(p.key) ?? p.action}</span>
                                 <span className="font-mono text-[10px] text-muted-foreground">{p.key}</span>
                               </label>
                             );
