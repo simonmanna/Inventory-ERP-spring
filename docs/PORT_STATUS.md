@@ -2407,6 +2407,8 @@ the one before it has been reviewed.
 - [x] The report of the money in other currencies (`GET /pos/reports/currency-takings`, tab "Other Currencies"); a bill sold
   on credit paid in another currency and closed in whole steps (no migration; ADR sections 17 and 18).
   `PosCurrencyTakingsIT`, `PosCreditBillCurrencyIT`; the owner's approval is open
+- [x] The amount box of cash in another currency starts with whole notes, and what is owed is shown in every currency
+  the till takes (2026-12-26; web, no new routes; ADR section 16).
 - [x] A payment the till sends again is booked at the rate it was made at, on every payment route, and is never refused for
   good without being seen (no migration, no new route; ADR rule 12). `PosKeptPaymentIT`, `kept-payments.test.ts`; the
   owner's approval is open

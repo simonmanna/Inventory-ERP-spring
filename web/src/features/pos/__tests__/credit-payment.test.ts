@@ -42,7 +42,7 @@ describe('a bill of 120,875 paid with dollars', () => {
   });
 
   it('all of it: what they are worth more is given back', () => {
-    expect(closingAmount({ open: 120875, method: 'cash', currency: dollars(3750), rule, baseDecimals: 0 })).toBe(32.24);
+    expect(closingAmount({ open: 120875, method: 'cash', currency: dollars(3750), rule, baseDecimals: 0 })).toBe(33); // 32.24, in notes
     expect(usd(120875, 35)).toMatchObject({ pays: 120875, value: 131250, closes: true, left: 0, change: 10375, rounding: 0 });
   });
 

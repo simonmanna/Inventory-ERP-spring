@@ -280,6 +280,12 @@ ran before.
   for whoever holds `currency:update`, the same window. While a rate waits, the page asks again every 10 seconds, so the
   manager sees the approval without a reload. It lists nothing in a company whose tills take no other currency.
   Its older window "Add Rate" is for the rates of the books, and says so where the tills have their own.
+- **The amount box starts with whole notes (2026-12-26).** With cash in another currency it held what is owed to the cent:
+  2.98 for a bill of 11,000 at 3,700. Nobody can hand that over, and a cashier who took it as it stood had a drawer that was
+  a few cents out at every count. It now holds the lowest amount that one kind of note makes up, 3, with the rest as change,
+  and "Exact" stands only on an amount the notes make up. What is owed to the cent in each currency the till takes stands
+  under "Remaining", from the start. The window for old credit bills does the same. The server takes any amount, as before,
+  and the Android till still starts with the amount to the cent.
 - **The payment window says since when the rate holds**, in amber once it is older than 24 hours (a setting; 0 = never).
   It does not stop the sale: a shop must be able to sell while its manager is away.
 
