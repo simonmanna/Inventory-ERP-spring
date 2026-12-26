@@ -1,3 +1,4 @@
+import { customerBalanceKey, supplierBalanceKey } from './balance-keys';
 import { useEffect, useState } from 'react';
 import {
   ChevronRight, ArrowLeft, Users, Building2, Mail, Phone, Pencil, Save, SlidersHorizontal, Landmark,
@@ -808,7 +809,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
   const canStatement = hasPermission(PERMISSIONS.report.ar);
   const canFinance = partnerType === 'customer' && hasPermission(PERMISSIONS.sales.customerRead);
   const { data: balance } = useQuery({
-    queryKey: ['sales', 'customer-balances', partnerId],
+    queryKey: customerBalanceKey(partnerId),
     queryFn: async () => (await api.get<Array<{ outstanding: number | string; overdue: number | string; creditLimit: number | string | null;
       creditHold: boolean; suspendedAt: string | null; lastInvoiceDate: string | null }>>('/sales/customers/balances', { params: { ids: partnerId } })).data[0] ?? null,
     enabled: canFinance && !!partnerId,
@@ -816,7 +817,7 @@ function PartnerDetailPage({ partnerType }: { partnerType: 'customer' | 'supplie
   });
   const canSupplierFinance = partnerType === 'supplier' && hasPermission(PERMISSIONS.supplier.read);
   const { data: payable } = useQuery({
-    queryKey: ['supplier-balances', partnerId],
+    queryKey: supplierBalanceKey(partnerId),
     queryFn: async () => (await api.get<SupplierBalance[]>('/procurement/suppliers/balances', { params: { ids: partnerId } })).data[0] ?? null,
     enabled: canSupplierFinance && !!partnerId,
     retry: false,

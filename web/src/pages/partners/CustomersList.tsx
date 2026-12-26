@@ -1,3 +1,4 @@
+import { customerBalancesKey } from './balance-keys';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -109,7 +110,7 @@ export function CustomersList() {
     retry: false,
   });
   const balances = useQuery({
-    queryKey: ['sales', 'customer-balances', ids],
+    queryKey: customerBalancesKey(ids),
     queryFn: async () => (await api.get<CustomerBalance[]>('/sales/customers/balances', { params: { ids } })).data,
     enabled: canFinance && ids.length > 0,
     retry: false,
