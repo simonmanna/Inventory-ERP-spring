@@ -79,6 +79,8 @@ export const REPORT_CATALOG: readonly ReportDescriptor[] = [
   posTab('hourly', 'Sales by Hour'),
   posTab('top', 'Top Items'),
   posTab('below-cost', 'Sales Below Cost'),
+  // It shows what the goods cost, so it is offered only to those who may see that.
+  { ...posTab('profit-loss', 'Profit & Loss'), permission: 'sales:cost:read' },
   posTab('handovers', 'Shift Handovers'),
   posTab('currencies', 'Other Currencies'),
   posTab('x', 'X-Report'),

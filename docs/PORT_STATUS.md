@@ -2811,3 +2811,10 @@ See `docs/spec/accounting.md`, "Report Center page".
   measurements" on a sent job, and notices. Tests `SalesMeasurementIT`, `quote-time.test.ts`, `:field:testDebugUnitTest`
 - [x] After the trial: `GET /sales/measurements/lists`, stone from the product list, thickness, customers on site
   (`sales:measurement:customers`, V887_7), and an easier app. Tests `SalesMeasurementIT`, `ThemeTest`, `ScreensTest`
+
+## POS reports: profit and loss, new layout (2026-12-27; no migration)
+
+- [x] GET /api/v1/pos/reports/profit-loss — TillProfitController.profitAndLoss (new, `pos:reports` + `sales:cost:read`);
+  see `docs/spec/pos-retail.md`, "Profit and loss of the tills"
+- [x] POS Reports page: reports in five areas, charts, one card of filters, tables with a fixed heading; `?tab=` as before
+- Tests: `TillProfitIT`

@@ -45,7 +45,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
-  BelowCostRow, ShiftHandoverRow, CurrencyTakingsReport,
+  BelowCostRow, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -1122,6 +1122,15 @@ export function useSalesSummary(fromDate: string, toDate: string, groupBy: 'day'
   return useQuery({
     queryKey: ['pos-reports', 'sales-summary', fromDate, toDate, groupBy, filterKey(filters)],
     queryFn: async () => (await api.get('/pos/reports/sales-summary', { params: { fromDate, toDate, groupBy, ...clean(filters) } })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** What the tills earned: sales, what the goods cost, and the company's expenses of the same days. */
+export function useTillProfit(fromDate: string, toDate: string, groupBy: 'day' | 'week' | 'month', enabled = true) {
+  return useQuery({
+    queryKey: ['pos-reports', 'profit-loss', fromDate, toDate, groupBy],
+    queryFn: async () => (await api.get<TillProfitReport>('/pos/reports/profit-loss', { params: { fromDate, toDate, groupBy } })).data,
     enabled: !!fromDate && !!toDate && enabled,
   });
 }
