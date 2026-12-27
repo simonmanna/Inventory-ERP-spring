@@ -19,6 +19,7 @@ export function PosSettingsPage() {
   const update = useUpdatePosSettings();
   const [posMode, setPosMode] = useState('cafe');
   const [sharedDrawer, setSharedDrawer] = useState(false);
+  const [tillBanking, setTillBanking] = useState(true);
   const [showClosingAmounts, setShowClosingAmounts] = useState(true);
   /** ADR-S098: organisation overrides of the mode's capabilities (absent = mode default). */
   const [capOverrides, setCapOverrides] = useState<Partial<PosCapabilities>>({});
@@ -36,6 +37,7 @@ export function PosSettingsPage() {
   useEffect(() => {
     if (settings?.posMode) setPosMode(settings.posMode);
     setSharedDrawer(settings?.sharedDrawer === true);
+    setTillBanking(settings?.tillBanking !== false);
     setShowClosingAmounts(settings?.showClosingAmounts !== false);
     setCapOverrides(((settings as any)?.capabilityOverrides ?? {}) as Partial<PosCapabilities>);
     setServiceCharge(serviceChargeForm((settings as any)?.serviceCharge));
@@ -51,7 +53,7 @@ export function PosSettingsPage() {
     const retailError = retailSettingsError(retail);
     if (retailError) { notify.error(retailError); return; }
     try {
-      await update.mutateAsync({ posMode, sharedDrawer, showClosingAmounts, ...nav, capabilities: capOverrides,
+      await update.mutateAsync({ posMode, sharedDrawer, tillBanking, showClosingAmounts, ...nav, capabilities: capOverrides,
         serviceCharge: { enabled: serviceCharge.enabled, percent: serviceCharge.percent, taxable: serviceCharge.taxable,
           label: serviceCharge.label, appliesTo: serviceCharge.appliesTo, taxId: serviceCharge.taxId ?? '' },
         retail: retailSettingsPatch(retail) } as any);
@@ -195,6 +197,18 @@ export function PosSettingsPage() {
               />
               {tx('Allow other cashiers on this register (shared drawer)')}
             </label>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                className="rounded"
+                checked={tillBanking}
+                onChange={(e) => setTillBanking(e.target.checked)}
+              />
+              {tx('The cash of the tills goes to a bank')}
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {tx('Switch this off for a shop without a bank: the Cash Registers page then shows only the drawers of the till, and no till screen offers a bank.')}
+            </p>
           </CardContent>
         </Card>
         <Card>

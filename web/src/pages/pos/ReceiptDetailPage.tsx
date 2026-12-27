@@ -20,6 +20,7 @@ import { ccyAmount, rateText } from '@/features/pos/till-currency';
 import { ViewFootageButton } from '@/pages/loss-prevention/FootageDialog';
 import { tx } from '@/lib/i18n/tx';
 import { FiscalStatusPanel } from './FiscalStatusPanel';
+import { ReceiptCash } from './ReceiptCash';
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
@@ -69,6 +70,8 @@ export function ReceiptDetailPage() {
   /* What was handed over for the whole bill: more than was paid, or less with the rest rounded off. Not the last part of
      an old credit bill that was paid in several. */
   const showHanded = handed > Number(receipt.amountPaid) || (rounded !== 0 && handed + rounded > Number(receipt.amountPaid) - 0.001);
+  /* A till with several currencies says what changed hands in each: that takes the place of the values in our own. */
+  const cashLines = receipt.cashLines ?? [];
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -112,19 +115,27 @@ export function ReceiptDetailPage() {
           </div>
 
           <div className="rounded-md bg-muted/50 p-4 text-center">
-            <div className="text-xs uppercase tracking-wide text-muted-foreground">{tx('Amount received')}</div>
+            <div className="text-xs uppercase tracking-wide text-muted-foreground">{cashLines.length > 0 ? tx('Paid') : tx('Amount received')}</div>
             <div className="text-3xl font-semibold">{money(receipt.amountPaid, currency)}</div>
           </div>
 
+          <ReceiptCash lines={cashLines} totals={receipt.cashTotals ?? []} currency={currency} />
+
           {/* ADR-S106: the money that was taken in another currency, with the rate it was taken at. */}
-          {(tenderLines ?? []).length > 0 ? (
+          {cashLines.length === 0 && (tenderLines ?? []).length > 0 ? (
             <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
               {tenderLines!.map((l, i) => <Field key={i} label={atRate(l)} value={money(l.value, currency)} />)}
             </div>
           ) : null}
 
           {/* Cash change: shown only when the customer overpaid in cash, left a tip, or the cash was rounded. */}
-          {(showHanded || rounded !== 0 || tip) && (
+          {cashLines.length > 0 ? (rounded !== 0 || tip) && (
+            <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
+              <Field label={tx('Bill total')} value={money(totalAmount, currency)} />
+              {rounded !== 0 ? <Field label={tx('Rounding')} value={money(changeRounding, currency)} /> : null}
+              {tip ? <Field label={tx('Tip')} value={money(tip.amount, currency)} /> : null}
+            </div>
+          ) : (showHanded || rounded !== 0 || tip) && (
             <div className="grid grid-cols-2 gap-4 rounded-md border p-4 sm:grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
               <Field label={tx('Bill total')} value={money(totalAmount, currency)} />
               {showHanded ? <Field label={tx('Cash tendered')} value={money(cashTendered ?? amountTendered, currency)} /> : null}

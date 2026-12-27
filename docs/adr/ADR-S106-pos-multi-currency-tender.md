@@ -373,6 +373,37 @@ sent last, and the server books what it did (section 12).
   a café whose money has no cents, takes many bills back a part at a time: what the phone told its cashier for each refund
   is what the server books on each payment.
 
+### 20. The cash book of a till (2026-12-27)
+
+The drawers were right, but nobody could read them. The register page listed the company's own drawer, and below it the
+movements of the others: a sale paid with 2 USD and 7,000 given back was one line in each list. Change out of the
+company's own cash was not shown at all, because only what stayed in the drawer is a movement. A register with more than
+one currency now has one card per drawer and one list.
+
+- **One line per transaction**, with what came in, what went out and what the drawer should then hold, in each currency.
+  Nothing is converted, and nothing is added up across currencies.
+- **What changed hands, not what was kept.** A bill of 100,000 paid with 150,000 is 150,000 in and 50,000 out.
+- **Read, not stored.** There is no migration, and a sale writes what it wrote before. Money in another currency and change
+  legs are on record as they were. For a sale in the company's own cash the amount handed over is on the invoice
+  (`amountTendered`); the change is that amount less what the payments of the same settlement kept. Sales made before this
+  section are therefore listed in the same way. In less out is always the movement of the drawer, so the list cannot
+  disagree with the count.
+- **Money that is in no drawer** (mobile money, a card) is named on the line of its sale and is in no column.
+- **An opening states every currency side by side**, the company's own last. Each box starts at what the ledger holds, so an
+  opening that changes nothing posts nothing. No box may be left empty: an empty drawer is 0.
+- **A receipt lists its money** in the same way: what was received, the rate it was taken at, what was given back, and what
+  the receipt did to each drawer. A later refund is on it too.
+- **An amount no notes make** is said in the payment window: 0.80 USD where the smallest note is 1 is what the change came
+  to, not what was handed over. It is not refused, because the list of notes may be incomplete.
+- **A blind count stays blind.** Until the count, a cashier who closes blind sees the opening balances and what was moved by
+  hand; takings, change, refunds, balances and every total made of them are hidden. The opening of a drawer in another
+  currency was hidden on the closing form and is shown there now, like that of the company's own: the cashier counted it in.
+- **A shop without a bank** says so with one setting ("The cash of the tills goes to a bank", on by default). Off, the
+  register page has the drawers of the till only, without the list of the company's accounts, and no till screen offers a
+  bank, not as a way to pay either unless a method of that kind is set up. It changes what is offered, not what the server
+  accepts, and not what a close has to count: mobile money and cards are still confirmed.
+- **A register with one currency is as it was**, on every screen and in every answer.
+
 ## Numeric proofs
 
 Functional currency SSP. One note of 1 USD is the smallest USD denomination.
@@ -576,6 +607,7 @@ All are additions. A client that sends none of the new fields is served as befor
 | 21 | A refund is divided over the payments of a bill in no stated order, and one that comes to more than the rounded bill has left is refused | In the order they were taken. Lines without a value do not keep a bill open. Goods worth more than what the roundings left of the bill are refunded with what is left (sections 8 and 19) |
 | 22 | A close from a device is refused when the count is not what the books hold and nobody approved it | Closed, and on the manager's list, when the device could not know of the difference, or somebody approved another one there (section 12) |
 | 23 | Every refund paid out in the company's currency is rounded on its own | So it is, but all refunds of a bill together hand out no more than its cash, rounded once (section 15) |
+| 24 | The movements of a shift, the shift list, the day report, the drawer balance and a receipt state the company's own cash | They also state each drawer and each transaction per currency when a register has several (section 20). `GET`/`PATCH /pos/settings` have `tillBanking`. A cashier who closes blind is told what the drawers of other currencies opened with |
 
 ## Points still open for the owner
 

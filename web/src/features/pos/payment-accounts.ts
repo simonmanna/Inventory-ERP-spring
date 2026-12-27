@@ -62,6 +62,14 @@ export const TENDER_KIND_COLOR: Record<string, string> = {
   cash: '#16a34a', mobile_money: '#f59e0b', card: '#1a7fcf', bank: '#8b5cf6', store_credit: '#0ea5e9', gift_card: '#db2777',
 };
 
+/**
+ * Whether a till offers "Bank" as a way of paying: always, so that the window looks the same everywhere, except where the
+ * tills keep no bank (POS Settings, `useTillBanking`) and no bank method was set up after all.
+ */
+export function offersBank(banking: boolean | undefined, methods: Array<Pick<PosPaymentMethod, 'kind' | 'isActive'>>): boolean {
+  return banking !== false || methods.some((m) => m.isActive && m.kind === 'bank');
+}
+
 /** Group active methods by kind, preserving the server's ordering within a kind. */
 export function methodsByKind(methods: PosPaymentMethod[]) {
   const out = new Map<string, PosPaymentMethod[]>();

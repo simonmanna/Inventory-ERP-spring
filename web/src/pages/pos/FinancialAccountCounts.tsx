@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { useTillBanking } from '@/features/pos/api';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { tx } from '@/lib/i18n/tx';
 
@@ -13,8 +14,9 @@ import { tx } from '@/lib/i18n/tx';
 export function FinancialAccountCounts({ value, onChange, stage }: { value: Record<string, number>; onChange: (value: Record<string, number>) => void; stage: 'opening' | 'closing' }) {
   const { data: methods = [] } = usePosPaymentMethods();
   const accounts = shiftTrackedAccounts(methods);
+  const what = useTillBanking() === false ? tx('mobile money and card balances') : tx('bank and wallet balances');
   return <fieldset className="space-y-2 rounded border p-3">
-    <legend className="text-sm font-semibold">{stage === 'opening' ? tx('Opening') : tx('Closing')} {tx('bank and wallet balances')}</legend>
+    <legend className="text-sm font-semibold">{stage === 'opening' ? tx('Opening') : tx('Closing')} {what}</legend>
     <p className="text-xs text-slate-500">{tx('Record the balances shown by each provider. These are separate from physical cash. Leave accounts you did not check blank.')}</p>
     <div className="max-h-44 overflow-y-auto space-y-2">
       {accounts.map((a) => <label key={a.accountId} className="flex items-center justify-between gap-2 text-xs">

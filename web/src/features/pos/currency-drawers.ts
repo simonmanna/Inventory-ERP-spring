@@ -171,15 +171,29 @@ export function openingFloats(drawers: CurrencyDrawer[], state: DrawerCountState
 }
 
 /**
+ * What the boxes of an opening show: each drawer starts at what its ledger holds until the cashier types something else.
+ * A box that was emptied stays empty, and so does one whose amount is not known.
+ */
+export function openingState(drawers: CurrencyDrawer[], typed: DrawerCountState): DrawerCountState {
+  const totals = { ...typed.totals };
+  for (const d of drawers) if (totals[d.currency] === undefined && d.expected !== null) totals[d.currency] = String(d.expected);
+  return { totals, pieces: typed.pieces };
+}
+
+/** The currencies of an opening that have no amount yet: each drawer of the till is stated, an empty one with 0. */
+export function openingMissing(drawers: CurrencyDrawer[], state: DrawerCountState): string[] {
+  return drawers.filter((d) => !state.pieces[d.currency] && (state.totals[d.currency] ?? '').trim() === '').map((d) => d.currency);
+}
+
+/**
  * ADR-S106: the accounts a cash movement of a drawer may go to or come from. A drawer of another currency moves
- * against a cash or bank account held in that currency, or against an account that holds no money (an expense);
- * anything else would be an exchange, which the server refuses for a drawer movement. The company's own drawer
- * ('') keeps the list it always had.
+ * against a cash or bank account held in that currency, or against an account that holds no money (an expense). The
+ * company's own drawer ('') moves against every account that is not held in another currency. Anything else would be
+ * an exchange, which the server refuses for a drawer movement.
  */
 export function counterpartsOf<T extends { currencyId?: string | null; cash?: boolean }>(
   accounts: T[], drawerCurrency: string, baseCurrency: string,
 ): T[] {
-  if (!drawerCurrency) return accounts;
   const base = baseCurrency.toUpperCase();
   return accounts.filter((a) => {
     const code = (a.currencyId ?? '').toString().toUpperCase();

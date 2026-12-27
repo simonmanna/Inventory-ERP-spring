@@ -6,6 +6,7 @@ import static com.inventoryerp.pos.application.PosSql.num;
 import static com.inventoryerp.pos.application.PosSql.org;
 import static com.inventoryerp.pos.application.PosSql.user;
 
+import com.inventoryerp.accounting.application.TillCashBook;
 import com.inventoryerp.core.domain.Partner;
 import com.inventoryerp.core.domain.Product;
 import com.inventoryerp.invoicing.domain.Invoice;
@@ -283,7 +284,8 @@ public class PosReceiptsService {
                     if (!"cash".equals(rs.getString("method"))) {
                         byOtherMeans[0] = byOtherMeans[0].add(rs.getBigDecimal("amount"));
                     }
-                    return payments.add(Obj.of("label", paymentLabel(rs.getString("method"), rs.getString("name")),
+                    return payments.add(Obj.of("label",
+                            TillCashBook.label(rs.getString("method"), rs.getString("name")),
                             "amount", PosSql.js(rs.getBigDecimal("amount"))));
                 })
                 .list();
@@ -293,13 +295,6 @@ public class PosReceiptsService {
         if (inv.get("amountTendered") != null && byOtherMeans[0].signum() > 0) {
             inv.put("cashTendered", PosSql.js(PosSql.dec(inv.get("amountTendered")).subtract(byOtherMeans[0])));
         }
-    }
-
-    /** What a customer calls a payment: the wallet or bank by name, everything else by its kind. */
-    private static String paymentLabel(String method, String name) {
-        String kind = method == null ? "" : method.replace('_', ' ');
-        boolean byName = List.of("mobile_money", "bank_transfer", "bank").contains(method) && PosSql.truthy(name);
-        return byName ? name : kind.isEmpty() ? "Other" : kind.substring(0, 1).toUpperCase() + kind.substring(1);
     }
 
     private int posScale() {
@@ -1799,7 +1794,21 @@ public class PosReceiptsService {
         }
     }
 
+    private TillCashBook cashBook;
+
+    /** ADR-S106 section 20 (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCashBook(TillCashBook cashBook) {
+        this.cashBook = cashBook;
+    }
+
+    /**
+     * The receipt as its page shows it. For a till that takes more than one currency it also names all money that
+     * changed hands for the bill, per currency ({@link TillCashBook#bill}); the printed receipt is unchanged.
+     */
     public Map<String, Object> getReceiptDetail(String invoiceId) {
-        return resolveInvoice(invoiceId);
+        Map<String, Object> receipt = resolveInvoice(invoiceId);
+        receipt.putAll(cashBook.bill(org(), invoiceId));
+        return receipt;
     }
 }

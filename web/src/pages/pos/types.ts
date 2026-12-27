@@ -153,6 +153,37 @@ export interface MovementsResponse {
   movements: CashMovementItem[];
   /** ADR-S106: the movements of the drawers of other currencies, with a running total per currency. */
   currencyMovements?: CurrencyMovementItem[];
+  /**
+   * ADR-S106 section 20: each drawer of the shift and every transaction, with what came in and what went out in each
+   * currency. Absent on a shift with the company's own drawer only.
+   */
+  drawers?: import('@/features/pos/till-cash-book').BookDrawer[];
+  transactions?: import('@/features/pos/till-cash-book').BookTransaction[];
+}
+
+/** ADR-S106 section 20: a shift of the list in another currency. */
+export interface ShiftCurrencyFigures {
+  currency: string;
+  decimals: number;
+  openingFloat: string;
+  closingExpected: string | null;
+  closingCounted: string | null;
+  closingDifference: string | null;
+}
+
+/** ADR-S106 section 20: a shift of the day in another currency. Null: hidden from a caller who closes blind. */
+export interface DayCurrencyFigures {
+  currency: string;
+  decimals: number;
+  openingFloat: string;
+  salesTotal: string | null;
+  payInsTotal: string;
+  payOutsTotal: string;
+  refundsTotal: string | null;
+  expectedCash: string | null;
+  actualCash: string | null;
+  variance: string | null;
+  bankedAmount: string;
 }
 
 export interface SessionHistoryItem {
@@ -172,6 +203,8 @@ export interface SessionHistoryItem {
   varianceReason: string | null;
   varianceStatus: string | null;
   notes: string | null;
+  /** The shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: ShiftCurrencyFigures[];
 }
 
 export interface DailyReconciliationRow {
@@ -192,6 +225,8 @@ export interface DailyReconciliationRow {
   variance: string | null;
   varianceReason: string | null;
   bankedAmount: string | null;
+  /** The shift's drawers of other currencies; absent on a shift without one. */
+  currencies?: DayCurrencyFigures[];
 }
 
 export interface DailyReconciliationReport {
@@ -712,7 +747,27 @@ export interface Receipt {
   subtotal: string;
   discountTotal: string;
   itemCount: number;
+  /** ADR-S106 section 20: only on the detail of a sale of a till with several currencies. */
+  cashLines?: ReceiptCashLine[];
+  cashTotals?: ReceiptCashTotal[];
 }
+
+/** Money that changed hands for a receipt, in the currency it was in. */
+export interface ReceiptCashLine {
+  at: string;
+  kind: 'received' | 'change' | 'refund' | 'cash_in' | 'cash_out' | string;
+  currency: string;
+  amount: string;
+  /** Company currency per unit and what the amount came to: only for another currency. */
+  rate?: string;
+  value?: string;
+  /** False: paid without the drawer, by `label`. */
+  drawer: boolean;
+  label?: string;
+}
+
+/** What a receipt did to one drawer. */
+export interface ReceiptCashTotal { currency: string; decimals: number; in: string; out: string; net: string }
 
 export interface ReceiptLine {
   id: string;

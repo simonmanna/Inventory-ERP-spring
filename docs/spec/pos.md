@@ -1657,12 +1657,12 @@ Screens (`web/src`):
 | Old credit bill (`pages/pos/RecordCreditPaymentDialog.tsx`; maths in `features/pos/credit-payment.ts`, the parts it shares with the payment window in `pages/pos/TillCurrencyParts.tsx`) | The same currency buttons, rate lines, quick notes and ways to give change; "The report of other currencies, and old credit bills" below |
 | Terminals (`Terminal.tsx`, `RetailTerminal.tsx`, `SplitBillDialog.tsx`, `DisplayPage.tsx`) | Send the tender currency, amount and rate id and the change legs; the message after the sale and the customer display name the change per currency ("USD 76 + SSP 400") |
 | Return (`pages/returns/NewReturnPage.tsx`; the same choice in `CancelOrderDialog.tsx`) | "Cash paid in another currency goes back", on a sale that was paid in one: the pay-out policies the company allows, its default chosen; the message names what to hand back |
-| Open shift (`ShiftOpenDialog.tsx`) | One row per drawer of another currency with what it holds; a currency left empty opens with that. A count that differs is shown as a difference to accept (a shortage with reason and approver, as for the company's drawer) |
+| Open shift (`ShiftOpenDialog.tsx`) | One row per drawer, the company's own last, filled with what it holds; none may be left empty (since 2026-12-27; before, the other currencies were optional). A count that differs is shown as a difference to accept (a shortage with reason and approver, as for the company's drawer) |
 | Close shift, handover, forced close, offline close (`ShiftCloseDialog.tsx`, `HandoverDialog.tsx`, `cash/ShiftCustodyPanels.tsx`, `OfflineShiftCloseDialog.tsx`; rows in `CurrencyDrawerCounts.tsx`, rules in `features/pos/currency-drawers.ts`) | A count per drawer, as a total or note by note, never added to the company's cash. A drawer that should hold money must be counted; with a blind count every drawer must be: the count does not go on to the review before that. The confirmation and the result name each currency. The closing statement prints every drawer in the same lines (opening float, received, change given, refunds, cash in, cash out, expected, counted, difference), the company's own too when the shift took other money; without other money it is the paper it was. The handover slip names every currency handed over |
 | Cash in and out, safe drop, banking (`cash/TillCashDialogs.tsx`, `cash/CashRegistersPage.tsx`) | A "Drawer" choice per currency. A safe is offered only for the currency it holds; a bank held in the currency takes the cash as it is, a bank in the company's currency asks what it credited. The register page lists each drawer's movements and totals; change given has its own label. Cash in and out of such a drawer offers as counterpart the cash and bank accounts held in that currency and the accounts that hold no money (an expense) |
 | X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency: float, cash collected, change given, refunds, cash in, cash out, expected (and counted and difference on the Z report). The card "Change for other currencies" says what the company's own drawer gave out for them (`totals.changeForOtherCurrencies`) |
 | Shift handovers (`ReportsPage.tsx`) | A column "Other currencies" with the count and the difference of each, when a handover had any; "short" and "over" count every drawer |
-| Register page (`cash/PaymentAccountsPanel.tsx`, `cash/CashRegistersPage.tsx`) | A drawer of another currency is stated in its own currency in the accounts table; its movements are listed with a running total |
+| Register page (`cash/PaymentAccountsPanel.tsx`, `cash/CashRegistersPage.tsx`) | A drawer of another currency is stated in its own currency in the accounts table. Since 2026-12-27 each drawer has a card, and one list has every transaction with in, out and balance per currency (see "The cash book of a till" below) |
 | POS settings (`TillCurrenciesCard.tsx`) | "Till currencies": add a currency, offered at the tills or not, one rate or two, change allowed, new rate (rate for taking payment, rate for giving change, reason, start time), rate history with approve and reject, notes and coins per currency (the company's too), whether a new rate needs a second person, the refund policies. Saves on its own, by the permissions of each route |
 | Registers (`pages/settings/RegistersSettingsPage.tsx`) | "Other currencies": the drawer account of the register per till currency, among the cash accounts held in that currency and not in use |
 | Payment modes (`components/money/PosPaymentMethodsPanel.tsx`) | A badge with the account's currency |
@@ -1920,6 +1920,49 @@ update), `EscPosTest`, `PosReportTest`, `RoomMigration17Test`; server:
 `PosTillCurrencySyncIT` (the rule, the switch and a price changed before a phone's sales arrive, a difference approved at the
 phone that is another one in the books), `PosCashRoundingIT`, `PosTillCurrencyRoundingIT` (many small refunds),
 `PosTillCurrencySaleIT` (parts of a transfer), `PosTillShiftCurrencyIT`.
+
+#### The cash book of a till with several currencies (2026-12-27, branch `feat/till-cash-by-currency`; approved by the owner that day)
+
+ADR-S106, section 20. No migration, no new route. Every key below is new and only there for a shift, a register or a bill
+of a till that keeps more than one currency (`tillBanking` is in every answer of the settings). Amounts are texts; null is
+hidden (a blind count). The other currencies come first, the company's own last.
+
+| Answer | New keys |
+|---|---|
+| `GET /cash-sessions/{id}/movements` | `drawers[]`: `currency`, `decimals`, `own`, `accountId`, `accountCode`, `accountName`, `opening`, `received`, `changeGiven`, `refunded`, `cashIn`, `cashOut`, `in`, `out`, `expected`, `counted`, `difference`. `transactions[]`: `id`, `at`, `kind` (`sale`, `refund`, `supplier_payment`, `pay_in`, `pay_out`, `adjustment`), `invoiceId`, `number`, `reason`, `amounts[]` (`currency`, `in`, `out`, `balance`), `other[]` (`label`, `currency`, `amount`, `out`: money that is in no drawer) |
+| `GET /cash-sessions/history` | per shift `currencies[]`: `currency`, `decimals`, `openingFloat`, `closingExpected`, `closingCounted`, `closingDifference` |
+| `GET /cash-sessions/report/daily` | per shift `currencies[]`: `currency`, `decimals`, `openingFloat`, `salesTotal`, `payInsTotal`, `payOutsTotal`, `refundsTotal`, `expectedCash`, `actualCash`, `variance`, `bankedAmount` |
+| `GET /cash-registers/{id}/drawer-balance` | `drawers[]`: `currency`, `decimals`, `own`, `accountId`, `accountCode`, `accountName`, `ledger` |
+| `GET /pos/receipts/{invoiceId}` | `cashLines[]`: `at`, `kind` (`received`, `change`, `refund`, `cash_in`, `cash_out`), `currency`, `amount`, `rate` and `value` (another currency only), `drawer`, `label` (when `drawer` is false). `cashTotals[]`: `currency`, `decimals`, `in`, `out`, `net` |
+| `GET /pos/settings`, `PATCH /pos/settings` | `tillBanking` (default true). False: `GET /cash-sessions/{id}/drop-targets` answers `banks: []` |
+
+One answer changes: the `currencies[].openingFloat` of an open shift (`GET /cash-sessions/{id}`, `/{id}/reconciliation` and the
+X report) is no longer hidden from a cashier who closes blind. The opening of the company's own drawer never was, and the
+cashier counted both in.
+
+`in` less `out` of a drawer plus its opening is its `expected`, which is the figure the shift is closed against. The change of
+a sale in the company's own cash is `Invoice.amountTendered` less what the payments of that settlement put in the drawer or
+on another account (`accounting/application/TillCashBook.java`); a bill paid in parts has its change on the part it was given
+with. Cash rounded at the till counts as it was handed over.
+
+Screens (`web/src/pages/pos`): the register page (`cash/CashRegistersPage.tsx`, `cash/TillCashBook.tsx`) has a card per drawer
+and the list with in, out and balance per currency; a past shift opens the same with "View transactions"; the shift list and
+the day have a line per currency. The opening (`ShiftOpenDialog.tsx`) asks for every currency, each box filled with what the
+ledger holds; none may be left empty. The closing form (`ShiftCloseDialog.tsx`) names what each drawer opened with. The receipt
+(`ReceiptCash.tsx`) lists what was received and given back. The payment windows say when no notes make the amount typed in
+another currency. An amount with cents is written with two decimals (0.80), and so is every figure of a drawer that has some. Cash
+in and out of the company's own drawer no longer offers an account held in another currency (`counterpartsOf`): the server
+refuses that movement, because it would be an exchange.
+
+"Register & drawer" in the POS settings has the switch "The cash of the tills goes to a bank". Off (a shop without a bank): the
+register page shows the drawers of the till and not the accounts of the company; a closed shift is not offered for banking;
+the tills have no "Bank deposit"; no bank is offered for cash in and out or as the source of an opening float; the payment
+windows have no "Bank" unless a payment method of that kind is set up (the back office keeps it); the day has no "Banked"
+column unless something was banked, and does not ask to settle card and mobile money to a bank; and the counts of mobile
+money and card are not called bank balances. Those counts stay: a close still asks for every account the tills are paid into
+(`trackInShift` of the payment method).
+
+Tests: `PosTillCashBookIT`; web: `till-cash-book.test.ts`, `till-cash-book-page.test.ts`, `till-banking.test.ts`.
 
 #### MC-5: the check in the browser
 

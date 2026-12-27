@@ -180,6 +180,17 @@ export function largestPayable(limit: number, faceValues: number[], decimals: nu
 }
 
 /**
+ * The smallest note or coin of a currency when `amount` cannot be handed over with its notes and coins; null when it
+ * can, or when they are not known. 0.80 dollars where the smallest note is 1 is what the bill came to, not what anybody
+ * held: a drawer that was told so cannot be counted right.
+ */
+export function smallestWhenNotPayable(amount: number, currency: Pick<TillCurrency, 'denominations' | 'decimals'>): number | null {
+  const notes = faces(currency);
+  if (!(amount > 0) || notes.length === 0 || largestPayable(amount, notes, currency.decimals) === amount) return null;
+  return notes[notes.length - 1];
+}
+
+/**
  * Quick amounts for cash in a currency: what is owed, then the next amounts one note size makes above it (USD 22.23 →
  * 22.23 · 23 · 25 · 30 · 40). A face worth less than a hundredth of what is owed is left out (nobody rounds UGX
  * 37,300 up with a 50 coin). At most `max`, ascending, no duplicates.
@@ -337,11 +348,16 @@ export function changePayload(legs: ChangeLeg[], baseCode: string, paidInOther =
   return legs.map((l) => (l.rateId ? { currency: l.currency, amount: l.amount, rateId: l.rateId } : { currency: l.currency, amount: l.amount }));
 }
 
-/** An amount with its currency code and no more decimals than the currency has ("USD 22.50", "UGX 20,000"). */
-export function ccyAmount(amount: number | string, code: string, decimals = 2): string {
+/**
+ * An amount with its currency code and no more decimals than the currency has ("USD 22.50", "UGX 20,000"): cents are
+ * written in full, a whole amount without them unless `least` asks for some (a column in which others have cents).
+ */
+export function ccyAmount(amount: number | string, code: string, decimals = 2, least = 0): string {
   const n = Number(amount);
+  const most = Math.max(0, Math.min(6, decimals));
+  const cents = Number.isFinite(n) && !Number.isInteger(Number(n.toFixed(most)));
   const text = Number.isFinite(n)
-    ? n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: Math.max(0, Math.min(6, decimals)) })
+    ? n.toLocaleString(undefined, { minimumFractionDigits: Math.min(most, Math.max(least, cents ? 2 : 0)), maximumFractionDigits: most })
     : '0';
   return code ? `${code} ${text}` : text;
 }

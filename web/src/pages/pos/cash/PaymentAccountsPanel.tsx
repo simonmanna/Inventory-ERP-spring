@@ -81,11 +81,16 @@ interface Props {
   session: CashSession | null;
   /** Selected register — used to spot which account is this drawer. */
   registerId: string;
+  /** False: the figures of the shift only, not the list of accounts (a company whose tills keep no bank). */
+  accounts?: boolean;
+  /** The page states each drawer of the shift by itself (ADR-S106 section 20), so the opening float is not repeated. */
+  drawersShown?: boolean;
 }
 
-export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) => {
+export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId, accounts = true, drawersShown = false }) => {
   // A cashier need not know the company's accounts: without that right only the figures of the shift are shown.
-  const seesAccounts = useAuthStore((s) => s.hasPermission(PERMISSIONS.account.read));
+  const mayReadAccounts = useAuthStore((s) => s.hasPermission(PERMISSIONS.account.read));
+  const seesAccounts = accounts && mayReadAccounts;
   const { data: cashAccounts = [], isLoading } = useCashAccounts(seesAccounts);
   const { data: posAccounts = [] } = usePaymentAccounts();
   const { data: recon } = useSessionReconciliation(session?.id);
@@ -193,16 +198,18 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
   const cashSales = byMethod.filter((m) => m.method === 'cash').reduce((s, m) => s + num(m.total), 0);
   const nonCashSales = byMethod.filter((m) => m.method !== 'cash').reduce((s, m) => s + num(m.total), 0);
   const tenderTotal = cashSales + nonCashSales;
-  const pct = (part: number) => (!cashHidden && tenderTotal > 0 ? `${Math.round((part / tenderTotal) * 100)}% of tenders taken` : '—');
+  const pct = (part: number) => (!cashHidden && tenderTotal > 0 ? tx('{{n}}% of tenders taken', { n: Math.round((part / tenderTotal) * 100) }) : '—');
 
   const tiles = session ? (
-    <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Tile
-        label={tx('Opening float')}
-        value={`${orgCur()} ${money(session.openingFloat)}`}
-        sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
-        icon={<span className="text-lg leading-none">💵</span>}
-      />
+    <div className={`grid gap-3 p-4 sm:grid-cols-2 ${drawersShown ? 'xl:grid-cols-3' : 'xl:grid-cols-4'}`}>
+      {drawersShown ? null : (
+        <Tile
+          label={tx('Opening float')}
+          value={`${orgCur()} ${money(session.openingFloat)}`}
+          sub={`${tx('Open since')} ${dateTime(session.openedAt)}`}
+          icon={<span className="text-lg leading-none">💵</span>}
+        />
+      )}
       <Tile
         label={tx('Total sales')}
         value={salesHidden ? hiddenText : `${orgCur()} ${money(salesTotal)}`}
@@ -212,7 +219,7 @@ export const PaymentAccountsPanel: React.FC<Props> = ({ session, registerId }) =
       <Tile
         label={tx('Cash sales')}
         value={cashHidden ? hiddenText : `${orgCur()} ${money(cashSales)}`}
-        sub={pct(cashSales)}
+        sub={drawersShown && !cashHidden ? tx('all currencies together, in {{ccy}}', { ccy: orgCur() }) : pct(cashSales)}
         tone="emerald"
         icon={<span className="text-lg leading-none">🟢</span>}
       />

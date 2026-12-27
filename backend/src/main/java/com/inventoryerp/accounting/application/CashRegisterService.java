@@ -29,13 +29,15 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
     private final JdbcClient jdbc;
     private final CashSessionCurrencies sessionCurrencies;
     private final CashSessionService sessions;
+    private final TillCashBook cashBook;
 
     public CashRegisterService(EntityManager em, JdbcClient jdbc, CashSessionCurrencies sessionCurrencies,
-            CashSessionService sessions) {
+            CashSessionService sessions, TillCashBook cashBook) {
         super(em, CashRegister.class);
         this.jdbc = jdbc;
         this.sessionCurrencies = sessionCurrencies;
         this.sessions = sessions;
+        this.cashBook = cashBook;
     }
 
     @Override
@@ -173,7 +175,8 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
 
     /**
      * What the GL says is in this register's drawer. ADR-S106: {@code currencies} lists its drawers of other currencies
-     * (offered at the tills, or still holding cash), each in its own currency; the key is absent without one.
+     * (offered at the tills, or still holding cash), each in its own currency; {@code drawers} names all of them and
+     * the company's own. Both keys are absent without another currency.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> drawerBalance(String id) {
@@ -195,6 +198,10 @@ public class CashRegisterService extends BaseCrudService<CashRegister> {
         if (sessions.blindOnRegister(id)) {
             out.put("ledger", null);
             currencies.forEach(c -> c.put("ledger", null));
+        }
+        if (!currencies.isEmpty()) {
+            out.put("drawers", cashBook.register(TenantContext.organizationId(), register.getDefaultAccountId(),
+                    out.get("ledger"), currencies));
         }
         return out;
     }

@@ -10,6 +10,7 @@ import { keepShift, keptShift } from '@/features/pos/kept-shift';
 import { isRecordedOffline } from '@/features/pos/pos-ops';
 import { submitCashOperation } from '@/features/pos/cash-operation';
 import type { CashCounterpart } from '@/features/pos/till-cash';
+import type { RegisterDrawer } from '@/features/pos/till-cash-book';
 import { useAuthStore } from '@/stores/auth.store';
 import { pointDeviceAtRegister, REGISTER_CHANGED } from '@/features/pos/till-register';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
@@ -172,6 +173,8 @@ export function useDrawerBalance(registerId?: string, enabled = true) {
       ledger: number;
       /** ADR-S106: the register's drawers of other currencies and what the ledger says each holds. */
       currencies?: Array<{ currencyCode: string; decimals: number; accountId: string; ledger: number | string }>;
+      /** ADR-S106 section 20: all its drawers by name, the company's own last; only where it has more than one. */
+      drawers?: RegisterDrawer[];
     }>(`/cash-registers/${registerId}/drawer-balance`)).data,
     enabled: !!registerId && enabled,
     staleTime: 10_000,

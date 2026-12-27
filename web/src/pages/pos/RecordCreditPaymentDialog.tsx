@@ -1,4 +1,4 @@
-import { usePaymentAccounts, accountsForMethod } from '@/features/pos/payment-accounts';
+import { usePaymentAccounts, usePosPaymentMethods, accountsForMethod, offersBank } from '@/features/pos/payment-accounts';
 import {
   earlierPaymentWaits, pendingEntityOperationKey, recoverEntitySaleOperation, unansweredEntityOperation,
 } from '@/features/pos/offline-queue';
@@ -24,7 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { currencyDecimals, dateTime, useOrgCurrency } from '@/lib/format';
 import { refreshAfterPayment, useOpenSession, useReceivePayment } from '@/pages/pos/api';
-import { usePosSettings } from '@/features/pos/api';
+import { usePosSettings, useTillBanking } from '@/features/pos/api';
 import { closingAmount, creditCashRule, creditPayment } from '@/features/pos/credit-payment';
 import { amountCovering, ccyAmount, changeText, faces, quickTenderAmounts, tillCurrenciesOn } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
@@ -86,6 +86,10 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
   /** The amount as the cashier typed it; null: the box shows what closes the bill. */
   const [typed, setTyped] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>('cash');
+  // At the till of a shop that keeps no bank, "Bank" is not a way to pay; the office may have one all the same.
+  const { data: paymentMethods = [] } = usePosPaymentMethods();
+  const banking = useTillBanking();
+  const ways = METHODS.filter((m) => m.value !== 'bank' || backOffice || offersBank(banking, paymentMethods));
   /** The currency of the cash; '' is the company's own. */
   const [cashCcy, setCashCcy] = useState('');
   const [reference, setReference] = useState('');
@@ -255,7 +259,7 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
             {ccy ? (
               <div>
                 <TenderRateLines currency={ccy} amount={valid ? amt : 0} value={pay.value} baseCode={baseCode}
-                  rateOldAfterHours={posSettings?.multiCurrency?.rateOldAfterHours} />
+                  rateOldAfterHours={posSettings?.multiCurrency?.rateOldAfterHours} cash={method === 'cash'} />
               </div>
             ) : null}
             {quick.length > 0 ? (
@@ -303,8 +307,8 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
 
           <div className="space-y-2">
             <Label>{tx('Method')}</Label>
-            <div className="grid grid-cols-4 gap-2">
-              {METHODS.map((m) => (
+            <div className={`grid gap-2 ${ways.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`}>
+              {ways.map((m) => (
                 <button
                   key={m.value}
                   type="button"

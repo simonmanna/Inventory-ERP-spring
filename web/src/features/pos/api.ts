@@ -368,6 +368,8 @@ export function usePosSettings() {
     queryFn: () => offlineRead('pos-settings', async () => (await api.get<{
       posMode?: string;
       sharedDrawer?: boolean;
+      /** False: the cash of the tills never goes to a bank, so no till screen offers one (absent on an older API: true). */
+      tillBanking?: boolean;
       /** offline = local-only install, no connectivity checks; online = monitor the server link. */
       connectionMode?: 'offline' | 'online';
       /** Show expected closing amounts while closing/handing over a shift.
@@ -390,10 +392,19 @@ export function usePosSettings() {
   });
 }
 
+/**
+ * Whether the cash of the tills goes to a bank (POS Settings). Not known until the settings are read: a screen offers
+ * no bank yet, so none flashes up in a company that keeps none. True for a user who may not read them.
+ */
+export function useTillBanking(): boolean | undefined {
+  const { data, isLoading } = usePosSettings();
+  return data ? data.tillBanking !== false : isLoading ? undefined : true;
+}
+
 export function useUpdatePosSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { posMode?: string; sharedDrawer?: boolean; connectionMode?: 'offline' | 'online'; showClosingAmounts?: boolean } & PosNavVisibility) =>
+    mutationFn: async (data: { posMode?: string; sharedDrawer?: boolean; tillBanking?: boolean; connectionMode?: 'offline' | 'online'; showClosingAmounts?: boolean } & PosNavVisibility) =>
       (await api.patch('/pos/settings', data)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-settings'] }),
   });

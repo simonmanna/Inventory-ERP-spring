@@ -46,9 +46,12 @@ public class CashSessionCurrencies {
 
     private record Drawer(String currency, String accountId, boolean offered, boolean single, int decimals) {}
 
-    /** The figures of {@link #block} that give away what a drawer should hold (hidden from a blind close). */
-    static final List<String> BLIND_KEYS = List.of("openingFloat", "cashCollected", "changeGiven", "cashRefunds",
-            "payInsTotal", "payOutsTotal", "adjustments", "expectedCash", "ledgerBalance", "carryingValue");
+    /**
+     * The figures of {@link #block} that give away what a drawer should hold (hidden from a blind close). What it
+     * opened with is not one of them, as on the company's own drawer: the cashier counted it in.
+     */
+    static final List<String> BLIND_KEYS = List.of("cashCollected", "changeGiven", "cashRefunds", "payInsTotal",
+            "payOutsTotal", "adjustments", "expectedCash", "ledgerBalance", "carryingValue");
 
     /** The kinds of movement that are the shift's takings: with their amounts the cash in the drawer can be added up. */
     private static final Set<String> TAKINGS = Set.of("sale", "refund", "change");
@@ -344,6 +347,58 @@ public class CashSessionCurrencies {
             m.put("ledgerBalance", plain(held.foreign()));
             m.put("carryingValue", plain(held.base()));
         }
+        return out;
+    }
+
+    /**
+     * What a drawer of another currency began a shift with, took, gave and was counted at, in its currency. Sales are
+     * less the change given, as in the figures of the company's own drawer.
+     */
+    public record Figures(String currency, int decimals, BigDecimal opening, BigDecimal sales, BigDecimal payIns,
+            BigDecimal payOuts, BigDecimal refunds, BigDecimal banked, BigDecimal adjustments,
+            BigDecimal closingExpected, BigDecimal counted, BigDecimal difference) {
+
+        /** What the movements say the drawer holds. */
+        public BigDecimal expected() {
+            return opening.add(sales).add(payIns).add(adjustments).subtract(payOuts).subtract(refunds)
+                    .subtract(banked);
+        }
+    }
+
+    /** {@link Figures} of several shifts, by shift; one without a drawer in another currency is not in the answer. */
+    public Map<String, List<Figures>> figures(String organizationId, List<String> sessionIds) {
+        Map<String, List<Figures>> out = new LinkedHashMap<>();
+        if (sessionIds.isEmpty()) {
+            return out;
+        }
+        jdbc.sql("""
+                SELECT c."cashSessionId", c."currencyCode", cur."decimalPlaces", c."openingFloat", m.*,
+                       c."closingExpected", c."closingCounted", c."closingDifference"
+                FROM "CashSessionCurrency" c JOIN "Currency" cur ON cur.code = c."currencyCode"
+                LEFT JOIN "PosTillCurrency" t ON t."organizationId" = c."organizationId"
+                     AND t."currencyCode" = c."currencyCode"
+                CROSS JOIN LATERAL (
+                    SELECT coalesce(sum(x.amount) FILTER (WHERE x.kind = 'sale'), 0)
+                               - coalesce(sum(x.amount) FILTER (WHERE x.kind = 'change'), 0) AS sales,
+                           coalesce(sum(x.amount) FILTER (WHERE x.kind = 'pay_in'), 0) AS "payIns",
+                           coalesce(sum(x.amount) FILTER (WHERE x.kind = 'pay_out' AND NOT x.bank), 0) AS "payOuts",
+                           coalesce(sum(x.amount) FILTER (WHERE x.kind = 'refund'), 0) AS refunds,
+                           coalesce(sum(x.amount) FILTER (WHERE x.kind = 'pay_out' AND x.bank), 0) AS banked,
+                           coalesce(sum(x.amount) FILTER (WHERE x.kind = 'adjustment'), 0) AS adjustments
+                    FROM (SELECT v."movementType" AS kind, v.amount,
+                                 starts_with(coalesce(v.reason, ''), 'Bank deposit:') AS bank
+                          FROM "CashCurrencyMovement" v WHERE v."organizationId" = c."organizationId"
+                          AND v."cashSessionId" = c."cashSessionId" AND v."currencyCode" = c."currencyCode") x) m
+                WHERE c."organizationId" = :org AND c."cashSessionId" IN (:shifts)
+                ORDER BY coalesce(t."sortOrder", 0), c."currencyCode\"""")
+                .param("org", organizationId).param("shifts", sessionIds)
+                .query((rs, n) -> out.computeIfAbsent(rs.getString("cashSessionId"), k -> new ArrayList<>())
+                        .add(new Figures(rs.getString("currencyCode"), rs.getInt("decimalPlaces"),
+                                rs.getBigDecimal("openingFloat"), rs.getBigDecimal("sales"),
+                                rs.getBigDecimal("payIns"), rs.getBigDecimal("payOuts"), rs.getBigDecimal("refunds"),
+                                rs.getBigDecimal("banked"), rs.getBigDecimal("adjustments"),
+                                rs.getBigDecimal("closingExpected"), rs.getBigDecimal("closingCounted"),
+                                rs.getBigDecimal("closingDifference")))).list();
         return out;
     }
 
