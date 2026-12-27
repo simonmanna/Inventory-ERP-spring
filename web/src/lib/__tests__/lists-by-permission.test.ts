@@ -16,6 +16,7 @@ import { useCurrencies, useJournalEntry } from '@/features/accounting/api';
 import { useBranchChoices, useDepartmentChoices } from '@/features/approval-controls/api';
 import { useTaskAssignees, useTaskBranches } from '@/features/tasks/api';
 import { useUomCode, useUoms } from '@/features/uom/api';
+import { api } from '@/lib/api';
 
 /** Would a page that uses this list ask the server for it? */
 function asks(list: () => { fetchStatus: string }, ...rights: string[]): boolean {
@@ -43,6 +44,20 @@ describe('a list is asked for only by those who may read it', () => {
   ])('%s', (_name, list, right) => {
     expect(asks(list as () => { fetchStatus: string }, right)).toBe(true);
     expect(asks(list as () => { fetchStatus: string }, 'purchase_order:read')).toBe(false);
+  });
+
+  it('the departments the server sends fill the list', async () => {
+    held.clear();
+    held.add('hr:read');
+    vi.mocked(api.get).mockResolvedValue({ data: { rows: [{ id: 'd1', name: 'Sales' }], total: 1 } });
+    const client = new QueryClient();
+    const Page = () => {
+      useDepartmentChoices();
+      return null;
+    };
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Page)));
+    const list = client.getQueryCache().find({ queryKey: ['approval-controls', 'departments'] })!;
+    expect(await list.fetch()).toEqual([{ id: 'd1', name: 'Sales' }]);
   });
 
   it('a line without its unit stays readable', () => {

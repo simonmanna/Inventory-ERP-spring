@@ -26,10 +26,8 @@ export function useDepartmentChoices() {
     queryKey: ['approval-controls', 'departments'],
     enabled: canRead,
     retry: false,
-    queryFn: async () => {
-      const body = (await api.get('/hr/departments')).data;
-      return Array.isArray(body) ? body : body.data ?? [];
-    },
+    // unlike the branches, the HR lists come as `rows`
+    queryFn: async () => (await api.get('/hr/departments', { params: { take: 200 } })).data.rows ?? [],
   });
 }
 
