@@ -202,7 +202,7 @@ class SetupViewModel @Inject constructor(
                 registerDao.upsertAll(
                     listOf(CashRegisterEntity(id = UUID.randomUUID().toString(), code = "REG1", name = "Main register")),
                 )
-                config.businessName = businessName.trim().ifBlank { "POS CAFE" }
+                config.businessName = businessName.trim().ifBlank { DeviceConfig.APP_NAME }
                 config.prefix = prefix.trim().ifBlank { "R1" }
                 config.standalone = true
                 config.markRevoked(false)

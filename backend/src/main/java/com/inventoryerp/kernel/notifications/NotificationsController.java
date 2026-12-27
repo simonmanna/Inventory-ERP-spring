@@ -1,6 +1,7 @@
 package com.inventoryerp.kernel.notifications;
 
 import com.inventoryerp.kernel.security.AuthUser;
+import com.inventoryerp.shared.Brand;
 import com.inventoryerp.shared.validation.OneOf;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -86,6 +87,6 @@ public class NotificationsController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> test(AuthUser user) {
         return notifications.send(new NotificationsService.SendInput(user.organizationId(), user.sub(), "in_app",
-                "general", "Hello from ERP", "This is a test notification.", null));
+                "general", "Hello from " + Brand.APP_NAME, "This is a test notification.", null));
     }
 }

@@ -1,6 +1,6 @@
 # license-server — the licence authority
 
-The central service that issues, renews and revokes licences for Inventory ERP.
+The central service that issues, renews and revokes licences for AXEN ERP.
 See [ADR-S002](../docs/adr/ADR-S002-licensing.md) for why it exists and
 [docs/spec/licensing.md](../docs/spec/licensing.md) for the full design.
 

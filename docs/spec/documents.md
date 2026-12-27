@@ -57,6 +57,9 @@ document lifecycle events.
 
 ## Deviations
 
+Owner's request of 2026-12-27: the templates and `{{companyName}}` say `AXEN ERP` where Nest says `POS-CAFE`
+(`tools/dms-registry/export.mjs` puts the name in). The seal of a document covers its data, not this text.
+
 Owner-approved 2026-11-27:
 
 1. **A4 PDF rendering** (`GET /:id/preview?format=a4`, `POST /:id/print`): Nest drives the system Chrome

@@ -6,6 +6,10 @@ You are building **Inventory-ERP-spring**: a production-ready rebuild of the POS
 
 This file is the entry point. Read it fully, then read the docs it links before writing code.
 
+**Product name (owner, 2026-12-27):** people see **AXEN ERP** (the ERP, the POS and the app) and **AXEN** (the system as
+a whole). In code use `shared/Brand.java`, `web/src/lib/brand.ts` and `DeviceConfig.APP_NAME`. The repository, packages,
+application ids, metric names, storage keys, cipher salts and the licence issuer keep their old names: never rename those.
+
 ---
 
 ## 1. The golden rule

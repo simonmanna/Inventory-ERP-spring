@@ -60,7 +60,7 @@ class BackupRepository @Inject constructor(
 
     fun fileName(now: Instant = Instant.now()): String {
         val slug = config.businessName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "pos" }
-        return "poscafe-$slug-${STAMP.format(now.atZone(ZoneId.systemDefault()))}.posbak"
+        return "axen-$slug-${STAMP.format(now.atZone(ZoneId.systemDefault()))}.posbak"
     }
 
     /** Write a backup to [target] (a SAF document the user picked or the auto-backup created). */
@@ -108,7 +108,7 @@ class BackupRepository @Inject constructor(
             arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
             null, null, null,
         )?.use { c -> while (c.moveToNext()) files += c.getString(0) to (c.getString(1) ?: "") }
-        files.filter { it.second.startsWith("poscafe-") && it.second.endsWith(".posbak") }
+        files.filter { isBackupFile(it.second) }
             .sortedByDescending { it.second.takeLast(20) }
             .drop(keep)
             .forEach { (id, _) -> DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, id)) }
@@ -278,5 +278,9 @@ class BackupRepository @Inject constructor(
         const val MIME = "application/octet-stream"
         private const val DB_NAME = "pos-cafe.db"
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
+
+        /** One of our backups. Those made before the app was renamed start with "poscafe-" and are tidied up as well. */
+        internal fun isBackupFile(name: String): Boolean =
+            (name.startsWith("axen-") || name.startsWith("poscafe-")) && name.endsWith(".posbak")
     }
 }

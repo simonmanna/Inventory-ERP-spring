@@ -93,7 +93,7 @@ class BackupServiceTest {
         Map<String, Object> pub = service.updateConfig(Map.of("frequency", "weekly", "weeklyConfig",
                 Map.of("days", List.of(1, 3), "time", "03:30")));
         assertThat(pub.get("frequency")).isEqualTo("weekly");
-        assertThat(pub.get("namingFormat")).isEqualTo("POS-CAFE_{TYPE}_{DATE}_{TIME}");
+        assertThat(pub.get("namingFormat")).isEqualTo("AXEN_{TYPE}_{DATE}_{TIME}");
         verify(settings).setServerWide(anyString(), any());
         assertThat(BackupService.resolveCronExpressions(service.getConfig()).stream().map(t -> t[1]).toList())
                 .containsExactly("30 3 * * 1", "30 3 * * 3");
@@ -271,7 +271,7 @@ class BackupServiceTest {
     @Test
     @DisplayName("file names follow the naming format; scratch database names are bounded and stamped")
     void naming() {
-        assertThat(service.buildFileName("FULL")).matches("POS-CAFE_FULL_\\d{4}-\\d{2}-\\d{2}_\\d{6}\\.dump");
+        assertThat(service.buildFileName("FULL")).matches("AXEN_FULL_\\d{4}-\\d{2}-\\d{2}_\\d{6}\\.dump");
         assertThat(service.buildFileName("CONFIG")).endsWith(".txt");
         assertThat(service.buildFileName("INCREMENTAL")).endsWith(".wal.txt");
         String name = BackupService.scratchDbName("Cafe-POS.v2" + "x".repeat(80), "restoretest");
