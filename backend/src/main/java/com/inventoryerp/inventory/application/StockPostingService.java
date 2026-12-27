@@ -317,16 +317,26 @@ public class StockPostingService {
     }
 
     /**
+     * Cash of another currency handed over for a purchase, and the company's own cash that came back into
+     * {@code changeAccountId} ({@code change}, zero when none did).
+     */
+    public record CashHanded(String currency, BigDecimal amount, String changeAccountId, BigDecimal change) {}
+
+    /**
      * Settle a purchase: Dr AP / Cr {@code funds} (from {@link #purchasePaymentAccount}). A foreign PO's payment tags its
      * AP line with the PO currency and the amount paid in it, so it settles the currency balance the receipt voucher
      * raised and FX revaluation sees it as paid (review 2026-11-15, G-1 / P-4). FX-3: the AP line relieves
      * {@code amount} (carrying value) and the functional funds pay {@code cashAmount} (payment-date value); the
      * difference is realised FX on the designated FX accounts and the rate is snapshotted on the entry.
+     *
+     * <p>Paid in cash of another currency ({@code handed}, else {@code null}; ADR-S106 section 21): {@code cashAmount}
+     * is what that cash was carried at, on a line with the amount handed over in its currency, and the change comes in
+     * on a line of its own. What was settled and what came back, less the carrying value, is realised FX.
      */
     public Map<String, Object> postPurchasePayment(String funds, String partnerId, BigDecimal amount,
             String method, Instant date, String sourceType, String sourceId, String description, String postingKey,
             String currencyCode, BigDecimal foreignAmount, BigDecimal cashAmount,
-            com.inventoryerp.accounting.application.CurrencyService.Resolution rate) {
+            com.inventoryerp.accounting.application.CurrencyService.Resolution rate, CashHanded handed) {
         if (amount.signum() <= 0) {
             return null;
         }
@@ -337,8 +347,17 @@ public class StockPostingService {
         if (currencyCode != null && foreignAmount != null && foreignAmount.compareTo(amount) != 0) {
             ap = ap.inCurrency(currencyCode, JsNumbers.dec(foreignAmount));
         }
+        Line out = Line.credit(funds, JsNumbers.dec(cashAmount), label);
         BigDecimal fx = amount.subtract(cashAmount);
-        List<Line> lines = new java.util.ArrayList<>(List.of(ap, Line.credit(funds, JsNumbers.dec(cashAmount), label)));
+        List<Line> lines = new java.util.ArrayList<>(List.of(ap));
+        if (handed != null) {
+            out = out.inCurrency(handed.currency(), JsNumbers.dec(handed.amount()));
+            fx = fx.add(handed.change());
+            if (handed.change().signum() > 0) {
+                lines.add(Line.debit(handed.changeAccountId(), JsNumbers.dec(handed.change()), "Change · " + label));
+            }
+        }
+        lines.add(out);
         String fxLabel = "Realised FX · " + label;
         if (fx.signum() > 0) {
             lines.add(Line.credit(determination.mapped("fx_gain"), JsNumbers.dec(fx), fxLabel));

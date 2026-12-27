@@ -102,6 +102,12 @@ same points as Nest. No subscribers in this module.
     not deducted from `toPay`; the order page deducts it.
   - Unchanged: the payable is raised at the receipt, not at the bill (OD-5), and a supplier bill takes over what was
     paid on its order (ACR-2). `paymentStatus` counts payments made on the order, not those made on its bill.
+  - **Cash in another currency (2026-12-27, V887_8, pending owner review).** A cash payment can leave the drawer of
+    another currency of the register's open shift: `tenderCurrency`, `tenderAmount` and `changeAmount` on the pay route,
+    `GET /procurement/purchase-orders/payment-currencies?cashRegisterId=` for the Pay screen, and `tenderCurrencyId`,
+    `tenderAmount`, `tenderRate`, `changeAmount` on the payments of `GET /procurement/purchase-orders/:id`. The rules are
+    in [ADR-S106](../adr/ADR-S106-pos-multi-currency-tender.md), section 21. A request without these fields does what it
+    did. Tests: `PosTillSupplierPaymentIT`, `cash-in-currency.test.ts`.
   - A further method needs its value in `PayPORequest`, in the CHECK of `PurchasePayment.method`, in `TenderAccount`
     and a label in `po-ui.tsx`. The order and its payment type stay as they are.
   - Tests: `PurchasePaymentTimingIT` (the list: `listFollowsTheBill` and the three after it),

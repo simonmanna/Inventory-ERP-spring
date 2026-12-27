@@ -122,14 +122,16 @@ public class CashSessionCurrencies {
     private final AccountDeterminationService determination;
     private final TillRateService rates;
     private final TillCurrencySwitch gate;
+    private final CurrencyService currencies;
 
     public CashSessionCurrencies(JdbcClient jdbc, PostingService posting, AccountDeterminationService determination,
-            TillRateService rates, TillCurrencySwitch gate) {
+            TillRateService rates, TillCurrencySwitch gate, CurrencyService currencies) {
         this.jdbc = jdbc;
         this.posting = posting;
         this.determination = determination;
         this.rates = rates;
         this.gate = gate;
+        this.currencies = currencies;
     }
 
     // ------------------------------------------------------------------ before a shift
@@ -604,6 +606,72 @@ public class CashSessionCurrencies {
         return movementRow(movementId);
     }
 
+    /** Cash of another currency that leaves a shift's drawer; {@code value} is what it was carried at in the books. */
+    public record PayOut(String currency, String accountId, BigDecimal amount, BigDecimal value) {}
+
+    /**
+     * What {@code amount} of {@code currencyIn} takes out of the shift's drawer when it pays a document whose journal
+     * entry another module posts: the drawer's account, locked, and what the cash is carried at. Refused when the
+     * drawer holds less; the refusal does not say how much it holds. Nothing is written ({@link #recordPayOut} does).
+     */
+    PayOut planPayOut(Map<String, Object> session, String currencyIn, BigDecimal amount) {
+        String org = org();
+        String currency = code(currencyIn);
+        Drawer drawer = sessionDrawer(org, session, currency);
+        assertAmount(drawer, amount, "payment");
+        TreasuryGuards.lockAccounts(jdbc, org, List.of(drawer.accountId()));
+        if (amount.compareTo(expected((String) session.get("id"), currency)) > 0) {
+            throw ApiException.badRequest("The " + currency + " drawer does not contain enough cash for this payment");
+        }
+        ForeignCash.Balance held = ForeignCash.balance(jdbc, org, drawer.accountId(), currency);
+        return new PayOut(currency, drawer.accountId(), amount, ForeignCash.relieve(held, amount,
+                carryingOrBuy(org, held, currency, Instant.now())));
+    }
+
+    /** The movement of a {@link #planPayOut planned} pay-out, once its journal entry is posted. */
+    void recordPayOut(String sessionId, PayOut out, String reason, String journalEntryId) {
+        CashCurrencyMovements.record(jdbc, new CashCurrencyMovements.Movement(sessionId, out.currency(),
+                out.accountId(), "pay_out", out.amount(), out.value(), null, journalEntryId, reason, null));
+    }
+
+    /**
+     * The rate at which the shop gives {@code currency} out now, company currency per 1 unit, or {@code null} when it
+     * has none: the rate for giving change, which is the only rate where a company uses one for both directions.
+     */
+    BigDecimal givingRate(String currency) {
+        TillRateService.Pair pair = rates.inForce(currency, Instant.now(), single(org(), currency));
+        return pair == null ? null : pair.sell().rate();
+    }
+
+    /**
+     * The rate at which {@code out} pays {@code value} of the company's currency. It is the till rate for giving cash
+     * out when that comes to the same value, to the smallest coin. Any other is one the two sides agreed on: the
+     * company's policy for outgoing payments has to allow it, and it may be no further from the till rate (without one:
+     * from what the cash cost) than a new till rate may be without being confirmed. Further off is most often a typing
+     * error.
+     */
+    CurrencyService.Resolution payOutRate(PayOut out, BigDecimal value, Instant at) {
+        String base = posting.baseCurrency();
+        BigDecimal till = givingRate(out.currency());
+        BigDecimal coin = BigDecimal.ONE.movePointLeft(scale(base));
+        if (till != null && TillTenderService.valueAt(out.amount(), till, scale(base)).subtract(value).abs()
+                .compareTo(coin) < 0) {
+            return new CurrencyService.Resolution(out.currency(), base, till, "table", at,
+                    single(org(), out.currency()) ? TillRateService.BUY : TillRateService.SELL, TillRateService.CONTEXT,
+                    null, null);
+        }
+        BigDecimal rate = value.divide(out.amount(), 8, RoundingMode.HALF_UP);
+        BigDecimal usual = till != null ? till : out.value().divide(out.amount(), 8, RoundingMode.HALF_UP);
+        BigDecimal limit = rates.largeChangePct();
+        if (rate.subtract(usual).abs().multiply(BigDecimal.valueOf(100)).compareTo(usual.multiply(limit)) > 0) {
+            throw ApiException.badRequest("These amounts make 1 " + out.currency() + " " + plain(rate) + " " + base
+                    + ", more than " + plain(limit) + "% away from " + (till != null ? "the till rate"
+                            : "what the " + out.currency() + " in the drawer cost") + " (" + plain(usual)
+                    + "). Check the amounts. If the rate has moved, enter the new till rate first");
+        }
+        return currencies.resolveStated(out.currency(), base, rate, at, "payment_out");
+    }
+
     /** One movement of a drawer of another currency, as the API returns it. */
     public Map<String, Object> movementRow(String id) {
         return jdbc.sql("SELECT * FROM \"CashCurrencyMovement\" WHERE id = ? AND \"organizationId\" = ?")
@@ -750,11 +818,15 @@ public class CashSessionCurrencies {
                 .update();
     }
 
-    private TillRateService.InForce buyRate(String org, String currency, Instant at) {
-        boolean single = jdbc.sql("SELECT coalesce((SELECT \"rateMode\" = 'single' FROM \"PosTillCurrency\" WHERE"
+    /** Whether the company uses one till rate for both directions of {@code currency}. */
+    private boolean single(String org, String currency) {
+        return jdbc.sql("SELECT coalesce((SELECT \"rateMode\" = 'single' FROM \"PosTillCurrency\" WHERE"
                 + " \"organizationId\" = ? AND \"currencyCode\" = ?), false)").params(org, currency)
                 .query(Boolean.class).single();
-        TillRateService.Pair pair = rates.inForce(currency, at, single);
+    }
+
+    private TillRateService.InForce buyRate(String org, String currency, Instant at) {
+        TillRateService.Pair pair = rates.inForce(currency, at, single(org, currency));
         if (pair == null) {
             throw ApiException.badRequest(currency + " has no approved till rate to value this cash at");
         }
@@ -766,10 +838,7 @@ public class CashSessionCurrencies {
         if (held.carryingRate() != null) {
             return held.carryingRate();
         }
-        boolean single = jdbc.sql("SELECT coalesce((SELECT \"rateMode\" = 'single' FROM \"PosTillCurrency\" WHERE"
-                + " \"organizationId\" = ? AND \"currencyCode\" = ?), false)").params(org, currency)
-                .query(Boolean.class).single();
-        TillRateService.Pair pair = rates.inForce(currency, at, single);
+        TillRateService.Pair pair = rates.inForce(currency, at, single(org, currency));
         if (pair == null) {
             throw ApiException.badRequest(currency + " has no approved till rate to value this cash at");
         }
@@ -821,7 +890,7 @@ public class CashSessionCurrencies {
         return value.setScale(scale(currency), RoundingMode.HALF_UP);
     }
 
-    private int scale(String currency) {
+    int scale(String currency) {
         Integer dp = jdbc.sql("SELECT \"decimalPlaces\" FROM \"Currency\" WHERE upper(code) = upper(?)").param(currency)
                 .query(Integer.class).optional().orElse(null);
         return dp == null ? 2 : dp;
