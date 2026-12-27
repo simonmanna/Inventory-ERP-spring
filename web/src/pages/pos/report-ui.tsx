@@ -2,22 +2,20 @@
 import React, { Suspense } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { orgCur } from '@/features/pos/currency';
 import type { ReportSeries } from '@/features/sales/report-center-api';
-import { currencyDecimals } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { converted, convertedTo, moneyText, reportCur } from './report-currency';
 
 const LazyChart = React.lazy(() => import('@/pages/sales/reports/ReportChart').then((m) => ({ default: m.ReportChart })));
 
-/** Money for display, with the decimals its currency has. Kept as a function so a currency switch re-reads the org. */
-export const fmt = (n: number | string | null | undefined) => {
-  const digits = currencyDecimals(orgCur());
-  const shown = Number(Number(n || 0).toFixed(digits)) || 0; // `|| 0`: never "-0"
-  return `${orgCur()} ${shown.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
-};
+/** Money of the company for display, in the currency of the report and with the decimals that has. */
+export const fmt = (n: number | string | null | undefined) => moneyText(converted(n), reportCur(), convertedTo()?.decimals);
 
-/** Plain 2-dp number for CSV — no currency prefix, no thousands separators. */
-export const num = (n: number | string | null | undefined) => Number(n || 0).toFixed(2);
+/** Money for CSV, in the currency of the report: a plain 2-dp number, no currency prefix, no thousands separators. */
+export const num = (n: number | string | null | undefined) => converted(n).toFixed(2);
+
+/** A quantity for CSV. */
+export const qtyNum = (n: number | string | null | undefined) => Number(n || 0).toFixed(2);
 
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'accent';
 
@@ -57,7 +55,8 @@ export const ReportChartCard: React.FC<{
     <h3>{title}</h3>
     {note ? <p className="mb-2 text-sm text-muted-foreground">{note}</p> : null}
     <Suspense fallback={<Skeleton style={{ height }} />}>
-      <LazyChart spec={{ kind, x: 'label', series, stacked: false }} rows={rows} height={height}
+      <LazyChart spec={{ kind, x: 'label', series, stacked: false }} height={height}
+        rows={convertedTo() ? rows.map((r) => ({ ...r, ...Object.fromEntries(series.map((s) => [s.key, converted(r[s.key] as number)])) })) : rows}
         columns={series.map((s) => ({ key: s.key, label: s.label, type: 'money' as const }))} />
     </Suspense>
   </section>

@@ -7,6 +7,7 @@ import com.inventoryerp.pos.application.PosControlReportsService;
 import com.inventoryerp.pos.application.PosReportsService;
 import com.inventoryerp.pos.application.PosReportsService.Filters;
 import com.inventoryerp.pos.application.PosSql;
+import com.inventoryerp.pos.application.ReportCurrencies;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,12 +24,14 @@ public class PosReportsController {
     private final PosReportsService svc;
     private final TillCurrencyReconciliation currencyReconciliation;
     private final PosControlReportsService controls;
+    private final ReportCurrencies currencies;
 
     public PosReportsController(PosReportsService svc, TillCurrencyReconciliation currencyReconciliation,
-            PosControlReportsService controls) {
+            PosControlReportsService controls, ReportCurrencies currencies) {
         this.svc = svc;
         this.currencyReconciliation = currencyReconciliation;
         this.controls = controls;
+        this.currencies = currencies;
     }
 
     /** {@code opt}: trimmed, or {@code null} when blank. */
@@ -52,6 +55,13 @@ public class PosReportsController {
     public Map<String, Object> currencyReconciliation(@RequestParam(required = false) String cashRegisterId,
             @RequestParam(required = false) Integer days) {
         return currencyReconciliation.report(opt(cashRegisterId), days);
+    }
+
+    /** Spring-only: the currencies the reports can be read in, with the rate of the report's last day. */
+    @GetMapping("/currencies")
+    @RequirePermissions(Permissions.POS__REPORTS)
+    public Map<String, Object> currencies(@RequestParam(required = false) String toDate) {
+        return currencies.list(toDate);
     }
 
     /**

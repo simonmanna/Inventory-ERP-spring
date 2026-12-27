@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { dateAs } from '@/lib/format';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCanViewReport } from '@/features/reports/access-api';
 
@@ -28,7 +29,7 @@ import {
   useXReport, useZReport, useSalesByHour, useTopItems, useOpenSession, useSalesSummary,
   useSoldItems, useSalesReport, useOrderReport, useCashierReport, useCashierShiftSummary,
   useWaiterReport, useItemsByGroup, useItemsByServer, useItemSales, useReportFilterOptions, useOpenTills,
-  useBelowCostSales, useShiftHandovers, useCurrencyTakings, useCurrencyCheck,
+  useBelowCostSales, useShiftHandovers, useCurrencyTakings, useCurrencyCheck, useReportCurrencies,
 } from './api';
 import type {
   XReport as XReportType, SalesSummaryReport, SoldItem, SalesReportRow, OrderReportRow,
@@ -41,9 +42,10 @@ import ReportFilterBar, { emptyFilters, scopedFilters } from './ReportFilterBar'
 import type { ReportFilterField, ReportFilterState } from './ReportFilterBar';
 import ReportTable, { ShopReports } from './ReportTable';
 import type { ReportColumn } from './ReportTable';
-import { fmt, num, ReportCard, ReportChartCard, ReportSkeleton } from './report-ui';
+import { fmt, num, qtyNum, ReportCard, ReportChartCard, ReportSkeleton } from './report-ui';
 import ProfitLossReport, { useProfitLoss } from './ProfitLossReport';
-import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise } from './report-utils';
+import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise, todayIso } from './report-utils';
+import { rateLine, showReportsIn } from './report-currency';
 import './pos-pro.css';
 import { ccyAmount, rateText } from '@/features/pos/till-currency';
 import type { ReconCurrency } from '@/features/pos/session-reconciliation';
@@ -261,6 +263,22 @@ const ReportsPage: React.FC = () => {
   /* Nothing has come back yet: say so, instead of a report full of zeros that reads like a day without sales. */
   const waiting = isDateTab && current?.data === undefined;
 
+  /* The currency to read the report in, in the address like the report itself. The one about other currencies has none:
+   * its amounts are in their own. */
+  const lastDay = tab === 'x' ? todayIso() : fromDate > toDate ? fromDate : toDate;
+  const choice = useReportCurrencies(lastDay, permitted && tab !== 'currencies');
+  const wantedCurrency = tab === 'currencies' ? null : params.get('currency');
+  const shownIn = choice.data?.currencies.find((c) => c.code === wantedCurrency) ?? null;
+  const base = choice.data?.baseCurrency ?? '';
+  /** The rate is on its way: amounts in another currency than the one asked for would only confuse. */
+  const waitingForRate = !!wantedCurrency && choice.isLoading;
+  const setCurrency = (code: string) => setParams((p) => {
+    const next = new URLSearchParams(p);
+    if (code) next.set('currency', code); else next.delete('currency');
+    return next;
+  }, { replace: true });
+  showReportsIn(shownIn);
+
 
   return (
     <div className="pos-reports-shell">
@@ -277,7 +295,18 @@ const ReportsPage: React.FC = () => {
             </div>
           </div>
         </div>
-        <div className="flex gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-2 no-print">
+          {tab !== 'currencies' && choice.data && choice.data.currencies.length > 0 ? (
+            <label className="flex h-9 items-center gap-2 rounded-md border bg-card ps-3 text-sm shadow-sm focus-within:ring-2 focus-within:ring-ring">
+              <Coins className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <span className="whitespace-nowrap text-muted-foreground">{tx('Show in')}</span>
+              <select data-testid="report-currency" value={shownIn?.code ?? ''} onChange={(e) => setCurrency(e.target.value)}
+                className="h-full rounded-e-md bg-card pe-2 font-semibold focus:outline-none">
+                <option value="">{base}</option>
+                {choice.data.currencies.map((c) => <option key={c.code} value={c.code} title={c.name}>{c.code}</option>)}
+              </select>
+            </label>
+          ) : null}
           {tab === 'x' && (
             <Button variant="outline" onClick={() => { void openTills.refetch(); if (xShift) void x.refetch(); }}>
               <RefreshCw className="h-4 w-4 me-1" /> {tx('Refresh')}
@@ -353,8 +382,24 @@ const ReportsPage: React.FC = () => {
             </div>
           ) : null}
 
-          <ShopReports.Provider value={shop}>
-          {waiting ? (
+          {shownIn ? (
+            <p className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-200" data-testid="report-rate">
+              <Coins className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                <b>{tx('Amounts in {{ccy}}', { ccy: shownIn.code })}</b> — <bdi>{rateLine(shownIn, base)}</bdi>.{' '}
+                {shownIn.current ? tx('There was no rate yet on {{day}}, so the rate of today is used.', { day: fmtDay(lastDay) })
+                  : tx('This is the rate of {{day}}, used for the whole report.', { day: fmtDay(lastDay) })}{' '}
+                {tx('The books stay in {{ccy}}.', { ccy: base })}
+              </span>
+            </p>
+          ) : wantedCurrency && !choice.isLoading && wantedCurrency !== base ? (
+            <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" role="status">
+              {tx('There is no rate for {{ccy}}, so the amounts are in the currency of the company.', { ccy: wantedCurrency })}
+            </p>
+          ) : null}
+
+          <ShopReports.Provider value={shop} key={shownIn ? `${shownIn.code} ${shownIn.rate}` : ''}>
+          {waiting || waitingForRate ? (
             (current as any)?.error ? null : (
               <ReportSkeleton label={tx('Loading the report…')} />
             )
@@ -415,6 +460,7 @@ const ReportsPage: React.FC = () => {
 /* ============== shared bits ============== */
 
 type Range = { fromDate: string; toDate: string };
+const fmtDay = (iso: string) => dateAs(iso, { day: 'numeric', month: 'short', year: 'numeric' });
 const suffix = (r: Range) => `${r.fromDate}-${r.toDate}`;
 const heading = (label: string, r: Range) => `${label} — ${r.fromDate} → ${r.toDate}`;
 
@@ -1182,7 +1228,7 @@ const WaiterReportView: React.FC<{ rows: WaiterReportRow[]; loading: boolean; ra
           { key: 'item', header: tx('Item'), sort: (r) => r.item, cell: (r) => <span className="font-semibold">{r.item}</span>, text: (r) => r.item },
           {
             key: 'qty', header: tx('Qty'), align: 'right', sort: (r) => Number(r.quantity),
-            cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => num(r.quantity),
+            cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => qtyNum(r.quantity),
             footer: (rs) => <span className="font-mono">{qty(sumMoney(rs, (r) => r.quantity))}</span>,
           },
           { key: 'unit', header: tx('Unit Price'), align: 'right', sort: (r) => Number(r.unitPrice), cell: (r) => money(r.unitPrice), text: (r) => num(r.unitPrice), pdf: (r) => fmt(r.unitPrice) },
@@ -1231,7 +1277,7 @@ const ItemSalesView: React.FC<{
           { key: 'category', header: tx('Category'), sort: (r) => r.categoryName, cell: (r) => <span className="text-sm text-muted-foreground">{r.categoryName}</span>, text: (r) => r.categoryName },
           {
             key: 'qty', header: tx('Qty Sold'), align: 'right', sort: (r) => Number(r.quantity),
-            cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => num(r.quantity),
+            cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => qtyNum(r.quantity),
             footer: (rs) => <span className="font-mono">{qty(sumMoney(rs, (r) => r.quantity))}</span>,
           },
           { key: 'unit', header: tx('Unit Price'), align: 'right', sort: (r) => Number(r.unitPrice), cell: (r) => money(r.unitPrice), text: (r) => num(r.unitPrice), pdf: (r) => fmt(r.unitPrice), footer: () => <span className="text-muted-foreground">—</span> },
@@ -1273,7 +1319,7 @@ const ItemsByGroupView: React.FC<{ rows: ItemsByGroupRow[]; loading: boolean; ra
           },
           {
             key: 'qty', header: tx('Total Quantity'), align: 'right', sort: (r) => Number(r.totalQuantity),
-            cell: (r) => <span className="font-mono">{qty(r.totalQuantity)}</span>, text: (r) => num(r.totalQuantity),
+            cell: (r) => <span className="font-mono">{qty(r.totalQuantity)}</span>, text: (r) => qtyNum(r.totalQuantity),
             footer: (rs) => <span className="font-mono">{qty(sumMoney(rs, (r) => r.totalQuantity))}</span>,
           },
           { key: 'total', header: tx('Total Amount'), align: 'right', sort: (r) => Number(r.totalAmount), cell: (r) => moneyBold(r.totalAmount), text: (r) => num(r.totalAmount), pdf: (r) => fmt(r.totalAmount), footer: totalOf((r: ItemsByGroupRow) => r.totalAmount) },
@@ -1371,7 +1417,7 @@ export const ItemsReportView: React.FC<{ items: SoldItem[]; loading: boolean; ra
           { key: 'disc', header: tx('Discount %'), align: 'right', sort: (i) => Number(i.discountPercent), cell: (i) => <span className="font-mono">{Number(i.discountPercent).toFixed(2)}%</span>, text: (i) => `${Number(i.discountPercent).toFixed(2)}%` },
           {
             key: 'qty', header: tx('Qty'), align: 'right', sort: (i) => Number(i.quantity),
-            cell: (i) => <span className="font-mono">{qty(i.quantity)}</span>, text: (i) => num(i.quantity),
+            cell: (i) => <span className="font-mono">{qty(i.quantity)}</span>, text: (i) => qtyNum(i.quantity),
             footer: (rs) => <span className="font-mono">{qty(sumMoney(rs, (i) => i.quantity))}</span>,
           },
           { key: 'total', header: tx('Total Amount'), align: 'right', sort: (i) => Number(i.totalAmount), cell: (i) => moneyBold(i.totalAmount), text: (i) => num(i.totalAmount), pdf: (i) => fmt(i.totalAmount), footer: totalOf((i: SoldItem) => i.totalAmount) },
@@ -1469,7 +1515,7 @@ const ItemsByServerView: React.FC<{
           { key: 'category', header: tx('Category'), sort: (r) => r.categoryName ?? '', cell: (r) => <span className="text-sm text-muted-foreground">{r.categoryName ?? '—'}</span>, text: (r) => r.categoryName ?? '—' },
           {
             key: 'qty', header: tx('Qty'), align: 'right', sort: (r) => Number(r.quantity),
-            cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => num(r.quantity),
+            cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => qtyNum(r.quantity),
             footer: (rs) => <span className="font-mono">{qty(sumMoney(rs, (r) => r.quantity))}</span>,
           },
           { key: 'discount', header: tx('Discount'), align: 'right', sort: (r) => Number(r.discountAmount), cell: (r) => money(r.discountAmount), text: (r) => num(r.discountAmount), pdf: (r) => fmt(r.discountAmount), footer: totalOf((r: ItemsByServerRow) => r.discountAmount) },

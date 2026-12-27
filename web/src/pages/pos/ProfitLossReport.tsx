@@ -5,7 +5,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Banknote, Info, PackageOpen, PiggyBank, Receipt, TrendingDown, TrendingUp, TriangleAlert } from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import { orgCur } from '@/features/pos/currency';
+import { reportCur } from './report-currency';
 import { dateAs } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
@@ -164,7 +164,7 @@ const ProfitLossReport: React.FC<{ report?: TillProfitReport; range: Range; grou
           rowClass={(l) => (l.kind === 'sum' ? 'bg-muted/60 font-bold' : l.kind === 'result' ? 'border-t-2 border-foreground/30 bg-primary/10 text-base font-bold' : '')}
           columns={[
             {
-              key: 'line', header: tx('In {{currency}}', { currency: orgCur() }), text: (l) => l.label,
+              key: 'line', header: tx('In {{currency}}', { currency: reportCur() }), text: (l) => l.label,
               cell: (l) => <span className={cn(l.kind === 'detail' && 'ps-4 text-muted-foreground', l.amount === null && 'font-semibold')}>{l.label}</span>,
             },
             { key: 'amount', header: tx('Amount'), align: 'right', cell: (l) => (l.amount === null ? null : amount(l.amount)), text: (l) => (l.amount === null ? '' : num(l.amount)), pdf: (l) => (l.amount === null ? '' : fmt(l.amount)) },

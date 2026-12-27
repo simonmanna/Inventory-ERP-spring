@@ -806,3 +806,19 @@ export interface ReceiptLine {
   variantName?: string;
   modifiers?: Array<{ id: string; name: string; priceDelta: string }>;
 }
+
+/** A currency the reports can be read in. `rate`: units of the company's currency for 1 of this one. */
+export interface ReportCurrency {
+  code: string;
+  name: string;
+  decimals: number;
+  rate: string;
+  /** There was no rate yet when the report's last day ended: this is the one in force now. */
+  current: boolean;
+}
+
+/** `GET /pos/reports/currencies` */
+export interface ReportCurrencies {
+  baseCurrency: string;
+  currencies: ReportCurrency[];
+}

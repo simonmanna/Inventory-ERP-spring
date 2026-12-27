@@ -1711,3 +1711,8 @@ body:has(.pos-shell-pro) [data-sonner-toaster][data-y-position='top'] { top: 68p
 .pos-stock-ok { background: rgba(255, 255, 255, 0.92); color: #334155; }
 .pos-stock-low { background: #fef3c7; color: #92400e; }
 .pos-stock-out { background: #fee2e2; color: #b91c1c; }
+
+/* On a phone the title keeps the whole width, the currency and the print button go below it. */
+@media (max-width: 640px) {
+  .pos-reports-header { flex-direction: column; align-items: stretch; }
+}

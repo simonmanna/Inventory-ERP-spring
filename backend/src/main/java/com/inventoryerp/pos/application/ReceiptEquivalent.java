@@ -68,17 +68,26 @@ public class ReceiptEquivalent {
         if (!(chosen instanceof String code) || code.isBlank() || code.equals(base)) {
             return null;
         }
-        BigDecimal rate = tills.takingRate(code, at);
+        BigDecimal rate = rateOf(code, base, at);
         if (rate == null) {
-            CurrencyService.Policy p = currencies.policy("sales");
-            rate = currencies.findRate(code, base, at, p.rateType(), p.requireApprovedRate());
-        }
-        if (rate == null || rate.signum() <= 0) {
             return null;
         }
         int decimals = jdbc.sql("SELECT coalesce((SELECT \"decimalPlaces\" FROM \"Currency\" WHERE code = ?), 2)")
                 .param(code).query(Integer.class).single();
         return new Rate(code, rate, decimals);
+    }
+
+    /**
+     * Units of {@code base} for 1 {@code code} at {@code at}: the rate at which the tills take it, else the company's
+     * exchange rate for sales; {@code null} when there is none.
+     */
+    BigDecimal rateOf(String code, String base, Instant at) {
+        BigDecimal rate = tills.takingRate(code, at);
+        if (rate == null) {
+            CurrencyService.Policy p = currencies.policy("sales");
+            rate = currencies.findRate(code, base, at, p.rateType(), p.requireApprovedRate());
+        }
+        return rate == null || rate.signum() <= 0 ? null : rate;
     }
 
     /** What a till that prints by itself needs, kept on the device with the head and foot; {@code null}: print none. */
