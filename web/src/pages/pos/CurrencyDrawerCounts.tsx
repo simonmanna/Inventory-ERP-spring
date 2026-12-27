@@ -1,6 +1,7 @@
 /**
  * ADR-S106: the count of each drawer a till keeps in another currency, on the shift screens (open, close, handover).
- * One row per currency: the total, or a count note by note from the currency's own list of notes and coins.
+ * One row per currency: the total, or a count note by note from the currency's own list of notes and coins. An opening
+ * lists every drawer, the company's own too: they are stated side by side.
  */
 import React from 'react';
 import { Input } from '@/components/ui/input';
@@ -18,9 +19,11 @@ interface Props {
   stage: 'opening' | 'closing';
   /** Do not show what a drawer should hold, nor the difference (a blind count). */
   hideExpected?: boolean;
+  /** The cursor starts in the first box. */
+  autoFocus?: boolean;
 }
 
-export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange, stage, hideExpected = false }) => {
+export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange, stage, hideExpected = false, autoFocus = false }) => {
   if (drawers.length === 0) return null;
   const setTotal = (currency: string, text: string) => onChange({ ...value, totals: { ...value.totals, [currency]: text } });
   const togglePieces = (d: CurrencyDrawer) => {
@@ -36,14 +39,14 @@ export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3" data-testid="currency-drawers">
       <div>
-        <div className="text-sm font-bold text-slate-800">{tx('Other currencies in the drawer')}</div>
+        <div className="text-sm font-bold text-slate-800">{stage === 'opening' ? tx('Opening balance') : tx('Other currencies in the drawer')}</div>
         <p className="text-xs text-slate-500">
           {stage === 'opening'
-            ? tx('Count a currency only if you want to check it. A currency left empty opens with what its drawer holds.')
+            ? tx('Count the cash of each currency on its own. Each box starts with what the drawer should hold.')
             : tx('Count each currency on its own. It is never added to the cash in your own currency.')}
         </p>
       </div>
-      {drawers.map((d) => {
+      {drawers.map((d, i) => {
         const byPieces = !!value.pieces[d.currency];
         const counted = countedOf(d, value);
         const difference = hideExpected ? null : drawerDifference(d, value);
@@ -57,7 +60,7 @@ export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange
                 </span>
               ) : (
                 <Input
-                  type="number" min={0} inputMode="decimal" placeholder="0"
+                  type="number" min={0} inputMode="decimal" placeholder="0" autoFocus={autoFocus && i === 0}
                   className="flex-1 h-10 text-right font-mono text-lg font-bold"
                   aria-label={tx('{{ccy}} counted', { ccy: d.currency })}
                   value={value.totals[d.currency] ?? ''}

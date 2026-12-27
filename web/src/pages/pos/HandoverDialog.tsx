@@ -285,7 +285,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
 
         {trackedAccounts.length ? (
           <div className="space-y-2 rounded-lg border border-slate-200 p-3">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{tx('Wallet and bank balances')}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{posSettings?.tillBanking === false ? tx('Mobile money and card') : tx('Wallet and bank balances')}</p>
             {trackedAccounts.map((a) => (
               <div key={a.accountId} className="flex items-center gap-2">
                 <span className="flex-1 text-sm text-slate-700">{a.label}</span>

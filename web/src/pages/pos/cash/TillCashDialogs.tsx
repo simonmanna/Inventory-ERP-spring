@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { apiErrorMessage } from '@/lib/api-error';
 import { orgCur } from '@/features/pos/currency';
 import { cashAmountProblem, dropReason } from '@/features/pos/till-cash';
+import { useTillBanking } from '@/features/pos/api';
 import { tx } from '@/lib/i18n/tx';
 import { useDropTargets, useRecordBankDeposit, useRecordMovement, type DropTarget } from '../api';
 import type { MoreAction } from '../MoreActions';
@@ -229,11 +230,13 @@ type CashDialog = 'cash-in' | 'cash-out' | 'no-sale' | 'safe-drop' | 'bank-depos
 
 /**
  * The till's cash actions for the order panel's More dialog, with their dialogs. `basics` adds Cash In, Cash Out and
- * No sale (the cafe till had none; the retail till keeps its own three and takes only the two new ones).
+ * No sale (the cafe till had none; the retail till keeps its own three and takes only the two new ones). A company whose
+ * tills keep no bank (POS Settings) is not offered a bank deposit.
  */
 export function useTillCashActions(sessionId: string | undefined, opts: { onDone: () => void; basics?: boolean; offline?: boolean }) {
   const [openDialog, setOpenDialog] = useState<CashDialog>(null);
   const { onDone, basics = false, offline = false } = opts;
+  const banking = useTillBanking() !== false;
 
   const actions: MoreAction[] = !sessionId ? [] : [
     ...(basics ? [
@@ -244,9 +247,11 @@ export function useTillCashActions(sessionId: string | undefined, opts: { onDone
     { key: 'safe-drop', row: 'cash', icon: Vault, label: tx('Safe drop'), disabled: offline,
       title: offline ? tx('A safe drop needs a connection to the server.') : tx('Move drawer cash to the safe'),
       onClick: () => setOpenDialog('safe-drop') },
-    { key: 'bank-deposit', row: 'cash', icon: Landmark, label: tx('Bank deposit'), disabled: offline,
-      title: offline ? tx('A bank deposit needs a connection to the server.') : tx('Bank cash from the drawer'),
-      onClick: () => setOpenDialog('bank-deposit') },
+    ...(banking ? [
+      { key: 'bank-deposit', row: 'cash' as const, icon: Landmark, label: tx('Bank deposit'), disabled: offline,
+        title: offline ? tx('A bank deposit needs a connection to the server.') : tx('Bank cash from the drawer'),
+        onClick: () => setOpenDialog('bank-deposit') },
+    ] : []),
   ];
 
   const toggle = (which: CashDialog) => (o: boolean) => setOpenDialog(o ? which : null);

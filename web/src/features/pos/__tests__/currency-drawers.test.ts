@@ -172,8 +172,9 @@ describe('the counterpart of a cash movement', () => {
   ];
   const ids = (ccy: string) => counterpartsOf(accounts, ccy, 'UGX').map((a) => a.id);
 
-  it('the company\'s own drawer keeps the list it always had', () => {
-    expect(ids('')).toEqual(['usd-safe', 'ssp-safe', 'petty', 'bank', 'expense']);
+  it('the company\'s own drawer moves against every account that is not held in another currency', () => {
+    expect(ids('')).toEqual(['petty', 'bank', 'expense']);
+    expect(counterpartsOf([{ id: 'x', currencyId: null }], '', 'UGX')).toHaveLength(1);
   });
 
   it('a drawer of another currency moves against money in that currency, or against an account that holds none', () => {

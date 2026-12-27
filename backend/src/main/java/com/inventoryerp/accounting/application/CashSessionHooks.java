@@ -33,6 +33,11 @@ public interface CashSessionHooks {
         return false;
     }
 
+    /** Whether the cash of this organisation's tills goes to a bank: a till is then offered its bank accounts. */
+    default boolean tillBanking() {
+        return true;
+    }
+
     /** Generate (and persist) the Z-report snapshot of a closed session; {@code false} when unavailable. */
     default boolean generateZReport(String cashSessionId) {
         return false;

@@ -284,6 +284,7 @@ public class PosSettingsService {
         Map<String, Object> out = new LinkedHashMap<>(config);
         out.put("connectionMode", "online".equals(config.get("connectionMode")) ? "online" : "offline");
         out.put("showClosingAmounts", !Boolean.FALSE.equals(config.get("showClosingAmounts")));
+        out.put("tillBanking", !Boolean.FALSE.equals(config.get("tillBanking")));
         // ADR-S098: the resolved capability profile (mode default + organisation overrides).
         Object overrides = config.get("capabilities");
         out.put("capabilityOverrides", overrides instanceof Map<?, ?> ? overrides : Map.of());
@@ -366,6 +367,15 @@ public class PosSettingsService {
     /** {@code getPosSettings().sharedDrawer === true}. */
     public boolean sharedDrawer() {
         return Boolean.TRUE.equals(getPosSettings().get("sharedDrawer"));
+    }
+
+    /**
+     * Whether the cash of the tills goes to a bank (default yes). A shop without a bank account switches it off: its
+     * tills and the register page then name no bank.
+     */
+    public boolean tillBanking() {
+        Map<String, Object> config = moduleConfig(org());
+        return config == null || !Boolean.FALSE.equals(config.get("tillBanking"));
     }
 
     /** The settings a save changed, old and new, in the audit trail: they decide what a till may do without a manager. */

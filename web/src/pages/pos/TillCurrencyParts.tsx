@@ -9,7 +9,7 @@ import { orgCur } from '@/features/pos/currency';
 import type { CashRule } from '@/features/pos/retail-money';
 import {
   canGiveChangeIn, ccyAmount, changeFromAmounts, changeGiven, changePayload, changeShortIn, rateIsOld, rateText,
-  suggestChange, type ChangeLeg, type ChangeSuggestion, type TillCurrencies, type TillCurrency,
+  smallestWhenNotPayable, suggestChange, type ChangeLeg, type ChangeSuggestion, type TillCurrencies, type TillCurrency,
 } from '@/features/pos/till-currency';
 import { localDayOf } from '@/lib/dates';
 import { currencyDecimals, dateAs, timeOfDay } from '@/lib/format';
@@ -52,12 +52,26 @@ export function CashCurrencyButtons({ baseCode, currencies, picked, onPick }: {
   );
 }
 
+/** Says that no notes make this amount up. It is not refused: the cashier types what was really handed over. */
+export function NotesHint({ amount, currency }: { amount: number; currency: TillCurrency }) {
+  const smallest = smallestWhenNotPayable(amount, currency);
+  if (smallest === null) return null;
+  return (
+    <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amber-700" data-testid="notes-hint">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+      {tx('No notes make {{amount}}: the smallest is {{smallest}}. Enter what really changes hands.', {
+        amount: ccyAmount(amount, currency.currencyCode, currency.decimals), smallest: ccyAmount(smallest, currency.currencyCode, currency.decimals),
+      })}
+    </p>
+  );
+}
+
 /**
  * What `amount` of another currency is worth, at which rate, and since when that holds. An old rate is said, never
- * refused: the drawer takes what the manager set.
+ * refused: the drawer takes what the manager set. `cash`: the amount is notes, so one that no notes make up is said too.
  */
-export function TenderRateLines({ currency, amount, value, baseCode, rateOldAfterHours }: {
-  currency: TillCurrency; amount: number; value: number; baseCode: string; rateOldAfterHours?: number;
+export function TenderRateLines({ currency, amount, value, baseCode, rateOldAfterHours, cash = false }: {
+  currency: TillCurrency; amount: number; value: number; baseCode: string; rateOldAfterHours?: number; cash?: boolean;
 }) {
   const since = currency.buy?.inForceSince;
   return (
@@ -66,6 +80,7 @@ export function TenderRateLines({ currency, amount, value, baseCode, rateOldAfte
         {ccyAmount(amount, currency.currencyCode, currency.decimals)} = {fmt(value)}
         <span className="font-normal text-slate-500"> · 1 {currency.currencyCode} = {baseCode} {rateText(currency.buy!.rate)}</span>
       </p>
+      {cash ? <NotesHint amount={amount} currency={currency} /> : null}
       {!since ? null : rateIsOld(since, rateOldAfterHours) ? (
         <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-amber-700" data-testid="tender-rate-old">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -195,6 +210,7 @@ export function ChangeOptions({ choice }: { choice: ChangeChoice }) {
               />
             </div>
           ))}
+          {currencies.map((c) => <NotesHint key={c.currencyCode} amount={Number(amounts[c.currencyCode] ?? 0)} currency={c} />)}
           {!error ? (
             <div className="flex justify-between text-xs font-semibold text-amber-800" dir="ltr">
               <span>{tx('Rest in {{ccy}}', { ccy: baseCode })}</span>

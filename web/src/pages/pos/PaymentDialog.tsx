@@ -1,7 +1,7 @@
 import { changeDue, tenderLeg } from './tender-math';
 import { dueFor, leftFor, quickCashAmounts, type CashRule } from '@/features/pos/retail-money';
 import {
-  methodsByKind, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
+  methodsByKind, offersBank, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
   type PosPaymentMethod as PosMethod,
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
@@ -34,7 +34,7 @@ import {
   creditProblem, overrideOffered, paymentErrorMessage, referenceMissing, type CreditStanding,
 } from '@/features/pos/payment-rules';
 import { ScanGuard, errorBeep, keyTime } from '@/features/pos/retail-scan';
-import { usePosSettings } from '@/features/pos/api';
+import { usePosSettings, useTillBanking } from '@/features/pos/api';
 import { tillUserCan } from './api';
 import type { OverrideResult } from './OverrideDialog';
 import { CashCurrencyButtons, cashCurrenciesOf, ChangeOptions, fmt, fmtWhole, TenderRateLines, useChangeChoice } from './TillCurrencyParts';
@@ -210,8 +210,10 @@ export const PaymentDialog: React.FC<Props> = ({
 
   // One tile per tender kind, always shown so the layout is stable — a kind with
   // nothing configured renders disabled with instructions rather than vanishing.
+  // A shop that keeps no bank is the exception: "Bank" is not something to set up there.
+  const bank = offersBank(useTillBanking(), paymentMethods);
   const methods = useMemo(() => {
-    const base: MethodTile[] = TENDER_KIND_ORDER.map((kind) => ({
+    const base: MethodTile[] = TENDER_KIND_ORDER.filter((kind) => bank || kind !== 'bank').map((kind) => ({
       key: kind as SettleMode,
       label: TENDER_KIND_LABEL[kind],
       icon: KIND_ICON[kind],
@@ -228,7 +230,7 @@ export const PaymentDialog: React.FC<Props> = ({
       base.push({ key: 'credit_settlement', label: tx('Credit'), icon: <Wallet className="h-4 w-4" />, color: '#0284c7', methods: [] });
     }
     return base;
-  }, [byKind, storeCreditBalance, onCreditSale, giftCardsEnabled]);
+  }, [byKind, bank, storeCreditBalance, onCreditSale, giftCardsEnabled]);
 
   const activeTile = methods.find((m) => m.key === activeKind);
   const kindMethods = activeTile?.methods ?? [];
@@ -877,7 +879,7 @@ export const PaymentDialog: React.FC<Props> = ({
               />
               {tenderCcy ? (
                 <TenderRateLines currency={tenderCcy} amount={tenderValid ? tenderNum : 0} value={tenderValid ? tenderValue : 0}
-                  baseCode={baseCode} rateOldAfterHours={posSettings?.multiCurrency?.rateOldAfterHours} />
+                  baseCode={baseCode} rateOldAfterHours={posSettings?.multiCurrency?.rateOldAfterHours} cash={activeKind === 'cash'} />
               ) : null}
               {quickCash.length > 0 && !unconfigured ? (
                 <div className="flex flex-wrap gap-1.5 mt-2" data-testid="quick-cash">

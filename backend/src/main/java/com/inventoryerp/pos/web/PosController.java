@@ -38,6 +38,8 @@ public class PosController {
     public record UpdatePosSettingsRequest(
             @OneOf({"cafe", "retail", "rental", "restaurant", "takeaway", "bar", "erp", "hotel"}) String posMode,
             Boolean sharedDrawer,
+            // Whether the cash of the tills goes to a bank (absent = yes); off = no bank is named at the tills.
+            Boolean tillBanking,
             @OneOf({"offline", "online"}) String connectionMode,
             Boolean showClosingAmounts,
             // Sidebar visibility of optional Point of Sale pages (web only; absent = shown).

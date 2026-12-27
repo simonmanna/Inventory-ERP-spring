@@ -49,11 +49,11 @@ import {
 } from '@/features/pos/offline-queue';
 import { tellOutcome, waitingAmount, waitingLabel } from '@/features/pos/waiting-sale';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
-import { usePosSettings, useTillStaff } from '@/features/pos/api';
+import { usePosSettings, useTillBanking, useTillStaff } from '@/features/pos/api';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
-import { dateAs } from '@/lib/format';
+import { currencyDecimals, dateAs } from '@/lib/format';
 import { localDay, localDayOf } from '@/lib/dates';
 
 import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
@@ -63,6 +63,8 @@ import {
 } from '@/features/pos/currency-drawers';
 import { ccyAmount, faces } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
+import { perCurrency } from '@/features/pos/till-cash-book';
+import { PerCurrency } from './cash/TillCashBook';
 const fmt = (n: number | string | null | undefined) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
 const plain = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
 
@@ -493,6 +495,10 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   // and the notes of every currency as the company lists them.
   const { data: tillData } = useTillCurrencies(session?.cashRegisterId, session?.id, open && !!session);
   const currencyDrawers = useMemo(() => drawersOfShift((recon as any)?.currencies, tillData), [recon, tillData]);
+  /** False: the tills keep no bank (POS Settings), so this form does not send the money of a provider on to one. */
+  const banking = useTillBanking();
+  const openingBalances = perCurrency(recon?.currencies, (c) => c.openingFloat,
+    { currency: orgCur(), decimals: currencyDecimals(orgCur()), value: session?.openingFloat });
   // The notes and coins of the organisation's own currency: the company's list when its tills take other currencies
   // (ADR-S106 rule 9), else the list this screen always used.
   const serverFaces = tillData?.enabled ? faces(tillData.baseCurrency) : [];
@@ -823,8 +829,13 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
           {step !== 'done' ? (
             <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Opening float')}</p>
-                <p className="font-mono text-sm font-bold text-slate-900">{fmt(session.openingFloat)}</p>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {currencyDrawers.length > 0 ? tx('Opening balance') : tx('Opening float')}
+                </p>
+                {/* ADR-S106: each drawer opened with its own money; a till with one drawer shows its float as always. */}
+                <div className="font-mono text-sm font-bold text-slate-900">
+                  {currencyDrawers.length > 0 ? <PerCurrency figures={openingBalances} /> : fmt(session.openingFloat)}
+                </div>
               </div>
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Sales this shift')}</p>
@@ -1115,7 +1126,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
               {accountRows.length ? (
                 <div className="rounded-lg border border-slate-200 overflow-x-auto">
                   <p className="border-b border-slate-100 px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                    {tx('Wallet and bank accounts')}
+                    {posSettings?.tillBanking === false ? tx('Mobile money and card') : tx('Wallet and bank accounts')}
                   </p>
                   <table className="w-full text-sm">
                     <thead>
@@ -1225,8 +1236,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                     </tbody>
                   </table>
                   <p className="px-3 py-1 text-[11px] text-slate-500">
-                    {tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Cash and Banks → Settlements.')}{' '}
-                    {tillUserCan('cash_session:reconcile') ? (
+                    {banking === false ? tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve.')
+                      : tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Cash and Banks → Settlements.')}{' '}
+                    {banking !== false && tillUserCan('cash_session:reconcile') ? (
                       <a href="/accounts/cash-accounts/settlements" target="_blank" rel="noopener" className="font-semibold underline">{tx('Open Settlements')}</a>
                     ) : null}
                   </p>

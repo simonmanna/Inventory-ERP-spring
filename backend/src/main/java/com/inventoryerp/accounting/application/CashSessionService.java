@@ -190,6 +190,14 @@ public class CashSessionService {
         this.sessionCurrencies = sessionCurrencies;
     }
 
+    private TillCashBook cashBook;
+
+    /** ADR-S106 section 20 (setter: as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCashBook(TillCashBook cashBook) {
+        this.cashBook = cashBook;
+    }
+
     private record Approval(String verifiedManagerId, String approverId, String approverEmail, String managerPin) {}
 
     private record Closing(Map<String, Object> reconciliation, Map<String, Map<String, Object>> closingAccounts,
@@ -1322,16 +1330,27 @@ public class CashSessionService {
             if (!other.isEmpty()) {
                 out.put("currencyMovements", other);
             }
-            if (blindFor(s)) {
+            boolean blind = blindFor(s);
+            if (blind) {
                 CashSessionCurrencies.blindMovements(rows);
                 CashSessionCurrencies.blindMovements(other);
             }
+            // ADR-S106 section 20: every transaction with what came in and went out per currency (absent as above)
+            out.putAll(cashBook.shift(org(), sessionId, blind));
             return out;
         });
     }
 
     private Map<String, Object> registerBrief(Object registerId) {
         return SqlRows.one(jdbc.sql("SELECT id, code, name FROM \"CashRegister\" WHERE id = ?").param(registerId));
+    }
+
+    private static List<String> ids(List<Map<String, Object>> rows) {
+        return rows.stream().map(r -> (String) r.get("id")).toList();
+    }
+
+    private static String plainOrNull(BigDecimal v) {
+        return v == null ? null : plain(v);
     }
 
     /** decimal or null; Nest: {@code x ? dec(x).toString() : null} (a zero decimal object is truthy). */
@@ -1353,7 +1372,9 @@ public class CashSessionService {
             }
             long total = c.query(Long.class).single();
             List<Map<String, Object>> data = new ArrayList<>();
-            for (Map<String, Object> s : SqlRows.list(q)) {
+            List<Map<String, Object>> shifts = SqlRows.list(q);
+            Map<String, List<CashSessionCurrencies.Figures>> other = sessionCurrencies.figures(org(), ids(shifts));
+            for (Map<String, Object> s : shifts) {
                 data.add(body("id", s.get("id"), "cashRegister", registerBrief(s.get("cashRegisterId")),
                         "cashierName", cashierName(s), "status", s.get("status"),
                         "openedAt", s.get("openedAt"), "closedAt", s.get("closedAt"),
@@ -1361,6 +1382,13 @@ public class CashSessionService {
                         "closingExpected", decOrNull(s, "closingExpected"), "closingDifference", decOrNull(s, "closingDifference"),
                         "bankedAmount", decOrNull(s, "bankedAmount"), "movementCount", ((Number) s.get("mcount")).longValue(),
                         "varianceReason", s.get("varianceReason"), "varianceStatus", s.get("varianceStatus"), "notes", s.get("notes")));
+                if (other.containsKey((String) s.get("id"))) {
+                    // ADR-S106: the drawers of other currencies (absent for a shift without one)
+                    data.getLast().put("currencies", other.get((String) s.get("id")).stream().map(f -> body("currency",
+                            f.currency(), "decimals", f.decimals(), "openingFloat", plain(f.opening()),
+                            "closingExpected", plainOrNull(f.closingExpected()), "closingCounted",
+                            plainOrNull(f.counted()), "closingDifference", plainOrNull(f.difference()))).toList());
+                }
             }
             return body("data", data, "total", total, "page", page, "perPage", perPage,
                     "totalPages", (long) Math.ceil(total / (double) perPage));
@@ -1441,8 +1469,11 @@ public class CashSessionService {
                 safes.add(row);
             }
         }
-        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks", banks,
-                "wallets", wallets, "expenses", movementAccounts(organizationId, "expense"));
+        // a company whose tills' cash never goes to a bank is offered none (its deposits are not refused)
+        CashSessionHooks h = hooks.getIfAvailable();
+        Map<String, Object> out = body("sessionId", s.get("id"), "status", s.get("status"), "safes", safes, "banks",
+                h == null || h.tillBanking() ? banks : List.of(), "wallets", wallets, "expenses",
+                movementAccounts(organizationId, "expense"));
         if (TenantContext.has("account:read")) {
             out.put("owner", movementAccounts(organizationId, "equity"));
             out.put("owed", movementAccounts(organizationId, "liability"));
@@ -1775,6 +1806,8 @@ public class CashSessionService {
                     + " JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE s.\"organizationId\" = ? AND "
                     + SHIFT_DAY + " = ? ORDER BY s.\"openedAt\" ASC").params(organizationId, day));
             List<Map<String, Object>> rows = new ArrayList<>();
+            Map<String, List<CashSessionCurrencies.Figures>> other = sessionCurrencies.figures(organizationId,
+                    ids(sessions));
             BigDecimal gOpening = BigDecimal.ZERO;
             BigDecimal gSales = BigDecimal.ZERO;
             BigDecimal gPayIns = BigDecimal.ZERO;
@@ -1839,6 +1872,16 @@ public class CashSessionService {
                         "expectedCash", blind ? null : plain(expected), "actualCash", actual == null ? null : plain(actual),
                         "variance", variance == null ? null : plain(variance), "varianceReason", s.get("varianceReason"),
                         "bankedAmount", plain(banked)));
+                if (other.containsKey((String) s.get("id"))) {
+                    // ADR-S106: the same figures of the drawers of other currencies (absent for a shift without one)
+                    rows.getLast().put("currencies", other.get((String) s.get("id")).stream().map(f -> body("currency",
+                            f.currency(), "decimals", f.decimals(), "openingFloat", plain(f.opening()), "salesTotal",
+                            blind ? null : plain(f.sales()), "payInsTotal", plain(f.payIns()), "payOutsTotal",
+                            plain(f.payOuts()), "refundsTotal", blind ? null : plain(f.refunds()), "expectedCash",
+                            blind ? null : plain(f.expected()), "actualCash", plainOrNull(f.counted()), "variance",
+                            f.counted() == null ? null : plain(f.counted().subtract(f.expected())), "bankedAmount",
+                            plain(f.banked()))).toList());
+                }
             }
             BigDecimal gExpected = gOpening.add(gSales).add(gPayIns).add(gAdjust).subtract(gPayOuts).subtract(gRefunds)
                     .subtract(gBanked);

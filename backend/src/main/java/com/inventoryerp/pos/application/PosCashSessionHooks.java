@@ -38,6 +38,11 @@ public class PosCashSessionHooks implements CashSessionHooks {
     }
 
     @Override
+    public boolean tillBanking() {
+        return settings.tillBanking();
+    }
+
+    @Override
     public void drainStockPostings(String cashSessionId) {
         stockPosting.drainSession(cashSessionId);
     }

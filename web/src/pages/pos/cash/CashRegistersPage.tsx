@@ -19,8 +19,8 @@ import { useAuthStore } from '@/stores/auth.store';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
-  ArrowLeftRight, ArrowRight, Banknote, Calculator, CheckCheck,
-  CircleDollarSign, ClipboardList, Coins, Eye, ThumbsUp, ThumbsDown,
+  ArrowLeftRight, Banknote, Calculator, CheckCheck,
+  ClipboardList, Eye, ThumbsUp, ThumbsDown,
   History, List, LogOut, Minus, Plus,
   RefreshCw, X,
 } from 'lucide-react';
@@ -41,23 +41,37 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { cashAmountProblem, cashCounterparts, counterpartGroups, type CounterpartKind } from '@/features/pos/till-cash';
 import { DrawerCurrencyChips } from './DrawerCurrencyChips';
 import { counterpartsOf } from '@/features/pos/currency-drawers';
-import { ccyAmount } from '@/features/pos/till-currency';
+import { dayCurrencies, perCurrency } from '@/features/pos/till-cash-book';
+import { useTillBanking } from '@/features/pos/api';
 import { BankClosedShiftCard, ForceCloseCard } from './ShiftCustodyPanels';
+import { CashBook, CashBookDialog, DrawerCards, movementIcon, openingText, PerCurrency, RegisterDrawers, typeLabel } from './TillCashBook';
 import { PaymentAccountsPanel } from './PaymentAccountsPanel';
 import { UnsettledTenderNotice } from '@/components/money/UnsettledTenderNotice';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import type {
-  CashMovementItem, CashRegister, CashSession, CurrencyMovementItem, MovementsResponse,
-  SessionDetail, SessionHistoryItem,
+  CashMovementItem, CashRegister, CashSession, DailyReconciliationRow, DayCurrencyFigures,
+  SessionDetail, SessionHistoryItem, ShiftCurrencyFigures,
 } from '../types';
 import '../pos-pro.css';
 import { tx } from '@/lib/i18n/tx';
 import { PERMISSIONS } from '@erp/shared';
 import { tillDay } from '@/lib/dates';
-import { dateAs, dateTime, timeOfDay } from '@/lib/format';
+import { currencyDecimals, dateAs, dateTime, timeOfDay } from '@/lib/format';
 import { dayCash } from './day-cash';
 
 const fmt = (n: number | string | null | undefined) => (n == null ? '—' : `${orgCur()} ${Number(n).toLocaleString()}`);
+
+/**
+ * A figure of a shift: with drawers in other currencies (ADR-S106) one line per currency, else as always. `signed`
+ * colours each line by itself; the caller colours the one figure of a shift with one drawer.
+ */
+function shiftFigure<T extends { currency: string; decimals: number }>(
+  others: T[] | undefined, pick: (row: T) => string | number | null, own: string | number | null | undefined, signed = false,
+): React.ReactNode {
+  if (!others?.length) return own ? fmt(own) : null;
+  const base = orgCur();
+  return <PerCurrency signed={signed} figures={perCurrency(others, pick, { currency: base, decimals: currencyDecimals(base), value: own })} />;
+}
 
 type Tab = 'register' | 'history' | 'reconciliation';
 
@@ -146,6 +160,7 @@ const CashRegistersPage: React.FC = () => {
         registerId ? (
           <RegisterView
             registerId={registerId}
+            registerName={selectedRegister?.name}
             openSession={openSession as any}
             onSessionChange={() => refetchSession()}
           />
@@ -170,11 +185,12 @@ const CashRegistersPage: React.FC = () => {
 
 interface RegisterViewProps {
   registerId: string;
+  registerName?: string;
   openSession: CashSession | null;
   onSessionChange: () => void;
 }
 
-const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, onSessionChange }) => {
+const RegisterView: React.FC<RegisterViewProps> = ({ registerId, registerName, openSession, onSessionChange }) => {
   const thisSession = openSession && openSession.cashRegisterId === registerId ? openSession : null;
   const [showOpenShift, setShowOpenShift] = useState(false);
   const [showCloseShift, setShowCloseShift] = useState(false);
@@ -188,6 +204,11 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, on
   // Any open shift on this register, whoever runs it.
   const { data: registerSession, refetch: refetchRegisterSession } = useRegisterOpenSession(registerId);
   const someoneElsesShift = !thisSession && registerSession && registerSession.cashRegisterId === registerId ? registerSession : null;
+  // A company whose tills keep no bank (POS Settings) sees this till's own drawers only: no list of accounts, no banking.
+  const banking = useTillBanking();
+  // ADR-S106: the drawers of a till that keeps more than one currency.
+  const { data: book } = useSessionMovements((thisSession ?? someoneElsesShift)?.id);
+  const drawers = book?.drawers ?? [];
 
   // Refresh when dialogs close
   const handleSessionChange = () => {
@@ -209,7 +230,11 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, on
               <span className="pos-active-dot inline-block mr-2" />
               {tx('Session open since')} {dateTime(thisSession.openedAt)}
             </span>
-            <span className="font-mono">{tx('Float:')} {fmt(thisSession.openingFloat)}</span>
+            <span className="font-mono">
+              {drawers.length > 0
+                ? <>{tx('Opening balance')}: <span dir="ltr">{openingText(drawers)}</span></>
+                : <>{tx('Float:')} {fmt(thisSession.openingFloat)}</>}
+            </span>
           </div>
 
           {/* Actions */}
@@ -227,8 +252,10 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, on
             </Button>
           </div>
 
+          {drawers.length > 0 ? <DrawerCards drawers={drawers} /> : null}
+
           {/* Money buckets: every cash account + whether the POS can receive into it */}
-          <PaymentAccountsPanel session={thisSession} registerId={registerId} />
+          <PaymentAccountsPanel session={thisSession} registerId={registerId} accounts={banking === true} drawersShown={drawers.length > 0} />
 
           {/* Drawer audit trail */}
           <CashDrawerAudit sessionId={thisSession.id} />
@@ -244,7 +271,8 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, on
               <LogOut className="h-4 w-4 mr-1" /> {tx('Close register')}
             </Button>
           </div>
-          <PaymentAccountsPanel session={someoneElsesShift} registerId={registerId} />
+          {drawers.length > 0 ? <DrawerCards drawers={drawers} /> : null}
+          <PaymentAccountsPanel session={someoneElsesShift} registerId={registerId} accounts={banking === true} drawersShown={drawers.length > 0} />
           <ForceCloseCard session={someoneElsesShift} onDone={handleSessionChange} />
           <CashDrawerAudit sessionId={someoneElsesShift.id} />
         </>
@@ -260,10 +288,12 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, openSession, on
             </Button>
           </div>
 
-          <BankClosedShiftCard registerId={registerId} lastClosed={lastClosed} onDone={handleSessionChange} />
+          <RegisterDrawers registerId={registerId} registerName={registerName} always={banking === false} />
+
+          {banking ? <BankClosedShiftCard registerId={registerId} lastClosed={lastClosed} onDone={handleSessionChange} /> : null}
 
           {/* Money buckets are worth seeing even with the register closed */}
-          <PaymentAccountsPanel session={null} registerId={registerId} />
+          <PaymentAccountsPanel session={null} registerId={registerId} accounts={banking === true} />
 
           {/* Past sessions for this register */}
           <div>
@@ -413,6 +443,7 @@ export const CashInOutButton: React.FC<{
   // W3: read only while the dialog is open: the accounts the server takes for this shift, and (ADR-S106) its drawers of
   // other currencies.
   const { data: dropTargets, isLoading: loadingAccounts } = useDropTargets(sessionId, open);
+  const banking = useTillBanking();
   /** '' is the company's own drawer. */
   const [ccy, setCcy] = useState('');
   const [counterpartAccountId, setCounterpartAccountId] = useState('');
@@ -492,7 +523,9 @@ export const CashInOutButton: React.FC<{
             </div>
             {ccy ? (
               <p className="text-xs text-slate-500">
-                {tx('{{ccy}} cash moves to or from a cash or bank account held in {{ccy}}, or an account that is not cash or bank.', { ccy })}
+                {banking === false
+                  ? tx('{{ccy}} cash moves to or from a safe held in {{ccy}}, or an account that holds no money.', { ccy })
+                  : tx('{{ccy}} cash moves to or from a cash or bank account held in {{ccy}}, or an account that is not cash or bank.', { ccy })}
               </p>
             ) : null}
             <div>
@@ -506,7 +539,7 @@ export const CashInOutButton: React.FC<{
                   value={counterpartAccountId} disabled={loadingAccounts} onChange={(e) => setCounterpartAccountId(e.target.value)}>
                   <option value="">{loadingAccounts ? tx('Loading…') : tx('Choose…')}</option>
                   {groups.map((g) => (
-                    <optgroup key={g.kind} label={counterpartGroupLabel(g.kind)}>
+                    <optgroup key={g.kind} label={g.kind === 'bank' && banking === false ? tx('Mobile money') : counterpartGroupLabel(g.kind)}>
                       {g.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </optgroup>
                   ))}
@@ -539,102 +572,8 @@ export const CashInOutButton: React.FC<{
    Cash Drawer Audit Trail
    ========================================================================== */
 
-const movementIcon = (type: string) => {
-  switch (type) {
-    case 'sale': return <CircleDollarSign className="h-3.5 w-3.5 text-emerald-600" />;
-    case 'refund': return <ArrowRight className="h-3.5 w-3.5 text-rose-500" />;
-    case 'change': return <ArrowRight className="h-3.5 w-3.5 text-amber-600" />;
-    case 'supplier_payment': return <Minus className="h-3.5 w-3.5 text-rose-500" />;
-    case 'pay_in': return <Plus className="h-3.5 w-3.5 text-emerald-600" />;
-    case 'pay_out': return <Minus className="h-3.5 w-3.5 text-amber-600" />;
-    case 'adjustment': return <Coins className="h-3.5 w-3.5 text-blue-600" />;
-    default: return <Coins className="h-3.5 w-3.5" />;
-  }
-};
-
-const typeLabel = (type: string) => {
-  switch (type) {
-    case 'sale': return 'Sale';
-    case 'refund': return 'Refund';
-    case 'change': return tx('Change given');
-    case 'supplier_payment': return tx('Supplier payment');
-    case 'pay_in': return tx('Cash In');
-    case 'pay_out': return tx('Cash Out');
-    case 'adjustment': return 'Adjustment';
-    default: return type;
-  }
-};
-
 /** Movements that take cash out of a drawer (ADR-S106 adds the change given from it). */
 const takesCashOut = (type: string) => ['refund', 'pay_out', 'supplier_payment', 'change'].includes(type);
-
-/**
- * ADR-S106: the drawers of other currencies of a shift — what each should hold and every movement of it, in its own
- * currency. Nothing is shown for a shift without such a drawer.
- */
-const CurrencyDrawerAudit: React.FC<{ session: MovementsResponse['session']; movements: CurrencyMovementItem[] }> = ({ session, movements }) => {
-  const drawers = session.currencies ?? [];
-  if (drawers.length === 0 && movements.length === 0) return null;
-  const places = (code: string) => drawers.find((d) => d.currency === code)?.decimals ?? 2;
-  return (
-    <div className="mt-4 border-t border-slate-200 pt-3" data-testid="currency-drawer-audit">
-      <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">{tx('Other currencies in the drawer')}</h4>
-      <div className="mb-2 grid grid-cols-1 gap-2 text-sm md:grid-cols-3">
-        {drawers.map((d) => (
-          <div key={d.currency} className="rounded-md border border-slate-200 px-3 py-2" dir="ltr">
-            <div className="font-extrabold text-slate-800">{d.currency}</div>
-            <div className="flex justify-between"><span className="text-slate-500">{tx('Float:')}</span><span className="font-mono">{d.openingFloat == null ? '—' : ccyAmount(d.openingFloat, '', d.decimals)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">{tx('Expected:')}</span><span className="font-mono font-bold">{(d.closingExpected ?? d.expectedCash) == null ? '—' : ccyAmount((d.closingExpected ?? d.expectedCash) as string, '', d.decimals)}</span></div>
-            {d.closingCounted != null ? (
-              <>
-                <div className="flex justify-between"><span className="text-slate-500">{tx('Counted:')}</span><span className="font-mono font-bold">{ccyAmount(d.closingCounted, '', d.decimals)}</span></div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">{tx('Variance:')}</span>
-                  <span className={'font-mono font-bold ' + (Number(d.closingDifference ?? 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    {ccyAmount(d.closingDifference ?? 0, '', d.decimals)}
-                  </span>
-                </div>
-              </>
-            ) : null}
-          </div>
-        ))}
-      </div>
-      {movements.length > 0 ? (
-        <div className="max-h-60 overflow-x-auto overflow-y-auto">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 border-b border-slate-200 bg-white text-left text-slate-500">
-              <tr>
-                <th className="py-1.5 pr-2">{tx('Time')}</th>
-                <th className="py-1.5 pr-2">{tx('Currency')}</th>
-                <th className="py-1.5 pr-2">{tx('Action')}</th>
-                <th className="py-1.5 pr-2 text-right">{tx('Amount')}</th>
-                <th className="py-1.5 pr-2 text-right">{tx('Balance')}</th>
-                <th className="py-1.5 pr-2">{tx('Reason')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {movements.map((m) => {
-                const out = m.movementType === 'adjustment' ? Number(m.amount) < 0 : takesCashOut(m.movementType);
-                return (
-                  <tr key={m.id} className="border-b border-slate-100">
-                    <td className="py-1.5 pr-2 font-mono text-slate-500">{dateAs(m.createdAt, { timeStyle: 'medium' })}</td>
-                    <td className="py-1.5 pr-2 font-bold">{m.currency}</td>
-                    <td className="flex items-center gap-1 py-1.5 pr-2">{movementIcon(m.movementType)}<span>{typeLabel(m.movementType)}</span></td>
-                    <td className={'py-1.5 pr-2 text-right font-mono font-bold ' + (out ? 'text-rose-600' : 'text-emerald-700')} dir="ltr">
-                      {m.amount == null ? '—' : `${out ? '-' : '+'}${ccyAmount(Math.abs(Number(m.amount)), '', places(m.currency))}`}
-                    </td>
-                    <td className="py-1.5 pr-2 text-right font-mono" dir="ltr">{m.runningTotal == null ? '—' : ccyAmount(m.runningTotal, '', places(m.currency))}</td>
-                    <td className="max-w-[200px] truncate py-1.5 pr-2 text-slate-500" title={m.reason ?? ''}>{m.reason ?? '—'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-    </div>
-  );
-};
 
 const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
   const [showAllMovements, setShowAllMovements] = useState(false);
@@ -648,6 +587,16 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
   }
 
   const { session, movements } = data;
+
+  // ADR-S106: a till with drawers in several currencies lists what changed hands in each.
+  if (data.drawers && data.transactions) {
+    return (
+      <div className="pos-report-card">
+        <h3 className="mb-3 text-sm font-bold text-slate-700 uppercase tracking-wide">{tx('Transactions of this shift')} ({data.transactions.length})</h3>
+        <CashBook drawers={data.drawers} transactions={data.transactions} openedAt={session.openedAt} closed={session.status !== 'open'} />
+      </div>
+    );
+  }
 
   return (
     <div className="pos-report-card">
@@ -720,8 +669,6 @@ const CashDrawerAudit: React.FC<{ sessionId: string }> = ({ sessionId }) => {
         </table>
       </div>
 
-      <CurrencyDrawerAudit session={session} movements={data.currencyMovements ?? []} />
-
       <MovementsDialog
         open={showAllMovements}
         onClose={() => setShowAllMovements(false)}
@@ -742,6 +689,11 @@ const sessionStatusClass = (status: string) =>
 const VarianceReason: React.FC<{ text?: string | null }> = ({ text }) =>
   text ? <div className="mt-1 max-w-[180px] whitespace-normal text-xs text-slate-500">{text}</div> : null;
 
+const openedWith = (c: ShiftCurrencyFigures) => c.openingFloat;
+const expectedAtClose = (c: ShiftCurrencyFigures) => c.closingExpected;
+const countedAtClose = (c: ShiftCurrencyFigures) => c.closingCounted;
+const overOrShort = (c: ShiftCurrencyFigures) => c.closingDifference;
+
 /* ==========================================================================
    Register Session List (past sessions for a register)
    ========================================================================== */
@@ -750,6 +702,9 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
   const [page, setPage] = useState(1);
   const { data, isLoading } = useSessionHistory(page, 10, registerId);
   const updateVariance = useUpdateVariance();
+  // A till with several currencies opens the transactions of a past shift from here (ADR-S106 section 20).
+  const [viewingSessionId, setViewingSessionId] = useState<string | null>(null);
+  const { data: viewed } = useSessionMovements(viewingSessionId ?? undefined);
 
   const handleApprove = async (sessionId: string, reason: string) => {
     try {
@@ -809,11 +764,11 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
                       {s.status}
                     </span>
                   </td>
-                  <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.openingFloat)}</td>
-                  <td className="py-2 pr-3 text-right font-mono text-sm">{s.closingExpected ? fmt(s.closingExpected) : '—'}</td>
-                  <td className="py-2 pr-3 text-right font-mono text-sm">{s.closingCounted ? fmt(s.closingCounted) : '—'}</td>
+                  <td className="py-2 pr-3 text-right font-mono text-sm">{shiftFigure(s.currencies, openedWith, s.openingFloat)}</td>
+                  <td className="py-2 pr-3 text-right font-mono text-sm">{shiftFigure(s.currencies, expectedAtClose, s.closingExpected) ?? '—'}</td>
+                  <td className="py-2 pr-3 text-right font-mono text-sm">{shiftFigure(s.currencies, countedAtClose, s.closingCounted) ?? '—'}</td>
                   <td className={'py-2 pr-3 text-right font-mono text-sm font-bold ' + (diff >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                    {s.closingDifference ? fmt(s.closingDifference) : '—'}
+                    {shiftFigure(s.currencies, overOrShort, s.closingDifference, true) ?? '—'}
                   </td>
                   <td className="py-2 pr-3 text-sm">
                     {needsApproval ? (
@@ -843,7 +798,14 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
                     )}
                     <VarianceReason text={s.varianceReason} />
                   </td>
-                  <td className="py-2 pr-3 text-sm">{s.movementCount}</td>
+                  <td className="py-2 pr-3 text-sm">
+                    {s.currencies?.length ? (
+                      <button type="button" className="inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1.5 py-1 font-semibold text-blue-700 hover:bg-blue-50"
+                        onClick={() => setViewingSessionId(s.id)}>
+                        <Eye className="h-3.5 w-3.5" /> {tx('View transactions')}
+                      </button>
+                    ) : s.movementCount}
+                  </td>
                 </tr>
               );
             })}
@@ -857,6 +819,7 @@ const RegisterSessionList: React.FC<{ registerId: string }> = ({ registerId }) =
           <Button variant="outline" size="sm" disabled={page >= data.totalPages} onClick={() => setPage(p => p + 1)}>{tx('Next')}</Button>
         </div>
       )}
+      {viewed?.drawers && viewingSessionId ? <CashBookDialog book={viewed} onClose={() => setViewingSessionId(null)} /> : null}
     </div>
   );
 };
@@ -871,6 +834,7 @@ const SessionHistoryView: React.FC<{ registerId: string; registerName?: string }
   const updateVariance = useUpdateVariance();
   const reconcileSession = useReconcileSession();
   const canReconcile = useAuthStore((st) => st.hasPermission(PERMISSIONS.cashSession.reconcile));
+  const banking = useTillBanking();
   const [viewingSessionId, setViewingSessionId] = useState<string | null>(null);
   const { data: viewMovements } = useSessionMovements(viewingSessionId ?? undefined);
 
@@ -902,7 +866,8 @@ const SessionHistoryView: React.FC<{ registerId: string; registerName?: string }
   // company with one user).
   const handleReconcile = async (sessionId: string) => {
     const note = window.prompt(
-      tx('Reconcile this shift? It becomes final: bank its cash first. Note (optional):'),
+      banking === false ? tx('Reconcile this shift? It becomes final. Note (optional):')
+        : tx('Reconcile this shift? It becomes final: bank its cash first. Note (optional):'),
       '',
     );
     if (note == null) return;
@@ -956,11 +921,11 @@ const SessionHistoryView: React.FC<{ registerId: string; registerName?: string }
                             {s.status}
                           </span>
                         </td>
-                        <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.openingFloat)}</td>
-                        <td className="py-2 pr-3 text-right font-mono text-sm">{s.closingExpected ? fmt(s.closingExpected) : '—'}</td>
-                        <td className="py-2 pr-3 text-right font-mono text-sm">{s.closingCounted ? fmt(s.closingCounted) : '—'}</td>
+                        <td className="py-2 pr-3 text-right font-mono text-sm">{shiftFigure(s.currencies, openedWith, s.openingFloat)}</td>
+                        <td className="py-2 pr-3 text-right font-mono text-sm">{shiftFigure(s.currencies, expectedAtClose, s.closingExpected) ?? '—'}</td>
+                        <td className="py-2 pr-3 text-right font-mono text-sm">{shiftFigure(s.currencies, countedAtClose, s.closingCounted) ?? '—'}</td>
                         <td className={'py-2 pr-3 text-right font-mono text-sm font-bold ' + (diff >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                          {s.closingDifference ? fmt(s.closingDifference) : '—'}
+                          {shiftFigure(s.currencies, overOrShort, s.closingDifference, true) ?? '—'}
                         </td>
                         <td className="py-2 pr-3 text-sm">
                           {needsApproval ? (
@@ -1011,7 +976,9 @@ const SessionHistoryView: React.FC<{ registerId: string; registerName?: string }
                 <Button variant="outline" size="sm" disabled={page >= data.totalPages} onClick={() => setPage(p => p + 1)}>{tx('Next')}</Button>
               </div>
             )}
-            {viewMovements && viewingSessionId && (
+            {viewMovements?.drawers && viewingSessionId ? (
+              <CashBookDialog book={viewMovements} onClose={() => setViewingSessionId(null)} />
+            ) : viewMovements && viewingSessionId && (
               <MovementsDialog
                 open={true}
                 onClose={() => setViewingSessionId(null)}
@@ -1030,19 +997,30 @@ const SessionHistoryView: React.FC<{ registerId: string; registerName?: string }
    Daily Reconciliation View
    ========================================================================== */
 
+/** A figure of the day's shift, with a line per currency for a till that keeps several. */
+const ofDay = (s: DailyReconciliationRow, key: Exclude<keyof DayCurrencyFigures, 'currency' | 'decimals'>, signed = false) =>
+  shiftFigure(s.currencies, (c) => c[key], s[key], signed) ?? fmt(s[key]);
+
 const ReconciliationView: React.FC = () => {
   const [date, setDate] = useState(() => tillDay());
   const { data, isLoading, refetch } = useDailyReconciliation(date);
   const reconcileDay = useReconcileDay();
   const canReconcile = useAuthStore((st) => st.hasPermission(PERMISSIONS.cashSession.reconcile));
+  const banking = useTillBanking();
   const [dayResult, setDayResult] = useState<ReconcileDayResult | null>(null);
 
   const t = data?.totals;
   const cash = useMemo(() => dayCash(data?.sessions ?? []), [data]);
+  /** ADR-S106: the same in each other currency of the tills. */
+  const others = useMemo(() => dayCurrencies(data?.sessions ?? []), [data]);
+  /** Not in a company without a bank, unless something was banked on that day after all: the figures have to add up. */
+  const showBanked = banking !== false
+    || (data?.sessions ?? []).some((s: DailyReconciliationRow) => [s, ...(s.currencies ?? [])].some((c) => Number(c.bankedAmount ?? 0) !== 0));
 
   // Wave D9: reconcile every closed shift opened on this day in one step; the answer names the shifts left out.
   const handleReconcileDay = async () => {
-    if (!window.confirm(tx('Reconcile every closed shift of this day? Reconciled shifts are final: bank their cash first.'))) return;
+    if (!window.confirm(banking === false ? tx('Reconcile every closed shift of this day? Reconciled shifts are final.')
+      : tx('Reconcile every closed shift of this day? Reconciled shifts are final: bank their cash first.'))) return;
     try {
       const result = await reconcileDay.mutateAsync(date);
       setDayResult(result);
@@ -1092,14 +1070,15 @@ const ReconciliationView: React.FC = () => {
               </div>
             ) : (
               <>
-                {/* W2b: what card and mobile money is still with the provider, and where to settle it. */}
-                <UnsettledTenderNotice />
+                {/* W2b: what card and mobile money is still with the provider, and where to settle it. Nothing to settle
+                    in a company without a bank. */}
+                {banking ? <UnsettledTenderNotice /> : null}
                 {/* Summary cards */}
                 <div className="pos-report-grid">
-                  <ReportCard title={tx('Opening float')} value={fmt(cash.opening)}
+                  <ReportCard title={tx('Opening float')} value={shiftFigure(others, (c) => c.opening, cash.opening) ?? fmt(cash.opening)}
                     sub={tx('{{tills}} till(s), {{shifts}} shift(s): each till as its first shift began', { tills: cash.tills, shifts: data.sessionCount })} />
-                  <ReportCard title={tx('Cash sales')} value={fmt(t!.salesTotal)} />
-                  <ReportCard title={tx('Expected cash')} value={fmt(cash.expected)}
+                  <ReportCard title={tx('Cash sales')} value={shiftFigure(others, (c) => c.sales, t!.salesTotal) ?? fmt(t!.salesTotal)} />
+                  <ReportCard title={tx('Expected cash')} value={shiftFigure(others, (c) => c.expected, cash.expected) ?? fmt(cash.expected)}
                     sub={tx('each till at the end of its last shift')} accent />
                 </div>
 
@@ -1118,7 +1097,7 @@ const ReconciliationView: React.FC = () => {
                       <th className="py-2 pr-3 text-right">{tx('Pay In')}</th>
                       <th className="py-2 pr-3 text-right">{tx('Pay Out')}</th>
                       <th className="py-2 pr-3 text-right">{tx('Refunds')}</th>
-                      <th className="py-2 pr-3 text-right">{tx('Banked')}</th>
+                      {showBanked ? <th className="py-2 pr-3 text-right">{tx('Banked')}</th> : null}
                       <th className="py-2 pr-3 text-right">{tx('Expected')}</th>
                       <th className="py-2 pr-3 text-right">{tx('Actual')}</th>
                       <th className="py-2 pr-3 text-right">{tx('Variance')}</th>
@@ -1136,16 +1115,16 @@ const ReconciliationView: React.FC = () => {
                               {timeOfDay(s.openedAt)} – {s.closedAt ? timeOfDay(s.closedAt) : tx('open')}
                             </div>
                           </td>
-                          <td className="py-2 pr-3 font-mono text-sm">{fmt(s.openingFloat)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.salesTotal)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.payInsTotal)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.payOutsTotal)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.refundsTotal)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.bankedAmount)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{fmt(s.expectedCash)}</td>
-                          <td className="py-2 pr-3 text-right font-mono text-sm">{s.actualCash ? fmt(s.actualCash) : '—'}</td>
+                          <td className="py-2 pr-3 font-mono text-sm">{ofDay(s, 'openingFloat')}</td>
+                          <td className="py-2 pr-3 text-right font-mono text-sm">{ofDay(s, 'salesTotal')}</td>
+                          <td className="py-2 pr-3 text-right font-mono text-sm">{ofDay(s, 'payInsTotal')}</td>
+                          <td className="py-2 pr-3 text-right font-mono text-sm">{ofDay(s, 'payOutsTotal')}</td>
+                          <td className="py-2 pr-3 text-right font-mono text-sm">{ofDay(s, 'refundsTotal')}</td>
+                          {showBanked ? <td className="py-2 pr-3 text-right font-mono text-sm">{ofDay(s, 'bankedAmount')}</td> : null}
+                          <td className="py-2 pr-3 text-right font-mono text-sm">{ofDay(s, 'expectedCash')}</td>
+                          <td className="py-2 pr-3 text-right font-mono text-sm">{s.actualCash ? ofDay(s, 'actualCash') : '—'}</td>
                           <td className={'py-2 pr-3 text-right font-mono text-sm font-bold ' + (v >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
-                            {s.variance ? fmt(s.variance) : '—'}
+                            {s.variance ? ofDay(s, 'variance', true) : '—'}
                           </td>
                         </tr>
                       );
@@ -1264,7 +1243,7 @@ const MovementsDialog: React.FC<{
    Shared ReportCard
    ========================================================================== */
 
-const ReportCard: React.FC<{ title: string; value: string; sub?: string; accent?: boolean }> = ({ title, value, sub, accent }) => (
+const ReportCard: React.FC<{ title: string; value: React.ReactNode; sub?: string; accent?: boolean }> = ({ title, value, sub, accent }) => (
   <div className="pos-report-card">
     <h3>{title}</h3>
     <div className={'big ' + (accent ? 'text-emerald-600' : '')}>{value}</div>

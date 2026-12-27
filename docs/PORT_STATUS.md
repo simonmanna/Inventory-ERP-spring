@@ -2412,6 +2412,10 @@ the one before it has been reviewed.
 - [x] A payment the till sends again is booked at the rate it was made at, on every payment route, and is never refused for
   good without being seen (no migration, no new route; ADR rule 12). `PosKeptPaymentIT`, `kept-payments.test.ts`; the
   owner's approval is open
+- [x] The cash book of a till: every transaction with what came in and went out per currency, a card per drawer, the opening
+  balance of each currency, the money of a receipt, and a switch for shops without a bank (2026-12-27; no migration, no
+  new route; ADR section 20). `PosTillCashBookIT`, `till-cash-book.test.ts`, `till-banking.test.ts`; approved by the owner
+  on 2026-12-27
 - [ ] Android till (planned separately)
 
 ## Company time zone (ADR-S105, V864; deviation from Nest)
