@@ -526,27 +526,22 @@ export function ProductEditPage() {
 
       {/* Tabs + Form — matches InventoryDetailPage styling */}
       <form onSubmit={onSubmit} className="flex-1 overflow-auto flex flex-col">
-        {/* Gradient tab bar */}
-        <div className="px-2 py-1 bg-gradient-to-r from-primary to-indigo-600 shadow-lg sticky top-0 z-10 mx-2 mt-1 rounded-xl border border-white/10">
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="bg-transparent p-0 h-auto gap-2 rounded-none w-full justify-start border-none">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col">
+          {/* Same tab bar as InventoryDetailPage */}
+          <div className="px-6 pt-4">
+            <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border bg-card p-1 shadow-sm">
               {TABS.map((tab) => (
                 <TabsTrigger key={tab.id} value={tab.id}
-                  className="relative px-4 py-2 rounded-lg text-sm font-medium text-white/80 hover:bg-white/15 hover:text-white transition-all duration-300 data-[state=active]:bg-white data-[state=active]:text-indigo-600 data-[state=active]:shadow-lg data-[state=active]:font-bold data-[state=active]:scale-105"
-                >
-                  <span className="flex items-center gap-2">
-                    <tab.icon className="h-4 w-4" />
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  </span>
+                  className="shrink-0 gap-2 rounded-lg px-3 py-2 text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm">
+                  <tab.icon className="h-4 w-4" aria-hidden="true" />
+                  {tab.label}
                 </TabsTrigger>
               ))}
             </TabsList>
-          </Tabs>
-        </div>
+          </div>
 
-        {/* Tab content */}
-        <div className="flex-1 overflow-auto p-6">
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
+          {/* Tab content */}
+          <div className="flex-1 px-6 pb-6 pt-4">
             {/* ── General Tab ── */}
             <TabsContent value="general" className="mt-0 outline-none space-y-6">
               {/* Basic Info */}
@@ -1039,17 +1034,17 @@ export function ProductEditPage() {
                 </CardContent>
               </Card>
             </TabsContent>
-          </Tabs>
 
-          {/* Bottom actions — always visible */}
-          <div className="flex items-center justify-between pt-6 pb-8 border-t mt-6">
-            <Button type="button" variant="outline" onClick={() => navigate('/products')}>{tx('Cancel')}</Button>
-            <Button type="submit" disabled={saving}>
-              <Save className="h-4 w-4 mr-1.5" />
-              {saving ? tx('Saving…') : tx('Save Product')}
-            </Button>
+            {/* Bottom actions — always visible */}
+            <div className="flex items-center justify-between pt-6 pb-8 border-t mt-6">
+              <Button type="button" variant="outline" onClick={() => navigate('/products')}>{tx('Cancel')}</Button>
+              <Button type="submit" disabled={saving}>
+                <Save className="h-4 w-4 mr-1.5" />
+                {saving ? tx('Saving…') : tx('Save Product')}
+              </Button>
+            </div>
           </div>
-        </div>
+        </Tabs>
       </form>
     </div>
   );
