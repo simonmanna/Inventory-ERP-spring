@@ -1143,6 +1143,7 @@ class ProcurementIT extends ApiTestSupport {
         // Readiness gaps h06-F6 (2026-11-18): +1 GET /procurement/purchase-orders/{id}/payable.
         // Purchase readiness H7 (2026-11-27): +1 GET /procurement/suppliers/{partnerId}/bank-accounts/verified.
         // Payment timing and method (2026-12-24): +1 GET /procurement/purchase-orders/payment-accounts.
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.procurement")).isEqualTo(205);
+        // Cash of another currency (ADR-S106 section 21): +1 GET /procurement/purchase-orders/payment-currencies.
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.procurement")).isEqualTo(206);
     }
 }

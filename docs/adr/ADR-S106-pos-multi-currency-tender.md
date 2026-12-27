@@ -404,6 +404,52 @@ one currency now has one card per drawer and one list.
   accepts, and not what a close has to count: mobile money and cards are still confirmed.
 - **A register with one currency is as it was**, on every screen and in every answer.
 
+### 21. A supplier paid in another currency (2026-12-27, V887_8)
+
+A purchase could be paid out of a drawer only in the company's currency. A shop that hands its supplier a 100-dollar note
+had to write down something else, and both drawers were wrong at the count: one had less than the books said, the other
+more. Now `POST /procurement/purchase-orders/{id}/pay` with method `cash` takes three more fields: `tenderCurrency` and
+`tenderAmount`, what was handed over, and `changeAmount`, the company's own cash the supplier gave back. `amount` stays
+what the payment settles on the order, and has to be stated.
+
+- **Only from the drawer of an open shift.** The register must have a drawer for that currency, and it must hold enough.
+  The refusal does not say how much it holds, for a cashier who closes blind.
+- **The amounts say the rate**: what was settled plus what came back, for what was handed over. Nobody types a rate that
+  the money does not agree with.
+- **Which rates are accepted.** The till rate for giving cash out always is. Any other rate is one the two sides agreed
+  on: the company's policy for outgoing payments (`payment_out`) has to allow it, and it may not be further from the till
+  rate than a new till rate may be without being confirmed (section 16, 10 % unless the company set another limit).
+  Further off is refused, because it is nearly always a zero too many. When the market has moved that far, the till rate
+  is entered first. Without a till rate the comparison is with what the cash in the drawer cost.
+- **One journal entry.** Debit the payable with what is settled and the own drawer with the change; credit the other
+  drawer with what its cash was carried at, with the amount in its currency; the rest is realised exchange gain or loss.
+  The rule for change and refunds (sections 6 and 8) holds here too: cash leaves at what it cost.
+- **One line in the cash book** (section 20): the dollars out, the change in, "Payment PO …".
+- **An order in that same currency** is settled by the amount handed over: `amount` and `tenderAmount` are equal and there
+  is no change. An order in a third currency is refused; a payment never spans three.
+- **The payment remembers it**: `tenderCurrencyId`, `tenderAmount`, `tenderRate`, `changeAmount` and `fxAmount` on
+  `PurchasePayment`, and the order lists them.
+- `GET /procurement/purchase-orders/payment-currencies?cashRegisterId=` (`purchase_order:pay`) lists the drawers of the
+  open shift with the till rate, and what each should hold for whoever may see shifts and does not close them blind.
+- **On the screen** the Pay page asks for one number, what is handed over. It fills in the rate and what comes back; both
+  can be changed, and a tick says that the supplier takes the amount as full payment.
+
+Not part of it: paying a supplier in another currency by bank or mobile money, on a supplier bill, or as an expense.
+
+Example, in a company that keeps its books in UGX. The drawer holds 300 USD that came in at 3,700; the till rate for
+giving a dollar out is 3,800. A purchase of 400,000 is paid with 200 USD, worth 760,000, and the supplier gives 360,000
+back:
+
+| Account | Debit | Credit |
+|---|---:|---:|
+| Accounts payable | 400,000 | |
+| Cash drawer | 360,000 | |
+| Cash drawer USD (200 USD) | | 740,000 |
+| Exchange gain | | 20,000 |
+
+With 100 USD, worth 380,000, there are 20,000 left to pay. If the supplier takes them as full payment, the rate is 4,000
+and nothing is left.
+
 ## Numeric proofs
 
 Functional currency SSP. One note of 1 USD is the smallest USD denomination.
@@ -608,6 +654,7 @@ All are additions. A client that sends none of the new fields is served as befor
 | 22 | A close from a device is refused when the count is not what the books hold and nobody approved it | Closed, and on the manager's list, when the device could not know of the difference, or somebody approved another one there (section 12) |
 | 23 | Every refund paid out in the company's currency is rounded on its own | So it is, but all refunds of a bill together hand out no more than its cash, rounded once (section 15) |
 | 24 | The movements of a shift, the shift list, the day report, the drawer balance and a receipt state the company's own cash | They also state each drawer and each transaction per currency when a register has several (section 20). `GET`/`PATCH /pos/settings` have `tillBanking`. A cashier who closes blind is told what the drawers of other currencies opened with |
+| 25 | A purchase is paid out of a drawer in the company's currency | Also in cash of another currency the shift has a drawer for, with change in the company's own (section 21): optional `tenderCurrency`, `tenderAmount`, `changeAmount` on the pay route, and `GET /procurement/purchase-orders/payment-currencies` |
 
 ## Points still open for the owner
 

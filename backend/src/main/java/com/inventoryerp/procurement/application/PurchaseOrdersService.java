@@ -12,8 +12,10 @@ import static com.inventoryerp.procurement.application.ProcurementSql.org;
 import static com.inventoryerp.procurement.application.ProcurementSql.user;
 
 import com.inventoryerp.accounting.application.ApOpenItemsSql;
+import com.inventoryerp.accounting.application.CashSessionCurrencies;
 import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.accounting.application.CurrencyService;
+import com.inventoryerp.accounting.application.ForeignCash;
 import com.inventoryerp.core.domain.Partner;
 import com.inventoryerp.inventory.application.StockMove;
 import com.inventoryerp.inventory.application.StockMove.Received;
@@ -110,9 +112,14 @@ public class PurchaseOrdersService {
         }
     }
 
-    /** {@code PayPODto}; {@code accountId} is the bank account or mobile-money wallet the money leaves. */
+    /**
+     * {@code PayPODto}; {@code accountId} is the bank account or mobile-money wallet the money leaves. ADR-S106 section
+     * 21: {@code tenderAmount} of {@code tenderCurrency} is cash of another currency handed over and
+     * {@code changeAmount} the company's own cash that came back; {@code amount} is what that settles on the order.
+     */
     public record PayInput(BigDecimal amount, String paidAt, String reference, String notes, String method,
-            String cashRegisterId, BigDecimal exchangeRate, String supplierBankAccountId, String accountId) {}
+            String cashRegisterId, BigDecimal exchangeRate, String supplierBankAccountId, String accountId,
+            String tenderCurrency, BigDecimal tenderAmount, BigDecimal changeAmount) {}
 
     /** {@code UpdatePODto}. */
     public record UpdateInput(String description, String expectedDeliveryDate, String notes, String terms) {}
@@ -1168,6 +1175,11 @@ public class PurchaseOrdersService {
             if (f.payable().compareTo(new BigDecimal("0.005")) < 0) {
                 throw ApiException.badRequest(ALL_BILLED);
             }
+            String method = dto.method() != null ? dto.method() : "bank";
+            String poCcy = po.get("currencyCode") == null ? null : String.valueOf(po.get("currencyCode")).toUpperCase();
+            String functional = functionalCurrency();
+            boolean foreignPo = poCcy != null && functional != null && !functional.equals(poCcy);
+            String tender = tenderCurrency(dto, method, functional, foreignPo ? poCcy : null);
             BigDecimal payAmount = dto.amount() != null ? dto.amount() : f.payableNow();
             if (payAmount.signum() <= 0) {
                 if (remaining.signum() > 0 && owed.signum() <= 0) {
@@ -1189,7 +1201,6 @@ public class PurchaseOrdersService {
             // Purchase readiness H5–H7: the controls of POST /supplier-payments apply here too — guards, the
             // supplier's status, the verified bank account and the supplier_payment approval on the functional amount
             // (used up by this payment).
-            String method = dto.method() != null ? dto.method() : "bank";
             String partnerId = (String) po.get("partnerId");
             paymentControls.runGuards(partnerId, List.of());
             paymentControls.assertPayable(partnerId);
@@ -1198,14 +1209,27 @@ public class PurchaseOrdersService {
             if ("cash".equals(method) && session == null) {
                 throw ApiException.badRequest("Select an open register for this cash payment");
             }
-            String funds = stockPosting.purchasePaymentAccount(method, dto.accountId(),
-                    session == null ? null : (String) session.get("id"));
+            String sessionId = session == null ? null : (String) session.get("id");
+            String funds = stockPosting.purchasePaymentAccount(method, dto.accountId(), sessionId);
+            Instant paidAt = dto.paidAt() != null ? ProcurementSql.date(dto.paidAt()) : null;
+            Instant payDate = paidAt != null ? paidAt : nowMs();
+            // ADR-S106 section 21: cash of another currency leaves the shift's drawer of that currency; change in the
+            // company's own cash comes back into its own drawer. What the order gets for it says the rate.
+            BigDecimal change = tender == null || dto.changeAmount() == null ? Money.ZERO : dto.changeAmount();
+            CashSessionCurrencies.PayOut out = null;
+            CurrencyService.Resolution agreed = null;
+            String ownDrawer = funds;
+            if (tender != null) {
+                ForeignCash.assertDecimals(jdbc, functional, change);
+                out = cashSession.planExternalPayOut(sessionId, tender, dto.tenderAmount());
+                agreed = foreignPo ? null : cashSession.payOutRate(out, payAmount.add(change), payDate);
+                funds = out.accountId();
+            }
             String approvalId = paymentControls.requireApproval(partnerId, functionalAmount, method);
             amount[0] = payAmount;
             BigDecimal amountDec = payAmount;
             BigDecimal newTotalPaid = f.paidToDate().add(payAmount);
             String newPaymentStatus = newTotalPaid.compareTo(Money.dec(po.get("totalAmount"))) >= 0 ? "paid" : "partial";
-            Instant paidAt = dto.paidAt() != null ? ProcurementSql.date(dto.paidAt()) : null;
 
             Map<String, Object> payment = SqlRows.one(PurchasePayment.class, jdbc.sql("INSERT INTO \"PurchasePayment\""
                             + " (id, \"organizationId\", \"purchaseOrderId\", amount, \"paidAt\", \"paidById\", reference,"
@@ -1225,15 +1249,12 @@ public class PurchaseOrdersService {
 
             // FX-3: a foreign PO is settled at the payment-date rate (stated, else the table under the payment_out
             // policy). AP is relieved at the receipts' carrying rate; the functional cash paid differs by realised FX.
-            Instant payDate = paidAt != null ? paidAt : nowMs();
-            String poCcy = po.get("currencyCode") == null ? null : String.valueOf(po.get("currencyCode")).toUpperCase();
-            String functional = functionalCurrency();
-            boolean foreignPo = poCcy != null && functional != null && !functional.equals(poCcy);
             // like receipts, a missing rate never blocks: with no stated and no table rate the payment settles at the
             // carrying rate (no FX), as before FX-3
-            CurrencyService.Policy payPolicy = foreignPo && dto.exchangeRate() == null ? currencies.policy("payment_out")
-                    : null;
-            boolean rateKnown = foreignPo && (dto.exchangeRate() != null || currencies.findRate(poCcy, functional,
+            boolean settledAtRate = foreignPo && tender == null;
+            CurrencyService.Policy payPolicy = settledAtRate && dto.exchangeRate() == null
+                    ? currencies.policy("payment_out") : null;
+            boolean rateKnown = settledAtRate && (dto.exchangeRate() != null || currencies.findRate(poCcy, functional,
                     payDate, payPolicy.rateType(), payPolicy.requireApprovedRate()) != null);
             CurrencyService.Resolution payRate = rateKnown ? currencies.resolveStated(poCcy, functional,
                     dto.exchangeRate(), payDate, "payment_out") : null;
@@ -1245,23 +1266,101 @@ public class PurchaseOrdersService {
                         + " \"fxAmount\" = ? WHERE id = ?").params(poCcy, payRate.rate(), rate, fx, payment.get("id"))
                         .update();
             }
+            StockPostingService.CashHanded handed = null;
+            if (out != null) {
+                handed = new StockPostingService.CashHanded(tender, out.amount(), ownDrawer, change);
+                cashAmount = out.value();
+                payRate = agreed;
+                keepTender(payment, out, change, agreed, functionalAmount, foreignPo ? rate : null);
+            }
+            String label = "Payment PO " + po.get("orderNumber");
             Map<String, Object> paymentJournal = stockPosting.postPurchasePayment(funds, partnerId, functionalAmount,
                     method, payDate, "purchase_order", id,
-                    "Payment PO " + po.get("orderNumber") + (dto.reference() != null && !dto.reference().isEmpty()
-                            ? " · " + dto.reference() : ""),
+                    label + (dto.reference() != null && !dto.reference().isEmpty() ? " · " + dto.reference() : ""),
                     "purchase_payment:" + payment.get("id"), (String) po.get("currencyCode"), payAmount, cashAmount,
-                    payRate);
-            if ("cash".equals(method)) {
-                cashSession.recordExternalPayOut((String) session.get("id"), cashAmount,
-                        "Payment PO " + po.get("orderNumber"), (String) paymentJournal.get("id"));
+                    payRate, handed);
+            String journalId = (String) paymentJournal.get("id");
+            if (out != null) {
+                cashSession.recordExternalPayOut(sessionId, out, change, label, journalId);
+            } else if ("cash".equals(method)) {
+                cashSession.recordExternalPayOut(sessionId, cashAmount, label, journalId);
             }
-            audit.recordInTx(AuditInput.of("PurchaseOrder", id, "update", null, Obj.of("paymentStatus",
-                    newPaymentStatus, "amountPaid", JsNumbers.js(amount[0]), "method", method, "accountId", funds)));
+            Map<String, Object> audited = Obj.of("paymentStatus", newPaymentStatus, "amountPaid",
+                    JsNumbers.js(amount[0]), "method", method, "accountId", funds);
+            if (out != null) {
+                audited.put("tenderCurrency", tender);
+                audited.put("tenderAmount", JsNumbers.js(out.amount()));
+                audited.put("changeAmount", JsNumbers.js(change));
+            }
+            audit.recordInTx(AuditInput.of("PurchaseOrder", id, "update", null, audited));
             return payment;
         });
         events.publish("purchase_order.paid", Obj.of("organizationId", orgId, "orderId", id, "amount",
                 JsNumbers.js(amount[0])));
         return result;
+    }
+
+    /**
+     * ADR-S106 section 21: the currency of the cash handed over when it is not the company's own, else {@code null}.
+     * {@code orderCurrency} is that of an order in another currency (null for one in the company's): such an order is
+     * paid in its own currency or in the company's, so a payment never spans three.
+     */
+    private static String tenderCurrency(PayInput dto, String method, String functional, String orderCurrency) {
+        String tender = dto.tenderCurrency() == null ? "" : dto.tenderCurrency().trim().toUpperCase();
+        if (tender.isEmpty() || tender.equals(functional)) {
+            if (dto.tenderAmount() != null || dto.changeAmount() != null) {
+                throw ApiException.badRequest("tenderAmount and changeAmount go with a tenderCurrency other than "
+                        + functional);
+            }
+            return null;
+        }
+        if (!"cash".equals(method)) {
+            throw ApiException.badRequest("Only cash from a register can be paid in another currency");
+        }
+        if (dto.tenderAmount() == null) {
+            throw ApiException.badRequest("State how much " + tender + " was handed over (tenderAmount)");
+        }
+        if (dto.exchangeRate() != null) {
+            throw ApiException.badRequest("The rate of cash in another currency follows from the amounts: leave out"
+                    + " exchangeRate");
+        }
+        if (orderCurrency == null) {
+            if (dto.amount() == null) {
+                throw ApiException.badRequest("State what the " + tender + " settle on this order in " + functional
+                        + " (amount)");
+            }
+            return tender;
+        }
+        if (!orderCurrency.equals(tender)) {
+            throw ApiException.badRequest("An order in " + orderCurrency + " is paid in " + orderCurrency + " or in "
+                    + functional);
+        }
+        if (dto.amount() == null || dto.amount().compareTo(dto.tenderAmount()) != 0
+                || dto.changeAmount() != null && dto.changeAmount().signum() != 0) {
+            throw ApiException.badRequest("An order in " + tender + " is settled by the " + tender
+                    + " handed over: amount and tenderAmount are the same, without change");
+        }
+        return tender;
+    }
+
+    /**
+     * Keeps on a payment what was handed over in another currency, what came back and at which rate. An order in that
+     * currency has no agreed rate ({@code agreed} null): the cash settles it at what it cost, and {@code carryingRate}
+     * is the order's.
+     */
+    private void keepTender(Map<String, Object> payment, CashSessionCurrencies.PayOut out, BigDecimal change,
+            CurrencyService.Resolution agreed, BigDecimal functionalAmount, BigDecimal carryingRate) {
+        BigDecimal rate = agreed != null ? agreed.rate() : out.value().divide(out.amount(), 8, RoundingMode.HALF_UP);
+        BigDecimal fx = functionalAmount.add(change).subtract(out.value());
+        jdbc.sql("UPDATE \"PurchasePayment\" SET \"tenderCurrencyId\" = ?, \"tenderAmount\" = ?, \"tenderRate\" = ?,"
+                        + " \"changeAmount\" = ?, \"fxAmount\" = ?, \"currencyCode\" = ?, \"exchangeRate\" = ?,"
+                        + " \"carryingRate\" = ? WHERE id = ?")
+                .params(out.currency(), out.amount(), rate, change, fx, agreed != null ? null : out.currency(),
+                        agreed != null ? null : rate, carryingRate, payment.get("id")).update();
+        payment.put("tenderCurrencyId", out.currency());
+        payment.put("tenderAmount", out.amount());
+        payment.put("tenderRate", rate);
+        payment.put("changeAmount", change);
     }
 
     private static final String NOTHING_RECEIVED = "Nothing has been received on this purchase order yet — receive the"
@@ -1310,6 +1409,14 @@ public class PurchaseOrdersService {
         // owed to the supplier (the supplier-ledger measure), or AP ends in debit and the supplier is paid twice.
         BigDecimal owed = stockPosting.supplierOpenPayable((String) po.get("partnerId"));
         return new PayFigures(received, billed, claimed, paidToDate, applied, payable, remaining, owed, rate);
+    }
+
+    /**
+     * The currencies a cash payment out of a register can be made in ({@link CashSessionService#payOutCurrencies}), for
+     * the Pay screen.
+     */
+    public Map<String, Object> paymentCurrencies(String cashRegisterId) {
+        return cashSession.payOutCurrencies(cashRegisterId);
     }
 
     /** The bank accounts and mobile-money wallets a payment can name ({@link #pay}), for the Pay screen. */
