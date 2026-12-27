@@ -19243,7 +19243,7 @@
   "They owe us, or paid in advance": "ዕዳ አለባቸው ወይም ቅድሚያ ከፍለዋል",
   "They resigned (voluntary departure)": "",
   "They sign in to the POS with this PIN. Give it to them in person.": "",
-  "Thickness": "",
+  "Thickness": "ውፍረት",
   "Third parties": "",
   "Third party": "",
   "Third-party": "",
@@ -22303,5 +22303,6 @@
   "Your quantities are kept. Come back any time to finish the count.": "ብዛቶችዎ ተቀምጠዋል። ቆጠራውን ለመጨረስ በማንኛውም ጊዜ ይመለሱ።",
   "{{countedTotal}} of {{length}} counted · {{varianceCount}} different": "{{countedTotal}} ከ{{length}} ተቆጥሯል · {{varianceCount}} ልዩነት",
   "{{n}} difference(s) need a reason. Use one for all:": "{{n}} ልዩነቶች ምክንያት ይፈልጋሉ። ለሁሉም አንድ ይጠቀሙ፦",
-  "{{n}} item(s) are not counted yet. Their stock stays as it is. Submit the count?": "{{n}} ዕቃዎች ገና አልተቆጠሩም። ክምችታቸው እንዳለ ይቆያል። ቆጠራው ይላክ?"
+  "{{n}} item(s) are not counted yet. Their stock stays as it is. Submit the count?": "{{n}} ዕቃዎች ገና አልተቆጠሩም። ክምችታቸው እንዳለ ይቆያል። ቆጠራው ይላክ?",
+  "Not sure": "እርግጠኛ አይደለሁም"
 }

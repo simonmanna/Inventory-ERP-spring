@@ -27,10 +27,21 @@ export interface MeasureVersion {
   correctionReason: string | null; askedById: string | null; askedByName: string | null; askedRows: AskedRow[]; answer: string | null; submittedAt: string | null; createdAt: string; groups: MeasureGroup[]; totals: SheetTotals;
 }
 export interface MeasureQuotation { id: string; number: string; status: string; alternativeName: string | null; versionNo: number; live?: boolean }
+/** Millimetres, or that the person on site did not know; null when nobody was asked. */
+export type Thickness = '20' | '30' | 'unsure';
+export const thicknessText = (t: Thickness | null) => (t === null ? '' : t === 'unsure' ? tx('Not sure') : `${t} mm`);
+/** The one variant that names this thickness ("20 mm", "Polished / 20mm"), or null when none or several do. */
+export function variantOfThickness(variants: Array<{ id: string; name: string }>, t: Thickness | null): string | null {
+  if (t === null || t === 'unsure') return null;
+  const fits = variants.filter((v) => new RegExp(`(^|[^\\d.,])${t}\\s*mm(?![a-z])`, 'i').test(v.name));
+  return fits.length === 1 ? fits[0].id : null;
+}
 export interface MeasureSheet {
   id: string; number: string; status: 'draft' | 'submitted' | 'cancelled'; revision: number;
   partnerId: string | null; partnerName: string | null; prospectName: string | null; prospectPhone: string | null;
   siteId: string | null; siteName: string | null; siteText: string | null; dealId: string | null; stone: string | null;
+  /** The product behind `stone` when it was chosen from the list on site. */
+  stoneProductId: string | null; thickness: Thickness | null;
   instructions: string | null; notes: string | null; plannedDate: string | null; cancelReason: string | null;
   createdById: string; createdByName: string | null; technicianId: string | null; technicianName: string | null;
   salespersonId: string | null; salespersonName: string | null; versionNo: number; rowCount: number; pieces: number;

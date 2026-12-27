@@ -47,6 +47,11 @@ public class SalesMeasurementService {
 
     static final int MAX_PHOTOS = 40;
     static final int MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+    /** The most customers a phone is given: those changed last. */
+    static final int MAX_CUSTOMERS = 5000;
+    private static final String STONE = "p.\"sizingMode\" = 'area' AND p.\"isActive\" AND p.\"canBeSold\" AND p.\"deletedAt\" IS NULL";
+    private static final String CUSTOMER = "p.\"isCustomer\" AND p.status::text = 'active' AND p.\"suspendedAt\" IS NULL AND"
+            + " p.\"mergedIntoPartnerId\" IS NULL AND p.\"deletedAt\" IS NULL";
     private static final String FILE_OWNER = "SalesMeasurementSheet";
 
     private final SalesDb db;
@@ -243,6 +248,18 @@ public class SalesMeasurementService {
     public Map<String, Object> people() {
         return Obj.of("technicians", holders(Permissions.SALES__MEASUREMENT_WRITE), "salespeople", holders(
                 Permissions.SALES__MEASUREMENT_QUOTE));
+    }
+
+    /**
+     * What the field app keeps on the phone to choose from without a connection: the products sold by the square metre, and
+     * for those allowed to choose a customer their names and phone numbers. {@code customers} is null for everybody else.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> lists() {
+        return Obj.of("stones", db.rows("SELECT id, name FROM \"Product\" p WHERE p.\"organizationId\" = ? AND " + STONE
+                + " ORDER BY name, id", org()), "customers", !TenantContext.has(Permissions.SALES__MEASUREMENT_CUSTOMERS) ? null
+                        : db.rows("SELECT id, name, phone FROM \"Partner\" p WHERE p.\"organizationId\" = ? AND " + CUSTOMER
+                                + " ORDER BY \"updatedAt\" DESC, id LIMIT " + MAX_CUSTOMERS, org()));
     }
 
     private List<Map<String, Object>> holders(String permission) {
@@ -504,10 +521,19 @@ public class SalesMeasurementService {
                 d.put(k, blank(str(in.get(k))) ? null : str(in.get(k)));
             }
         }
-        // Customers, sites and opportunities belong to sales: whoever only measures writes a name.
-        if (!sales() && List.of("partnerId", "siteId", "dealId").stream().anyMatch(k -> d.get(k) != null && !Objects.equals(
-                d.get(k), was.get(k)))) {
-            throw ApiException.forbidden("Write the customer's name; sales links the customer");
+        stone(in, was, d);
+        // Customers, sites and opportunities belong to sales: whoever only measures writes a name, or chooses the customer of
+        // a new job from the list when that is allowed.
+        if (!sales()) {
+            boolean chooses = was.isEmpty() && TenantContext.has(Permissions.SALES__MEASUREMENT_CUSTOMERS);
+            if (List.of("partnerId", "siteId", "dealId").stream().anyMatch(k -> d.get(k) != null && !Objects.equals(d.get(k),
+                    was.get(k)) && !(chooses && "partnerId".equals(k)))) {
+                throw ApiException.forbidden("Write the customer's name; sales links the customer");
+            }
+            if (was.isEmpty() && d.get("partnerId") != null && db.row("SELECT id FROM \"Partner\" p WHERE p.id = ? AND"
+                    + " p.\"organizationId\" = ? AND " + CUSTOMER, d.get("partnerId"), org()) == null) {
+                throw ApiException.badRequest("This customer can no longer be chosen. Write the customer's name instead");
+            }
         }
         if (d.get("partnerId") != null && !Objects.equals(d.get("partnerId"), was.get("partnerId"))) {
             db.requireActivePartner(str(d.get("partnerId")));
@@ -526,6 +552,24 @@ public class SalesMeasurementService {
             port.visibleOpportunity(str(d.get("dealId")));
         }
         return d;
+    }
+
+    /** Thickness, and the product behind the stone's name. A product that is gone leaves the name alone: nothing is lost. */
+    private void stone(Map<String, Object> in, Map<String, Object> was, Map<String, Object> d) {
+        if (in.containsKey("thickness")) {
+            String t = blank(str(in.get("thickness"))) ? null : str(in.get("thickness"));
+            if (t != null && !List.of("20", "30", "unsure").contains(t)) {
+                throw ApiException.badRequest("thickness must be one of: 20, 30, unsure");
+            }
+            d.put("thickness", t);
+        }
+        if (in.containsKey("stoneProductId")) {
+            String product = blank(str(in.get("stoneProductId"))) ? null : str(in.get("stoneProductId"));
+            d.put("stoneProductId", product == null || db.row("SELECT id FROM \"Product\" p WHERE p.id = ? AND"
+                    + " p.\"organizationId\" = ? AND " + STONE, product, org()) == null ? null : product);
+        } else if (d.containsKey("stone") && !Objects.equals(d.get("stone"), was.get("stone"))) {
+            d.put("stoneProductId", null); // other words, from a client that does not know the list
+        }
     }
 
     /** A live quotation holds the sheet to its customer, site and opportunity. */

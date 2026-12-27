@@ -149,6 +149,26 @@ object Measure {
             )
         }
 
+    /** The group that the skirting of this one goes into. */
+    fun skirtingName(group: Group): String = if (group.name.equals("Steps", true)) "Skirting" else "${group.name} skirting"
+
+    fun isSkirting(group: Group): Boolean = group.name.contains("skirting", ignoreCase = true)
+
+    /** The labels that say something new about a row of this group. In English in every language: the office reads them. */
+    fun labels(group: String): List<String> = when {
+        group.equals("Steps", true) -> listOf("Step", "Riser")
+        group.equals("Semi circle", true) -> listOf("Step", "Landing")
+        group in PLAIN || group.contains("skirting", true) -> emptyList()
+        else -> listOf("Step", "Landing", "Riser", "Semi circle")
+    }
+
+    /** Groups whose name says it all. */
+    private val PLAIN = setOf("Landings", "Counter tops", "Flooring")
+
+    /** Whether to offer skirting beside the group: its rows have a length to run along, and it has none yet. */
+    fun offersSkirting(group: Group, all: List<Group>): Boolean = !isSkirting(group) && group.name !in setOf("Counter tops", "Flooring") &&
+        group.rows.any(::takesSkirting) && all.none { it.name == skirtingName(group) }
+
     /** A riser stands up: skirting does not run along it, so it starts unticked. */
     fun takesSkirting(r: Row): Boolean = r.label?.contains("riser", ignoreCase = true) != true
 }

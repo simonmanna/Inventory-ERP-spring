@@ -19243,7 +19243,7 @@
   "They owe us, or paid in advance": "مدينون لنا، أو دفعوا مقدمًا",
   "They resigned (voluntary departure)": "",
   "They sign in to the POS with this PIN. Give it to them in person.": "",
-  "Thickness": "",
+  "Thickness": "السماكة",
   "Third parties": "",
   "Third party": "",
   "Third-party": "",
@@ -22303,5 +22303,6 @@
   "Your quantities are kept. Come back any time to finish the count.": "كمياتك محفوظة. عُد في أي وقت لإنهاء الجرد.",
   "{{countedTotal}} of {{length}} counted · {{varianceCount}} different": "تم عدّ {{countedTotal}} من {{length}} · {{varianceCount}} مختلف",
   "{{n}} difference(s) need a reason. Use one for all:": "{{n}} من الفروق تحتاج إلى سبب. استخدم سبباً واحداً للجميع:",
-  "{{n}} item(s) are not counted yet. Their stock stays as it is. Submit the count?": "لم يتم عدّ {{n}} من الأصناف بعد. سيبقى مخزونها كما هو. هل تريد إرسال الجرد؟"
+  "{{n}} item(s) are not counted yet. Their stock stays as it is. Submit the count?": "لم يتم عدّ {{n}} من الأصناف بعد. سيبقى مخزونها كما هو. هل تريد إرسال الجرد؟",
+  "Not sure": "غير متأكد"
 }

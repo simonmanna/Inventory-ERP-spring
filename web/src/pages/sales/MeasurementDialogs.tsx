@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -12,8 +12,9 @@ import { PRODUCT_PICKER_PANEL, SearchableSelect } from '@/components/ui/searchab
 import { useProductOptions } from '@/features/crm/suite-api';
 import { useProductSizing } from '@/features/products/sizing';
 import { VariantSelect } from '@/features/products/variant-select';
+import { useProductVariantOptions } from '@/features/products/variants-api';
 import {
-  measurementApi, toEdit, useCustomerMatches, useSheetMutation, type MeasureGroup, type MeasureSheet,
+  measurementApi, thicknessText, toEdit, useCustomerMatches, useSheetMutation, variantOfThickness, type MeasureGroup, type MeasureSheet, type Thickness,
 } from '@/features/sales/measurements-api';
 import { complete, editRow, num, rowRun, type EditGroup, type RunSide } from '@/features/sales/measurement-math';
 import { apiErrorMessage, notifyApiError } from '@/lib/api-error';
@@ -180,7 +181,8 @@ export function QuoteDialog({ sheet, onClose }: { sheet: MeasureSheet; onClose: 
   const groups = sheet.version!.groups;
   const live = (sheet.quotations ?? []).filter((q) => q.live);
   const [choices, setChoices] = useState<Record<string, Choice>>(() => Object.fromEntries(groups.map((g) => [g.id!, {
-    skip: false, productId: '', variantId: null, billBy: /skirting/i.test(g.name) ? 'length' : 'area', runSides: {},
+    // The stone chosen on site, for sales to look at and change; skirting is another product
+    skip: false, productId: /skirting/i.test(g.name) ? '' : sheet.stoneProductId ?? '', variantId: null, billBy: /skirting/i.test(g.name) ? 'length' : 'area', runSides: {},
   } as Choice])));
   const [name, setName] = useState('');
   const [printSizes, setPrintSizes] = useState(true);
@@ -218,7 +220,8 @@ export function QuoteDialog({ sheet, onClose }: { sheet: MeasureSheet; onClose: 
       <DialogContent className={WIDE}>
         <DialogHeader>
           <DialogTitle>{tx('Create quotation')}</DialogTitle>
-          <DialogDescription>{tx('Each group becomes one line with its total. Prices follow the customer’s price rules.')}{sheet.stone && ` ${tx('Stone wanted')}: ${sheet.stone}`}</DialogDescription>
+          <DialogDescription>{tx('Each group becomes one line with its total. Prices follow the customer’s price rules.')}</DialogDescription>
+          {(sheet.stone || sheet.thickness) && <p className={cn('text-sm font-medium', sheet.thickness === 'unsure' && 'text-amber-800 dark:text-amber-300')}>{[sheet.stone && `${tx('Stone wanted')}: ${sheet.stone}`, sheet.thickness && `${tx('Thickness')}: ${thicknessText(sheet.thickness)}`].filter(Boolean).join(' · ')}</p>}
         </DialogHeader>
         {live.length > 0 && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-transparent dark:text-amber-300">
@@ -226,7 +229,7 @@ export function QuoteDialog({ sheet, onClose }: { sheet: MeasureSheet; onClose: 
             <p>{tx('Go on only for another offer, for example in another stone, and give it a name.')}</p>
           </div>
         )}
-        {groups.map((g) => <GroupChoice key={g.id} group={g} unit={sheet.version!.unit} choice={choices[g.id!]} onChange={(p) => set(g.id!, p)} />)}
+        {groups.map((g) => <GroupChoice key={g.id} group={g} unit={sheet.version!.unit} choice={choices[g.id!]} stoneId={sheet.stoneProductId} thickness={sheet.thickness} onChange={(p) => set(g.id!, p)} />)}
         <Field label={live.length ? tx('Name of this alternative') : tx('Name (optional)')}><Input maxLength={60} value={name} placeholder={tx('e.g. Royal Red')} onChange={(e) => setName(e.target.value)} /></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={printSizes} onChange={(e) => setPrintSizes(e.target.checked)} />{tx('Print the size list after the quotation')}</label>
         <DialogFooter className="gap-2">
@@ -238,10 +241,19 @@ export function QuoteDialog({ sheet, onClose }: { sheet: MeasureSheet; onClose: 
   );
 }
 
-function GroupChoice({ group, unit, choice, onChange }: { group: MeasureGroup; unit: string; choice: Choice; onChange: (p: Partial<Choice>) => void }) {
+function GroupChoice({ group, unit, choice, stoneId, thickness, onChange }: { group: MeasureGroup; unit: string; choice: Choice; stoneId: string | null; thickness: Thickness | null; onChange: (p: Partial<Choice>) => void }) {
   const products = useProductOptions();
   const sizing = useProductSizing(choice.productId || undefined).data;
   const mode = sizing?.sizingMode;
+  // The thickness measured on site picks the variant once, when exactly one says it; a choice made by hand stays
+  const variants = useProductVariantOptions(choice.productId || undefined).data;
+  const filled = useRef('');
+  useEffect(() => {
+    if (!variants || !choice.productId || choice.productId !== stoneId || filled.current === choice.productId) return;
+    filled.current = choice.productId;
+    const id = variantOfThickness(variants, thickness);
+    if (id && !choice.variantId) onChange({ variantId: id });
+  }, [variants, choice.productId, choice.variantId, stoneId, thickness, onChange]);
   const wrong = !!choice.productId && !!sizing && mode !== choice.billBy;
   const factor = unit === 'cm' ? 0.01 : unit === 'mm' ? 0.001 : 1;
   const run = group.rows.reduce((n, r) => n + r.pieces * factor * ((r.runSide ?? choice.runSides[r.id!]) === 'b' ? r.sideB : r.sideA), 0);

@@ -52,6 +52,9 @@ class FakeErp : Dispatcher() {
     val refuse = mutableMapOf<String, Int>()
     var down = false
 
+    /** What there is to choose from; null: a server from before the lists. */
+    var lists: String? = """{"stones":[{"id":"p1","name":"Royal Red"},{"id":"p2","name":"Viscount White"}],"customers":null}"""
+
     fun officeChanges(id: String, stone: String) = sheets[id]!!.let {
         it.revision++
         it.body = JsonObject(it.body + ("stone" to JsonPrimitive(stone)))
@@ -108,6 +111,7 @@ class FakeErp : Dispatcher() {
         val rest = path.removePrefix("/sales/measurements").trim('/')
         val id = rest.substringBefore('/')
         if (rest == "people") return answer(200, json.parseToJsonElement("""{"technicians":[],"salespeople":[{"id":"s1","name":"Seller"}]}"""))
+        if (rest == "lists") return lists?.let { answer(200, json.parseToJsonElement(it)) } ?: no(404, "Measurement sheet not found")
         if (rest.isEmpty() && request.method == "GET") {
             val mine = sheets.filterValues { it.technician == user || it.technician == null }
             return answer(200, buildJsonObject {
@@ -147,7 +151,8 @@ class FakeErp : Dispatcher() {
 
     /** Like the server: rows get ids of their own on every save. */
     fun view(id: String, s: Sheet, full: Boolean = true) = buildJsonObject {
-        listOf("prospectName", "prospectPhone", "siteText", "stone", "notes").forEach { put(it, s.body[it] ?: JsonPrimitive(null as String?)) }
+        listOf("prospectName", "prospectPhone", "siteText", "stone", "stoneProductId", "thickness", "notes").forEach { put(it, s.body[it] ?: JsonPrimitive(null as String?)) }
+        if (s.created["partnerId"] != null) put("partnerName", "Known Customer")
         put("id", id); put("number", s.number); put("revision", s.revision); put("status", s.status); put("quoted", s.quoted); put("versionNo", s.version)
         put("sentBack", s.asked && s.status == "draft")
         put("technicianId", s.technician); put("createdById", s.creator ?: user)

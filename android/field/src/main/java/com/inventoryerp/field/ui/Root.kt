@@ -131,11 +131,11 @@ fun Screens(actions: Actions, emptied: Boolean, seen: () -> Unit) {
         }
         at == "new" && may -> {
             BackHandler { at = "jobs" }
-            HeaderScreen(actions, null, phone.salespeople, { at = "jobs" }) { at = "job/$it" }
+            HeaderScreen(actions, null, phone, { at = "jobs" }) { at = "job/$it" }
         }
         at.startsWith("job/") && may -> {
             BackHandler { at = "jobs" }
-            JobScreen(actions, at.removePrefix("job/"), phone.salespeople) { at = if (it == null) "jobs" else "job/$it" }
+            JobScreen(actions, at.removePrefix("job/"), phone) { at = if (it == null) "jobs" else "job/$it" }
         }
         else -> JobsScreen(actions, phone, left, may) { at = it }
     }

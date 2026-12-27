@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * SF-13 (sales flow audit 2026-12-01): editable sales role templates every organization starts with, so the
  * order-to-cash steps can be split between people (separation of duties). V791 created the same templates for the
  * organizations that existed then; keep the two in step when a template changes. V879 added the permissions of the move
- * from the old books (ADR-S108) to the templates that carry them here, V887_2 those of site measurements (ADR-S111),
+ * from the old books (ADR-S108) to the templates that carry them here, V887_2 and V887_7 those of site measurements (ADR-S111),
  * V887_6 the lists that the forms of the finance templates need (journals, products).
  */
 public final class RoleTemplates {
@@ -27,7 +27,7 @@ public final class RoleTemplates {
                     "sales:report:read", "sales:collections:read", "partner:read", "partner:create", "product:read",
                     "inventory:read", "invoice:read", "payment:read", "crm:activity:read", "crm:activity:write",
                     "sales:measurement:read", "sales:measurement:write", "sales:measurement:assign",
-                    "sales:measurement:quote")),
+                    "sales:measurement:quote", "sales:measurement:customers")),
             new Template("Sales Manager",
                     "Sales template: approves orders, changes, quotations and returns; closes short and cancels",
                     List.of("sales:order:read", "sales:order:read_all", "sales:order:write", "sales:order:confirm",
@@ -42,7 +42,7 @@ public final class RoleTemplates {
                     "partner:create", "partner:update", "product:read", "inventory:read", "invoice:read",
                     "payment:read", "credit_note:read", "crm:activity:read", "crm:activity:write",
                     "opening_balance:create", "sales:measurement:read", "sales:measurement:write",
-                    "sales:measurement:assign", "sales:measurement:quote")),
+                    "sales:measurement:assign", "sales:measurement:quote", "sales:measurement:customers")),
             new Template("Dispatcher",
                     "Sales template: plans and dispatches deliveries, records proof of delivery, issues gate passes",
                     List.of("sales:order:read", "sales:order:read_all", "sales:delivery:read", "sales:delivery:write",

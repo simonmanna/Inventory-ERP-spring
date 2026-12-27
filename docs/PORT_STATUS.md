@@ -2801,3 +2801,5 @@ See `docs/spec/accounting.md`, "Report Center page".
   `:field:testDebugUnitTest`, and `EncryptionTest` on an emulator in CI
 - [x] Step 3 (V887_4): `POST /{id}/send-back`, answers, in-app notifications, time to quote; in the app the question, "Correct the
   measurements" on a sent job, and notices. Tests `SalesMeasurementIT`, `quote-time.test.ts`, `:field:testDebugUnitTest`
+- [x] After the trial: `GET /sales/measurements/lists`, stone from the product list, thickness, customers on site
+  (`sales:measurement:customers`, V887_7), and an easier app. Tests `SalesMeasurementIT`, `ThemeTest`, `ScreensTest`

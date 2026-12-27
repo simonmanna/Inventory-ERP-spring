@@ -1,5 +1,7 @@
 package com.inventoryerp.field
 
+import com.inventoryerp.field.data.Choice
+import com.inventoryerp.field.data.matching
 import com.inventoryerp.field.data.Group
 import com.inventoryerp.field.data.Job
 import com.inventoryerp.field.data.Measure
@@ -93,16 +95,44 @@ class MeasureTest {
 
     @Test
     fun `nothing is sent while a count is a guess or a check is open`() {
-        val job = Job(customer = "A", groups = listOf(Group("g", "Steps", listOf(row("4.2", "0.4", 1), row("1.2", "0.4")))))
+        val job = Job(customer = "A", thickness = "20", groups = listOf(Group("g", "Steps", listOf(row("4.2", "0.4", 1), row("1.2", "0.4")))))
         assertEquals(listOf(Job.GUESSED, Job.UNCHECKED), job.missing())
         val rows = job.groups[0].rows
         val done = job.copy(groups = listOf(job.groups[0].copy(rows = listOf(rows[0].copy(accepted = listOf(Measure.VERY_LONG)), rows[1].copy(source = Row.CONFIRMED)))))
         assertTrue(done.missing().isEmpty())
-        assertEquals(listOf(Job.NO_CUSTOMER, Job.NO_ROWS), Job().missing())
+        assertEquals(listOf(Job.NO_CUSTOMER, Job.NO_THICKNESS, Job.NO_ROWS), Job().missing())
         val copy = json.decodeFromString(Job.serializer(), json.encodeToString(Job.serializer(), done))
         assertEquals(done, copy)
         assertTrue(done.sameAs(copy))
         assertFalse(done.sameAs(job.copy(stone = "Red")))
-        assertEquals("A\n\nSteps\n4.2 * 0.4 1pcs\n1.2 * 0.4 1pcs", done.asText())
+        assertEquals("A\n20 mm\n\nSteps\n4.2 * 0.4 1pcs\n1.2 * 0.4 1pcs", done.asText())
+    }
+
+    @Test
+    fun `only labels that say something new`() {
+        assertEquals(listOf("Step", "Riser"), Measure.labels("Steps"))
+        assertTrue(Measure.labels("Landings").isEmpty())
+        assertTrue(Measure.labels("Semi circle skirting").isEmpty())
+        assertEquals(4, Measure.labels("Entrance").size)
+    }
+
+    @Test
+    fun `skirting is offered until it is there`() {
+        val steps = Group("g", "Steps", listOf(Row("r", "1.5", "0.3")))
+        assertTrue(Measure.offersSkirting(steps, listOf(steps)))
+        assertFalse(Measure.offersSkirting(steps, listOf(steps, Group("s", "Skirting"))))
+        assertFalse(Measure.offersSkirting(steps.copy(rows = listOf(Row("r", "1.5", "0.17", label = "Riser"))), listOf(steps)))
+        assertFalse(Measure.offersSkirting(steps.copy(name = "Flooring"), listOf(steps)))
+        assertFalse(Measure.offersSkirting(steps.copy(name = "Skirting"), listOf(steps)))
+    }
+
+    @Test
+    fun `a customer is found by part of the name or by the number, however it is written`() {
+        val all = listOf(Choice("1", "Kato Builders Ltd", "+256 772 123456"), Choice("2", "Kato John", "0701 555 000"), Choice("3", "Nobody"))
+        assertEquals(listOf("1", "2"), all.matching("kato").map { it.id })
+        assertEquals(listOf("2"), all.matching(" John ka").map { it.id })
+        assertEquals(listOf("1"), all.matching("0772123").map { it.id })
+        assertEquals(listOf("2"), all.matching("+256 701 555000").map { it.id })
+        assertTrue(all.matching("k").isEmpty() && all.matching("07").isEmpty() && all.matching("").isEmpty())
     }
 }

@@ -18870,7 +18870,7 @@
   "They owe us, or paid in advance": "Wanadaiwa nasi, au wamelipa mapema",
   "They resigned (voluntary departure)": "Walijiuzulu (kuondoka kwa hiari)",
   "They sign in to the POS with this PIN. Give it to them in person.": "Wanaingia kwenye POS kwa PIN hii. Wape ana kwa ana.",
-  "Thickness": "",
+  "Thickness": "Unene",
   "Third parties": "Watu wengine",
   "Third party": "Mtu mwingine",
   "Third-party": "Ya mtu wa tatu",
@@ -20970,5 +20970,6 @@
   "Longer than 3.5 m": "Zaidi ya mita 3.5",
   "Narrower than 5 cm": "Nyembamba kuliko sentimita 5",
   "Same as a row above": "Sawa na safu iliyo juu",
-  "Days the field app works without a connection (1–60)": "Siku programu ya eneo la kazi hufanya kazi bila mtandao (1–60)"
+  "Days the field app works without a connection (1–60)": "Siku programu ya eneo la kazi hufanya kazi bila mtandao (1–60)",
+  "Not sure": "Sina uhakika"
 }

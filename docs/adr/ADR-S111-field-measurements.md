@@ -5,7 +5,7 @@
   notifications
 - Extension: no NestJS counterpart. New routes, new tables and additive fields only
 - Builds on: [ADR-S066](ADR-S066-sell-by-size.md) (selling by size)
-- Migrations: **V887_2**, **V887_3**, **V887_4** ([registry](migration-registry.md))
+- Migrations: **V887_2**, **V887_3**, **V887_4**, **V887_7** ([registry](migration-registry.md))
 - Contract: [`docs/spec/sales.md`](../spec/sales.md), section "Site measurements"
 
 ## Context
@@ -75,7 +75,23 @@ A sheet and a quotation make no stock movement and no ledger entry.
     They show the sheet number only. There is no push service, so a notice can be an hour late, more when Android saves power.
 22. **Time to quote** runs from the first submission to the first quotation, whatever is corrected in between.
 
+### After the first trial: less guessing for the office
+
+23. **Thickness is asked for**: 20 mm, 30 mm or "Not sure". The app does not send a job without an answer; the server takes one
+    without, because older apps do not ask. "Not sure" is shown to sales in amber.
+24. **The stone comes from the products sold by the square metre**, or is written in words. The product (`stoneProductId`) is a
+    hint: it fills in the product, and the thickness its variant, when sales makes the quotation, and sales can change both. A
+    product that is gone leaves the words. Other words from a client that does not know the list drop the product.
+25. **A customer can be chosen on site only with `sales:measurement:customers`.** The phone then keeps the name and phone number
+    of the active customers (at most 5,000, those changed last) in its encrypted database, and drops them at the next
+    connection when the right is taken away. The *Field Operator* template does not have it. It covers the customer of a new job
+    only; site and opportunity stay with sales.
+26. **What is missing leads to where it is put right**, skirting is offered on the group's card, labels fit the group, and the
+    app is always light, with a contrast of 7 to 1 for its texts, because it is read in the sun.
+
 ## Consequences
+
+- The server must be updated before the phones: an older server ignores thickness and the stone's product.
 
 - An app of before step 3 shows a sheet that was sent back as an ordinary draft, without the question. Phones need the new app
   first.

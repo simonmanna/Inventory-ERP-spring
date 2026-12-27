@@ -51,6 +51,13 @@ public class SalesMeasurementController {
         return svc.people();
     }
 
+    /** {@code stones} and, with {@code sales:measurement:customers}, {@code customers}: for the field app to keep. */
+    @GetMapping("/lists")
+    @RequirePermissions(Permissions.SALES__MEASUREMENT_WRITE)
+    public Map<String, Object> lists() {
+        return svc.lists();
+    }
+
     @GetMapping("/{id}")
     @RequirePermissions(Permissions.SALES__MEASUREMENT_READ)
     public Map<String, Object> get(@PathVariable String id) {

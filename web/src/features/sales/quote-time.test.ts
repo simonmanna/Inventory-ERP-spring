@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quoteTime, sheetStage, type MeasureSheet } from './measurements-api';
+import { quoteTime, sheetStage, variantOfThickness, type MeasureSheet } from './measurements-api';
 
 const sheet = (more: Partial<MeasureSheet>) => ({ status: 'submitted', versionNo: 1, technicianId: 't', rowCount: 1, quoted: false, sentBack: false, firstSubmittedAt: '2027-01-05T08:00:00.000Z', firstQuotedAt: null, ...more }) as MeasureSheet;
 const at = (t: string) => Date.parse(t);
@@ -18,5 +18,19 @@ describe('time from measured to quoted', () => {
   it('shows a question of sales apart from an ordinary correction', () => {
     expect(sheetStage(sheet({ status: 'draft', versionNo: 2, sentBack: true })).label).toBe('Sent back');
     expect(sheetStage(sheet({ status: 'draft', versionNo: 2 })).label).toBe('Being corrected');
+  });
+});
+
+describe('the variant of a thickness', () => {
+  const v = (...names: string[]) => names.map((name, i) => ({ id: `v${i}`, name }));
+  it('takes the one variant that says it', () => {
+    expect(variantOfThickness(v('20 mm', '30 mm'), '20')).toBe('v0');
+    expect(variantOfThickness(v('Polished / 20mm', 'Polished / 30mm'), '30')).toBe('v1');
+  });
+  it('leaves the choice to sales when none, several or another size fits, or nobody knew', () => {
+    expect(variantOfThickness(v('20 mm red', '20 mm grey'), '20')).toBeNull();
+    expect(variantOfThickness(v('120 mm', '2.20 mm', '30 mm'), '20')).toBeNull();
+    expect(variantOfThickness(v('20 mm'), 'unsure')).toBeNull();
+    expect(variantOfThickness(v('20 mm'), null)).toBeNull();
   });
 });

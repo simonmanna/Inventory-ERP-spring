@@ -13,6 +13,7 @@
     <string name="camera_failed">لم تعمل الكاميرا. حاول مرة أخرى.</string>
     <string name="camera_needed">اسمح باستخدام الكاميرا من إعدادات الهاتف لالتقاط صور الموقع.</string>
     <string name="cancel">إلغاء</string>
+    <string name="change">تغيير</string>
     <string name="check_long">أطول من 3.5 م.</string>
     <string name="check_narrow">أضيق من 5 سم.</string>
     <string name="check_repeated">المقاس نفسه موجود بالفعل في هذه المجموعة.</string>
@@ -53,12 +54,15 @@
     <string name="keep_as_new_ask">تصبح قياساتك عملًا جديدًا مستقلًا. ويحتفظ المكتب بنسخته أيضًا. راجع العمل الجديد ثم أرسله.</string>
     <string name="key_lost">فُقد من هذا الهاتف المفتاح الذي يفتح القياسات المحفوظة، مثلًا بعد إصلاح أو إعادة ضبط الأمان. لا يمكن قراءة القياسات التي لم تُرسل. أخبر المكتب قبل أن تبدأ من جديد.</string>
     <string name="key_lost_title">لا يمكن فتح القياسات المحفوظة</string>
+    <string name="known_customers">عملاء معروفون. اضغط على الصحيح:</string>
+    <string name="label_optional">وصف (اختياري):</string>
     <string name="length">الطول</string>
     <string name="missing_check">راجع المقاسات التي تبدو خاطئة</string>
     <string name="missing_count">أكّد القطع التي لم يعدّها أحد</string>
     <string name="missing_customer">أدخل اسم العميل</string>
     <string name="missing_group">توجد مجموعة بلا مقاسات</string>
     <string name="missing_rows">قِس شيئًا أولًا</string>
+    <string name="missing_thickness">اختر السماكة، أو «غير متأكد»</string>
     <string name="my_jobs">أعمالي</string>
     <string name="new_job">عمل جديد</string>
     <string name="news_cancelled">ألغى المكتب هذه المهمة</string>
@@ -71,6 +75,7 @@
     <string name="no_name">بلا اسم</string>
     <string name="nobody">غير محدد</string>
     <string name="not_allowed">حسابك غير مصرح له بإرسال القياسات. اسأل المكتب.</string>
+    <string name="not_sure">غير متأكد</string>
     <string name="notes">ملاحظات</string>
     <string name="notice_channel">المدة بدون إنترنت</string>
     <string name="notice_jobs">مهامك</string>
@@ -114,9 +119,11 @@
     <string name="state_to_measure">بانتظار القياس</string>
     <string name="state_waiting">بانتظار الإرسال</string>
     <string name="stone">الحجر المطلوب</string>
+    <string name="stone_other">اسم الحجر</string>
     <string name="take_back">لا ترسل بعد</string>
     <string name="take_photo">التقاط صورة</string>
-    <string name="totals">%1$d مقاسات · %2$d قطعة · %3$s م²</string>
+    <string name="thickness">السماكة</string>
+    <string name="totals">%1$s · %2$s · %3$s م²</string>
     <string name="try_again">حاول مرة أخرى</string>
     <string name="unsent_count">أعمال لم تُرسل: %d</string>
     <string name="use_office">استخدام نسخة المكتب</string>
@@ -124,4 +131,20 @@
     <string name="went_wrong">حدث خطأ. حاول مرة أخرى.</string>
     <string name="which_length">أي جانب هو الطول؟</string>
     <string name="width">العرض</string>
+    <plurals name="pcs">
+        <item quantity="zero">%d قطعة</item>
+        <item quantity="one">%d قطعة</item>
+        <item quantity="two">قطعتان</item>
+        <item quantity="few">%d قطع</item>
+        <item quantity="many">%d قطعة</item>
+        <item quantity="other">%d قطعة</item>
+    </plurals>
+    <plurals name="sizes">
+        <item quantity="zero">%d مقاس</item>
+        <item quantity="one">%d مقاس</item>
+        <item quantity="two">مقاسان</item>
+        <item quantity="few">%d مقاسات</item>
+        <item quantity="many">%d مقاسًا</item>
+        <item quantity="other">%d مقاس</item>
+    </plurals>
 </resources>

@@ -18870,7 +18870,7 @@
   "They owe us, or paid in advance": "ዕዳና ኣለዎም፣ ወይ ቅድሚት ከፊሎም",
   "They resigned (voluntary departure)": "ስራሕ ገዲፎም (ብፍቓዶም ዝኸዱ)",
   "They sign in to the POS with this PIN. Give it to them in person.": "ብዚ PIN ናብ ነጥቢ ሽያጥ ይኣትዉ። ብኣካል ሃቦም።",
-  "Thickness": "",
+  "Thickness": "ርጉድነት",
   "Third parties": "ሳልሳይ ወገናት",
   "Third party": "ሳልሳይ ወገን",
   "Third-party": "ሳልሳይ ወገን",
@@ -20970,5 +20970,6 @@
   "Longer than 3.5 m": "ካብ 3.5 ሜትሮ ንላዕሊ",
   "Narrower than 5 cm": "ካብ 5 ሴ.ሜ ንታሕቲ",
   "Same as a row above": "ምስ ኣብ ላዕሊ ዘሎ መስመር ሓደ",
-  "Days the field app works without a connection (1–60)": "መተግበሪ ስራሕ ደገ ብዘይ መስመር ዝሰርሓለን መዓልትታት (1–60)"
+  "Days the field app works without a connection (1–60)": "መተግበሪ ስራሕ ደገ ብዘይ መስመር ዝሰርሓለን መዓልትታት (1–60)",
+  "Not sure": "ርግጸኛ ኣይኮንኩን"
 }

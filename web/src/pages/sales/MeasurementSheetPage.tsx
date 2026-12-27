@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { StatusPill } from '@/components/list';
 import { useAsk } from '@/components/ask-dialog';
 import {
-  measurementApi, newKey, sheetStage, toEdit, useMeasurement, useMeasurementPeople, useMeasurementVersions, useSheetMutation,
+  measurementApi, newKey, sheetStage, thicknessText, toEdit, useMeasurement, useMeasurementPeople, useMeasurementVersions, useSheetMutation,
   type MeasureSheet, type ParsedText,
 } from '@/features/sales/measurements-api';
 import { complete, emptyRow, guessed, num, piecesOf, totals, type EditGroup, type SheetUnit } from '@/features/sales/measurement-math';
@@ -26,7 +26,7 @@ import { MeasurementGrid, blankRow, qty } from './MeasurementGrid';
 import { CustomerDialog, QuoteDialog, SendBackDialog, SkirtingDialog } from './MeasurementDialogs';
 
 const SELECT = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
-const HEADER = { prospectName: '', prospectPhone: '', siteText: '', stone: '', instructions: '', notes: '', plannedDate: '' };
+const HEADER = { prospectName: '', prospectPhone: '', siteText: '', stone: '', thickness: '', instructions: '', notes: '', plannedDate: '' };
 const PHOTO_BYTES = 10 * 1024 * 1024;
 
 /** One measurement job: paste or type the sizes, answer what is open, submit, and quote (ADR-S111). */
@@ -67,7 +67,7 @@ export function MeasurementSheetPage() {
   const shown = useRef('');
   const take = (s: MeasureSheet) => {
     shown.current = `${s.id}:${s.revision}`;
-    setHead({ prospectName: s.prospectName ?? '', prospectPhone: s.prospectPhone ?? '', siteText: s.siteText ?? '', stone: s.stone ?? '', instructions: s.instructions ?? '', notes: s.notes ?? '', plannedDate: s.plannedDate?.slice(0, 10) ?? '' });
+    setHead({ prospectName: s.prospectName ?? '', prospectPhone: s.prospectPhone ?? '', siteText: s.siteText ?? '', stone: s.stone ?? '', thickness: s.thickness ?? '', instructions: s.instructions ?? '', notes: s.notes ?? '', plannedDate: s.plannedDate?.slice(0, 10) ?? '' });
     setPartner({ id: s.partnerId ?? '', name: s.partnerName ?? '' });
     setWho({ technicianId: s.technicianId ?? '', salespersonId: s.salespersonId ?? '' });
     setUnit(s.version!.unit); setGroups(toEdit(s.version!.groups)); setOriginal(s.version!.originalText ?? ''); setDirty(false);
@@ -232,6 +232,12 @@ export function MeasurementSheetPage() {
         {text('prospectPhone', tx('Phone'), 'tel')}
         {text('siteText', tx('Site'))}
         {text('stone', tx('Stone wanted'))}
+        <Field label={tx('Thickness')}>
+          <select className={SELECT} disabled={readOnly} value={head.thickness} onChange={(e) => setField('thickness', e.target.value)}>
+            <option value="">—</option>
+            {(['20', '30', 'unsure'] as const).map((v) => <option key={v} value={v}>{thicknessText(v)}</option>)}
+          </select>
+        </Field>
         {text('plannedDate', tx('Planned date'), 'date')}
         <Field label={tx('Who measures')}>
           {canAssign && sheet?.status !== 'cancelled' ? (

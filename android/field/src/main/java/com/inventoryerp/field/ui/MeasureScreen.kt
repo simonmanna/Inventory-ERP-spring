@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -102,7 +103,7 @@ fun MeasureScreen(actions: Actions, row: JobRow, group: Group, back: () -> Unit,
 
     Column(Modifier.fillMaxSize()) {
         TopBar(group.name, back) {
-            if (group.rows.any(Measure::takesSkirting)) TextButton(skirting) { Text(stringResource(R.string.skirting)) }
+            if (!Measure.isSkirting(group) && group.rows.any(Measure::takesSkirting)) OutlinedButton(skirting) { Text(stringResource(R.string.add_skirting)) }
             if (group.rows.isEmpty()) TextButton({ actions.act(back) { jobs.edit(row.id) { it.copy(groups = it.groups - group) } } }) { Text(stringResource(R.string.delete)) }
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -137,7 +138,7 @@ fun MeasureScreen(actions: Actions, row: JobRow, group: Group, back: () -> Unit,
         }
         val t = Measure.totals(job.unit, listOf(group))
         Text(
-            stringResource(R.string.totals, t.rows, t.pieces, two(t.area)), Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center,
+            totalsText(t), Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleMedium,
         )
         Surface(Modifier.fillMaxWidth(), shadowElevation = 8.dp) {
@@ -156,9 +157,13 @@ fun MeasureScreen(actions: Actions, row: JobRow, group: Group, back: () -> Unit,
                         }
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
-                    // Written into the job as they are, for the office
-                    listOf("Step", "Landing", "Riser", "Semi circle").forEach { l -> FilterChip(label == l, { label = if (label == l) "" else l }, { Text(l) }) }
+                // What a row already says stays there to be seen, whatever its group
+                val labels = Measure.labels(group.name).let { if (label.isBlank() || label in it) it else it + label }
+                if (labels.isNotEmpty() || editing != null) Row(
+                    Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+                ) {
+                    if (labels.isNotEmpty()) Text(stringResource(R.string.label_optional), style = MaterialTheme.typography.labelLarge)
+                    labels.forEach { l -> FilterChip(label == l, { label = if (label == l) "" else l }, { Text(l) }) }
                     if (editing != null) {
                         TextButton({ deleting = true }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                         TextButton({ fresh(group.rows.lastOrNull()?.sideB.orEmpty()) }) { Text(stringResource(R.string.cancel)) }
@@ -204,7 +209,7 @@ fun SkirtingScreen(actions: Actions, row: JobRow, group: Group, back: () -> Unit
     var chosen by rememberSaveable { mutableStateOf(group.rows.filter { Measure.takesSkirting(it) && it.run != null }.map { it.id }) }
     var lengths by rememberSaveable { mutableStateOf(mapOf<String, String>()) }
     val w = Measure.side(width)
-    val name = if (group.name.equals("Steps", true)) "Skirting" else "${group.name} skirting"
+    val name = Measure.skirtingName(group)
     val preview = if (w == null) emptyList() else Measure.skirting(group, chosen.toSet(), w, ::newId)
     val ready = preview.map { r -> Measure.side(lengths[r.sourceRowId] ?: r.sideA)?.let { r.copy(sideA = it) } }
     Column(Modifier.fillMaxSize()) {
@@ -227,7 +232,7 @@ fun SkirtingScreen(actions: Actions, row: JobRow, group: Group, back: () -> Unit
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
             val rows = ready.filterNotNull()
             val t = Measure.totals(row.job.unit, listOf(Group("", "", rows)))
-            Text("$name: " + stringResource(R.string.totals, t.rows, t.pieces, two(t.area)) + " · " + stringResource(R.string.running_metres, two(t.run)))
+            Text("$name: " + totalsText(t) + " · " + stringResource(R.string.running_metres, two(t.run)))
             BigButton(stringResource(R.string.add_skirting), rows.isNotEmpty() && ready.none { it == null }) {
                 val id = row.job.groups.find { it.name == name }?.id ?: newId()
                 actions.act({ added(id) }) {

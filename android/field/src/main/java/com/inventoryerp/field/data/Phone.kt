@@ -25,6 +25,23 @@ data class Person(
 @Serializable
 data class Colleague(val id: String, val name: String)
 
+/** One entry of a list the phone keeps to choose from: a stone, or a customer with their phone number. */
+@Serializable
+data class Choice(val id: String, val name: String, val phone: String? = null)
+
+/** Up to [most] customers whose name has every word typed, or whose number has the digits typed; none for less than two letters. */
+fun List<Choice>.matching(typed: String, most: Int = 4): List<Choice> {
+    val t = typed.trim().lowercase()
+    if (t.length < 2) return emptyList()
+    if (t.any(Char::isLetter)) {
+        val words = t.split(Regex("\\s+"))
+        return filter { c -> c.name.lowercase().let { n -> words.all { it in n } } }.take(most)
+    }
+    // 0772…, +256 772… and 256772… are one number
+    val digits = t.filter(Char::isDigit).trimStart('0').takeLast(9)
+    return if (digits.length < 3) emptyList() else filter { digits in it.phone.orEmpty().filter(Char::isDigit) }.take(most)
+}
+
 /** The session ended (expired, password changed, account closed). Nothing on the phone is lost; the person signs in again. */
 class SignInNeeded : Exception()
 
@@ -39,6 +56,9 @@ sealed interface SignIn {
 data class PhoneState(
     val loaded: Boolean = false, val person: Person? = null, val contact: Contact? = null, val blocked: Boolean = false,
     val salespeople: List<Colleague> = emptyList(),
+    val stones: List<Choice> = emptyList(),
+    /** Empty as long as the office does not let this person choose customers. */
+    val customers: List<Choice> = emptyList(),
 )
 
 /** Who works on this phone, its session with the server, and whether it may still measure (C4). */
@@ -58,6 +78,8 @@ class Phone(private val dao: FieldDao, private val api: Api, val clocks: Clocks,
             contact = dao.setting(CONTACT)?.let { json.decodeFromString(Contact.serializer(), it) },
             blocked = dao.setting(BLOCKED) != null,
             salespeople = dao.setting(SALESPEOPLE)?.let { json.decodeFromString(it) } ?: emptyList(),
+            stones = dao.setting(STONES)?.let { json.decodeFromString(it) } ?: emptyList(),
+            customers = dao.setting(CUSTOMERS)?.let { json.decodeFromString(it) } ?: emptyList(),
         )
     }
 
@@ -93,6 +115,13 @@ class Phone(private val dao: FieldDao, private val api: Api, val clocks: Clocks,
     suspend fun salespeople(all: List<Colleague>) {
         dao.put(Setting(SALESPEOPLE, json.encodeToString(all)))
         _state.value = _state.value.copy(salespeople = all)
+    }
+
+    /** The lists to choose from. [customers] null: this person may not have them (any more), so they leave the phone. */
+    suspend fun lists(stones: List<Choice>, customers: List<Choice>?) {
+        dao.put(Setting(STONES, json.encodeToString(stones)))
+        if (customers == null) dao.drop(CUSTOMERS) else dao.put(Setting(CUSTOMERS, json.encodeToString(customers)))
+        _state.value = _state.value.copy(stones = stones, customers = customers.orEmpty())
     }
 
     // ---- sign in
@@ -192,5 +221,7 @@ class Phone(private val dao: FieldDao, private val api: Api, val clocks: Clocks,
         const val CONTACT = "contact"
         const val BLOCKED = "blocked"
         const val SALESPEOPLE = "salespeople"
+        const val STONES = "stones"
+        const val CUSTOMERS = "customers"
     }
 }
