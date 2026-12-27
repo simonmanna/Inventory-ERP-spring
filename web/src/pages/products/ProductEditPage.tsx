@@ -490,15 +490,15 @@ export function ProductEditPage() {
           <span className="font-semibold">{isNew ? tx('New Product') : existingProduct?.name}</span>
         </div>
 
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-4">
+          <div className="flex min-w-0 items-center gap-3">
             <Button variant="ghost" size="icon" onClick={() => navigate('/products')} className="h-8 w-8 flex-shrink-0 hover:bg-muted">
               <ArrowLeft className="h-4 w-4" />
             </Button>
             <div className="p-2 bg-primary/10 rounded-lg flex-shrink-0"><Package className="h-5 w-5 text-primary" /></div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-bold">{title}</h1>
+                <h1 className="min-w-0 break-words text-xl font-bold">{title}</h1>
                 {!isNew && existingProduct && (
                   <>
                     <code className="text-xs bg-muted px-2 py-0.5 rounded font-mono text-muted-foreground font-semibold">{existingProduct.code}</code>
@@ -512,7 +512,7 @@ export function ProductEditPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center justify-end gap-2 flex-shrink-0">
             <Button variant="outline" size="sm" onClick={() => navigate('/products')}>
               {tx('Cancel')}
             </Button>
