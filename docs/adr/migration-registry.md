@@ -3,7 +3,7 @@
 - Status: active (IPR Phase 0, task T01, requirement R8). Owner: the shared-engine owner (see
   `docs/ARCHITECTURE.md` §11). Changes to this file need owner review (`.github/CODEOWNERS`).
 - Scope: Flyway migrations of the main API, `backend/src/main/resources/db/migration/`, and ADR numbers in
-  `docs/adr/`. The licence server (`license-server/src/main/resources/db/migration/`, V1–V4 today) has its own
+  `docs/adr/`. The licence server (`license-server/src/main/resources/db/migration/`, V1–V5 today) has its own
   database and its own number space. It is not covered here.
 
 ## Why a registry

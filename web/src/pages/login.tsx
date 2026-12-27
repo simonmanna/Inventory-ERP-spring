@@ -23,6 +23,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
+import { APP_NAME } from '@/lib/brand';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 import { landingPage } from '@/lib/landing-page';
@@ -423,7 +424,7 @@ export function LoginPage() {
         {/* ── Footer ── */}
         <footer className="relative z-10 border-t border-white/10 bg-[#071a45]/80 backdrop-blur-md">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-5 py-4 text-sm text-white/80 sm:flex-row sm:px-10 lg:px-16">
-            <span>© {year} {tx('ERP')}. {tx('All rights reserved.')}</span>
+            <span>© {year} {APP_NAME}. {tx('All rights reserved.')}</span>
             <span className="inline-flex items-center gap-2">
               <Headphones className="h-4 w-4" /> {tx('Need help? Contact your system administrator.')}
             </span>
@@ -454,7 +455,7 @@ const Brand = () => (
       <path d="M40 19h4.5v4.5" fill="none" stroke="#7dd3fc" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
     <div>
-      <div className="text-2xl font-extrabold leading-none tracking-tight sm:text-3xl">{tx('ERP')}</div>
+      <div className="text-2xl font-extrabold leading-none tracking-tight sm:text-3xl">{APP_NAME}</div>
       <div className="mt-1.5 text-xs text-white/80 sm:text-sm">
         {tx('Plan')} <span className="mx-1 text-white/50">•</span> {tx('Manage')}{' '}
         <span className="mx-1 text-white/50">•</span> {tx('Grow')}

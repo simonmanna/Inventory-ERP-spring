@@ -24,7 +24,7 @@ RUN python -m venv /opt/lp-edge \
 FROM ${PYTHON_IMAGE}
 ARG VERSION=0.1.0
 LABEL org.opencontainers.image.title="lp-edge" \
-      org.opencontainers.image.description="Inventory-ERP loss-prevention edge agent" \
+      org.opencontainers.image.description="AXEN ERP loss-prevention edge agent" \
       org.opencontainers.image.version="${VERSION}"
 
 ENV PATH=/opt/lp-edge/bin:$PATH \

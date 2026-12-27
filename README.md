@@ -1,6 +1,6 @@
-# Inventory-ERP-spring
+# AXEN ERP
 
-POS-CAFE ERP rebuilt on **Spring Boot 4.1 / Java 25 / PostgreSQL 16**: café & restaurant POS
+The POS-CAFE ERP rebuilt on **Spring Boot 4.1 / Java 25 / PostgreSQL 16**: café & restaurant POS
 (tables, tabs, split bills, kitchen display, receipts), cash management, inventory with costing,
 purchasing, accounting, invoicing, expenses, CRM, tasks, HR/payroll, manufacturing, fixed assets,
 rental, repair, messaging, offline sync and encrypted backups.

@@ -163,6 +163,7 @@ import {
 } from '@/components/ui/select';
 import { useAuthStore } from '@/stores/auth.store';
 import { useSidebarStore } from '@/lib/sidebar.store';
+import { APP_NAME } from '@/lib/brand';
 import { useOrgFeatures, useSidebarTagline } from '@/lib/use-org-features';
 import { OPENING_ENTRY_PERMISSIONS, useOpeningEntriesOn } from '@/features/opening-balances/api';
 import { useModuleCatalog } from '@/lib/use-module-catalog';
@@ -1567,7 +1568,7 @@ export function AppShell() {
           {!collapsed && (
             <div className="ml-1 flex flex-1 flex-col leading-none">
               <span style={{ color: '#fff', fontWeight: 700, fontSize: 16, letterSpacing: '-0.3px' }}>
-                {org?.name ?? tx('ERP')}
+                {org?.name ?? APP_NAME}
               </span>
               <span
                 style={{

@@ -5,6 +5,7 @@ import com.google.zxing.EncodeHintType;
 import com.google.zxing.WriterException;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
+import com.inventoryerp.shared.Brand;
 import dev.samstevens.totp.code.CodeVerifier;
 import dev.samstevens.totp.code.DefaultCodeGenerator;
 import dev.samstevens.totp.code.DefaultCodeVerifier;
@@ -36,7 +37,7 @@ public class MfaService {
     private final String issuer;
     private final CodeVerifier verifier;
 
-    public MfaService(@Value("${MFA_ISSUER:ERP Platform}") String issuer) {
+    public MfaService(@Value("${MFA_ISSUER:" + Brand.APP_NAME + "}") String issuer) {
         this.issuer = issuer;
         DefaultCodeVerifier v = new DefaultCodeVerifier(new DefaultCodeGenerator(HashingAlgorithm.SHA1, 6),
                 new SystemTimeProvider());

@@ -298,7 +298,8 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
 
     // ---- business profile (receipt header/footer) ----
     var businessName: String
-        get() = prefs.getString("businessName", "POS CAFE") ?: "POS CAFE"
+        // A name left empty used to be saved as "POS CAFE", the app's old name: that is still "no name given".
+        get() = prefs.getString("businessName", null)?.takeUnless { it == "POS CAFE" } ?: APP_NAME
         set(v) = prefs.edit().putString("businessName", v).apply()
 
     var businessAddress: String?
@@ -494,10 +495,13 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
         _syncProblem.value = null
     }
 
-    private companion object {
-        const val TAG = "DeviceConfig"
-        const val PREFS_NAME = "pos-device-config"
-        const val DB_NAME = "pos-cafe.db"
-        const val KEYSTORE_RETRY_MS = 750L
+    companion object {
+        /** The app's name, as in strings.xml: shown until the shop gives its own business name. */
+        const val APP_NAME = "AXEN ERP"
+
+        private const val TAG = "DeviceConfig"
+        private const val PREFS_NAME = "pos-device-config"
+        private const val DB_NAME = "pos-cafe.db"
+        private const val KEYSTORE_RETRY_MS = 750L
     }
 }

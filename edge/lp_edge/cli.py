@@ -30,7 +30,7 @@ EX_CONFIG = 78
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="lp-edge", description="Loss-prevention edge agent for Inventory-ERP.")
+    parser = argparse.ArgumentParser(prog="lp-edge", description="Loss-prevention edge agent for AXEN ERP.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     enrol = sub.add_parser("enrol", help="exchange a one-time enrolment code for this agent's credentials")

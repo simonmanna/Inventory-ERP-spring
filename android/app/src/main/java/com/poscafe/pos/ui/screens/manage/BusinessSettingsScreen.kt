@@ -142,7 +142,7 @@ fun BusinessSettingsScreen(onBack: () -> Unit, vm: BusinessSettingsViewModel = h
                     PrimaryButton(
                         text = if (saved) "Saved ✓" else "Save",
                         onClick = {
-                            vm.config.businessName = name.trim().ifBlank { "POS CAFE" }
+                            vm.config.businessName = name.trim().ifBlank { DeviceConfig.APP_NAME }
                             vm.config.businessAddress = address.trim().takeIf { it.isNotBlank() }
                             vm.config.businessTin = tin.trim().takeIf { it.isNotBlank() }
                             vm.config.receiptFooter = footer.trim().ifBlank { "Thank you!" }

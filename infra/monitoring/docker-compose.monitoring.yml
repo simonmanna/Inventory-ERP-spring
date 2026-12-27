@@ -1,7 +1,7 @@
 # Optional monitoring stack. Run next to the main stack:
 #   echo "$METRICS_TOKEN" > infra/monitoring/metrics_token
 #   docker compose -f docker-compose.yml -f infra/monitoring/docker-compose.monitoring.yml up -d
-# Grafana: http://localhost:3002 (admin / $GRAFANA_ADMIN_PASSWORD), dashboard "Inventory ERP — API".
+# Grafana: http://localhost:3002 (admin / $GRAFANA_ADMIN_PASSWORD), dashboard "AXEN ERP — API".
 services:
   prometheus:
     image: prom/prometheus:v3.5.0

@@ -3,6 +3,7 @@ package com.inventoryerp.backup.application;
 import com.inventoryerp.kernel.common.BusinessZone;
 import com.inventoryerp.kernel.settings.SettingsService;
 import com.inventoryerp.kernel.web.JsonConfig;
+import com.inventoryerp.shared.Brand;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
 import jakarta.annotation.PostConstruct;
@@ -86,6 +87,8 @@ public class BackupService {
     static final double GB = 1024.0 * 1024 * 1024;
     static final long HEALTH_CACHE_MS = 60_000;
     static final long CATCH_UP_DELAY_MS = 2 * 60_000;
+    /** Older files are called POS-CAFE_...: listing, clean-up and restore do not look at the name. */
+    static final String DEFAULT_NAMING = Brand.SYSTEM_NAME + "_{TYPE}_{DATE}_{TIME}";
     static final Pattern HH_MM = Pattern.compile("^([01]?\\d|2[0-3]):([0-5]\\d)$");
 
     private final SettingsService settings;
@@ -163,7 +166,7 @@ public class BackupService {
                 "phoneNumber", ""));
         d.put("cleanup", m("deleteExpired", true, "deleteTempFiles", true, "removeFailedFiles", true));
         d.put("internetBehaviour", "local_only");
-        d.put("namingFormat", "POS-CAFE_{TYPE}_{DATE}_{TIME}");
+        d.put("namingFormat", DEFAULT_NAMING);
         d.put("schedule", m("time", time, "dayOfWeek", 7, "timezone", "UTC", "customIntervalMinutes", 60,
                 "cronExpression", ""));
         d.put("advanced", m("maxThreads", 1, "compressionLevel", 6, "pauseBusinessHours", false,
@@ -786,8 +789,8 @@ public class BackupService {
         Path tmp = dir.resolve(baseName + PARTIAL_SUFFIX);
         try {
             Files.createDirectories(dir);
-            List<String> sections = new ArrayList<>(List.of("# POS-CAFE server configuration, captured " + nowIso()
-                    + " from " + Path.of("").toAbsolutePath()));
+            List<String> sections = new ArrayList<>(List.of("# " + Brand.APP_NAME + " server configuration, captured "
+                    + nowIso() + " from " + Path.of("").toAbsolutePath()));
             for (Path p : envFileCandidates()) {
                 try {
                     String content = Files.readString(p);
@@ -1668,7 +1671,7 @@ public class BackupService {
         String name = file.getFileName().toString();
         String folder = String.valueOf(dest.get("path") == null ? "" : dest.get("path")).replaceAll("^[\\\\/]+|[\\\\/]+$", "");
         if (folder.isEmpty()) {
-            folder = "POS-CAFE-backups";
+            folder = Brand.SYSTEM_NAME + "-backups";
         }
         String bucket = blank(dest.get("bucket")) ? null : dest.get("bucket").toString();
         Map<String, String> extra = new LinkedHashMap<>();
@@ -1718,7 +1721,7 @@ public class BackupService {
 
     String buildFileName(String type) {
         Object fmt = config.get("namingFormat");
-        String format = truthy(fmt) ? fmt.toString() : "POS-CAFE_{TYPE}_{DATE}_{TIME}";
+        String format = truthy(fmt) ? fmt.toString() : DEFAULT_NAMING;
         LocalDateTime d = LocalDateTime.now();
         String date = d.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
         String time = d.format(DateTimeFormatter.ofPattern("HHmmss"));
@@ -1956,7 +1959,7 @@ public class BackupService {
         }
         String what = "failed".equals(status) ? "FAILED" : "failed".equals(event) ? "needs attention"
                 : "completed".equals(event) ? "completed" : "skipped";
-        String subject = "POS-CAFE backup " + what + ": " + kind;
+        String subject = Brand.APP_NAME + " backup " + what + ": " + kind;
         List<String> parts = new ArrayList<>(List.of(subject));
         if (truthy(result.get("error"))) {
             parts.add(result.get("error").toString());
