@@ -157,7 +157,7 @@ The back office has a rule of its own for quotations and orders (the margin floo
 module (`TillProfitReport`), because the cost rule is that of the sales reports and POS must not depend on them.
 
 - **Sales** are those of the *Daily Sales* report: trading days from 06:00 to 06:00, before tax, less discounts and returns,
-  returns without a receipt included. The one difference is cash rounding, which is revenue there and an expense here.
+  returns without a receipt included. The one difference is cash rounding, of sales and of refunds, which is revenue there and an expense here.
 - **Cost of goods** is what the stock ledger says left the shelf for that line, else the cost price of the product
   (`estimatedLines` counts those). A return takes the cost back only when the goods went back to stock.
 - **Expenses** are the operating and other expenses of the ledger, less other income, of the **whole company**. They are

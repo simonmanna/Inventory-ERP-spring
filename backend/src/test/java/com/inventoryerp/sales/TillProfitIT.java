@@ -137,6 +137,28 @@ class TillProfitIT extends SaleTestBase {
         assertThat(sales.get("revenue").decimalValue()).isEqualByComparingTo(n(item(r, shelf), "netSales"));
     }
 
+    /**
+     * What Daily Sales takes off for the refunds of the period, less what the statement takes off. Daily Sales takes the
+     * money handed out, with its rounding, and does not convert the refund of a bill in another currency; the statement
+     * takes the goods at their price, in the company's currency. Other suites leave both kinds in the shared company.
+     */
+    private BigDecimal refundsCountedOtherwise() {
+        String today = " AND (%1$s.\"createdAt\" AT TIME ZONE 'UTC' AT TIME ZONE o.timezone - interval '6 hours')::date"
+                + " BETWEEN ? AND ?";
+        BigDecimal bills = jdbc.sql("SELECT COALESCE(sum(r.amount - s.tax - s.net * v.\"exchangeRate\"), 0) FROM \"PosRefund\" r"
+                + " JOIN \"Organization\" o ON o.id = r.\"organizationId\" JOIN \"Invoice\" v ON v.id = r.\"invoiceId\""
+                + " CROSS JOIN LATERAL (SELECT COALESCE(sum((e ->> 'taxAmount')::numeric), 0) AS tax,"
+                + " COALESCE(sum((e ->> 'subtotal')::numeric) FILTER (WHERE i.id IS NOT NULL AND (c.id IS NULL OR"
+                + " c.classification = 'revenue')), 0) AS net FROM jsonb_array_elements(r.items::jsonb) e"
+                + " LEFT JOIN \"InvoiceItem\" i ON i.id = e ->> 'lineId' LEFT JOIN \"Account\" a ON a.id = i.\"accountId\""
+                + " LEFT JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\") s WHERE r.\"organizationId\" = ? AND r.items IS"
+                + " NOT NULL" + today.formatted("r")).params(demoOrg, from, to).query(BigDecimal.class).single();
+        BigDecimal noReceipt = jdbc.sql("SELECT COALESCE(sum(r.amount - r.subtotal - r.\"taxAmount\"), 0) FROM"
+                + " \"PosNoReceiptReturn\" r JOIN \"Organization\" o ON o.id = r.\"organizationId\" WHERE r.\"organizationId\""
+                + " = ?" + today.formatted("r")).params(demoOrg, from, to).query(BigDecimal.class).single();
+        return bills.add(noReceipt);
+    }
+
     @Test
     @DisplayName("the statement adds up: by period, by category and by item, and with the Daily Sales report")
     void addsUp() {
@@ -163,10 +185,11 @@ class TillProfitIT extends SaleTestBase {
                 null).get("totals");
         BigDecimal rounding = jdbc.sql("SELECT COALESCE(sum(i.subtotal), 0) FROM \"InvoiceItem\" i JOIN \"Invoice\" v ON"
                 + " v.id = i.\"invoiceId\" JOIN \"Account\" a ON a.id = i.\"accountId\" JOIN \"AccountCategory\" c ON c.id ="
-                + " a.\"categoryId\" WHERE v.\"organizationId\" = ? AND v.\"businessDate\" BETWEEN ? AND ? AND"
-                + " c.classification <> 'revenue' AND v.status IN ('posted', 'paid', 'refunded')")
+                + " a.\"categoryId\" WHERE v.\"organizationId\" = ? AND v.\"orderId\" IS NOT NULL AND v.\"businessDate\""
+                + " BETWEEN ? AND ? AND c.classification <> 'revenue' AND v.status IN ('posted', 'paid', 'refunded')")
                 .params(demoOrg, from, to).query(BigDecimal.class).single();
-        assertThat(n(daily, "revenue").subtract(rounding)).isEqualByComparingTo(n(report().get("totals"), "netSales"));
+        assertThat(n(daily, "revenue").subtract(rounding).add(refundsCountedOtherwise()))
+                .isEqualByComparingTo(n(report().get("totals"), "netSales"));
         assertThat(daily.get("orders").asLong()).isEqualTo(report().at("/totals/sales").asLong());
     }
 
