@@ -21,13 +21,13 @@ export function useBranchChoices() {
 
 /** Department choices; empty when HR is off or the viewer cannot read it. */
 export function useDepartmentChoices() {
+  const canRead = useAuthStore((s) => s.hasPermission(PERMISSIONS.hr.read));
   return useQuery<Option[]>({
     queryKey: ['approval-controls', 'departments'],
+    enabled: canRead,
     retry: false,
-    queryFn: async () => {
-      const body = (await api.get('/hr/departments')).data;
-      return Array.isArray(body) ? body : body.data ?? [];
-    },
+    // unlike the branches, the HR lists come as `rows`
+    queryFn: async () => (await api.get('/hr/departments', { params: { take: 200 } })).data.rows ?? [],
   });
 }
 
