@@ -76,7 +76,7 @@ Sites (`/fleet/customer-sites`), Delivery Discrepancies (`/fleet/delivery-discre
 
 ## Driver
 
-Screens, on a phone: Driver App (`/driver`), trips (`/driver/trips`), pre-trip check (`/driver/pre-trip`), fuel
+Screens, on a phone: AXEN Driver (`/driver`), trips (`/driver/trips`), pre-trip check (`/driver/pre-trip`), fuel
 (`/driver/fuel`). The driver's user must be linked to their employee record.
 
 1. Do the pre-trip check before starting. A failed item raises a defect for the workshop.
