@@ -189,7 +189,9 @@ class TillProfitIT extends SaleTestBase {
                 + " BETWEEN ? AND ? AND c.classification <> 'revenue' AND v.status IN ('posted', 'paid', 'refunded')")
                 .params(demoOrg, from, to).query(BigDecimal.class).single();
         assertThat(n(daily, "revenue").subtract(rounding).add(refundsCountedOtherwise()))
-                .isEqualByComparingTo(n(report().get("totals"), "netSales"));
+                // both reports round to the cent, the rounding lines of the bills have five decimals
+                .isCloseTo(n(report().get("totals"), "netSales"), org.assertj.core.data.Offset.offset(
+                        new BigDecimal("0.01")));
         assertThat(daily.get("orders").asLong()).isEqualTo(report().at("/totals/sales").asLong());
     }
 
