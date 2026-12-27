@@ -654,6 +654,7 @@ class PosSaleIT extends ApiTestSupport {
         //   2 /pos/denominations)
         // + 2 control reports (GET /pos/reports/below-cost-sales, /pos/reports/shift-handovers), 2026-12-23
         // + ADR-S106: GET /pos/reports/currency-takings, 2026-12-24
-        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(275);
+        // + GET /pos/reports/currencies, 2026-12-28
+        assertThat(assertAuthorizationMatrix("com.inventoryerp.pos")).isEqualTo(276);
     }
 }
