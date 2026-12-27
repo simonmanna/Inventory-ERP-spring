@@ -70,7 +70,7 @@ class SyncTest {
     private val good = Row("r1", "1.87", "0.44", 5, Row.STATED)
     private suspend fun job(name: String = "Customer"): String {
         clocks.pass(1) // jobs go out in the order they were made
-        return shop.jobs.create(Job(customer = name, stone = "Red", groups = listOf(Group("g1", "Steps", listOf(good)))))
+        return shop.jobs.create(Job(customer = name, stone = "Red", thickness = "20", groups = listOf(Group("g1", "Steps", listOf(good)))))
     }
     private suspend fun at(id: String): JobRow = shop.dao.job(id)!!
     private suspend fun send(id: String) = assertTrue(shop.jobs.send(id))
@@ -97,6 +97,50 @@ class SyncTest {
         assertEquals("the office knows at once", 0, erp.unsent)
         shop.sync.run()
         assertEquals("nothing goes twice", 1, posts("POST "))
+    }
+
+    @Test
+    fun `the lists stay on the phone, and the customers leave it when the office takes the right away`() = runBlocking {
+        assertEquals(listOf("Royal Red", "Viscount White"), shop.phone.state.value.stones.map { it.name })
+        assertTrue(shop.phone.state.value.customers.isEmpty())
+        val stones = """"stones":[{"id":"p1","name":"Royal Red"}]"""
+        erp.lists = """{$stones,"customers":[{"id":"c1","name":"Known Customer","phone":"0772 123 456"}]}"""
+        shop.sync.run()
+        shop.phone.load() // the app opened again
+        assertEquals("0772 123 456", shop.phone.state.value.customers.single().phone)
+        erp.lists = null // an older server says nothing about it
+        assertEquals(SyncResult.DONE, shop.sync.run())
+        assertEquals(1, shop.phone.state.value.customers.size)
+        erp.lists = """{$stones,"customers":null}"""
+        shop.sync.run()
+        assertTrue(shop.phone.state.value.customers.isEmpty())
+        assertNull(shop.dao.setting("customers"))
+    }
+
+    @Test
+    fun `a chosen customer, stone and thickness go out with the new job, also when the answer is lost`() = runBlocking {
+        val id = shop.jobs.create(
+            Job(linkedCustomer = "Known Customer", partnerId = "c1", stone = "Royal Red", stoneId = "p1", thickness = "30", groups = listOf(Group("g1", "Steps", listOf(good)))),
+        )
+        send(id)
+        erp.lose += "POST "
+        assertEquals(SyncResult.RETRY, shop.sync.run())
+        assertEquals(SyncResult.DONE, shop.sync.run())
+        val made = erp.sheets[id]!!
+        assertEquals("submitted", made.status)
+        assertEquals(listOf("c1", "p1", "30"), listOf("partnerId", "stoneProductId", "thickness").map { made.created.text(it) })
+        assertNull(made.created.text("prospectName"))
+        assertEquals("30", at(id).job.thickness)
+        assertFalse(at(id).conflict)
+    }
+
+    @Test
+    fun `a job of the app before this one asks for the thickness, and its request stays as it was`() {
+        val old = Job(customer = "Customer", stone = "Red", groups = listOf(Group("g1", "Steps", listOf(good))))
+        assertEquals(listOf(Job.NO_THICKNESS), old.missing())
+        assertTrue(old.request().keys.none { it == "thickness" || it == "stoneProductId" || it == "partnerId" })
+        assertEquals("Red, 20 mm", old.copy(thickness = "20").asText().lines()[1])
+        assertEquals("Red", old.copy(thickness = Job.UNSURE).asText().lines()[1])
     }
 
     @Test

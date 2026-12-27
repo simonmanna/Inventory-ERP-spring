@@ -500,6 +500,58 @@ class SalesMeasurementIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("the field app gets the stones, and the customers only with the right to choose one")
+    void lists() {
+        String[] plain = technician();
+        JsonNode l = call("GET", BASE + "/lists", null, plain[0]).body();
+        assertThat(l.get("customers").isNull()).isTrue();
+        assertThat(l.get("stones").toString()).contains(slab).doesNotContain(skirting).doesNotContain("rice");
+        String mine = UUID.randomUUID().toString();
+        refused(call("POST", BASE, map("id", mine, "partnerId", customer), plain[0]), 403, "sales links the customer");
+
+        String[] trusted = user("sales:measurement:read", "sales:measurement:write", "sales:measurement:customers");
+        String supplier = partner("Measure supplier " + sfx, "0775" + digits());
+        jdbc.sql("UPDATE \"Partner\" SET \"isCustomer\" = false WHERE id = ?").params(supplier).update();
+        String held = partner("Measure held " + sfx, "0776" + digits());
+        jdbc.sql("UPDATE \"Partner\" SET \"suspendedAt\" = now(), \"suspendedReason\" = 'secret' WHERE id = ?").params(held).update();
+        JsonNode c = call("GET", BASE + "/lists", null, trusted[0]).body().get("customers");
+        assertThat(c.toString()).contains(customer).doesNotContain(supplier).doesNotContain(held);
+        assertThat(c.get(0).propertyNames()).containsExactlyInAnyOrder("id", "name", "phone");
+        Res no = call("POST", BASE, map("partnerId", held), trusted[0]);
+        refused(no, 400, "can no longer be chosen");
+        assertThat(no.raw().body()).doesNotContain("secret");
+        refused(call("POST", BASE, map("partnerId", supplier), trusted[0]), 400, "can no longer be chosen");
+        refused(call("POST", BASE, map("partnerId", customer, "siteId", site(customer)), trusted[0]), 403, "sales links");
+
+        JsonNode s = call("POST", BASE, map("partnerId", customer, "stone", "Slab", "stoneProductId", slab, "thickness", "20"),
+                trusted[0]).body();
+        assertThat(s.get("partnerId").asString()).isEqualTo(customer);
+        // An existing job keeps the customer it has
+        refused(call("PUT", BASE + "/" + id(s), map("revision", rev(s), "partnerId", customerB), trusted[0]), 403, "sales links");
+        assertThat(call("GET", BASE + "/lists", null, otherToken).raw().body()).doesNotContain(slab).doesNotContain(customer);
+    }
+
+    @Test
+    @DisplayName("stone and thickness: kept, checked, and the product goes when the words change without it")
+    void stone() {
+        refused(as("POST", BASE, map("prospectName", "X", "thickness", "25")), 400, "thickness must be one of");
+        JsonNode s = ok(201, "POST", BASE, map("prospectName", "X", "stone", "Slab", "stoneProductId", slab, "thickness", "unsure"));
+        assertThat(s.get("stoneProductId").asString()).isEqualTo(slab);
+        assertThat(s.get("thickness").asString()).isEqualTo("unsure");
+        // An app that knows neither field changes only the notes
+        s = ok(200, "PUT", BASE + "/" + id(s), map("revision", rev(s), "stone", "Slab", "notes", "n"));
+        assertThat(s.get("stoneProductId").asString()).isEqualTo(slab);
+        assertThat(s.get("thickness").asString()).isEqualTo("unsure");
+        s = ok(200, "PUT", BASE + "/" + id(s), map("revision", rev(s), "stone", "Other", "thickness", "30"));
+        assertThat(s.get("stoneProductId").isNull()).isTrue();
+        assertThat(s.get("thickness").asString()).isEqualTo("30");
+        // Not sold by the square metre, or gone: the words stay
+        s = ok(200, "PUT", BASE + "/" + id(s), map("revision", rev(s), "stone", "Skirting", "stoneProductId", skirting));
+        assertThat(s.get("stone").asString()).isEqualTo("Skirting");
+        assertThat(s.get("stoneProductId").isNull()).isTrue();
+    }
+
+    @Test
     @DisplayName("skirting: only the chosen rows, along the chosen side, shown and not stored")
     void skirting() {
         JsonNode s = ok(201, "POST", BASE, map("partnerId", customer, "groups", List.of(group("Steps", row(1.87, 0.44, 5),
@@ -688,7 +740,7 @@ class SalesMeasurementIT extends ApiTestSupport {
     @Test
     @DisplayName("every route needs its permission, and another company sees nothing")
     void access() {
-        assertThat(assertAuthorizationMatrix(SalesMeasurementController.class)).isEqualTo(19);
+        assertThat(assertAuthorizationMatrix(SalesMeasurementController.class)).isEqualTo(20);
         JsonNode s = submitted();
         assertThat(call("GET", BASE + "/" + id(s), null, otherToken).status()).isEqualTo(404);
         assertThat(call("GET", BASE + "/" + id(s) + "/versions", null, otherToken).status()).isEqualTo(404);

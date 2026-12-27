@@ -1,6 +1,7 @@
 /** Phones of field operators (ADR-S111 step 2): who has one, blocking it, and what a blocked phone still held. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { Thickness } from './measurements-api';
 import { tx } from '@/lib/i18n/tx';
 
 export interface FieldPhone {
@@ -12,7 +13,7 @@ export interface RecoveredJob {
   id: string; deviceId: string; label: string | null; userName: string | null; sheetNumber: string | null; status: 'pending' | 'accepted' | 'dismissed';
   createdAt: string; photos: string[];
   content: {
-    prospectName?: string | null; siteText?: string | null; stone?: string | null; notes?: string | null; unit?: string;
+    prospectName?: string | null; siteText?: string | null; stone?: string | null; thickness?: Thickness | null; notes?: string | null; unit?: string;
     groups?: Array<{ name: string; rows: Array<{ sideA: number; sideB: number; pieces?: number; piecesSource?: string; label?: string | null }> }>;
   };
 }

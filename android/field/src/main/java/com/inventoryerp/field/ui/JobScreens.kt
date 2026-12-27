@@ -3,24 +3,28 @@ package com.inventoryerp.field.ui
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,21 +41,25 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.inventoryerp.field.R
-import com.inventoryerp.field.data.Colleague
 import com.inventoryerp.field.data.Group
 import com.inventoryerp.field.data.Job
 import com.inventoryerp.field.data.JobRow
 import com.inventoryerp.field.data.Measure
 import com.inventoryerp.field.data.untilClosed
+import com.inventoryerp.field.data.PhoneState
 import com.inventoryerp.field.data.PhotoRow
+import com.inventoryerp.field.data.matching
 import com.inventoryerp.field.data.Problem
 import com.inventoryerp.field.data.Row as Size
 import com.inventoryerp.field.data.newId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -59,39 +68,80 @@ fun two(v: BigDecimal): String = v.setScale(2, RoundingMode.HALF_UP).toPlainStri
 
 /** Customer, site and stone: of a new job ([row] null), or of one already here. */
 @Composable
-fun HeaderScreen(actions: Actions, row: JobRow?, salespeople: List<Colleague>, back: () -> Unit, saved: (String) -> Unit) {
+fun HeaderScreen(actions: Actions, row: JobRow?, phone: PhoneState, back: () -> Unit, saved: (String) -> Unit) {
     val was = row?.job ?: Job()
+    // The office links the customer of a job it knows; until then the operator may choose or write one
+    val fixed = was.linkedCustomer != null && row?.revision != null
     var customer by rememberSaveable { mutableStateOf(was.customer) }
-    var phone by rememberSaveable { mutableStateOf(was.phone) }
+    var linked by rememberSaveable { mutableStateOf(was.linkedCustomer) }
+    var partner by rememberSaveable { mutableStateOf(was.partnerId) }
+    var number by rememberSaveable { mutableStateOf(was.phone) }
     var site by rememberSaveable { mutableStateOf(was.site) }
     var stone by rememberSaveable { mutableStateOf(was.stone) }
+    var stoneId by rememberSaveable { mutableStateOf(was.stoneId) }
+    var ownStone by rememberSaveable { mutableStateOf(was.stone.isNotBlank() && was.stoneId == null) }
+    var thickness by rememberSaveable { mutableStateOf(was.thickness) }
     var notes by rememberSaveable { mutableStateOf(was.notes) }
     var seller by rememberSaveable { mutableStateOf(was.salespersonId) }
-    var menu by remember { mutableStateOf(false) }
+    val nobody = stringResource(R.string.nobody)
+    val other = stringResource(R.string.other)
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(if (row == null) R.string.new_job else R.string.job_details), back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
-            if (was.linkedCustomer != null) Text(was.linkedCustomer, style = MaterialTheme.typography.titleMedium)
+            if (fixed) Text(was.linkedCustomer.orEmpty(), style = MaterialTheme.typography.titleMedium)
             else {
-                Field(stringResource(R.string.customer_name), customer) { customer = it.take(160) }
-                Field(stringResource(R.string.customer_phone), phone) { phone = it.take(40) }
-            }
-            if (was.siteName != null) Text(was.siteName) else Field(stringResource(R.string.site), site) { site = it.take(300) }
-            Field(stringResource(R.string.stone), stone) { stone = it.take(160) }
-            Field(stringResource(R.string.notes), notes, lines = 3) { notes = it.take(2000) }
-            if (row?.revision == null && salespeople.isNotEmpty()) {
-                OutlinedButton({ menu = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(stringResource(R.string.salesperson) + ": " + (salespeople.find { it.id == seller }?.name ?: stringResource(R.string.nobody)))
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text(stringResource(R.string.nobody)) }, { seller = null; menu = false })
-                        salespeople.forEach { p -> DropdownMenuItem({ Text(p.name) }, { seller = p.id; menu = false }) }
+                if (linked != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(linked!!, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton({ linked = null; partner = null }) { Text(stringResource(R.string.change)) }
+                } else Field(stringResource(R.string.customer_name), customer) { customer = it.take(160) }
+                val known = if (linked != null || row?.revision != null) emptyList()
+                else (phone.customers.matching(customer) + phone.customers.matching(number)).distinct().take(4)
+                if (known.isNotEmpty()) {
+                    Text(stringResource(R.string.known_customers), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    known.forEach { c ->
+                        OutlinedButton(
+                            { linked = c.name; partner = c.id; customer = ""; c.phone?.let { number = it.take(40) } },
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        ) { Text(listOfNotNull(c.name, c.phone).joinToString(" · "), Modifier.fillMaxWidth()) }
                     }
                 }
+                Field(stringResource(R.string.customer_phone), number) { number = it.take(40) }
             }
+            if (was.siteName != null) Text(was.siteName) else Field(stringResource(R.string.site), site) { site = it.take(300) }
+            if (phone.stones.isNotEmpty()) Picker(
+                stringResource(R.string.stone), if (ownStone) other else stone.ifBlank { nobody },
+                listOf(null to nobody) + phone.stones.map { it.id to it.name } + (null to other),
+            ) { i ->
+                ownStone = i > phone.stones.size
+                val picked = phone.stones.getOrNull(i - 1)
+                stoneId = picked?.id
+                stone = picked?.name?.take(160).orEmpty()
+            }
+            if (ownStone || phone.stones.isEmpty()) Field(stringResource(if (phone.stones.isEmpty()) R.string.stone else R.string.stone_other), stone) {
+                stone = it.take(160)
+                stoneId = null
+            }
+            Text(stringResource(R.string.thickness), style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("20" to "20 mm", "30" to "30 mm", Job.UNSURE to stringResource(R.string.not_sure)).forEach { (v, words) ->
+                    FilterChip(thickness == v, { thickness = v }, { Text(words) }, Modifier.heightIn(min = 48.dp))
+                }
+            }
+            Field(stringResource(R.string.notes), notes, lines = 3) { notes = it.take(2000) }
+            val salespeople = phone.salespeople
+            if (row?.revision == null && salespeople.isNotEmpty()) Picker(
+                stringResource(R.string.salesperson), salespeople.find { it.id == seller }?.name ?: nobody,
+                listOf(null to nobody) + salespeople.map { it.id to it.name },
+            ) { i -> seller = salespeople.getOrNull(i - 1)?.id }
         }
         Column(Modifier.padding(16.dp)) {
-            BigButton(stringResource(R.string.save), customer.isNotBlank() || was.linkedCustomer != null) {
-                val to: (Job) -> Job = { it.copy(customer = customer, phone = phone, site = site, stone = stone, notes = notes, salespersonId = seller) }
+            BigButton(stringResource(R.string.save), customer.isNotBlank() || linked != null) {
+                val to: (Job) -> Job = { 
+                    it.copy(
+                        customer = customer, phone = number, site = site, stone = stone, stoneId = stoneId, thickness = thickness, notes = notes,
+                        salespersonId = seller, linkedCustomer = linked, partnerId = partner,
+                    )
+                }
                 var id = row?.id
                 actions.act({ saved(id!!) }) { if (id == null) id = jobs.create(to(Job())) else jobs.edit(id!!, to) }
             }
@@ -101,7 +151,7 @@ fun HeaderScreen(actions: Actions, row: JobRow?, salespeople: List<Colleague>, b
 
 /** One job: its groups, photos, what is still open, and sending. [go] null: back to the list. */
 @Composable
-fun JobScreen(actions: Actions, id: String, salespeople: List<Colleague>, go: (String?) -> Unit) {
+fun JobScreen(actions: Actions, id: String, phone: PhoneState, go: (String?) -> Unit) {
     val all by remember { actions.shop.dao.jobs().untilClosed() }.collectAsStateWithLifecycle(null)
     val photos by remember { actions.shop.dao.photos().untilClosed() }.collectAsStateWithLifecycle(emptyList())
     var part by rememberSaveable(id) { mutableStateOf("") }
@@ -115,7 +165,7 @@ fun JobScreen(actions: Actions, id: String, salespeople: List<Colleague>, go: (S
     val home = { part = "" }
     if (part.isNotEmpty()) BackHandler(onBack = home)
     when {
-        part == "header" && row.open -> HeaderScreen(actions, row, salespeople, home) { part = "" }
+        part == "header" && row.open -> HeaderScreen(actions, row, phone, home) { part = "" }
         part == "photo" && row.open -> CameraScreen(home) { jpeg -> actions.act { jobs.addPhoto(id, jpeg) } }
         part.startsWith("measure/") && group != null && row.open -> MeasureScreen(actions, row, group, home) { part = "skirting/${group.id}" }
         part.startsWith("skirting/") && group != null && row.open -> SkirtingScreen(actions, row, group, home) { part = "measure/$it" }
@@ -132,6 +182,10 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
     val t = Measure.totals(job.unit, job.groups)
     val missing = job.missing()
     var ask by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val toGroups = remember { BringIntoViewRequester() }
+    val toCounts = remember { BringIntoViewRequester() }
+    val toChecks = remember { BringIntoViewRequester() }
     var dropPhoto by remember { mutableStateOf<PhotoRow?>(null) }
     Column(Modifier.fillMaxSize()) {
         TopBar(job.title.ifBlank { stringResource(R.string.no_name) }, { go(null) }) {
@@ -148,8 +202,7 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
             } else row.problem?.let { Note(if (it == Problem.NOT_ALLOWED) stringResource(R.string.not_allowed) else it, Tone.STOP) }
             if (job.question != null) Question(actions, row, photos.any { !it.sent })
             job.instructions?.let { Note(it, Tone.INFO) }
-            listOf(R.string.site to job.place, R.string.customer_phone to job.phone, R.string.stone to job.stone, R.string.notes to job.notes)
-                .filter { it.second.isNotBlank() }.forEach { (label, v) -> Text(stringResource(label) + ": " + v) }
+            Details(job)
 
             job.groups.forEach { g ->
                 val gt = Measure.totals(job.unit, listOf(g))
@@ -160,18 +213,24 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
                         disabledContentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                 ) {
-                    Column(Modifier.padding(16.dp), Arrangement.spacedBy(2.dp)) {
-                        Text(g.name, style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.totals, gt.rows, gt.pieces, two(gt.area)))
-                        Text(stringResource(R.string.running_metres, two(gt.run)), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (!row.open) g.rows.forEach { Text(sizeText(it)) }
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                            Text(g.name, style = MaterialTheme.typography.titleMedium)
+                            Text(totalsText(gt))
+                            Text(stringResource(R.string.running_metres, two(gt.run)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!row.open) g.rows.forEach { Text(sizeText(it)) }
+                        }
+                        // Beside the figures: below them it would push "Add a group" off the screen
+                        if (row.open && Measure.offersSkirting(g, job.groups)) OutlinedButton(
+                            { open("skirting/${g.id}") }, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp),
+                        ) { Text("+ " + stringResource(R.string.add_skirting)) }
                     }
                 }
             }
-            if (row.open) GroupAdder(job.groups.map { it.name }) { name ->
+            if (row.open) Column(Modifier.bringIntoViewRequester(toGroups)) { GroupAdder(job.groups.map { it.name }) { name ->
                 val g = Group(newId(), name)
                 actions.act({ open("measure/${g.id}") }) { jobs.edit(id) { it.copy(groups = it.groups + g) } }
-            }
+            } }
 
             Text(stringResource(R.string.photos, photos.size), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,7 +240,7 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
             }
             if (row.open) OutlinedButton({ open("photo") }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.take_photo)) }
 
-            if (row.open) Questions(actions, row)
+            if (row.open) Questions(actions, row, toCounts, toChecks)
             if (t.rows > 0) OutlinedButton(
                 {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, job.asText())
@@ -191,10 +250,28 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
             if (row.open && row.revision == null) TextButton({ ask = "delete" }) { Text(stringResource(R.string.delete_job), color = MaterialTheme.colorScheme.error) }
         }
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) {
-            if (t.rows > 0) Text(stringResource(R.string.totals, t.rows, t.pieces, two(t.area)), style = MaterialTheme.typography.titleMedium)
+            if (t.rows > 0) Text(totalsText(t), style = MaterialTheme.typography.titleMedium)
             when {
                 row.open -> {
-                    missing.forEach { Text("• " + missingText(it), color = MaterialTheme.colorScheme.tertiary) }
+                    // Each of these leads to where it is put right
+                    missing.forEach { code ->
+                        Surface(
+                            {
+                                when (code) {
+                                    Job.NO_CUSTOMER, Job.NO_THICKNESS -> open("header")
+                                    Job.GUESSED -> scope.launch { toCounts.bringIntoView() }
+                                    Job.UNCHECKED -> scope.launch { toChecks.bringIntoView() }
+                                    else -> job.groups.find { it.rows.isEmpty() }?.let { open("measure/${it.id}") } ?: scope.launch { toGroups.bringIntoView() }
+                                }
+                            },
+                            Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.tertiaryContainer,
+                        ) {
+                            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(missingText(code), Modifier.weight(1f))
+                                Icon(painterResource(R.drawable.ic_go), null)
+                            }
+                        }
+                    }
                     BigButton(stringResource(R.string.send), missing.isEmpty()) { actions.act({ actions.send(); go(null) }) { jobs.send(id) } }
                 }
                 row.status == "submitted" && !row.conflict && row.pending == null ->
@@ -225,6 +302,29 @@ private fun Overview(actions: Actions, row: JobRow, photos: List<PhotoRow>, open
         Ask(stringResource(R.string.delete_photo), stringResource(R.string.delete_photo_ask), stringResource(R.string.delete), true, { actions.act { jobs.deletePhoto(p) } }) {
             dropPhoto = null
         }
+    }
+}
+
+/** Site, stone and the rest on one line, so that the groups stay in sight; a tap opens them. */
+@Composable
+private fun Details(job: Job) {
+    var all by rememberSaveable { mutableStateOf(false) }
+    val thick = job.thicknessText ?: if (job.thickness == Job.UNSURE) stringResource(R.string.not_sure) else ""
+    val lines = listOf(
+        R.string.site to job.place, R.string.customer_phone to job.phone, R.string.stone to job.stone, R.string.thickness to thick, R.string.notes to job.notes,
+    ).filter { it.second.isNotBlank() }
+    if (lines.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = stringResource(R.string.job_details)) { all = !all },
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        if (all) Column(Modifier.weight(1f)) { lines.forEach { (label, v) -> Text(stringResource(label) + ": " + v) } }
+        // "Not sure" alone would not say of what
+        else Text(
+            lines.map { (label, v) -> if (label == R.string.thickness && job.thicknessText == null) stringResource(label) + ": " + v else v }.joinToString(" · ").replace('\n', ' '),
+            Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(if (all) "▴" else "▾")
     }
 }
 
@@ -260,6 +360,7 @@ private fun Question(actions: Actions, row: JobRow, newPhoto: Boolean) {
 private fun missingText(code: String) = stringResource(
     when (code) {
         Job.NO_CUSTOMER -> R.string.missing_customer
+        Job.NO_THICKNESS -> R.string.missing_thickness
         Job.NO_ROWS -> R.string.missing_rows
         Job.EMPTY_GROUP -> R.string.missing_group
         Job.GUESSED -> R.string.missing_count
@@ -272,11 +373,11 @@ fun sizeText(r: Size): String = "\u2066${r.sideA} × ${r.sideB} · ${r.pieces}${
 
 /** Everything a person must still say before sending: counts nobody gave, and sizes that look wrong. */
 @Composable
-private fun Questions(actions: Actions, row: JobRow) {
+private fun Questions(actions: Actions, row: JobRow, toCounts: BringIntoViewRequester, toChecks: BringIntoViewRequester) {
     val job = row.job
     fun change(to: (Size) -> Size) = actions.act { jobs.edit(row.id) { j -> j.copy(groups = j.groups.map { g -> g.copy(rows = g.rows.map(to)) }) } }
     val guessed = job.groups.flatMap { g -> g.rows.filter { it.guessed }.map { g to it } }
-    if (guessed.isNotEmpty()) Note(stringResource(R.string.confirm_counts)) {
+    if (guessed.isNotEmpty()) Note(stringResource(R.string.confirm_counts), modifier = Modifier.bringIntoViewRequester(toCounts)) {
         guessed.forEach { (g, r) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("${g.name}: \u2066${r.sideA} × ${r.sideB}\u2069", Modifier.weight(1f))
@@ -288,12 +389,17 @@ private fun Questions(actions: Actions, row: JobRow) {
             TextButton({ change { if (it.id in ids) it.copy(source = Size.CONFIRMED) else it } }) { Text(stringResource(R.string.all_right)) }
         }
     }
+    var first = true
     job.groups.forEach { g ->
         val open = Measure.open(job.unit, g.rows)
         g.rows.forEachIndexed { i, r ->
-            if (open[i].isNotEmpty()) Note("${g.name}: ${sizeText(r)}\n" + open[i].map { checkText(it) }.joinToString("\n")) {
+            if (open[i].isNotEmpty()) Note(
+                "${g.name}: ${sizeText(r)}\n" + open[i].map { checkText(it) }.joinToString("\n"),
+                modifier = if (first) Modifier.bringIntoViewRequester(toChecks) else Modifier,
+            ) {
                 TextButton({ change { if (it.id == r.id) it.copy(accepted = open[i]) else it } }) { Text(stringResource(R.string.is_right)) }
             }
+            if (open[i].isNotEmpty()) first = false
         }
     }
 }

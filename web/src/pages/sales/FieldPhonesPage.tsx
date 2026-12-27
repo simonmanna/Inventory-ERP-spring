@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { phoneState, useFieldPhones, usePhoneAction, useRecoveredJobs, type FieldPhone } from '@/features/sales/field-phones-api';
+import { thicknessText } from '@/features/sales/measurements-api';
 import { notifyApiError } from '@/lib/api-error';
 import { dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
@@ -78,7 +79,7 @@ export function FieldPhonesPage() {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="font-medium">{r.content.prospectName || tx('No name')}{r.sheetNumber ? ` · ${r.sheetNumber}` : ''}</p>
-                  <p className="text-muted-foreground">{[r.userName, r.label, r.content.siteText, r.content.stone, dateTime(r.createdAt)].filter(Boolean).join(' · ')}</p>
+                  <p className="text-muted-foreground">{[r.userName, r.label, r.content.siteText, r.content.stone, thicknessText(r.content.thickness ?? null), dateTime(r.createdAt)].filter(Boolean).join(' · ')}</p>
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" disabled={action.isPending} onClick={async () => {

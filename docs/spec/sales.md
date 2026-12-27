@@ -1493,6 +1493,7 @@ set the customer, site or opportunity (403).
 |---|---|---|
 | GET list, `/{id}`, `/{id}/versions` | read | filters `status`, `technicianId`, `salespersonId`, `partnerId`, `unassigned`, `quoted`, `q` |
 | GET `/people` | write | technicians and salespeople to choose from |
+| GET `/lists` | write | `stones` (`id`, `name`: active products sold by m²) and `customers` (`id`, `name`, `phone`; null without `sales:measurement:customers`) for the field app |
 | POST `/parse` | write | `{text, unit?}`: groups, rows and `unread` lines; stores nothing |
 | POST, PUT `/{id}` | write | the client may send the `id`; PUT sends `revision` |
 | POST `/{id}/skirting-preview` | write | `{rowIds, width}`; stores nothing |
@@ -1505,6 +1506,9 @@ set the customer, site or opportunity (403).
 
 - **Text.** `1.87 * 0.44 5pcs` with `*`, `x`, `×` or `by`, decimal point or comma; a line without a size starts a group. No
   number of pieces is `inferred` 1 and must be confirmed.
+- **Stone and thickness (V887_7).** `thickness` is `20`, `30`, `unsure` or null; `stoneProductId` is null when the product is not
+  sold by m² or is gone, and when `stone` changes without it. Someone who only measures may send `partnerId` with a new job
+  when they have `sales:measurement:customers`; it must be an active customer.
 - **Checks.** `unusual_width` (1.5 times off the middle width of its group, rows with a note left out), `very_long` (over
   3.5 m), `very_narrow` (under 5 cm), `repeated`. Each is accepted by a person before submitting.
 - **Questions (V887_4).** `sentBack` on a sheet: a question is open. `submit` then takes `answer`; without an answer, a changed row

@@ -28,11 +28,17 @@ data class Job(
     val phone: String = "",
     val site: String = "",
     val stone: String = "",
+    /** The product behind [stone] when it was chosen from the list. */
+    val stoneId: String? = null,
+    /** `20`, `30` (mm) or [UNSURE]; null while nobody answered. */
+    val thickness: String? = null,
     val notes: String = "",
     val unit: String = "m",
     val groups: List<Group> = emptyList(),
     /** Whom the operator wants to quote it; only sent with a new job. */
     val salespersonId: String? = null,
+    /** The customer chosen from the list, whose name is [linkedCustomer]; only sent with a new job. */
+    val partnerId: String? = null,
     // From the office, only shown
     val linkedCustomer: String? = null,
     val siteName: String? = null,
@@ -49,10 +55,13 @@ data class Job(
     val title: String get() = linkedCustomer ?: customer
     val place: String get() = siteName ?: site
 
+    /** `20 mm`; null while it is open or nobody knows. */
+    val thicknessText: String? get() = thickness?.takeIf { it != UNSURE }?.let { "$it mm" }
+
     /** The same job for the server: the header and rows, without ids or anything the server adds. */
     fun sameAs(o: Job): Boolean = fingerprint() == o.fingerprint()
 
-    private fun fingerprint(): List<Any?> = listOf(customer.trim(), phone.trim(), site.trim(), stone.trim(), notes.trim(), unit) +
+    private fun fingerprint(): List<Any?> = listOf(customer.trim(), phone.trim(), site.trim(), stone.trim(), notes.trim(), unit, thickness) +
         groups.flatMap { g ->
             listOf(g.name.trim()) + g.rows.map { r ->
                 listOf(Measure.plain(r.a), Measure.plain(r.b), r.pieces, r.guessed, r.run, r.label?.trim())
@@ -64,6 +73,7 @@ data class Job(
         val t = Measure.totals(unit, groups)
         return buildList {
             if (title.isBlank()) add(NO_CUSTOMER)
+            if (thickness == null) add(NO_THICKNESS)
             if (t.rows == 0) add(NO_ROWS)
             if (t.rows > 0 && groups.any { it.rows.isEmpty() }) add(EMPTY_GROUP)
             if (t.guessed > 0) add(GUESSED)
@@ -79,6 +89,10 @@ data class Job(
         put("prospectPhone", phone.trim().ifEmpty { null })
         put("siteText", site.trim().ifEmpty { null })
         put("stone", stone.trim().ifEmpty { null })
+        // Only when there is one: a request of an older app that is sent again must stay the same, and the server lets go of
+        // the product by itself when the stone's name changes
+        stoneId?.let { put("stoneProductId", it) }
+        thickness?.let { put("thickness", it) }
         put("notes", notes.trim().ifEmpty { null })
         put("unit", unit)
         put("groups", buildJsonArray { groups.forEach { add(group(it)) } })
@@ -112,7 +126,7 @@ data class Job(
     fun asText(): String = buildString {
         if (title.isNotBlank()) appendLine(title)
         if (place.isNotBlank()) appendLine(place)
-        if (stone.isNotBlank()) appendLine(stone)
+        listOfNotNull(stone.ifBlank { null }, thicknessText).takeIf { it.isNotEmpty() }?.let { appendLine(it.joinToString(", ")) }
         groups.forEach { g ->
             appendLine()
             appendLine(g.name)
@@ -127,6 +141,8 @@ data class Job(
 
     companion object {
         const val NO_CUSTOMER = "no_customer"
+        const val UNSURE = "unsure"
+        const val NO_THICKNESS = "no_thickness"
         const val NO_ROWS = "no_rows"
         const val EMPTY_GROUP = "empty_group"
         const val GUESSED = "guessed"
@@ -140,6 +156,8 @@ data class Job(
                 phone = sheet.text("prospectPhone").orEmpty(),
                 site = sheet.text("siteText").orEmpty(),
                 stone = sheet.text("stone").orEmpty(),
+                stoneId = sheet.text("stoneProductId"),
+                thickness = sheet.text("thickness"),
                 notes = sheet.text("notes").orEmpty(),
                 unit = v.text("unit") ?: "m",
                 groups = v.list("groups").map { g ->

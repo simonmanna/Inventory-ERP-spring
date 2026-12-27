@@ -84,7 +84,7 @@ class Jobs(private val dao: FieldDao, private val vault: Vault, private val phon
         val note = listOf(was.notesWithAnswer, r.number?.let(remark).orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
         dao.insert(
             JobRow(id = fresh, content = "{}", edited = true, createdAt = now(), updatedAt = now())
-                .with(was.copy(customer = was.title, site = was.place, notes = note, linkedCustomer = null, siteName = null, instructions = null, plannedDate = null,
+                .with(was.copy(customer = was.title, site = was.place, notes = note, linkedCustomer = null, partnerId = null, siteName = null, instructions = null, plannedDate = null,
                     versionNo = 1, question = null, askedBy = null, askedRows = emptyList(), answer = "")),
         )
         dao.movePhotos(id, fresh)

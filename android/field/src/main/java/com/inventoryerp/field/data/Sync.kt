@@ -3,6 +3,7 @@ package com.inventoryerp.field.data
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -44,6 +45,7 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
             if (!person.signedIn) return@withLock SyncResult.SIGN_IN
             people() // the first answer to this person's session: the offline days start again
             phone.contacted(Instant.parse(hello.text("serverTime")!!).toEpochMilli(), hello.int("offlineDays") ?: Contact.DEFAULT_DAYS)
+            lists()
             var again = false
             for (job in dao.allJobs().filter { it.send || it.pending != null }) {
                 try {
@@ -142,6 +144,7 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
             put("id", id)
             r.job.request().forEach { (k, v) -> put(k, v) }
             put("salespersonId", r.job.salespersonId)
+            r.job.partnerId?.let { put("partnerId", it) }
         }
         val s = sheet("POST", "", body)
         // The first answer was lost and the office changed the job meanwhile
@@ -228,6 +231,17 @@ class Sync(private val dao: FieldDao, private val vault: Vault, private val phon
 
     private suspend fun people() {
         phone.salespeople((phone.ask("GET", "/sales/measurements/people") as JsonObject).list("salespeople").map { Colleague(it.text("id")!!, it.text("name").orEmpty()) })
+    }
+
+    private suspend fun lists() {
+        val all = try {
+            phone.ask("GET", "/sales/measurements/lists") as JsonObject
+        } catch (e: ApiException) {
+            if (e.status != 404) throw e
+            return // a server from before the lists: everything is typed, as before
+        }
+        fun choices(key: String) = all.list(key).map { Choice(it.text("id")!!, it.text("name").orEmpty(), it.text("phone")) }
+        phone.lists(choices("stones"), if (all["customers"] is JsonArray) choices("customers") else null)
     }
 
     private suspend fun receive(s: JsonObject) {

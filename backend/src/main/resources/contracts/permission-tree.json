@@ -702,6 +702,7 @@
     "measurementWrite": "sales:measurement:write",
     "measurementAssign": "sales:measurement:assign",
     "measurementQuote": "sales:measurement:quote",
+    "measurementCustomers": "sales:measurement:customers",
     "fieldDeviceManage": "sales:field_device:manage",
     "orderRead": "sales:order:read",
     "orderReadAll": "sales:order:read_all",

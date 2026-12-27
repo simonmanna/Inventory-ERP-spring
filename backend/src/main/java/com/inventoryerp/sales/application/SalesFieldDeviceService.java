@@ -175,7 +175,8 @@ public class SalesFieldDeviceService {
                 "deviceId"), org());
         Map<String, Object> was = SalesDb.fromJson(r.get("content"));
         Map<String, Object> in = new LinkedHashMap<>();
-        for (String k : List.of("prospectName", "prospectPhone", "siteText", "stone", "notes", "unit", "groups")) {
+        for (String k : List.of("prospectName", "prospectPhone", "siteText", "stone", "stoneProductId", "thickness", "notes",
+                "unit", "groups")) {
             if (was.get(k) != null) {
                 in.put(k, was.get(k));
             }

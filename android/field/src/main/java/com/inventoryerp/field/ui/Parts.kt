@@ -9,15 +9,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.inventoryerp.field.R
 import com.inventoryerp.field.data.Measure
+import com.inventoryerp.field.data.Totals
 
 @Composable
 fun TopBar(title: String, back: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
@@ -44,8 +53,27 @@ fun BigButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifi
     Button(
         onClick, modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled, shape = MaterialTheme.shapes.medium,
         colors = if (danger) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
-        else ButtonDefaults.buttonColors(),
+        else ButtonDefaults.buttonColors(disabledContainerColor = OffButton, disabledContentColor = OnOffButton),
     ) { Text(text, style = MaterialTheme.typography.titleMedium) }
+}
+
+/** `1 size · 5 pcs · 0.45 m²` */
+@Composable
+fun totalsText(t: Totals): String = stringResource(
+    R.string.totals, pluralStringResource(R.plurals.sizes, t.rows, t.rows), pluralStringResource(R.plurals.pcs, t.pieces, t.pieces), two(t.area),
+)
+
+/** One of a list, behind a button that says what is chosen. An entry with a null id is one of the words above the list. */
+@Composable
+fun Picker(label: String, chosen: String, entries: List<Pair<String?, String>>, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+        Text("$label: $chosen", Modifier.weight(1f))
+        Text("▾")
+        DropdownMenu(open, { open = false }) {
+            entries.forEachIndexed { i, e -> DropdownMenuItem({ Text(e.second) }, { open = false; onPick(i) }) }
+        }
+    }
 }
 
 enum class Tone { INFO, LOOK, STOP }

@@ -93,7 +93,7 @@ class RoleTemplatesTest {
     private static Map<String, List<String>> grantedLater() throws Exception {
         Map<String, List<String>> out = new HashMap<>();
         for (String migration : List.of("V879__opening_balance_permissions.sql", MEASUREMENTS,
-                "V887_6__finance_roles_form_lists.sql")) {
+                "V887_6__finance_roles_form_lists.sql", "V887_7__measurement_stone_and_thickness.sql")) {
             granted(migration).forEach((role, more) -> out.computeIfAbsent(role, r -> new ArrayList<>()).addAll(more));
         }
         return out;

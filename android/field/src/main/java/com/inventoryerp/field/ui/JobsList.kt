@@ -106,7 +106,7 @@ private fun JobCard(j: JobRow, may: Boolean, open: () -> Unit) {
                 ?.let { Text(it.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (job.groups.isNotEmpty()) {
                 val t = Measure.totals(job.unit, job.groups)
-                Text(stringResource(R.string.totals, t.rows, t.pieces, two(t.area)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(totalsText(t), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
