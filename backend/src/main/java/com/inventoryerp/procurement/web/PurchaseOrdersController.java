@@ -118,7 +118,12 @@ public class PurchaseOrdersController {
             /* Purchase readiness H7: the supplier's verified bank account a bank transfer goes to. */
             String supplierBankAccountId,
             /* The bank account or mobile-money wallet the money leaves (else the one mapped for the method). */
-            String accountId) {}
+            String accountId,
+            /* ADR-S106 section 21: cash of another currency handed over, and the company's own cash that came back. */
+            String tenderCurrency,
+            @jakarta.validation.constraints.Positive(message = "tenderAmount must be a positive number")
+            BigDecimal tenderAmount,
+            @DecimalMin(value = "0", message = "changeAmount must not be less than 0") BigDecimal changeAmount) {}
 
     /** {@code UpdatePODto}. */
     public record UpdatePORequest(
@@ -152,6 +157,13 @@ public class PurchaseOrdersController {
     @RequirePermissions(Permissions.PROCUREMENT__PURCHASE_ORDER__PAY)
     public List<Map<String, Object>> paymentAccounts() {
         return svc.paymentAccounts();
+    }
+
+    /** Additive (ADR-S106 section 21): the currencies a cash payment out of a register's open shift can be made in. */
+    @GetMapping("/payment-currencies")
+    @RequirePermissions(Permissions.PROCUREMENT__PURCHASE_ORDER__PAY)
+    public Map<String, Object> paymentCurrencies(@RequestParam(required = false) String cashRegisterId) {
+        return svc.paymentCurrencies(cashRegisterId == null || cashRegisterId.isBlank() ? null : cashRegisterId);
     }
 
     @GetMapping("/{id}")
@@ -203,7 +215,8 @@ public class PurchaseOrdersController {
     @RequirePermissions(Permissions.PROCUREMENT__PURCHASE_ORDER__PAY)
     public Map<String, Object> pay(@PathVariable String id, @Valid @RequestBody PayPORequest dto) {
         return svc.pay(id, new PayInput(dto.amount(), dto.paidAt(), dto.reference(), dto.notes(), dto.method(),
-                dto.cashRegisterId(), dto.exchangeRate(), dto.supplierBankAccountId(), dto.accountId()));
+                dto.cashRegisterId(), dto.exchangeRate(), dto.supplierBankAccountId(), dto.accountId(),
+                dto.tenderCurrency(), dto.tenderAmount(), dto.changeAmount()));
     }
 
     @PostMapping("/{id}/cancel")

@@ -421,6 +421,35 @@ export function usePurchasePaymentAccounts(enabled = true) {
   });
 }
 
+/** A currency a cash payment can be made in: the open shift of the register has a drawer for it (ADR-S106). */
+export interface PaymentCurrency {
+  currencyCode: string;
+  decimals: number;
+  /** The rate the shop gives it out at, company currency per 1 unit; null when none is set. */
+  rate: number | string | null;
+  /** What the drawer should hold; null for whoever may not know. */
+  holds: number | string | null;
+}
+
+export interface PaymentCurrencies {
+  /** Null: the register has no open shift. */
+  cashSessionId: string | null;
+  baseCurrency: { currencyCode: string; decimals: number; holds: number | string | null };
+  currencies: PaymentCurrency[];
+}
+
+/** The currencies cash can be paid out in from a register; without one: from the user's own open shift. */
+export function usePurchasePaymentCurrencies(cashRegisterId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['cash-session', 'payment-currencies', cashRegisterId],
+    enabled,
+    staleTime: 0,
+    retry: false,
+    queryFn: async () => (await api.get<PaymentCurrencies>('/procurement/purchase-orders/payment-currencies',
+      { params: { cashRegisterId: cashRegisterId || undefined } })).data,
+  });
+}
+
 /** The default account, else the only one there is. Several without a default (MTN, Airtel): the user has to choose. */
 export const preselectedAccount = (choices: PurchasePaymentAccount[]): string =>
   (choices.find((a) => a.isDefault) ?? (choices.length === 1 ? choices[0] : undefined))?.id ?? '';

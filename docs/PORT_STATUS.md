@@ -2781,7 +2781,10 @@ and the pay methods `mobile_money` and `cheque`. See `docs/spec/procurement.md`,
 - [x] Web: the two payment types by name, the payment step after a receipt, "To pay" for every open order
 - [x] The list of orders follows the supplier bill (2026-12-25): additive `paymentState` and `toPay` on its rows and the
   filter `paymentState`; "On the supplier bill" without a Pay button instead of "Unpaid"
-- Tests: `PurchasePaymentTimingIT`, `purchase-payment.test.ts`
+- [x] A supplier paid with cash of another currency out of the shift's drawer (2026-12-27, V887_8; ADR-S106 section 21):
+  additive `GET /api/v1/procurement/purchase-orders/payment-currencies` and the pay fields `tenderCurrency`,
+  `tenderAmount`, `changeAmount`
+- Tests: `PurchasePaymentTimingIT`, `PosTillSupplierPaymentIT`, `purchase-payment.test.ts`, `cash-in-currency.test.ts`
 
 ## Report Center page (2026-12-25; web, no new routes or migrations)
 

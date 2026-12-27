@@ -1172,6 +1172,64 @@ public class CashSessionService {
     }
 
     /**
+     * ADR-S106 section 21: cash of another currency that is to leave an open shift's drawer for an external document
+     * whose own journal owns the GL legs. Locks the shift, then the drawer; writes nothing. The caller posts, then
+     * records it with {@link #recordExternalPayOut(String, CashSessionCurrencies.PayOut, BigDecimal, String, String)}.
+     */
+    public CashSessionCurrencies.PayOut planExternalPayOut(String sessionId, String currency, BigDecimal amount) {
+        return sessionCurrencies.planPayOut(lockOpenSession(sessionId), currency, amount);
+    }
+
+    /** The rate of a planned pay-out that settles {@code value}: {@link CashSessionCurrencies#payOutRate}. */
+    public CurrencyService.Resolution payOutRate(CashSessionCurrencies.PayOut out, BigDecimal value, Instant at) {
+        return sessionCurrencies.payOutRate(out, value, at);
+    }
+
+    /**
+     * The drawer movements of a planned pay-out: the other currency out and, when there was change ({@code change}),
+     * the company's own cash that came back into the same shift's drawer. One journal entry owns both.
+     */
+    public void recordExternalPayOut(String sessionId, CashSessionCurrencies.PayOut out, BigDecimal change,
+            String reason, String journalEntryId) {
+        sessionCurrencies.recordPayOut(sessionId, out, reason, journalEntryId);
+        if (change.signum() > 0) {
+            jdbc.sql("INSERT INTO \"CashMovement\" (id, \"organizationId\", \"cashSessionId\", \"movementType\","
+                            + " amount, reason, \"journalEntryId\", \"performedBy\")"
+                            + " VALUES (?, ?, ?, 'pay_in', ?, ?, ?, ?)")
+                    .params(UUID.randomUUID().toString(), org(), sessionId, change, "Change · " + reason,
+                            journalEntryId, TenantContext.userId()).update();
+        }
+    }
+
+    /**
+     * ADR-S106 section 21: the currencies cash can be paid out in from the open shift of a register (without one: the
+     * caller's own shift). {@code baseCurrency} is the company's; {@code currencies} are those the shift keeps a drawer
+     * in, with the rate the shop gives them out at ({@code rate}, null without one), and is empty without an open
+     * shift. {@code holds} is what the drawer should hold; null for a caller who may not see shifts or closes them
+     * blind.
+     */
+    public Map<String, Object> payOutCurrencies(String cashRegisterId) {
+        return inTx(() -> {
+            Map<String, Object> s = findOpen(cashRegisterId);
+            String sessionId = s == null ? null : (String) s.get("id");
+            Map<String, String> holds = sessionId == null || !TenantContext.has(Permissions.CASH_SESSION__READ) ? null
+                    : visibleDrawerHoldings(sessionId);
+            List<Map<String, Object>> currencies = new ArrayList<>();
+            for (Map<String, Object> c : sessionId == null ? List.<Map<String, Object>>of()
+                    : sessionCurrencies.shiftCurrencies(sessionId)) {
+                String code = (String) c.get("currency");
+                currencies.add(body("currencyCode", code, "decimals", c.get("decimals"), "rate",
+                        TillRateService.num(sessionCurrencies.givingRate(code)), "holds", holds == null ? null
+                                : holds.getOrDefault(code, "0")));
+            }
+            String base = posting.baseCurrency();
+            return body("cashSessionId", sessionId, "baseCurrency", body("currencyCode", base, "decimals",
+                    sessionCurrencies.scale(base), "holds", holds == null ? null : holds.get(base)), "currencies",
+                    currencies);
+        });
+    }
+
+    /**
      * A drawer movement another module records inside its own transaction, with its GL (pay-in Dr drawer / Cr
      * counterpart; pay-out Dr counterpart / Cr drawer). ADR-S100 tips: a cash tip is a pay-in against Tips Payable, a
      * tip pay-out a pay-out from it. The caller owns permission and ownership checks; the session must be open and a

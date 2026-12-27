@@ -55,10 +55,21 @@ public class TillCashBook {
 
     /** A movement of a drawer, with its bill or document. {@code change} is what a sale gave back of its own cash. */
     private record Row(String id, String currency, String type, BigDecimal amount, BigDecimal change, BigDecimal rate,
-            String reason, Instant at, Instant shown, String paymentId, String invoiceId, String number) {
+            String reason, Instant at, Instant shown, String paymentId, String invoiceId, String number,
+            String entryId) {
 
         private boolean out() {
             return "refund".equals(type) || "pay_out".equals(type);
+        }
+
+        /**
+         * What makes rows one transaction. The movements one payment of a bill wrote carry one time, whichever drawer
+         * they are of: the start of its transaction. Money without a bill is a transaction of its own; what one journal
+         * entry moved is one, such as a supplier paid in another currency who gave change.
+         */
+        private String of() {
+            return invoiceId != null ? invoiceId + (out() ? "|out|" : "|in|") + at : paymentId != null ? paymentId
+                    : entryId != null ? entryId : id;
         }
     }
 
@@ -368,24 +379,23 @@ public class TillCashBook {
 
     /** The movements and the payments by other means as transactions, in the order they happened. */
     private List<Entry> entries(String org, String own, List<Row> rows, List<OtherMeans> others) {
-        // The movements one payment of a bill wrote carry one time, whichever drawer they are of: the start of its
-        // transaction. Money without a bill is a transaction of its own.
         Map<String, List<Row>> together = new LinkedHashMap<>();
         for (Row r : rows) {
-            String of = r.invoiceId() != null ? r.invoiceId() + (r.out() ? "|out|" : "|in|") + r.at()
-                    : r.paymentId() != null ? r.paymentId() : r.id();
-            together.computeIfAbsent(of, k -> new ArrayList<>()).add(r);
+            together.computeIfAbsent(r.of(), k -> new ArrayList<>()).add(r);
         }
         Map<String, Given> given = ownChange(org, rows.stream().filter(r -> r.invoiceId() != null && !r.out())
                 .map(Row::invoiceId).distinct().toList());
         List<Entry> entries = new ArrayList<>();
         for (List<Row> group : together.values()) {
-            Row first = group.getFirst();
+            // without a bill the money that went out says what it was for, not the change that came back for it
+            Row first = group.stream().filter(r -> r.invoiceId() == null && "pay_out".equals(r.type())).findFirst()
+                    .orElse(group.getFirst());
             boolean sale = group.stream().anyMatch(r -> List.of("sale", "change").contains(r.type()));
             boolean refund = group.stream().anyMatch(r -> "refund".equals(r.type()));
             Entry e = new Entry(first.id(), sale ? "sale" : refund ? "refund" : first.type(), first.at(),
-                    first.shown(), first.invoiceId(), first.number(), group.stream().map(Row::reason)
-                            .filter(x -> !sale && !refund && x != null).findFirst().orElse(null));
+                    first.shown(), first.invoiceId(), first.number(), sale || refund ? null
+                            : first.reason() != null ? first.reason() : group.stream().map(Row::reason)
+                                    .filter(java.util.Objects::nonNull).findFirst().orElse(null));
             for (Row r : group) {
                 switch (r.type()) {
                     case "sale" -> {
@@ -443,11 +453,11 @@ public class TillCashBook {
         return jdbc.sql("""
                 WITH moved AS (
                     SELECT m.id, m."cashSessionId", :own::text AS currency, true AS own, m."movementType"::text AS type,
-                           m.amount, m."paymentId", m.reason, m."createdAt"
+                           m.amount, m."paymentId", m.reason, m."createdAt", m."journalEntryId" AS entry
                     FROM "CashMovement" m WHERE m."organizationId" = :org AND %1$s
                     UNION ALL
                     SELECT m.id, m."cashSessionId", m."currencyCode", false, m."movementType", m.amount,
-                           m."paymentId", m.reason, m."createdAt"
+                           m."paymentId", m.reason, m."createdAt", m."journalEntryId"
                     FROM "CashCurrencyMovement" m WHERE m."organizationId" = :org AND %2$s),
                 known AS (
                     SELECT m.*, coalesce(p."occurredAt", m."createdAt") AS shown,
@@ -475,7 +485,7 @@ public class TillCashBook {
                                 : rs.getBigDecimal("change"),
                         rs.getBigDecimal("rate"), rs.getString("reason"), instant(rs, "createdAt"),
                         instant(rs, "shown"), rs.getString("paymentId"), rs.getString("invoice"),
-                        rs.getString("number"))).list();
+                        rs.getString("number"), rs.getString("entry"))).list();
     }
 
     /** A payment that never reached a drawer: mobile money, a card, a bank, a gift card. */

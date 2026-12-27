@@ -60,6 +60,22 @@ public class PurchasePayment {
     @Column(name = "supplierBankAccountId")
     private String supplierBankAccountId;
 
+    /** ADR-S106 section 21 (V887.8): the currency of the cash handed over; null when it was the company's own. */
+    @Column(name = "tenderCurrencyId")
+    private String tenderCurrencyId;
+
+    /** What was handed over in that currency. */
+    @Column(name = "tenderAmount", precision = 20, scale = 6)
+    private BigDecimal tenderAmount;
+
+    /** The agreed rate, company currency per 1 unit: what was settled plus what came back, for what was handed over. */
+    @Column(name = "tenderRate", precision = 18, scale = 8)
+    private BigDecimal tenderRate;
+
+    /** What the supplier gave back, in the company's own cash. */
+    @Column(name = "changeAmount", precision = 20, scale = 6)
+    private BigDecimal changeAmount;
+
     @Column(name = "notes")
     private String notes;
 
@@ -135,6 +151,38 @@ public class PurchasePayment {
 
     public void setReference(String reference) {
         this.reference = reference;
+    }
+
+    public String getTenderCurrencyId() {
+        return tenderCurrencyId;
+    }
+
+    public void setTenderCurrencyId(String tenderCurrencyId) {
+        this.tenderCurrencyId = tenderCurrencyId;
+    }
+
+    public BigDecimal getTenderAmount() {
+        return tenderAmount;
+    }
+
+    public void setTenderAmount(BigDecimal tenderAmount) {
+        this.tenderAmount = tenderAmount;
+    }
+
+    public BigDecimal getTenderRate() {
+        return tenderRate;
+    }
+
+    public void setTenderRate(BigDecimal tenderRate) {
+        this.tenderRate = tenderRate;
+    }
+
+    public BigDecimal getChangeAmount() {
+        return changeAmount;
+    }
+
+    public void setChangeAmount(BigDecimal changeAmount) {
+        this.changeAmount = changeAmount;
     }
 
     public String getNotes() {

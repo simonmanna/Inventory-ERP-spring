@@ -12,9 +12,11 @@ import { apiMessage, notify } from '@/lib/notify';
 import { formatMoney } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
-import { preselectedAccount, usePoPayable, usePurchasePaymentAccounts } from '@/features/procurement/api';
+import { preselectedAccount, usePoPayable, usePurchasePaymentAccounts, usePurchasePaymentCurrencies } from '@/features/procurement/api';
+import { cashFigures, NOTHING_TYPED, type CashTyped } from '@/features/procurement/cash-in-currency';
 import { SupplierBankAccountSelect } from '@/features/procurement/supplier-bank-account-select';
 import { localDay } from '@/lib/dates';
+import { CashInCurrencyFields } from './CashInCurrencyFields';
 import { PO_PAYMENT_METHOD_LABELS, PO_PAYMENT_TYPE_LABELS } from './po-ui';
 
 interface PO {
@@ -45,6 +47,9 @@ export function PurchaseOrderPayPage() {
   const [paidAt, setPaidAt] = useState(today());
   const [exchangeRate, setExchangeRate] = useState('');
   const [supplierBankAccountId, setSupplierBankAccountId] = useState('');
+  /** The currency of the cash handed over; '' is the company's own. */
+  const [chosenCash, setChosenCash] = useState('');
+  const [cashTyped, setCashTyped] = useState<CashTyped>(NOTHING_TYPED);
   const baseCurrency = useAuthStore((s) => s.organization?.currencyCode ?? '');
 
   const po = useQuery<PO>({
@@ -75,10 +80,26 @@ export function PurchaseOrderPayPage() {
     retry: false,
   });
 
+  // ADR-S106: cash can leave a drawer of another currency of the open shift. An order in another currency is paid in
+  // that currency or in the company's, so a payment never spans three.
+  const cash = usePurchasePaymentCurrencies(cashRegisterId, method === 'cash').data;
+  const cashCurrencies = method !== 'cash' || !cash ? []
+    : cash.currencies.filter((c) => !foreignOrder || c.currencyCode === orderCurrency);
+  const cashCurrency = cashCurrencies.find((c) => c.currencyCode === chosenCash);
+  const inCurrency = !!cashCurrency && !foreignOrder;
+  const figures = payable.data;
+  const payableNow = Number(figures?.payableNow ?? 0);
+  const handed = inCurrency && cash ? cashFigures(cashTyped, payableNow, cashCurrency.rate === null ? null
+    : Number(cashCurrency.rate), cashCurrency.decimals, cash.baseCurrency.decimals) : null;
+  const amountValue = amount ? Number(amount) : payableNow;
+
   const payMut = useMutation({
     mutationFn: async () =>
       await idempotentPost(`/procurement/purchase-orders/${id}/pay`, {
-        amount: amount ? Number(amount) : undefined,
+        amount: handed ? handed.settles : cashCurrency ? amountValue : amount ? Number(amount) : undefined,
+        tenderCurrency: cashCurrency?.currencyCode,
+        tenderAmount: handed ? handed.handed : cashCurrency ? amountValue : undefined,
+        changeAmount: handed?.change || undefined,
         reference: reference || undefined,
         method,
         cashRegisterId: method === 'cash' && cashRegisterId ? cashRegisterId : undefined,
@@ -87,12 +108,13 @@ export function PurchaseOrderPayPage() {
         supplierBankAccountId: method === 'bank' && supplierBankAccountId ? supplierBankAccountId : undefined,
         paidAt: paidAt || undefined,
         // FX-3: a foreign order is paid at the stated rate (blank = the rate table); realised FX is posted.
-        exchangeRate: foreignOrder && Number(exchangeRate) > 0 ? Number(exchangeRate) : undefined,
+        exchangeRate: foreignOrder && !cashCurrency && Number(exchangeRate) > 0 ? Number(exchangeRate) : undefined,
       }),
     onSuccess: () => {
       notify.success(tx('Payment recorded'));
       qc.invalidateQueries({ queryKey: ['purchase-order', id] });
       qc.invalidateQueries({ queryKey: ['purchase-orders'] });
+      if (method === 'cash') qc.invalidateQueries({ queryKey: ['cash-session'] });
       navigate(`/procurement/purchase-orders/${id}`);
     },
     onError: (e: any) => notify.error(apiMessage(e, tx('Failed'))),
@@ -102,11 +124,9 @@ export function PurchaseOrderPayPage() {
   if (po.error || !po.data) return <Card><CardContent className="p-8 text-center text-destructive">{tx('Not found')}</CardContent></Card>;
 
   const data = po.data;
-  const figures = payable.data;
   const currency = figures?.currencyCode ?? data.currencyCode;
-  const payableNow = Number(figures?.payableNow ?? 0);
   const canPay = !!figures?.canPay;
-  const amountValue = amount ? Number(amount) : payableNow;
+  const complete = inCurrency ? !!handed && handed.settles > 0 && handed.change !== null : amountValue > 0;
   const tiles: { label: string; value: number | string | undefined; tone?: string }[] = [
     { label: tx('Total'), value: data.totalAmount },
     { label: tx('Received (vouchered)'), value: figures?.received },
@@ -164,7 +184,7 @@ export function PurchaseOrderPayPage() {
       <Card>
         <CardHeader><CardTitle>{tx('Payment details')}</CardTitle></CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-2">
-          <div>
+          {!inCurrency && <div>
             <label className="text-sm font-medium" htmlFor="po-pay-amount">
               {tx('Amount')} <span className="text-muted-foreground">{tx('(default: full remaining)')}</span>
             </label>
@@ -179,7 +199,7 @@ export function PurchaseOrderPayPage() {
               onChange={(e) => setAmount(e.target.value)}
               placeholder={`${payableNow.toFixed(2)}`}
             />
-          </div>
+          </div>}
           <div>
             <label className="text-sm font-medium" htmlFor="po-pay-date">{tx('Payment date')}</label>
             <Input
@@ -240,6 +260,32 @@ export function PurchaseOrderPayPage() {
               </p>
             </div>
           )}
+          {cashCurrencies.length > 0 && (
+            <div>
+              <label className="text-sm font-medium" htmlFor="po-pay-currency">{tx('Paid with')}</label>
+              <select
+                id="po-pay-currency"
+                className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm"
+                value={cashCurrency?.currencyCode ?? ''}
+                onChange={(e) => { setChosenCash(e.target.value); setCashTyped(NOTHING_TYPED); }}
+              >
+                <option value="">{tx('{{v1}} from the drawer', { v1: baseCurrency })}</option>
+                {cashCurrencies.map((c) => (
+                  <option key={c.currencyCode} value={c.currencyCode}>{tx('{{v1}} from the drawer', { v1: c.currencyCode })}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {inCurrency && cash && (
+            <CashInCurrencyFields
+              currency={cashCurrency}
+              base={cash.baseCurrency}
+              payable={payableNow}
+              typed={cashTyped}
+              figures={handed}
+              onChange={setCashTyped}
+            />
+          )}
           {method === 'bank' && (
             <SupplierBankAccountSelect
               id="po-pay-bank-account"
@@ -248,7 +294,7 @@ export function PurchaseOrderPayPage() {
               onChange={setSupplierBankAccountId}
             />
           )}
-          {foreignOrder && (
+          {foreignOrder && !cashCurrency && (
             <div>
               <label className="text-sm font-medium" htmlFor="po-pay-rate">
                 {tx('Exchange rate (optional)')} <span className="text-muted-foreground">1 {orderCurrency} = ? {baseCurrency}</span>
@@ -285,10 +331,11 @@ export function PurchaseOrderPayPage() {
         <Button variant="outline" onClick={() => navigate(-1)}>{tx('Cancel')}</Button>
         <Button
           onClick={() => payMut.mutate()}
-          disabled={payMut.isPending || !canPay || !(amountValue > 0) || accountMissing}
+          disabled={payMut.isPending || !canPay || !complete || accountMissing}
         >
           <Save className="mr-2 h-4 w-4" />
-          {payMut.isPending ? tx('Recording…') : tx('Pay {{v1}}', { v1: formatMoney(amountValue, currency) })}
+          {payMut.isPending ? tx('Recording…') : tx('Pay {{v1}}', { v1: !inCurrency ? formatMoney(amountValue, currency)
+            : handed ? formatMoney(handed.handed, cashCurrency.currencyCode) : cashCurrency.currencyCode })}
         </Button>
       </div>
     </div>

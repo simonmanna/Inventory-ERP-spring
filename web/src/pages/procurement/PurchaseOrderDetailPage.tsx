@@ -21,11 +21,12 @@ import { api } from '@/lib/api';
 import { notifyApiError } from '@/lib/api-error';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
-import { formatMoney, date } from '@/lib/format';
+import { formatMoney, date, useOrgCurrency } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { cn } from '@/lib/utils';
 import { useUomCode } from '@/features/uom/api';
 import { orderPayment, usePoLifecycle, usePoPayable } from '@/features/procurement/api';
+import { rateText } from '@/features/procurement/cash-in-currency';
 import { useBranchChoices } from '@/features/approval-controls/api';
 import { AttachmentPanel } from '@/components/dms/AttachmentPanel';
 import { InlineField, SmartButton, StatusRibbon } from '@/pages/sales/sales-ui';
@@ -48,6 +49,16 @@ interface POPayment {
   id: string; amount: number | string; paidAt: string; reference: string | null;
   /** Null on payments recorded before the method and the account were kept. */
   method: string | null; accountName: string | null;
+  /** Cash of another currency (ADR-S106): what was handed over at which rate, and what came back in the company's. */
+  tenderCurrencyId?: string | null; tenderAmount?: number | string | null; tenderRate?: number | string | null;
+  changeAmount?: number | string | null;
+}
+
+/** "USD 100.00 at 7600 · SSP 360,000.00 given back", or null for a payment in the company's currency. */
+function handedOver(p: POPayment, own: string): string | null {
+  if (!p.tenderCurrencyId) return null;
+  const paid = tx('{{v1}} at {{v2}}', { v1: formatMoney(p.tenderAmount, p.tenderCurrencyId), v2: rateText(Number(p.tenderRate)) });
+  return Number(p.changeAmount) > 0 ? `${paid} · ${tx('{{v1}} given back', { v1: formatMoney(p.changeAmount, own) })}` : paid;
 }
 
 interface PO {
@@ -75,6 +86,7 @@ export function PurchaseOrderDetailPage() {
   const [tab, setTab] = useState('lines');
   // The permissions the receive, pay and cancel routes enforce: actions a user cannot run are not offered.
   const has = useAuthStore((s) => s.hasPermission);
+  const ownCurrency = useOrgCurrency();
   // Supplier name, supplier reference, promised date and bills come from the lifecycle view of the same order.
   const life = usePoLifecycle(id);
   const branches = useBranchChoices();
@@ -319,7 +331,7 @@ export function PurchaseOrderDetailPage() {
                     <div key={p.id} className="flex items-center justify-between gap-3 rounded-lg border p-2">
                       <span className="min-w-0">
                         <span className="block font-medium">{[p.method && (PO_PAYMENT_METHOD_LABELS[p.method] ?? p.method), p.accountName].filter(Boolean).join(' · ') || tx('Payment')}</span>
-                        <span className="block text-xs text-muted-foreground">{[date(p.paidAt), p.reference].filter(Boolean).join(' · ')}</span>
+                        <span className="block text-xs text-muted-foreground">{[date(p.paidAt), handedOver(p, ownCurrency), p.reference].filter(Boolean).join(' · ')}</span>
                       </span>
                       <span className="font-semibold tabular-nums">{formatMoney(p.amount, currency)}</span>
                     </div>
