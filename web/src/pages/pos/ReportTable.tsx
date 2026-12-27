@@ -8,7 +8,7 @@
  * construction, and sorting comes for free on every tab.
  */
 import React from 'react';
-import { ArrowDown, ArrowUp, ChevronsUpDown, Download, FileText } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, Download, FileText, Inbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { exportCSV } from '@/lib/export-csv';
 import { exportPDF } from '@/lib/export-pdf';
@@ -63,6 +63,9 @@ interface Props<T> {
   children?: React.ReactNode;
   /** Explanatory line under the heading — what the numbers mean. */
   note?: React.ReactNode;
+  /** Beside the export buttons, also when there are no rows. */
+  actions?: React.ReactNode;
+  rowClass?: (row: T) => string;
 }
 
 export function ReportTable<T>({
@@ -78,6 +81,8 @@ export function ReportTable<T>({
   initialSortDir = 'desc',
   children,
   note,
+  actions,
+  rowClass,
 }: Props<T>) {
   const shop = React.useContext(ShopReports);
   const columns = React.useMemo(() => (shop ? shopColumns(allColumns) : allColumns), [shop, allColumns]);
@@ -99,37 +104,43 @@ export function ReportTable<T>({
     exportPDF(`${exportName}.pdf`, exportTitle ?? title, headers, sorted.map((r) => exportable.map((c) => (c.pdf ?? c.text!)(r))), {
       foot: hasFooter ? [exportable.map((c) => wordsOf(c.footer?.(sorted)))] : undefined,
     });
-  const alignClass = (a?: string) => (a === 'right' ? 'text-right' : a === 'center' ? 'text-center' : '');
+  const alignClass = (a?: string) => (a === 'right' ? 'text-end' : a === 'center' ? 'text-center' : '');
 
   return (
     <div className="pos-report-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 basis-64">
           <h3>{title}</h3>
-          {note ? <p className="text-sm text-slate-500 mt-0.5">{note}</p> : null}
+          {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
         </div>
-        {rows.length > 0 && (
-          <div className="flex gap-1 no-print">
-            <Button variant="outline" size="sm" onClick={handleCSV}><Download className="h-3.5 w-3.5 mr-1" /> {tx('CSV')}</Button>
-            <Button variant="outline" size="sm" onClick={handlePDF}><FileText className="h-3.5 w-3.5 mr-1" /> {tx('PDF')}</Button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 no-print">
+          {actions}
+          {rows.length > 0 && (
+            <>
+              <Button variant="outline" size="sm" onClick={handleCSV}><Download className="h-3.5 w-3.5 me-1" /> {tx('CSV')}</Button>
+              <Button variant="outline" size="sm" onClick={handlePDF}><FileText className="h-3.5 w-3.5 me-1" /> {tx('PDF')}</Button>
+            </>
+          )}
+        </div>
       </div>
 
       {children}
 
       {rows.length === 0 ? (
-        <p className="text-sm text-slate-500">{loading ? tx('Loading…') : emptyMessage}</p>
+        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
+          <Inbox className="h-7 w-7 opacity-50" aria-hidden="true" />
+          {loading ? tx('Loading…') : emptyMessage}
+        </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+        <div className="pos-report-scroll overflow-x-auto" tabIndex={0} role="region" aria-label={title}>
+          <table className="pos-report-table w-full text-sm">
             <thead>
-              <tr className="text-left border-b border-slate-200 text-slate-600">
+              <tr>
                 {columns.map((c) => (
-                  <th key={c.key} className={`py-2 pr-3 ${alignClass(c.align)} ${c.className ?? ''}`}>
+                  <th key={c.key} scope="col" aria-sort={sortKey === c.key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined} className={`${alignClass(c.align)} ${c.className ?? ''}`}>
                     {c.sort ? (
                       <button
-                        className="inline-flex items-center gap-1 hover:text-slate-900"
+                        className="inline-flex items-center gap-1 hover:text-foreground"
                         onClick={() => toggle(c.key)}
                         title={tx('Sort by {{header}}', { header: c.header })}
                       >
@@ -149,9 +160,9 @@ export function ReportTable<T>({
             </thead>
             <tbody>
               {sorted.map((r, i) => (
-                <tr key={rowKey ? rowKey(r, i) : i} className="border-b border-slate-100">
+                <tr key={rowKey ? rowKey(r, i) : i} className={rowClass?.(r)}>
                   {columns.map((c) => (
-                    <td key={c.key} className={`py-2 pr-3 ${alignClass(c.align)} ${c.className ?? ''}`}>
+                    <td key={c.key} className={`${alignClass(c.align)} ${c.className ?? ''}`}>
                       {c.cell(r)}
                     </td>
                   ))}
@@ -160,9 +171,9 @@ export function ReportTable<T>({
             </tbody>
             {hasFooter && (
               <tfoot>
-                <tr className="border-t-2 border-slate-300 font-bold text-slate-800">
+                <tr>
                   {columns.map((c) => (
-                    <td key={c.key} className={`py-2 pr-3 ${alignClass(c.align)} ${c.className ?? ''}`}>
+                    <td key={c.key} className={`${alignClass(c.align)} ${c.className ?? ''}`}>
                       {c.footer ? c.footer(sorted) : null}
                     </td>
                   ))}

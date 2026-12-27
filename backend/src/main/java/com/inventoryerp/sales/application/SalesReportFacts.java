@@ -9,6 +9,7 @@ import static com.inventoryerp.sales.application.SalesReportKit.money;
 import static com.inventoryerp.sales.application.SalesReportKit.num;
 import static com.inventoryerp.sales.application.SalesReportKit.pct;
 
+import com.inventoryerp.accounting.application.OrgDates;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.sales.application.SalesReportKit.Bucket;
 import com.inventoryerp.sales.application.SalesReportKit.Def;
@@ -586,6 +587,36 @@ public class SalesReportFacts {
     private static final String COSTED_FACT = FACT.replace("{docCost}", DOC_COST).replace("{tillCost}", TILL_COST)
             .replace("{refundCost}", REFUND_COST).replace("{noReceiptCost}", NO_RECEIPT_COST);
 
+    /** Trading day of till sale {@code v}, as the POS reports count it: from 06:00 to 06:00. */
+    private static final String TILL_DAY = "COALESCE(v.\"businessDate\", company_day(v.\"issueDate\"))";
+
+    /** {@link #TILL_DAY} of what else happened at a till at {@code %s}. */
+    private static final String TILL_AT = "%s - interval '" + OrgDates.TRADING_DAY_START_HOUR + " hours'";
+
+    /** {@link #COSTED_FACT} of the tills alone, on their trading days. */
+    private static final String TILL_FACT = tillFact();
+
+    private static String tillFact() {
+        String[] kinds = COSTED_FACT.split("(?m)^UNION ALL\\R");
+        if (kinds.length != 4) {
+            throw new IllegalStateException("The sales fact has " + kinds.length + " kinds of line, not 4");
+        }
+        String tills = String.join("UNION ALL\n", kinds[1], kinds[2], kinds[3])
+                .replace("company_day(v.\"issueDate\")", TILL_DAY)
+                .replace("company_between(v.\"issueDate\", ?, ?)", "v.\"orderId\" IS NOT NULL AND " + TILL_DAY + " >= ? AND "
+                        + TILL_DAY + " < ?");
+        for (String at : List.of("r.\"createdAt\"", "n.at")) {
+            String shifted = TILL_AT.formatted(at);
+            tills = tills.replace("company_day(" + at + ")", "company_day(" + shifted + ")")
+                    .replace("company_between(" + at + ",", "company_between(" + shifted + ",");
+        }
+        // the first kind of line, which is not here, names the columns
+        return " fact (\"documentId\", \"saleId\", number, type, date, \"partnerId\", \"customerCategoryId\", \"branchId\","
+                + " \"salespersonId\", \"teamId\", \"orderId\", \"productId\", \"itemId\", \"itemType\", \"itemName\","
+                + " \"categoryId\", \"uomId\", channel, \"paymentMode\", quantity, \"baseQty\", revenue, discount, tax, cost,"
+                + " \"actualCost\", \"discountPercent\", \"unitPrice\", \"listPrice\", source, text) AS (\n" + tills;
+    }
+
     /** {@link #FACT} without {@code cost} and {@code "actualCost"}: it reads no stock ledger, and takes half the time. */
     private static final String PLAIN_FACT = COST_JOIN.matcher(FACT).replaceAll("").replaceAll(
             "\\{(doc|till|refund|noReceipt)Cost}", "");
@@ -693,6 +724,15 @@ public class SalesReportFacts {
     /** {@link #base} for a query without {@code cost} and {@code "actualCost"}, which the fact does not have here. */
     Sql plain(Filter f, String select) {
         return base(f, select, INCOME, PLAIN_FACT);
+    }
+
+    /** {@link #base} for the sales and returns of the tills alone, each on the trading day the POS reports show it on. */
+    Sql tills(Filter f, String select) {
+        LocalDate end = f.to().plusDays(1);
+        Sql s = Sql.ofOrganization(INCOME + COST_CTES).add(TILL_FACT + select + " FROM fact f WHERE 1 = 1", org(), f.from(),
+                end, org(), f.from(), end, org(), f.from(), end);
+        SalesReportKit.apply(s, f, SCOPE, false);
+        return s;
     }
 
     private static Sql base(Filter f, String select, String with, String fact) {

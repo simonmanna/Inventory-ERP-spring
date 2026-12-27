@@ -326,6 +326,31 @@ export interface SalesSummaryReport {
   byMethod: Array<{ method: string; count: number; total: string }>;
 }
 
+/** One line of figures of the profit and loss of the tills. Expenses and net profit are null without the right to them. */
+export interface TillProfitFigures {
+  grossSales: string; discounts: string; returns: string; netSales: string; tax: string;
+  costOfSales: string; grossProfit: string; marginPercent: number | null;
+  expenses: string | null; netProfit: string | null; netMarginPercent: number | null;
+  quantity: number; sales: number; lines: number;
+  /** Lines whose cost is the product's cost price, because no stock issue is known. */
+  estimatedLines: number;
+}
+export type TillProfitGroup = Omit<TillProfitFigures, 'expenses' | 'netProfit' | 'netMarginPercent'>;
+export interface TillProfitAccount { accountId: string; code: string; name: string; amount: string }
+
+export interface TillProfitReport {
+  fromDate: string; toDate: string; groupBy: 'day' | 'week' | 'month';
+  totals: TillProfitFigures;
+  previous: { fromDate: string; toDate: string; totals: TillProfitFigures };
+  /** Of the whole company, from the ledger. `stockGains`: stock taken over or found, which is not counted as profit. */
+  expenses: { accounts: TillProfitAccount[]; total: string; otherIncome: TillProfitAccount[]; otherIncomeTotal: string; stockGains: string } | null;
+  periods: Array<TillProfitFigures & { periodKey: string }>;
+  categories: Array<TillProfitGroup & { categoryId: string | null; name: string | null }>;
+  items: Array<TillProfitGroup & { itemId: string; name: string | null; categoryName: string | null }>;
+  /** Items in all; the list holds the most profitable ones. */
+  itemCount: number;
+}
+
 export interface SoldItem {
   orderNumber: string;
   invoiceNumber: string;

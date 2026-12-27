@@ -120,6 +120,14 @@
     "tab": "below-cost"
   },
   {
+    "id": "pos.profit-loss",
+    "label": "Profit & Loss",
+    "group": "POS Reports",
+    "permission": "sales:cost:read",
+    "route": "/pos/reports",
+    "tab": "profit-loss"
+  },
+  {
     "id": "pos.handovers",
     "label": "Shift Handovers",
     "group": "POS Reports",
