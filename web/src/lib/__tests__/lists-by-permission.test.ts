@@ -13,7 +13,7 @@ vi.mock('@/stores/auth.store', () => ({
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }));
 
 import { useCurrencies, useJournalEntry } from '@/features/accounting/api';
-import { useBranchChoices } from '@/features/approval-controls/api';
+import { useBranchChoices, useDepartmentChoices } from '@/features/approval-controls/api';
 import { useTaskAssignees, useTaskBranches } from '@/features/tasks/api';
 import { useUomCode, useUoms } from '@/features/uom/api';
 
@@ -35,6 +35,7 @@ describe('a list is asked for only by those who may read it', () => {
   it.each([
     ['units, on orders and bills', useUoms, 'uom:read'],
     ['branches, on orders and approvals', useBranchChoices, 'branch:read'],
+    ['departments, on purchases and approvals', useDepartmentChoices, 'hr:read'],
     ['branches, on tasks', useTaskBranches, 'branch:read'],
     ['staff, on tasks', useTaskAssignees, 'user:read'],
     ['currencies, on the money accounts', useCurrencies, 'currency:read'],
