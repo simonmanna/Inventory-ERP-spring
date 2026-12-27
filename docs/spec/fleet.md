@@ -338,7 +338,7 @@ Sidebar section **Fleet and Transportation**, one parent per job (sub-headings i
 | Fleet Maintenance | Services Due, Maintenance Work Orders, Vehicle Inspections, Defects, Downtime, Tyres; [Reporting] Availability & Reliability; [Configuration] Service Templates, Inspection Checklists |
 | Compliance & Safety | Compliance & Renewals, Fleet Reminders, Incidents & Claims, Traffic Fines |
 
-The driver's own pages have no menu link (owner, 2026-12-24): drivers open the Driver App at `/driver`, where the phone
+The driver's own pages have no menu link (owner, 2026-12-24): drivers open **AXEN Driver** at `/driver`, where the phone
 can keep it as an app of its own, and My Trips at `/fleet/my-trips`. The `fleet` switch (Developer Settings: Fleet and
 Transportation) and the licence hide the section.
 `web/src/lib/__tests__/menu-guard.test.ts` guards the grouping.
@@ -1546,8 +1546,8 @@ idempotent, reports). `FleetIncidentsIT` / `HrIT` unchanged and green.
 ## DRIVER-1 driver web app (Phase 4, built, unverified: nothing compiled or run)
 
 Web only; `android/` is untouched. A phone shell at `/driver` (no sidebar, bottom bar) that installs as its own PWA:
-`DriverShell` swaps the POS manifest for `public/driver.webmanifest` (`start_url: /driver`) while it is on screen. The
-service worker precache and SPA fallback are shared, so the shell opens without network; API calls still need network.
+`DriverShell` swaps the POS manifest for `public/driver.webmanifest` (AXEN Driver, `start_url: /driver`) while it is on screen.
+The service worker precache and SPA fallback are shared, so the shell opens without network; API calls still need network.
 
 | Screen | Route | Backend |
 |---|---|---|

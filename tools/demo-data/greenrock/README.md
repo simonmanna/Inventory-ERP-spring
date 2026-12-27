@@ -13,7 +13,7 @@ Sign-in at http://localhost:8080, organization `GRC`, password `GreenRockDemo@20
 | `MENA` | `admin@menagranite.test` / `MenaDemo@2026` | The demo company in use: everything below, including `extras`, on top of its existing data |
 | `GRC` | see above | Separate copy, base phases only |
 
-To seed MENA: `GREENROCK_ORG=MENA python run.py --confirm MENA`. State is in `state.MENA.json`. My Trips and the Driver App
+To seed MENA: `GREENROCK_ORG=MENA python run.py --confirm MENA`. State is in `state.MENA.json`. My Trips and AXEN Driver
 need a driver login: `driver@menagranite.test` / `MenaDemo@2026`.
 
 `extras` fills the remaining Manufacturing & Operations screens with illustrative data. A refused step is reported and
