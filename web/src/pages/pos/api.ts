@@ -45,7 +45,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
-  BelowCostRow, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
+  BelowCostRow, ReportCurrencies, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -1132,6 +1132,15 @@ export function useTillProfit(fromDate: string, toDate: string, groupBy: 'day' |
     queryKey: ['pos-reports', 'profit-loss', fromDate, toDate, groupBy],
     queryFn: async () => (await api.get<TillProfitReport>('/pos/reports/profit-loss', { params: { fromDate, toDate, groupBy } })).data,
     enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The currencies the reports can be read in, with the rate of `toDate`, the report's last day. */
+export function useReportCurrencies(toDate: string, enabled = true) {
+  return useQuery({
+    queryKey: ['pos-reports', 'currencies', toDate],
+    queryFn: async () => (await api.get<ReportCurrencies>('/pos/reports/currencies', { params: { toDate } })).data,
+    enabled: !!toDate && enabled,
   });
 }
 

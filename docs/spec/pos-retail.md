@@ -167,6 +167,19 @@ module (`TillProfitReport`), because the cost rule is that of the sales reports 
   by everything sold outside the tills.
 - `previous` holds the same figures of the period before; `periods`, `categories` and `items` add up to `totals`.
 
+## The POS reports in another currency
+`GET /pos/reports/currencies` (`pos:reports`; `toDate`), Spring only: the company's currency and each other one it has a
+rate for, with that `rate` (units of the company's currency for 1 of the other). On screen: POS Reports → *Show in*, kept in
+the address as `?currency=`.
+
+- **The rate** is the one at which the tills take the currency, else the company's exchange rate for sales, as on receipts
+  (`ReceiptEquivalent.rateOf`): the one in force when the trading day `toDate` ended. When there was none yet it is the one
+  of now, with `current: true`, and the page says so.
+- **One rate for the whole report**, so that rows still add up to totals and percentages stay the same. It is a way to read
+  the report: nothing is stored, and the books stay in the company's currency.
+- The web page converts what it shows, prints and exports. A CSV file gets the columns *Currency* and *Rate*, a PDF a line
+  under its title. *Other Currencies* has no choice: its amounts are in their own currency.
+
 ## Shift handovers
 A shift is handed over by who holds `pos:close_session`, with the PIN of the cashier who takes over and the PIN of a
 manager who is neither of the two. `GET /pos/reports/shift-handovers` (`pos:reports`; `fromDate`, `toDate`, `registerId`)

@@ -12,7 +12,9 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, Download, FileText, Inbox } from 'l
 import { Button } from '@/components/ui/button';
 import { exportCSV } from '@/lib/export-csv';
 import { exportPDF } from '@/lib/export-pdf';
+import { convertedTo, rateLine } from './report-currency';
 import { useTableSort } from './report-utils';
+import { orgCur } from '@/features/pos/currency';
 import { tx } from '@/lib/i18n/tx';
 
 export interface ReportColumn<T> {
@@ -98,10 +100,15 @@ export function ReportTable<T>({
   // what lands in the file. The PDF ends with the totals too; the CSV holds rows only, so that they can be added up again.
   const exportable = columns.filter((c) => c.text);
   const headers = exportable.map((c) => c.header);
-  const handleCSV = () => exportCSV(`${exportName}.csv`, headers, sorted.map((r) => exportable.map((c) => c.text!(r))));
+  // Files with converted amounts say so: in the name, and in a column of their own or under the title.
+  const other = convertedTo();
+  const file = other ? `${exportName}-${other.code}` : exportName;
+  const handleCSV = () => exportCSV(`${file}.csv`, other ? [...headers, tx('Currency'), tx('Rate')] : headers,
+    sorted.map((r) => [...exportable.map((c) => c.text!(r)), ...(other ? [other.code, rateLine(other, orgCur())] : [])]));
   const hasFooter = columns.some((c) => c.footer);
   const handlePDF = () =>
-    exportPDF(`${exportName}.pdf`, exportTitle ?? title, headers, sorted.map((r) => exportable.map((c) => (c.pdf ?? c.text!)(r))), {
+    exportPDF(`${file}.pdf`, exportTitle ?? title, headers, sorted.map((r) => exportable.map((c) => (c.pdf ?? c.text!)(r))), {
+      subtitle: other ? `${tx('Amounts in {{ccy}}', { ccy: other.code })} (${rateLine(other, orgCur())})` : undefined,
       foot: hasFooter ? [exportable.map((c) => wordsOf(c.footer?.(sorted)))] : undefined,
     });
   const alignClass = (a?: string) => (a === 'right' ? 'text-end' : a === 'center' ? 'text-center' : '');

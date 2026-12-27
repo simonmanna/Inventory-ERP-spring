@@ -2815,3 +2815,9 @@ See `docs/spec/accounting.md`, "Report Center page".
   see `docs/spec/pos-retail.md`, "Profit and loss of the tills"
 - [x] POS Reports page: reports in five areas, charts, one card of filters, tables with a fixed heading; `?tab=` as before
 - Tests: `TillProfitIT`
+
+## POS reports in another currency (2026-12-28; no migration)
+
+- [x] GET /api/v1/pos/reports/currencies — PosReportsController.currencies (new, `pos:reports`); see `docs/spec/pos-retail.md`,
+  "The POS reports in another currency"
+- Tests: `PosReportCurrenciesIT`, `report-currency.test.ts`
