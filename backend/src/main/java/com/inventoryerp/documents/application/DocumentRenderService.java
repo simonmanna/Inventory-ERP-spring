@@ -1,5 +1,6 @@
 package com.inventoryerp.documents.application;
 
+import com.inventoryerp.shared.Brand;
 import com.inventoryerp.shared.web.ApiException;
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;
@@ -75,7 +76,7 @@ public class DocumentRenderService {
         Map<String, Object> data = fromSnapshot ? (Map<String, Object>) store.json(latest.get("data"))
                 : DmsSnapshot.buildSnapshotData(doc, lines, typeCode, typeName);
         Map<String, Object> ctx = DmsSnapshot.toRenderContext(data);
-        ctx.put("companyName", "POS-CAFE");
+        ctx.put("companyName", Brand.APP_NAME);
         String content = tpl.content() != null ? tpl.content() : fallbackTemplate(format);
         String rendered = DmsSnapshot.renderTemplate(content, ctx);
         Map<String, Object> out = new LinkedHashMap<>();

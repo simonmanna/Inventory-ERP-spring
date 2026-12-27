@@ -2,7 +2,7 @@
 
 `lp-edge` runs on a small Linux box on the customer's site, next to the cameras. It reads the camera streams, keeps
 an encrypted ring buffer of recent video on its own disk, and turns what it sees in each zone into ledger observations
-(`vision.*` events) for Inventory-ERP's loss-prevention ledger (ADR-S077, `docs/spec/loss-prevention.md`, LP1 and
+(`vision.*` events) for AXEN ERP's loss-prevention ledger (ADR-S077, `docs/spec/loss-prevention.md`, LP1 and
 LP2). Rules such as V-C1 (drawer open with no sale) run in the ERP; the agent only reports what happened.
 
 ## Privacy and security

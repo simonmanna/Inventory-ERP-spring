@@ -59,6 +59,10 @@ _None. Any deviation from Nest behaviour must be listed here with the owner's ap
 
 ## Deviations (owner-approved 2026-11-27)
 
+0. Name (owner's request of 2026-12-27): a backup file is called `AXEN_{TYPE}_{DATE}_{TIME}` unless the settings say
+   otherwise, the cloud folder `AXEN-backups` and the message "AXEN ERP backup ..."; Nest says `POS-CAFE`. Listing, clean-up
+   and restore do not look at the name, so older files keep working.
+
 1. Restore checks count applied migrations from `flyway_schema_history` (successful rows) instead of
    `_prisma_migrations` — the Spring schema is managed by Flyway; the table does not exist.
 2. The database to back up comes from the Spring datasource (`JDBC_DATABASE_URL` / `DB_USER` / `DB_PASSWORD`, or the

@@ -339,7 +339,7 @@ backup role works.
 
 - Scrape `GET /api/v1/metrics` (Prometheus text) with `Authorization: Bearer $METRICS_TOKEN` (required under the
   `prod` profile). Ready-made stack: `infra/monitoring/` — `prometheus.yml`, `alerts.yml` and the Grafana dashboard
-  "Inventory ERP — API" (`docker compose -f docker-compose.yml -f infra/monitoring/docker-compose.monitoring.yml up -d`,
+  "AXEN ERP — API" (`docker compose -f docker-compose.yml -f infra/monitoring/docker-compose.monitoring.yml up -d`,
   Grafana on :3002).
 - Metrics: Micrometer HTTP (`http_server_requests_seconds{uri,status}`), JVM, GC, Hikari, process CPU, plus
   `erp_stock_posting_jobs_pending` (pending or processing), `erp_stock_posting_jobs_failed`,

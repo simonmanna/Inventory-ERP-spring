@@ -7,6 +7,7 @@ import static com.inventoryerp.crm.application.CrmDb.user;
 
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
+import com.inventoryerp.shared.Brand;
 import com.inventoryerp.shared.web.ApiException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -107,7 +108,7 @@ public class CrmCalendarFeedService {
         StringBuilder out = new StringBuilder();
         line(out, "BEGIN:VCALENDAR");
         line(out, "VERSION:2.0");
-        line(out, "PRODID:-//Inventory-ERP//CRM activities//EN");
+        line(out, "PRODID:-//" + Brand.APP_NAME + "//CRM activities//EN");
         line(out, "CALSCALE:GREGORIAN");
         line(out, "METHOD:PUBLISH");
         line(out, "X-WR-CALNAME:CRM activities");

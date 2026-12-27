@@ -21,7 +21,8 @@ try {
     permissions: m.buildPermissionRows(),
   };
   const target = join(root, 'backend', 'src', 'main', 'resources', 'dms', 'registry.json');
-  writeFileSync(target, JSON.stringify(out, null, 2) + '\n');
+  // The Nest seed signs its templates with its own name; the product is called AXEN ERP (shared/Brand.java).
+  writeFileSync(target, JSON.stringify(out, null, 2).replaceAll('POS-CAFE', 'AXEN ERP') + '\n');
   console.log(`wrote ${target}: ${out.lifecycles.length} lifecycles, ${out.types.length} types, `
     + `${out.relationTypes.length} relation types, ${out.templates.length} templates, ${out.permissions.length} permissions`);
 } finally {

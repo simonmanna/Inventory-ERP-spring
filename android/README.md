@@ -1,7 +1,7 @@
-# POS Cafe — Android (offline-first)
+# AXEN ERP — Android (offline-first)
 
 Native Kotlin POS terminal that works **fully offline** and syncs with the
-Inventory-ERP **Spring Boot** backend (`backend/`, module `com.inventoryerp.sync`)
+AXEN ERP **Spring Boot** backend (`backend/`, module `com.inventoryerp.sync`)
 when it reconnects. It runs standalone: its own encrypted database, its own
 receipt printing, its own cash sessions.
 

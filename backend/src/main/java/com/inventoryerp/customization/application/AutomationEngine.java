@@ -8,6 +8,7 @@ import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.kernel.webhooks.WebhookUrlGuard;
+import com.inventoryerp.shared.Brand;
 import com.inventoryerp.shared.web.EntityJson;
 import com.inventoryerp.task.application.TaskService;
 import java.math.BigDecimal;
@@ -302,7 +303,7 @@ public class AutomationEngine {
                 try {
                     HttpResponse<Void> r = http.send(HttpRequest.newBuilder(URI.create(url))
                             .timeout(Duration.ofSeconds(5)).header("Content-Type", "application/json")
-                            .header("User-Agent", "Inventory-ERP-Automation/1").POST(HttpRequest.BodyPublishers
+                            .header("User-Agent", Brand.SYSTEM_NAME + "-ERP-Automation/1").POST(HttpRequest.BodyPublishers
                                     .ofString(json)).build(), HttpResponse.BodyHandlers.discarding());
                     if (r.statusCode() >= 300) {
                         throw new IllegalStateException("Webhook answered " + r.statusCode());

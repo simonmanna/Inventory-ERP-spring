@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
+import { SYSTEM_NAME } from '@/lib/brand';
 import { apiMessage, notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
@@ -37,6 +38,8 @@ interface BackupDestination {
 
 interface RetentionPolicy { mode: RetentionMode; keepLastCount?: number; keepDays?: number; smartDaily?: number; smartWeekly?: number; smartMonthly?: number; }
 interface NotificationsConfig { on: string[]; channels: string[]; emailAddress?: string; phoneNumber?: string; }
+const DEFAULT_NAMING = `${SYSTEM_NAME}_{TYPE}_{DATE}_{TIME}`;
+
 interface VerificationConfig { verifyIntegrity: boolean; testRestore: boolean; sha256Checksum: boolean; }
 interface EncryptionConfig { type: EncryptionType; password?: string; }
 interface CleanupConfig { deleteExpired: boolean; deleteTempFiles: boolean; removeFailedFiles: boolean; }
@@ -157,7 +160,7 @@ export function BackupPage() {
   const [notifyChannels, setNotifyChannels] = useState<string[]>(['desktop']);
   const [notifyEmail, setNotifyEmail] = useState('');
   const [internetMode, setInternetMode] = useState<InternetBehaviour>('local_only');
-  const [namingFmt, setNamingFmt] = useState('POS-CAFE_{TYPE}_{DATE}_{TIME}');
+  const [namingFmt, setNamingFmt] = useState(DEFAULT_NAMING);
   const [autoCleanup, setAutoCleanup] = useState(true);
   const [advanced, setAdvanced] = useState<AdvancedConfig | null>(null);
   const [advRetry, setAdvRetry] = useState(2);
@@ -192,7 +195,7 @@ export function BackupPage() {
     setNotifyChannels(cfg.notifications.channels);
     setNotifyEmail(cfg.notifications.emailAddress ?? '');
     setInternetMode(cfg.internetBehaviour);
-    setNamingFmt(cfg.namingFormat ?? 'POS-CAFE_{TYPE}_{DATE}_{TIME}');
+    setNamingFmt(cfg.namingFormat ?? DEFAULT_NAMING);
     setAutoCleanup(cfg.cleanup.deleteExpired);
     setAdvanced(cfg.advanced);
     setAdvRetry(cfg.advanced.retryCount);

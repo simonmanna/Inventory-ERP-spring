@@ -1,4 +1,4 @@
-"""Loss-prevention edge agent for Inventory-ERP.
+"""Loss-prevention edge agent for AXEN ERP.
 
 The agent runs on the customer's network. It reads the cameras, keeps an encrypted ring buffer of video on its own
 disk, turns what it sees into ledger observations (``vision.*`` events) and sends them out over HTTPS. Video leaves

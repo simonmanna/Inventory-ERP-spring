@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lp-edge"
 version = "0.1.0"
-description = "Loss-prevention edge agent for Inventory-ERP: turns camera streams into ledger observations and keeps the video on site"
+description = "Loss-prevention edge agent for AXEN ERP: turns camera streams into ledger observations and keeps the video on site"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

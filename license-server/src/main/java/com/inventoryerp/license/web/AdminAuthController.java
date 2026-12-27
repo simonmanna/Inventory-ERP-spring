@@ -77,9 +77,9 @@ public class AdminAuthController {
     @RequireAdmin
     public AdminDtos.MfaSecretResponse beginMfa(AdminTokens.Principal actor) {
         String secret = auth.beginMfaEnrolment(actor.adminId());
-        String uri = "otpauth://totp/" + URLEncoder.encode("Inventory ERP Licences:" + actor.email(),
+        String uri = "otpauth://totp/" + URLEncoder.encode("AXEN Licences:" + actor.email(),
                 StandardCharsets.UTF_8) + "?secret=" + secret + "&issuer="
-                + URLEncoder.encode("Inventory ERP Licences", StandardCharsets.UTF_8);
+                + URLEncoder.encode("AXEN Licences", StandardCharsets.UTF_8);
         return new AdminDtos.MfaSecretResponse(secret, uri);
     }
 

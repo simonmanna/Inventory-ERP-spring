@@ -20,9 +20,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,woff2}'],
       },
       manifest: {
-        name: 'POS Cafe',
-        short_name: 'POS',
-        description: 'Cafe point of sale — works offline',
+        name: 'AXEN ERP',
+        short_name: 'AXEN ERP',
+        description: 'Point of sale and ERP — works offline',
         theme_color: '#1B1B1F',
         background_color: '#FFFBFE',
         display: 'standalone',
