@@ -8,7 +8,7 @@
  * either appears and works, or does not appear at all.
  */
 import React from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { Clock, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -50,7 +50,7 @@ export type ReportFilterField =
 export const emptyFilters = (): ReportFilterState => ({ fromDate: todayIso(), toDate: todayIso() });
 
 const SELECT_CLASS =
-  'flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-200';
+  'flex h-10 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 const sessionStatuses = () => [
   { id: 'open', name: tx('Open') },
@@ -132,19 +132,37 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
   const rangeInvalid = Boolean(state.fromDate && state.toDate && state.fromDate > state.toDate);
 
   return (
-    <div className="space-y-3">
-      <div className="no-print flex flex-wrap items-end gap-2">
+    <div className="pos-report-card space-y-3 pos-report-filters">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
+        <div className="pos-report-pills" role="group" aria-label={tx('Period')}>
+          {presets.map((p) => {
+            const { f, t } = p.get();
+            const active = state.fromDate === f && state.toDate === t;
+            return (
+              <button key={p.label} type="button" aria-pressed={active} className={'pos-report-pill' + (active ? ' active' : '')}
+                onClick={() => set({ fromDate: f, toDate: t })}>
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Clock className="h-3.5 w-3.5" aria-hidden="true" /> {tx('A day runs from 06:00 to 06:00 the next morning.')}
+        </span>
+      </div>
+
+      <div className="pos-report-fields no-print">
         <div>
-          <Label>{tx('From')}</Label>
-          <Input type="date" value={state.fromDate} max={state.toDate || undefined} onChange={(e) => set({ fromDate: e.target.value })} />
+          <Label htmlFor="report-fromDate">{tx('From')}</Label>
+          <Input id="report-fromDate" type="date" value={state.fromDate} max={state.toDate || undefined} onChange={(e) => set({ fromDate: e.target.value })} />
         </div>
         <div>
-          <Label>{tx('To')}</Label>
-          <Input type="date" value={state.toDate} min={state.fromDate || undefined} onChange={(e) => set({ toDate: e.target.value })} />
+          <Label htmlFor="report-toDate">{tx('To')}</Label>
+          <Input id="report-toDate" type="date" value={state.toDate} min={state.fromDate || undefined} onChange={(e) => set({ toDate: e.target.value })} />
         </div>
 
         {(has('waiter') || has('cashier')) && (
-          <div className="min-w-[170px]">
+          <div>
             <Label>{person}</Label>
             <select className={SELECT_CLASS} value={state.waiterId ?? ''} onChange={(e) => set({ waiterId: e.target.value || undefined })}>
               <option value="">{has('cashier') || retail ? tx('All cashiers') : tx('All waiters')}</option>
@@ -156,7 +174,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('category') && (
-          <div className="min-w-[170px]">
+          <div>
             <Label>{tx('Category')}</Label>
             <select className={SELECT_CLASS} value={state.categoryId ?? ''} onChange={(e) => set({ categoryId: e.target.value || undefined })}>
               <option value="">{tx('All categories')}</option>
@@ -168,7 +186,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('orderType') && (
-          <div className="min-w-[150px]">
+          <div>
             <Label>{tx('Order type')}</Label>
             <select className={SELECT_CLASS} value={state.orderType ?? ''} onChange={(e) => set({ orderType: e.target.value || undefined })}>
               <option value="">{tx('All types')}</option>
@@ -180,7 +198,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('payment') && (
-          <div className="min-w-[160px]">
+          <div>
             <Label>{tx('Payment method')}</Label>
             <select className={SELECT_CLASS} value={state.paymentMethod ?? ''} onChange={(e) => set({ paymentMethod: e.target.value || undefined })}>
               <option value="">{tx('All tenders')}</option>
@@ -194,7 +212,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('orderStatus') && (
-          <div className="min-w-[150px]">
+          <div>
             <Label>{tx('Order status')}</Label>
             <select className={SELECT_CLASS} value={state.status ?? ''} onChange={(e) => set({ status: e.target.value || undefined })}>
               <option value="">{tx('All statuses')}</option>
@@ -206,7 +224,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('sessionStatus') && (
-          <div className="min-w-[150px]">
+          <div>
             <Label>{tx('Shift status')}</Label>
             <select className={SELECT_CLASS} value={state.status ?? ''} onChange={(e) => set({ status: e.target.value || undefined })}>
               <option value="">{tx('All shifts')}</option>
@@ -218,7 +236,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('register') && (
-          <div className="min-w-[170px]">
+          <div>
             <Label>{tx('Register')}</Label>
             <select className={SELECT_CLASS} value={state.registerId ?? ''} onChange={(e) => set({ registerId: e.target.value || undefined })}>
               <option value="">{tx('All registers')}</option>
@@ -230,7 +248,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('item') && (
-          <div className="min-w-[190px]">
+          <div>
             <Label>{retail ? tx('Item') : tx('Menu item')}</Label>
             <select className={SELECT_CLASS} value={state.itemKey ?? ''} onChange={(e) => set({ itemKey: e.target.value || undefined })}>
               <option value="">{tx('All items')}</option>
@@ -242,7 +260,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('search') && (
-          <div className="min-w-[190px]">
+          <div>
             <Label>{tx('Order / invoice #')}</Label>
             <Input
               placeholder={tx('e.g. INV-1042')}
@@ -253,7 +271,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('itemSearch') && (
-          <div className="min-w-[170px]">
+          <div>
             <Label>{tx('Item name')}</Label>
             <Input
               placeholder={retail ? tx('Part of the name') : tx('e.g. latte')}
@@ -264,7 +282,7 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
         )}
 
         {has('includeCancelled') && (
-          <label className="flex h-9 items-center gap-2 text-sm text-slate-600">
+          <label className="flex h-10 items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={Boolean(state.includeCancelled)}
@@ -274,31 +292,13 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
           </label>
         )}
 
-        <div className="ml-auto flex items-end gap-2">
+        <div className="pos-report-refresh">
           {onRefresh ? (
             <Button variant="outline" onClick={onRefresh} disabled={isFetching}>
-              <RefreshCw className={'h-4 w-4 mr-1' + (isFetching ? ' animate-spin' : '')} /> {tx('Refresh')}
+              <RefreshCw className={'h-4 w-4 me-1' + (isFetching ? ' animate-spin' : '')} /> {tx('Refresh')}
             </Button>
           ) : null}
         </div>
-      </div>
-
-      <div className="no-print flex flex-wrap items-center gap-1.5">
-        {presets.map((p) => {
-          const { f, t } = p.get();
-          const active = state.fromDate === f && state.toDate === t;
-          return (
-            <button
-              key={p.label}
-              className={'pos-reports-tab ' + (active ? 'active' : '')}
-              style={{ fontSize: 14, padding: '2px 8px' }}
-              onClick={() => set({ fromDate: f, toDate: t })}
-            >
-              {p.label}
-            </button>
-          );
-        })}
-        <span className="ml-1 text-sm text-slate-500">{tx('A day runs from 06:00 to 06:00 the next morning.')}</span>
       </div>
 
       {(chips.length > 0 || rangeInvalid || typeof resultCount === 'number') && (
@@ -320,12 +320,12 @@ const ReportFilterBar: React.FC<Props> = ({ state, onChange, fields, options, it
             </button>
           ))}
           {chips.length > 0 ? (
-            <button className="no-print text-slate-500 underline hover:text-slate-700" onClick={clearAll}>
+            <button className="no-print text-muted-foreground underline hover:text-foreground" onClick={clearAll}>
               {tx('Clear all filters')}
             </button>
           ) : null}
           {typeof resultCount === 'number' ? (
-            <span className="ml-auto text-slate-500">
+            <span className="ms-auto text-muted-foreground">
               {resultCount === 1 ? tx('1 row') : tx('{{n}} rows', { n: resultCount })}
               {chips.length > 0 ? tx(' (filtered)') : ''}
             </span>

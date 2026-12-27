@@ -13,9 +13,12 @@
  *     from the ISO instant in the VIEWER's timezone — never from the
  *     pre-formatted string the API host produced in its own locale.
  */
-import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
-import { BarChart3, Clock, TrendingUp, RefreshCw, Printer, CalendarDays, Eye } from 'lucide-react';
+import React, { useContext, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import {
+  BadgePercent, Banknote, BarChart3, CalendarDays, Clock, Coins, Eye, type LucideIcon, Package, Printer, Receipt, RefreshCw, ReceiptText,
+  Scale, TrendingUp, Undo2, Users, Wallet,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { useAuthStore } from '@/stores/auth.store';
@@ -38,26 +41,18 @@ import ReportFilterBar, { emptyFilters, scopedFilters } from './ReportFilterBar'
 import type { ReportFilterField, ReportFilterState } from './ReportFilterBar';
 import ReportTable, { ShopReports } from './ReportTable';
 import type { ReportColumn } from './ReportTable';
+import { fmt, num, ReportCard, ReportChartCard, ReportSkeleton } from './report-ui';
+import ProfitLossReport, { useProfitLoss } from './ProfitLossReport';
 import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise } from './report-utils';
 import './pos-pro.css';
 import { ccyAmount, rateText } from '@/features/pos/till-currency';
 import type { ReconCurrency } from '@/features/pos/session-reconciliation';
+import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
-import { currencyDecimals, dateTime } from '@/lib/format';
+import { dateTime } from '@/lib/format';
 
-import { orgCur } from '@/features/pos/currency';
 import { usePosSettings } from '@/features/pos/api';
 import { counterShop } from '@/features/pos/capabilities';
-
-/** Money for display, with the decimals its currency has. Kept as a function so a currency switch re-reads the org. */
-const fmt = (n: number | string | null | undefined) => {
-  const digits = currencyDecimals(orgCur());
-  const shown = Number(Number(n || 0).toFixed(digits)) || 0; // `|| 0`: never "-0"
-  return `${orgCur()} ${shown.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
-};
-
-/** Plain 2-dp number for CSV — no currency prefix, no thousands separators. */
-const num = (n: number | string | null | undefined) => Number(n || 0).toFixed(2);
 
 /** A quantity: whole numbers as they are ("3", not "3.00"), measured goods with their decimals. */
 const qty = (n: number | string | null | undefined) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -68,7 +63,7 @@ const totalRows = (n: number) => `${tx('Total')} (${n})`;
 type TabId =
   | 'sales' | 'items' | 'item-sales' | 'items-by-group' | 'items-by-server' | 'orders' | 'cashier'
   | 'cashier-summary' | 'waiter' | 'daily' | 'weekly' | 'monthly' | 'hourly'
-  | 'top' | 'below-cost' | 'handovers' | 'currencies' | 'x' | 'z';
+  | 'top' | 'profit-loss' | 'below-cost' | 'handovers' | 'currencies' | 'x' | 'z';
 
 /**
  * Which filters each tab supports. This is the contract: a field listed here is
@@ -90,6 +85,7 @@ const TAB_FIELDS: Record<TabId, readonly ReportFilterField[]> = {
   monthly: ['waiter', 'payment', 'orderType'],
   hourly: ['waiter', 'payment', 'orderType'],
   top: ['category', 'waiter', 'payment', 'orderType'],
+  'profit-loss': [],
   'below-cost': ['cashier', 'search'],
   handovers: ['register'],
   currencies: ['register'],
@@ -112,10 +108,10 @@ const chosenShift = (shifts: ShiftChoice[], wanted?: string) => (shifts.some((s)
 
 const ShiftSelect: React.FC<{ shifts: ShiftChoice[]; value?: string; onChange: (id: string) => void }> = ({ shifts, value, onChange }) => (
   shifts.length === 0 ? null : (
-    <div className="mb-4 max-w-xl no-print">
+    <div className="max-w-xl no-print">
       <Label htmlFor="report-shift">{tx('Shift')}</Label>
       <select id="report-shift" value={value} onChange={(e) => onChange(e.target.value)}
-        className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-200">
+        className="flex h-10 w-full rounded-md border bg-card px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-200">
         {shifts.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
       </select>
     </div>
@@ -125,40 +121,69 @@ const ShiftSelect: React.FC<{ shifts: ShiftChoice[]; value?: string; onChange: (
 /** Under the reports of sold lines: their total is higher than the Sales Report by what was brought back. */
 const broughtBack = () => tx('Goods brought back are still counted here; the Sales Report takes them off as refunds.');
 
+interface TabInfo { id: TabId; label: string; about: string }
+interface TabGroup { id: string; label: string; icon: LucideIcon; tabs: TabInfo[] }
+
 /** Built when drawn, in the language and the words of the business: a shop has cashiers, a café waiters. */
-const tabs = (shop: boolean): Array<{ id: TabId; label: string }> => [
-  { id: 'sales', label: tx('Sales Report') },
-  { id: 'items', label: tx('Items Report') },
-  { id: 'item-sales', label: tx('Item Sales') },
-  { id: 'items-by-group', label: tx('Items by Group') },
-  { id: 'items-by-server', label: shop ? tx('Item Sales by Cashier') : tx('Item Sales by Server') },
-  { id: 'orders', label: tx('Order Reports') },
-  { id: 'cashier', label: tx('Cashier Reports') },
-  { id: 'cashier-summary', label: tx('Cashier Shift Summary') },
-  { id: 'waiter', label: shop ? tx('Sold Lines by Cashier') : tx('Waiter Report') },
-  { id: 'daily', label: tx('Daily Sales') },
-  { id: 'weekly', label: tx('Weekly Sales') },
-  { id: 'monthly', label: tx('Monthly Sales') },
-  { id: 'hourly', label: tx('Sales by hour') },
-  { id: 'top', label: tx('Top items') },
-  { id: 'below-cost', label: tx('Sales Below Cost') },
-  { id: 'handovers', label: tx('Shift Handovers') },
-  { id: 'currencies', label: tx('Other Currencies') },
-  { id: 'x', label: tx('X-Report') },
-  { id: 'z', label: tx('Z-Report') },
+const tabGroups = (shop: boolean): TabGroup[] => [
+  {
+    id: 'sales', label: tx('Sales'), icon: Banknote, tabs: [
+      { id: 'sales', label: tx('Sales Report'), about: tx('Every sale of the period, one by one.') },
+      { id: 'daily', label: tx('Daily Sales'), about: tx('What was sold on each day.') },
+      { id: 'weekly', label: tx('Weekly Sales'), about: tx('What was sold in each week.') },
+      { id: 'monthly', label: tx('Monthly Sales'), about: tx('What was sold in each month.') },
+      { id: 'hourly', label: tx('Sales by hour'), about: tx('The busy and the quiet hours of the day.') },
+      { id: 'orders', label: tx('Order Reports'), about: tx('Orders, with those that are still open.') },
+    ],
+  },
+  {
+    id: 'profit', label: tx('Profit'), icon: TrendingUp, tabs: [
+      { id: 'profit-loss', label: tx('Profit & Loss'), about: tx('Sales less the cost of the goods and the expenses.') },
+      { id: 'below-cost', label: tx('Sales Below Cost'), about: tx('Items sold for less than they cost.') },
+    ],
+  },
+  {
+    id: 'items', label: tx('Items'), icon: Package, tabs: [
+      { id: 'top', label: tx('Top items'), about: tx('What sells best.') },
+      { id: 'item-sales', label: tx('Item Sales'), about: tx('Quantity and money of each item.') },
+      { id: 'items-by-group', label: tx('Items by Group'), about: tx('What each group of items brought in.') },
+      { id: 'items', label: tx('Items Report'), about: tx('Every line that was sold.') },
+      { id: 'items-by-server', label: shop ? tx('Item Sales by Cashier') : tx('Item Sales by Server'), about: tx('Who sold which items.') },
+    ],
+  },
+  {
+    id: 'staff', label: tx('Staff'), icon: Users, tabs: [
+      { id: 'cashier', label: tx('Cashier Reports'), about: tx('The sales of each cashier and what was paid.') },
+      { id: 'waiter', label: shop ? tx('Sold Lines by Cashier') : tx('Waiter Report'), about: shop ? tx('The lines each cashier sold.') : tx('The lines each waiter sold.') },
+    ],
+  },
+  {
+    id: 'shifts', label: tx('Shifts & Cash'), icon: Wallet, tabs: [
+      { id: 'x', label: tx('X-Report'), about: tx('The open shift, up to now.') },
+      { id: 'z', label: tx('Z-Report'), about: tx('A finished shift, with the counted cash.') },
+      { id: 'cashier-summary', label: tx('Cashier Shift Summary'), about: tx('Every shift with its cash and difference.') },
+      { id: 'handovers', label: tx('Shift Handovers'), about: tx('Who handed the till to whom, and with how much.') },
+      { id: 'currencies', label: tx('Other Currencies'), about: tx('Money the tills took in other currencies.') },
+    ],
+  },
 ];
 
 const ReportsPage: React.FC = () => {
   const permissions = useAuthStore((s) => s.permissions);
   const business = useAuthStore((s) => s.organization?.name);
-  // `?tab=x` opens a tab directly (the retail till's X report button); an unknown or hidden tab falls back below.
-  const [tab, setTab] = useState<TabId>(() => {
-    try { return (new URLSearchParams(window.location.search).get('tab') as TabId) || 'sales'; } catch { return 'sales'; }
-  });
+  // The report is in the address (`?tab=x`, as the retail till's X report button opens it): it survives a reload and can be
+  // sent to somebody. An unknown or hidden one falls back to the first below.
+  const [params, setParams] = useSearchParams();
+  const setTab = (id: TabId) => setParams((p) => { const next = new URLSearchParams(p); next.set('tab', id); return next; }, { replace: true });
   // Report visibility is configurable per role (Settings → Report Permissions).
   const canViewReport = useCanViewReport();
   const shop = counterShop(usePosSettings().data?.posMode);
-  const visibleTabs = useMemo(() => tabs(shop).filter((t) => canViewReport(`pos.${t.id}`)), [canViewReport, shop]);
+  const groups = useMemo(() => tabGroups(shop)
+    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => canViewReport(`pos.${t.id}`)) })).filter((g) => g.tabs.length > 0), [canViewReport, shop]);
+  const wanted = params.get('tab') ?? 'sales';
+  const group = groups.find((g) => g.tabs.some((t) => t.id === wanted)) ?? groups[0];
+  const report = group?.tabs.find((t) => t.id === wanted) ?? group?.tabs[0];
+  const tab: TabId = report?.id ?? 'sales';
   const [filters, setFilters] = useState<ReportFilterState>(emptyFilters());
   const [hourFilter, setHourFilter] = useState<string | undefined>();
   /* Item Sales by Server: daily is the shift-lead's view, shift (cash session)
@@ -166,14 +191,9 @@ const ReportsPage: React.FC = () => {
   const [serverGroupBy, setServerGroupBy] = useState<'day' | 'shift' | 'none'>('day');
   const { data: openSession } = useOpenSession();
 
-  // A tab hidden for this role must not stay selected — fall back to the first
-  // one it may see.
-  useEffect(() => {
-    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === tab)) {
-      setTab(visibleTabs[0].id);
-    }
-  }, [visibleTabs, tab]);
-
+  const permitted = permissions.includes('pos:reports');
+  const denied = !permitted;
+  const noneVisible = !denied && groups.length === 0;
   const { fromDate, toDate } = filters;
   const fields = useMemo(() => (shop ? TAB_FIELDS[tab].filter((f) => f !== 'orderType') : TAB_FIELDS[tab]), [shop, tab]);
   const scoped = useMemo(() => scopedFilters(filters, fields), [filters, fields]);
@@ -216,6 +236,7 @@ const ReportsPage: React.FC = () => {
   const daily = useSalesSummary(fromDate, toDate, 'day', scoped, tab === 'daily');
   const weekly = useSalesSummary(fromDate, toDate, 'week', scoped, tab === 'weekly');
   const monthly = useSalesSummary(fromDate, toDate, 'month', scoped, tab === 'monthly');
+  const profit = useProfitLoss(filters, tab === 'profit-loss' && permitted);
   const belowCost = useBelowCostSales(fromDate, toDate, scoped, tab === 'below-cost');
   const handovers = useShiftHandovers(fromDate, toDate, scoped, tab === 'handovers');
   const currencies = useCurrencyTakings(fromDate, toDate, scoped, tab === 'currencies');
@@ -223,12 +244,13 @@ const ReportsPage: React.FC = () => {
   const active: Record<TabId, { data?: any; isLoading: boolean; isFetching: boolean; refetch: () => void; error?: unknown }> = {
     x, z, hourly, top, sales, items, 'item-sales': itemSales, 'items-by-group': itemsByGroup,
     'items-by-server': itemsByServer,
-    orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly, 'below-cost': belowCost, handovers,
+    orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly, 'profit-loss': profit, 'below-cost': belowCost, handovers,
     currencies,
   } as any;
   const current = active[tab];
 
   const rowCount = (() => {
+    if (tab === 'profit-loss') return undefined;
     const d = current?.data;
     if (Array.isArray(d)) return d.length;
     if (d && Array.isArray(d.rows)) return d.rows.length;
@@ -239,25 +261,29 @@ const ReportsPage: React.FC = () => {
   /* Nothing has come back yet: say so, instead of a report full of zeros that reads like a day without sales. */
   const waiting = isDateTab && current?.data === undefined;
 
-  const denied = !permissions.includes('pos:reports');
-  const noneVisible = !denied && visibleTabs.length === 0;
 
   return (
     <div className="pos-reports-shell">
       <div className="pos-reports-header">
         <div>
           <p className="hidden text-lg font-bold print:block">{business}</p>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <BarChart3 className="h-6 w-6" /> {tx('POS Reports')}
-          </h1>
+          <div className="flex items-center gap-3">
+            <span className="no-print flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <BarChart3 className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold leading-tight">{tx('POS Reports')}</h1>
+              {report && !denied ? <p className="text-sm text-muted-foreground"><b className="text-foreground">{report.label}</b> — {report.about}</p> : null}
+            </div>
+          </div>
         </div>
         <div className="flex gap-2 no-print">
           {tab === 'x' && (
             <Button variant="outline" onClick={() => { void openTills.refetch(); if (xShift) void x.refetch(); }}>
-              <RefreshCw className="h-4 w-4 mr-1" /> {tx('Refresh')}
+              <RefreshCw className="h-4 w-4 me-1" /> {tx('Refresh')}
             </Button>
           )}
-          <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4 mr-1" /> {tx('Print')}</Button>
+          <Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4 me-1" /> {tx('Print')}</Button>
         </div>
       </div>
 
@@ -266,25 +292,36 @@ const ReportsPage: React.FC = () => {
           {tx('You don\'t have')} <code>pos:reports</code> {tx('permission. Ask a manager.')}
         </div>
       ) : noneVisible ? (
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-slate-700">
+        <div className="rounded-lg border bg-muted p-4 text-muted-foreground">
           {tx('No POS reports are enabled for your role. An administrator can enable them under Settings → Report Permissions.')}
         </div>
       ) : (
         <>
-          <div className="pos-reports-tabs pos-reports-tabs-wide no-print">
-            {visibleTabs.map((t) => (
-              <button
-                key={t.id}
-                className={'pos-reports-tab' + (tab === t.id ? ' active' : '')}
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <nav className="no-print space-y-2 rounded-xl border bg-card p-1.5 shadow-sm" aria-label={tx('Reports')}>
+            <div className="flex gap-1 overflow-x-auto" role="group" aria-label={tx('Report area')}>
+              {groups.map((g) => {
+                const on = g.id === group?.id;
+                return (
+                  <button key={g.id} type="button" aria-pressed={on} onClick={() => { if (!on) setTab(g.tabs[0].id); }}
+                    className={cn('inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      on ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
+                    <g.icon className="h-4 w-4" aria-hidden="true" /> {g.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="pos-report-pills" role="group" aria-label={group?.label}>
+              {group?.tabs.map((t) => (
+                <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}
+                  className={cn('pos-report-pill', tab === t.id && 'active')}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </nav>
 
           {isDateTab && (
-            <div className="mb-4">
+            <div>
               <ReportFilterBar
                 state={filters}
                 onChange={setFilters}
@@ -300,7 +337,7 @@ const ReportsPage: React.FC = () => {
           )}
 
           {tab === 'z' && (
-            <div className="mb-4 no-print">
+            <div className="no-print">
               <ReportFilterBar state={filters} onChange={setFilters} fields={fields} retail={shop}
                 onRefresh={() => { void shiftsOfDays.refetch(); if (zShift) void z.refetch(); }} isFetching={shiftsOfDays.isFetching || z.isFetching} />
             </div>
@@ -319,7 +356,7 @@ const ReportsPage: React.FC = () => {
           <ShopReports.Provider value={shop}>
           {waiting ? (
             (current as any)?.error ? null : (
-              <div className="pos-report-card text-slate-500" role="status">{tx('Loading the report…')}</div>
+              <ReportSkeleton label={tx('Loading the report…')} />
             )
           ) : tab === 'x' ? (
             <XReportView report={xShift ? x.data as any : null} loading={openTills.isLoading || x.isLoading} error={openTills.error ?? x.error} kind="X" />
@@ -355,6 +392,8 @@ const ReportsPage: React.FC = () => {
               groupBy={serverGroupBy}
               onGroupBy={setServerGroupBy}
             />
+          ) : tab === 'profit-loss' ? (
+            <ProfitLossReport report={profit.data} range={filters} groupBy={profit.groupBy} onGroupBy={profit.setGroupBy} />
           ) : tab === 'below-cost' ? (
             <BelowCostView rows={belowCost.data ?? []} loading={belowCost.isLoading} range={filters} />
           ) : tab === 'handovers' ? (
@@ -379,14 +418,6 @@ type Range = { fromDate: string; toDate: string };
 const suffix = (r: Range) => `${r.fromDate}-${r.toDate}`;
 const heading = (label: string, r: Range) => `${label} — ${r.fromDate} → ${r.toDate}`;
 
-const ReportCard: React.FC<{ title: string; value: string; sub?: React.ReactNode; accent?: boolean }> = ({ title, value, sub, accent }) => (
-  <div className="pos-report-card">
-    <h3>{title}</h3>
-    <div className={'big ' + (accent ? 'text-emerald-600' : '')}>{value}</div>
-    {sub ? <div className="text-sm text-slate-500 mt-1">{sub}</div> : null}
-  </div>
-);
-
 const money = (v: unknown) => <span className="font-mono">{fmt(v as string)}</span>;
 const moneyBold = (v: unknown) => <span className="font-mono font-bold">{fmt(v as string)}</span>;
 
@@ -397,14 +428,14 @@ const totalOf = <T,>(pick: (r: T) => string | number | null | undefined) =>
 /* ============== X / Z ============== */
 
 const XReportView: React.FC<{ report: XReportType | null; loading: boolean; error: any; kind: 'X' | 'Z' }> = ({ report, loading, error, kind }) => {
-  if (loading) return <div className="text-slate-500 p-4">{tx('Loading')} {kind}{tx('-report…')}</div>;
+  if (loading) return <div className="text-muted-foreground p-4">{tx('Loading')} {kind}{tx('-report…')}</div>;
   if (error) {
     const msg = error?.response?.data?.message || error?.message || tx('Failed to load report');
     return <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-700">{msg}</div>;
   }
   if (!report || !report.cashSession) {
     return (
-      <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-slate-500">
+      <div className="rounded-lg border bg-card p-8 text-center text-muted-foreground">
         <Clock className="h-10 w-10 mx-auto mb-2 opacity-50" />
         <p className="font-semibold">{kind === 'Z' ? tx('No finished shift in these days') : tx('No active cash session')}</p>
         <p className="text-sm mt-1">
@@ -439,31 +470,31 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
       </div>
 
       <div className="pos-report-grid">
-        <ReportCard title={tx('Gross sales')} value={hidden(t.grossSales)} sub={`${tx('incl. tax')} · ${salesCount(t.saleCount)}`} />
+        <ReportCard icon={Banknote} title={tx('Gross sales')} value={hidden(t.grossSales)} sub={`${tx('incl. tax')} · ${salesCount(t.saleCount)}`} />
         {Number(t.refundedTotal ?? 0) > 0 ? (
-          <ReportCard title={tx('Refunded')} value={fmt(t.refundedTotal)}
+          <ReportCard icon={Undo2} title={tx('Refunded')} value={fmt(t.refundedTotal)}
             sub={Number(t.noReceiptReturns ?? 0) > 0 ? tx('{{amount}} of it without a receipt', { amount: fmt(t.noReceiptReturns) }) : tx('incl. tax')} />
         ) : null}
-        <ReportCard title={tx('Net revenue')} value={hidden(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
-        <ReportCard title={tx('Discounts')} value={fmt(t.discountTotal)} sub={tx('given this shift')} />
+        <ReportCard icon={TrendingUp} title={tx('Net revenue')} value={hidden(t.netRevenueAfterRefunds ?? t.netRevenue)} sub={t.refundedRevenue && Number(t.refundedRevenue) ? tx('before tax · after {{amount}} refunded', { amount: fmt(t.refundedRevenue) }) : tx('before tax')} />
+        <ReportCard icon={BadgePercent} title={tx('Discounts')} value={fmt(t.discountTotal)} sub={tx('given this shift')} />
         {t.unpaidTotal !== undefined ? (
-          <ReportCard title={tx('On credit, not paid yet')} value={hidden(t.unpaidTotal)} sub={tx('part of the sales, in no payment method')} />
+          <ReportCard icon={Coins} title={tx('On credit, not paid yet')} value={hidden(t.unpaidTotal)} sub={tx('part of the sales, in no payment method')} />
         ) : null}
         {t.olderDebtsPaid !== undefined ? (
-          <ReportCard title={tx('Paid on older sales')} value={hidden(t.olderDebtsPaid)} sub={tx('in the payment methods, not in the sales')} />
+          <ReportCard icon={Coins} title={tx('Paid on older sales')} value={hidden(t.olderDebtsPaid)} sub={tx('in the payment methods, not in the sales')} />
         ) : null}
-        <ReportCard title={tx('Cash collected')} value={hidden(t.cashCollected)} sub={tx('cash taken into the drawer')} />
+        <ReportCard icon={Wallet} title={tx('Cash collected')} value={hidden(t.cashCollected)} sub={tx('cash taken into the drawer')} />
         {t.changeForOtherCurrencies != null ? (
           <ReportCard title={tx('Change for other currencies')} value={fmt(t.changeForOtherCurrencies)}
             sub={tx('given out of this drawer for payments in other currencies')} />
         ) : null}
-        <ReportCard title={tx('Expected cash')} value={hidden(t.expectedCash)}
+        <ReportCard icon={Wallet} title={tx('Expected cash')} value={hidden(t.expectedCash)}
           sub={t.changeForOtherCurrencies != null ? tx('float + cash − change for other currencies − refunds + cash in − cash out')
             : tx('float + cash − refunds + cash in − cash out')} accent />
         {kind === 'Z' && close.closingCounted != null ? (
           <>
-            <ReportCard title={tx('Counted cash')} value={fmt(close.closingCounted)} sub={tx('in the drawer at the close')} />
-            <ReportCard title={tx('Difference')} value={fmt(close.closingDifference)}
+            <ReportCard icon={Coins} title={tx('Counted cash')} value={fmt(close.closingCounted)} sub={tx('in the drawer at the close')} />
+            <ReportCard icon={Scale} title={tx('Difference')} value={fmt(close.closingDifference)}
               sub={close.varianceReason || (Number(close.closingDifference ?? 0) === 0 ? tx('the count agrees') : tx('counted − expected'))} />
           </>
         ) : null}
@@ -471,9 +502,9 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="pos-report-card">
-          <h3>{tx('By payment method')} <span className="text-sm font-normal text-slate-400">{tx('(all tenders, after refunds)')}</span></h3>
+          <h3>{tx('By payment method')} <span className="text-sm font-normal text-muted-foreground">{tx('(all tenders, after refunds)')}</span></h3>
           {report.byMethod.length === 0 ? (
-            <p className="text-sm text-slate-500">{tx('No sales yet this shift.')}</p>
+            <p className="text-sm text-muted-foreground">{tx('No sales yet this shift.')}</p>
           ) : (
             report.byMethod.map((m) => (
               <div key={m.method} className="pos-report-bar-row">
@@ -490,7 +521,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         <div className="pos-report-card">
           <h3>{tx('By category')}</h3>
           {report.byCategory.length === 0 ? (
-            <p className="text-sm text-slate-500">{tx('No sales yet this shift.')}</p>
+            <p className="text-sm text-muted-foreground">{tx('No sales yet this shift.')}</p>
           ) : (
             report.byCategory.map((c) => (
               <div key={c.categoryId ?? 'uncategorised'} className="pos-report-bar-row">
@@ -511,7 +542,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
           <h3>{tx('Other currencies in the drawer')}</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="border-b border-slate-200 text-left text-slate-500">
+              <thead className="border-b text-left text-muted-foreground">
                 <tr>
                   <th className="py-1.5 pr-2">{tx('Currency')}</th>
                   <th className="py-1.5 pr-2 text-right">{tx('Float')}</th>
@@ -534,7 +565,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
                   const cashIn = c.payInsTotal == null ? null : Number(c.payInsTotal) + Math.max(adjust, 0);
                   const cashOut = c.payOutsTotal == null ? null : Number(c.payOutsTotal) + Math.max(-adjust, 0);
                   return (
-                    <tr key={c.currency} className="border-b border-slate-100" dir="ltr">
+                    <tr key={c.currency} className="border-b" dir="ltr">
                       <td className="py-1.5 pr-2 font-bold">{c.currency}</td>
                       <td className="py-1.5 pr-2 text-right font-mono">{show(c.openingFloat)}</td>
                       <td className="py-1.5 pr-2 text-right font-mono">{show(c.cashCollected)}</td>
@@ -554,7 +585,7 @@ const XReportView: React.FC<{ report: XReportType | null; loading: boolean; erro
         </div>
       ) : null}
 
-      <p className="text-sm text-slate-500">{tx('As of')} {dateTime(report.asOf)}</p>
+      <p className="text-sm text-muted-foreground">{tx('As of')} {dateTime(report.asOf)}</p>
     </div>
   );
 };
@@ -587,17 +618,17 @@ const HourlyView: React.FC<{
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Gross sales')} value={fmt(total)} sub={salesCount(count)} accent />
+        <ReportCard icon={Banknote} title={tx('Gross sales')} value={fmt(total)} sub={salesCount(count)} accent />
         <ReportCard
-          title={tx('Peak hour')}
+          icon={Clock} title={tx('Peak hour')}
           value={peak && Number(peak.total) > 0 ? `${String(peak.hour).padStart(2, '0')}:00–${String(peak.hour + 1).padStart(2, '0')}:00` : '—'}
           sub={peak && Number(peak.total) > 0 ? `${fmt(peak.total)} · ${salesCount(peak.count)}` : tx('No sales in range')}
         />
-        <ReportCard title={tx('Avg per active hour')} value={fmt(visible.filter((b) => b.count > 0).length ? total / visible.filter((b) => b.count > 0).length : 0)} />
+        <ReportCard icon={Receipt} title={tx('Avg per active hour')} value={fmt(visible.filter((b) => b.count > 0).length ? total / visible.filter((b) => b.count > 0).length : 0)} />
       </div>
 
       <div className="flex flex-wrap gap-1 no-print">
-        <Label className="w-full text-sm text-slate-500 mb-1">
+        <Label className="w-full text-sm text-muted-foreground mb-1">
           {tx('Filter by hour')} {hFilter ? <button className="underline" onClick={() => setHFilter(undefined)}>{tx('(show all)')}</button> : null}
         </Label>
         {Array.from({ length: 24 }, (_, h) => h).map((h) => {
@@ -605,8 +636,8 @@ const HourlyView: React.FC<{
           return (
             <button
               key={h}
-              className={'pos-reports-tab ' + (on ? 'active' : '')}
-              style={{ fontSize: 13, padding: '1px 6px' }}
+              type="button" aria-pressed={on}
+              className={cn('rounded-md border px-2 py-1 font-mono text-xs', on ? 'border-primary bg-primary/10 font-semibold text-foreground' : 'text-muted-foreground')}
               onClick={() => toggleHour(h)}
             >
               {String(h).padStart(2, '0')}:00
@@ -614,6 +645,11 @@ const HourlyView: React.FC<{
           );
         })}
       </div>
+
+      {total !== 0 ? (
+        <ReportChartCard title={tx('Sales by hour')} series={[{ key: 'total', label: 'Gross sales', kind: 'bar' }]}
+          rows={visible.map((b) => ({ label: `${String(b.hour).padStart(2, '0')}:00`, total: Number(b.total) }))} />
+      ) : null}
 
       <ReportTable<{ hour: number; count: number; total: string }>
         title={heading(tx('Hourly sales'), range)}
@@ -670,8 +706,12 @@ const TopItemsView: React.FC<{
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Period total')} value={fmt(total)} sub={items.length === 1 ? tx('1 item') : tx('{{n}} items', { n: items.length })} accent />
+        <ReportCard icon={Banknote} title={tx('Period total')} value={fmt(total)} sub={items.length === 1 ? tx('1 item') : tx('{{n}} items', { n: items.length })} accent />
       </div>
+      {items.length > 1 ? (
+        <ReportChartCard title={tx('The ten best sellers')} kind="hbar" height={220} series={[{ key: 'total', label: 'Total', kind: 'bar' }]}
+          rows={[...items].sort((a, b) => Number(b.total) - Number(a.total)).slice(0, 10).map((i) => ({ label: i.name, total: Number(i.total) }))} />
+      ) : null}
       <ReportTable<typeof items[number]>
         title={heading(tx('Top items'), range)}
         note={tx('Ranked by line total (incl. tax), without the goods brought back. Menu items and catalogue products are both counted.')}
@@ -683,7 +723,7 @@ const TopItemsView: React.FC<{
         rowKey={(it) => it.productId || it.name}
         columns={[
           { key: 'name', header: tx('Item'), sort: (i) => i.name, cell: (i) => <span className="font-semibold">{i.name}</span>, text: (i) => i.name, footer: () => tx('Total') },
-          { key: 'sku', header: 'SKU', sort: (i) => i.sku ?? '', cell: (i) => <span className="text-slate-500 font-mono text-sm">{i.sku ?? '—'}</span>, text: (i) => i.sku ?? '—' },
+          { key: 'sku', header: 'SKU', sort: (i) => i.sku ?? '', cell: (i) => <span className="text-muted-foreground font-mono text-sm">{i.sku ?? '—'}</span>, text: (i) => i.sku ?? '—' },
           {
             key: 'qty', header: tx('Qty'), align: 'right', sort: (i) => i.quantity,
             cell: (i) => <span className="font-mono">{i.quantity}</span>, text: (i) => String(i.quantity),
@@ -728,7 +768,7 @@ export const SalesReportView: React.FC<{ rows: SalesReportRow[]; loading: boolea
       // A fully-refunded sale still appears (it happened); this column is what
       // makes the gross figure reconcile against the bank on the same row.
       key: 'refunded', header: tx('Refunded'), align: 'right', sort: (r) => Number(r.amountRefunded ?? 0),
-      cell: (r) => (Number(r.amountRefunded ?? 0) > 0 ? <span className="font-mono text-rose-600">{fmt(r.amountRefunded)}</span> : <span className="text-slate-400">—</span>),
+      cell: (r) => (Number(r.amountRefunded ?? 0) > 0 ? <span className="font-mono text-rose-600">{fmt(r.amountRefunded)}</span> : <span className="text-muted-foreground">—</span>),
       text: (r) => num(r.amountRefunded ?? 0), pdf: (r) => fmt(r.amountRefunded ?? 0),
       footer: totalOf((r: SalesReportRow) => r.amountRefunded ?? 0),
     },
@@ -746,10 +786,10 @@ export const SalesReportView: React.FC<{ rows: SalesReportRow[]; loading: boolea
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Gross sales')} value={fmt(gross)} sub={`${tx('incl. tax')} · ${salesCount(rows.length)}`} accent />
-        <ReportCard title={tx('Net revenue')} value={fmt(net)} sub={tx('before tax')} />
-        <ReportCard title={tx('Refunded')} value={fmt(refunded)} sub={tx('{{amount}} after refunds', { amount: fmt(gross - refunded) })} />
-        <ReportCard title={tx('Avg sale')} value={fmt(rows.length ? gross / rows.length : 0)} />
+        <ReportCard icon={Banknote} title={tx('Gross sales')} value={fmt(gross)} sub={`${tx('incl. tax')} · ${salesCount(rows.length)}`} accent />
+        <ReportCard icon={TrendingUp} title={tx('Net revenue')} value={fmt(net)} sub={tx('before tax')} />
+        <ReportCard icon={Undo2} title={tx('Refunded')} value={fmt(refunded)} sub={tx('{{amount}} after refunds', { amount: fmt(gross - refunded) })} />
+        <ReportCard icon={Receipt} title={tx('Avg sale')} value={fmt(rows.length ? gross / rows.length : 0)} />
       </div>
       <ReportTable
         title={heading(tx('Sales Report'), range)}
@@ -772,8 +812,8 @@ const CashierReportView: React.FC<{ rows: CashierReportRow[]; loading: boolean; 
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Sales')} value={fmt(salesTotal)} sub={salesCount(rows.length)} accent />
-        <ReportCard title={tx('Received')} value={fmt(received)} sub={received < salesTotal ? tx('{{amount}} outstanding', { amount: fmt(salesTotal - received) }) : tx('fully settled')} />
+        <ReportCard icon={Banknote} title={tx('Sales')} value={fmt(salesTotal)} sub={salesCount(rows.length)} accent />
+        <ReportCard icon={Wallet} title={tx('Received')} value={fmt(received)} sub={received < salesTotal ? tx('{{amount}} outstanding', { amount: fmt(salesTotal - received) }) : tx('fully settled')} />
       </div>
       <ReportTable<CashierReportRow>
         title={heading(tx('Cashier Reports'), range)}
@@ -795,7 +835,7 @@ const CashierReportView: React.FC<{ rows: CashierReportRow[]; loading: boolean; 
           { key: 'received', header: tx('Received'), align: 'right', sort: (r) => Number(r.received), cell: (r) => moneyBold(r.received), text: (r) => num(r.received), pdf: (r) => fmt(r.received), footer: totalOf((r: CashierReportRow) => r.received) },
           {
             key: 'refunded', header: tx('Refunded'), align: 'right', sort: (r) => Number(r.amountRefunded ?? 0),
-            cell: (r) => (Number(r.amountRefunded ?? 0) > 0 ? <span className="font-mono text-rose-600">{fmt(r.amountRefunded)}</span> : <span className="text-slate-400">—</span>),
+            cell: (r) => (Number(r.amountRefunded ?? 0) > 0 ? <span className="font-mono text-rose-600">{fmt(r.amountRefunded)}</span> : <span className="text-muted-foreground">—</span>),
             text: (r) => num(r.amountRefunded ?? 0), pdf: (r) => fmt(r.amountRefunded ?? 0),
             footer: totalOf((r: CashierReportRow) => r.amountRefunded ?? 0),
           },
@@ -814,7 +854,7 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
   const over = rows.filter((r) => Number(r.difference ?? 0) > 0).length;
 
   const diffCell = (v: string | null | undefined) => {
-    if (v == null) return <span className="text-slate-400">—</span>;
+    if (v == null) return <span className="text-muted-foreground">—</span>;
     const n = Number(v);
     return <span className={'font-mono ' + (n < 0 ? 'text-rose-600' : n > 0 ? 'text-emerald-600' : '')}>{fmt(v)}</span>;
   };
@@ -822,10 +862,10 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Shifts')} value={String(rows.length)} sub={tx('{{counted}} counted · {{open}} still open', { counted: counted.length, open: rows.length - counted.length })} />
-        <ReportCard title={tx('Total sales')} value={fmt(sumMoney(rows, (r) => r.totalSales ?? 0))} sub={tx('all tenders')} accent />
-        <ReportCard title={tx('Cash into drawer')} value={fmt(sumMoney(rows, (r) => r.cashSales ?? r.sales))} sub={tx('cash tenders only')} />
-        <ReportCard title={tx('Cash variance')} value={fmt(variance)} sub={tx('{{short}} short · {{over}} over', { short, over })} />
+        <ReportCard icon={Clock} title={tx('Shifts')} value={String(rows.length)} sub={tx('{{counted}} counted · {{open}} still open', { counted: counted.length, open: rows.length - counted.length })} />
+        <ReportCard icon={Banknote} title={tx('Total sales')} value={fmt(sumMoney(rows, (r) => r.totalSales ?? 0))} sub={tx('all tenders')} accent />
+        <ReportCard icon={Wallet} title={tx('Cash into drawer')} value={fmt(sumMoney(rows, (r) => r.cashSales ?? r.sales))} sub={tx('cash tenders only')} />
+        <ReportCard icon={Scale} title={tx('Cash variance')} value={fmt(variance)} sub={tx('{{short}} short · {{over}} over', { short, over })} />
       </div>
       <ReportTable<CashierShiftSummaryRow>
         title={heading(tx('Cashier Shift Summary'), range)}
@@ -847,7 +887,7 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
           { key: 'expected', header: tx('Expected Cash'), align: 'right', sort: (r) => Number(r.expectedCash), cell: (r) => money(r.expectedCash), text: (r) => num(r.expectedCash), pdf: (r) => fmt(r.expectedCash), footer: totalOf((r: CashierShiftSummaryRow) => r.expectedCash) },
           {
             key: 'actual', header: tx('Actual Cash'), align: 'right', sort: (r) => (r.actualCash == null ? null : Number(r.actualCash)),
-            cell: (r) => (r.actualCash == null ? <span className="text-slate-400">{tx('not counted')}</span> : money(r.actualCash)),
+            cell: (r) => (r.actualCash == null ? <span className="text-muted-foreground">{tx('not counted')}</span> : money(r.actualCash)),
             text: (r) => (r.actualCash == null ? '—' : num(r.actualCash)), pdf: (r) => (r.actualCash == null ? '—' : fmt(r.actualCash)),
             // Only counted shifts contribute — summing an uncounted shift as 0
             // made the total read like a huge shortage.
@@ -901,9 +941,9 @@ const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: R
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Items sold below cost')} value={String(rows.length)} sub={salesCount(sales)} />
-        {costs ? <ReportCard title={tx('Loss')} value={fmt(sumMoney(rows, (r) => r.loss))} sub={tx('cost less what the items brought in, before tax')} /> : null}
-        <ReportCard title={tx('Without approval')} value={String(open)} sub={open ? tx('Sold while the till was offline: check these') : tx('Every one approved by a manager')} />
+        <ReportCard icon={Package} title={tx('Items sold below cost')} value={String(rows.length)} sub={salesCount(sales)} />
+        {costs ? <ReportCard icon={Scale} title={tx('Loss')} value={fmt(sumMoney(rows, (r) => r.loss))} sub={tx('cost less what the items brought in, before tax')} /> : null}
+        <ReportCard icon={Eye} title={tx('Without approval')} value={String(open)} sub={open ? tx('Sold while the till was offline: check these') : tx('Every one approved by a manager')} />
       </div>
       <ReportTable<BelowCostRow>
         title={heading(tx('Sales Below Cost'), range)}
@@ -942,8 +982,8 @@ const HandoversView: React.FC<{ rows: ShiftHandoverRow[]; loading: boolean; rang
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Handovers')} value={String(rows.length)} />
-        <ReportCard title={tx('Cash variance')} value={fmt(sumMoney(rows, (r) => r.difference))} sub={tx('{{short}} short · {{over}} over', { short, over })} />
+        <ReportCard icon={Users} title={tx('Handovers')} value={String(rows.length)} />
+        <ReportCard icon={Scale} title={tx('Cash variance')} value={fmt(sumMoney(rows, (r) => r.difference))} sub={tx('{{short}} short · {{over}} over', { short, over })} />
       </div>
       <ReportTable<ShiftHandoverRow>
         title={heading(tx('Shift Handovers'), range)}
@@ -1007,10 +1047,10 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
   /** An amount in the row's own currency; with `value`, what it is worth on the books below it. */
   const amount = (key: string, header: string, pick: (r: CurrencyTakingsRow) => string | null, value?: (r: CurrencyTakingsRow) => string | null): ReportColumn<CurrencyTakingsRow> => ({
     key, header, align: 'right', sort: (r) => (pick(r) == null ? null : Number(pick(r))),
-    cell: (r) => (pick(r) == null ? <span className="text-xs text-slate-400">{hiddenText}</span> : (
+    cell: (r) => (pick(r) == null ? <span className="text-xs text-muted-foreground">{hiddenText}</span> : (
       <>
         <span className={'font-mono ' + (Number(pick(r)) === 0 ? 'text-slate-300' : value ? 'font-bold' : '')}>{plain(r, pick(r))}</span>
-        {value && Number(pick(r)) !== 0 ? <div className="whitespace-nowrap font-mono text-xs text-slate-500">{fmt(value(r))}</div> : null}
+        {value && Number(pick(r)) !== 0 ? <div className="whitespace-nowrap font-mono text-xs text-muted-foreground">{fmt(value(r))}</div> : null}
       </>
     )),
     text: (r) => pick(r) ?? '', pdf: (r) => plain(r, pick(r)),
@@ -1031,7 +1071,7 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
     {
       ...amount('taken', tx('Taken'), (r) => r.taken, (r) => r.takenValue),
       // A total that leaves out what is hidden would read as if nothing was taken.
-      footer: rows.some((r) => r.takenValue == null) ? () => <span className="text-xs text-slate-400">{hiddenText}</span>
+      footer: rows.some((r) => r.takenValue == null) ? () => <span className="text-xs text-muted-foreground">{hiddenText}</span>
         : totalOf((r: CurrencyTakingsRow) => r.takenValue),
     },
     worth('takenValue', tx('Taken, in {{ccy}}', { ccy: report?.baseCurrency ?? '' }), (r) => r.takenValue),
@@ -1074,7 +1114,7 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
               {h.tills.map((d) => <div key={d.registerId}><bdi>{d.registerName ?? '—'}</bdi>: <bdi>{plain(d, d.holds)}</bdi></div>)}
             </>} />
         ))}
-        <ReportCard title={tx('Matches the books')} accent={check.data?.ok === true}
+        <ReportCard icon={Scale} title={tx('Matches the books')} accent={check.data?.ok === true}
           value={!check.data ? (check.isError ? '—' : tx('Checking…')) : check.data.ok ? tx('Yes') : tx('No')}
           sub={!check.data ? undefined : check.data.ok ? tx('every drawer, shift, payment and refund in another currency')
             : tx('Differences: {{n}}. See the list below.', { n: wrong.length })} />
@@ -1182,19 +1222,19 @@ const ItemSalesView: React.FC<{
                 <span className="font-semibold">{r.item}</span>
                 {/* Two catalogue items can share a name — the category is what
                     keeps those rows tellable apart. */}
-                <span className="block text-xs font-normal text-slate-500">{r.categoryName}</span>
+                <span className="block text-xs font-normal text-muted-foreground">{r.categoryName}</span>
               </div>
             ),
             text: (r) => r.item,
             footer: () => totalRows(rows.length),
           },
-          { key: 'category', header: tx('Category'), sort: (r) => r.categoryName, cell: (r) => <span className="text-sm text-slate-500">{r.categoryName}</span>, text: (r) => r.categoryName },
+          { key: 'category', header: tx('Category'), sort: (r) => r.categoryName, cell: (r) => <span className="text-sm text-muted-foreground">{r.categoryName}</span>, text: (r) => r.categoryName },
           {
             key: 'qty', header: tx('Qty Sold'), align: 'right', sort: (r) => Number(r.quantity),
             cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => num(r.quantity),
             footer: (rs) => <span className="font-mono">{qty(sumMoney(rs, (r) => r.quantity))}</span>,
           },
-          { key: 'unit', header: tx('Unit Price'), align: 'right', sort: (r) => Number(r.unitPrice), cell: (r) => money(r.unitPrice), text: (r) => num(r.unitPrice), pdf: (r) => fmt(r.unitPrice), footer: () => <span className="text-slate-400">—</span> },
+          { key: 'unit', header: tx('Unit Price'), align: 'right', sort: (r) => Number(r.unitPrice), cell: (r) => money(r.unitPrice), text: (r) => num(r.unitPrice), pdf: (r) => fmt(r.unitPrice), footer: () => <span className="text-muted-foreground">—</span> },
           { key: 'total', header: tx('Total Price'), align: 'right', sort: (r) => Number(r.totalAmount), cell: (r) => moneyBold(r.totalAmount), text: (r) => num(r.totalAmount), pdf: (r) => fmt(r.totalAmount), footer: totalOf((r: { totalAmount: string }) => r.totalAmount) },
           {
             key: 'share', header: tx('% of sales'), align: 'right', sort: (r) => Number(r.totalAmount),
@@ -1214,7 +1254,7 @@ const ItemsByGroupView: React.FC<{ rows: ItemsByGroupRow[]; loading: boolean; ra
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Group revenue')} value={fmt(grandTotal)} sub={rows.length === 1 ? tx('1 group') : tx('{{n}} groups', { n: rows.length })} accent />
+        <ReportCard icon={Banknote} title={tx('Group revenue')} value={fmt(grandTotal)} sub={rows.length === 1 ? tx('1 group') : tx('{{n}} groups', { n: rows.length })} accent />
       </div>
       <ReportTable<ItemsByGroupRow>
         title={heading(tx('Items by Group'), range)}
@@ -1251,7 +1291,7 @@ const ItemsByGroupView: React.FC<{ rows: ItemsByGroupRow[]; loading: boolean; ra
 /* ============== Order Reports ============== */
 
 const ORDER_STATUS_TONE: Record<string, string> = {
-  draft: 'bg-slate-100 text-slate-600',
+  draft: 'bg-slate-100 text-muted-foreground',
   confirmed: 'bg-sky-100 text-sky-700',
   in_progress: 'bg-amber-100 text-amber-700',
   completed: 'bg-emerald-100 text-emerald-700',
@@ -1266,9 +1306,9 @@ const OrderReportView: React.FC<{ rows: OrderReportRow[]; loading: boolean; rang
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Order value')} value={fmt(total)} sub={rows.length === 1 ? tx('1 order') : tx('{{n}} orders', { n: rows.length })} accent />
-        <ReportCard title={tx('Still open')} value={String(openOrders.length)} sub={tx('{{amount}} not billed yet', { amount: fmt(sumMoney(openOrders, (r) => r.totalAmount)) })} />
-        <ReportCard title={tx('Avg order')} value={fmt(rows.length ? total / rows.length : 0)} />
+        <ReportCard icon={ReceiptText} title={tx('Order value')} value={fmt(total)} sub={rows.length === 1 ? tx('1 order') : tx('{{n}} orders', { n: rows.length })} accent />
+        <ReportCard icon={Clock} title={tx('Still open')} value={String(openOrders.length)} sub={tx('{{amount}} not billed yet', { amount: fmt(sumMoney(openOrders, (r) => r.totalAmount)) })} />
+        <ReportCard icon={Receipt} title={tx('Avg order')} value={fmt(rows.length ? total / rows.length : 0)} />
       </div>
       <ReportTable<OrderReportRow>
         title={heading(tx('Order Reports'), range)}
@@ -1291,7 +1331,7 @@ const OrderReportView: React.FC<{ rows: OrderReportRow[]; loading: boolean; rang
           {
             key: 'status', header: tx('Status'), sort: (r) => r.status,
             cell: (r) => (
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ORDER_STATUS_TONE[r.status] ?? 'bg-slate-100 text-slate-600'}`}>
+              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ORDER_STATUS_TONE[r.status] ?? 'bg-slate-100 text-muted-foreground'}`}>
                 {humanise(r.status)}
               </span>
             ),
@@ -1326,7 +1366,7 @@ export const ItemsReportView: React.FC<{ items: SoldItem[]; loading: boolean; ra
           { key: 'date', header: tx('Sale Date'), sort: (i) => i.saleDate, cell: (i) => <span className="text-sm">{fmtDate(i.saleDate)}</span>, text: (i) => fmtDate(i.saleDate) },
           { key: 'time', header: tx('Time'), sort: (i) => i.saleDate, cell: (i) => <span className="text-sm">{fmtTime(i.saleDate)}</span>, text: (i) => fmtTime(i.saleDate) },
           { key: 'item', header: tx('Item'), sort: (i) => i.item, cell: (i) => <span className="font-semibold">{i.item}</span>, text: (i) => i.item },
-          { key: 'category', header: tx('Category'), sort: (i) => i.categoryName ?? '', cell: (i) => <span className="text-sm text-slate-500">{i.categoryName ?? '—'}</span>, text: (i) => i.categoryName ?? '—' },
+          { key: 'category', header: tx('Category'), sort: (i) => i.categoryName ?? '', cell: (i) => <span className="text-sm text-muted-foreground">{i.categoryName ?? '—'}</span>, text: (i) => i.categoryName ?? '—' },
           { key: 'unit', header: tx('Unit Price'), align: 'right', sort: (i) => Number(i.unitPrice), cell: (i) => money(i.unitPrice), text: (i) => num(i.unitPrice), pdf: (i) => fmt(i.unitPrice) },
           { key: 'disc', header: tx('Discount %'), align: 'right', sort: (i) => Number(i.discountPercent), cell: (i) => <span className="font-mono">{Number(i.discountPercent).toFixed(2)}%</span>, text: (i) => `${Number(i.discountPercent).toFixed(2)}%` },
           {
@@ -1336,7 +1376,7 @@ export const ItemsReportView: React.FC<{ items: SoldItem[]; loading: boolean; ra
           },
           { key: 'total', header: tx('Total Amount'), align: 'right', sort: (i) => Number(i.totalAmount), cell: (i) => moneyBold(i.totalAmount), text: (i) => num(i.totalAmount), pdf: (i) => fmt(i.totalAmount), footer: totalOf((i: SoldItem) => i.totalAmount) },
           { key: 'servedBy', header: tx('Served By'), sort: (i) => i.servedBy ?? '', cell: (i) => <span className="text-sm font-semibold">{i.servedBy ?? '—'}</span>, text: (i) => i.servedBy ?? '—' },
-          { key: 'waiter', header: tx('Order Waiter'), sort: (i) => i.waiterName ?? '', cell: (i) => <span className="text-sm text-slate-500">{i.waiterName ?? '—'}</span>, text: (i) => i.waiterName ?? '—' },
+          { key: 'waiter', header: tx('Order Waiter'), sort: (i) => i.waiterName ?? '', cell: (i) => <span className="text-sm text-muted-foreground">{i.waiterName ?? '—'}</span>, text: (i) => i.waiterName ?? '—' },
         ]}
       />
     </div>
@@ -1373,7 +1413,7 @@ const ItemsByServerView: React.FC<{
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2 no-print">
-        <Label className="text-xs font-semibold text-slate-500">{tx('Group by')}</Label>
+        <Label className="text-xs font-semibold text-muted-foreground">{tx('Group by')}</Label>
         {GROUPS.map((g) => (
           <button
             key={g.key}
@@ -1382,8 +1422,8 @@ const ItemsByServerView: React.FC<{
             className={
               'h-8 px-3 rounded-lg text-xs font-semibold border transition-colors ' +
               (groupBy === g.key
-                ? 'bg-slate-800 text-white border-slate-800'
-                : 'bg-white text-slate-600 border-slate-300 hover:border-slate-400')
+                ? 'bg-primary text-primary-foreground border-primary'
+                : 'bg-card text-muted-foreground hover:border-primary')
             }
           >
             {g.label}
@@ -1426,7 +1466,7 @@ const ItemsByServerView: React.FC<{
           },
           { key: 'server', header: tx('Served By'), sort: (r) => r.serverName, cell: (r) => <span className="font-semibold">{r.serverName}</span>, text: (r) => r.serverName },
           { key: 'item', header: tx('Item'), sort: (r) => r.item, cell: (r) => <span className="text-sm">{r.item}</span>, text: (r) => r.item },
-          { key: 'category', header: tx('Category'), sort: (r) => r.categoryName ?? '', cell: (r) => <span className="text-sm text-slate-500">{r.categoryName ?? '—'}</span>, text: (r) => r.categoryName ?? '—' },
+          { key: 'category', header: tx('Category'), sort: (r) => r.categoryName ?? '', cell: (r) => <span className="text-sm text-muted-foreground">{r.categoryName ?? '—'}</span>, text: (r) => r.categoryName ?? '—' },
           {
             key: 'qty', header: tx('Qty'), align: 'right', sort: (r) => Number(r.quantity),
             cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => num(r.quantity),
@@ -1448,11 +1488,11 @@ const MethodBar: React.FC<{ byMethod: SalesSummaryReport['byMethod'] }> = ({ byM
   return (
     <div className="pos-report-card">
       <h3>{tx('By payment method')}</h3>
-      <p className="text-sm text-slate-500 mb-2">
+      <p className="text-sm text-muted-foreground mb-2">
         {tx('Money actually allocated to these invoices. A credit sale settled later shows under the tender that eventually paid it.')}
       </p>
       {byMethod.length === 0 ? (
-        <p className="text-sm text-slate-500">{tx('No payments allocated in this period.')}</p>
+        <p className="text-sm text-muted-foreground">{tx('No payments allocated in this period.')}</p>
       ) : (
         byMethod.map((m) => (
           <div key={m.method} className="pos-report-bar-row">
@@ -1472,10 +1512,10 @@ const SalesSummaryView: React.FC<{
   report: SalesSummaryReport | undefined; loading: boolean; periodLabel: 'Day' | 'Week' | 'Month'; range: Range;
 }> = ({ report, loading, periodLabel, range }) => {
   const periodText = { Day: tx('Day'), Week: tx('Week'), Month: tx('Month') }[periodLabel];
-  if (loading) return <div className="text-slate-500 p-4">{tx('Loading')} {periodText.toLowerCase()} {tx('sales…')}</div>;
+  if (loading) return <div className="text-muted-foreground p-4">{tx('Loading')} {periodText.toLowerCase()} {tx('sales…')}</div>;
   if (!report) {
     return (
-      <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-slate-500">
+      <div className="rounded-lg border bg-card p-8 text-center text-muted-foreground">
         <CalendarDays className="h-10 w-10 mx-auto mb-2 opacity-50" />
         <p className="font-semibold">{tx('No data for')} {range.fromDate} → {range.toDate}</p>
       </div>
@@ -1489,12 +1529,17 @@ const SalesSummaryView: React.FC<{
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard title={tx('Net revenue')} value={fmt(t.revenue)} sub={`${Number(t.refunds) ? tx('before tax, after refunds') : tx('before tax')} · ${salesCount(t.orders)}`} accent />
-        <ReportCard title={tx('Gross sales')} value={fmt(t.grossSales)} sub={tx('incl. tax')} />
-        <ReportCard title={tx('Avg order value')} value={fmt(t.avgOrderValue)} />
-        <ReportCard title={tx('Discounts')} value={fmt(t.discounts)} />
-        <ReportCard title={tx('Refunds')} value={fmt(t.refunds)} sub={tx('{{amount}} after refunds', { amount: fmt(t.netSales) })} />
+        <ReportCard icon={TrendingUp} title={tx('Net revenue')} value={fmt(t.revenue)} sub={`${Number(t.refunds) ? tx('before tax, after refunds') : tx('before tax')} · ${salesCount(t.orders)}`} accent />
+        <ReportCard icon={Banknote} title={tx('Gross sales')} value={fmt(t.grossSales)} sub={tx('incl. tax')} />
+        <ReportCard icon={Receipt} title={tx('Avg order value')} value={fmt(t.avgOrderValue)} />
+        <ReportCard icon={BadgePercent} title={tx('Discounts')} value={fmt(t.discounts)} />
+        <ReportCard icon={Undo2} title={tx('Refunds')} value={fmt(t.refunds)} sub={tx('{{amount}} after refunds', { amount: fmt(t.netSales) })} />
       </div>
+
+      {periods.length > 1 && grandRevenue !== 0 ? (
+        <ReportChartCard title={tx('Net revenue')} series={[{ key: 'revenue', label: 'Net revenue', kind: 'bar' }]}
+          rows={[...periods].sort((a, b) => a.periodKey.localeCompare(b.periodKey)).map((p) => ({ label: p.periodKey, revenue: Number(p.revenue) }))} />
+      ) : null}
 
       <ReportTable<SalesSummaryReport['periods'][number]>
         title={tx('{{periodLabel}} breakdown — {{fromDate}} → {{toDate}}', { periodLabel: periodText, fromDate: range.fromDate, toDate: range.toDate })}
@@ -1518,7 +1563,7 @@ const SalesSummaryView: React.FC<{
           { key: 'discounts', header: tx('Discounts'), align: 'right', sort: (p) => Number(p.discounts), cell: (p) => money(p.discounts), text: (p) => num(p.discounts), pdf: (p) => fmt(p.discounts), footer: totalOf((p: { discounts: string }) => p.discounts) },
           {
             key: 'refunds', header: tx('Refunds'), align: 'right', sort: (p) => Number(p.refunds),
-            cell: (p) => (Number(p.refunds) > 0 ? <span className="font-mono text-rose-600">{fmt(p.refunds)}</span> : <span className="text-slate-400">—</span>),
+            cell: (p) => (Number(p.refunds) > 0 ? <span className="font-mono text-rose-600">{fmt(p.refunds)}</span> : <span className="text-muted-foreground">—</span>),
             text: (p) => num(p.refunds), pdf: (p) => fmt(p.refunds),
             footer: totalOf((p: { refunds: string }) => p.refunds),
           },
