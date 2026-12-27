@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">قياس الموقع</string>
+    <string name="app_name">AXEN قياس الموقع</string>
     <string name="add">إضافة</string>
     <string name="add_group">إضافة مجموعة</string>
     <string name="add_skirting">إضافة الوزرة</string>
