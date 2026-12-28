@@ -1380,6 +1380,9 @@ A request that names no till currency keeps the present rule: a tender into an a
 refused with "POS tenders must use the organization currency; convert foreign currency through treasury first". Each
 phase adds its own entry here with its routes, messages and tests.
 
+Rates that change several times a day (planned 2026-12-28, **not built**): ADR-S106, sections 22 to 28, phases FR-1 to FR-8, with
+their acceptance. Each phase adds its routes, settings, messages and tests here when it is built.
+
 #### MC-1: set-up (V870–V871). No sale, shift or receipt reads it yet
 
 Off on an installation until `POS_MULTI_CURRENCY_ENABLED=true` (`TillCurrencySwitch`). While off, the three set-up
