@@ -23,7 +23,8 @@ import okhttp3.mockwebserver.SocketPolicy
 /** The part of the ERP the app talks to, with the same rules: revisions, frozen ids, photos only on drafts. */
 class FakeErp : Dispatcher() {
     val web = MockWebServer().also { it.dispatcher = this; it.start() }
-    val url: String get() = web.url("/api/v1").toString()
+    // Not web.url(): Docker Desktop gives localhost another name on a PC, and the app takes plain http from this one only
+    val url: String get() = "http://127.0.0.1:${web.port}/api/v1"
 
     class Sheet(var number: String, var revision: Int, var status: String, var body: JsonObject, val created: JsonObject, var technician: String?, val photos: MutableSet<Int> = mutableSetOf()) {
         var version = 1
