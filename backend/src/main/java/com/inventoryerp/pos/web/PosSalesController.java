@@ -212,8 +212,8 @@ public class PosSalesController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__VOID)
     public Map<String, Object> voidSale(@PathVariable String id, @Valid @RequestBody VoidRequest dto) {
-        return billing.refund(id, "VOID: " + dto.reason(), dto.overrideById(), dto.overridePin(), dto.stockDisposition(),
-                dto.cashSessionId(), null);
+        return billing.refund(id, PosInvoiceService.VOID + dto.reason(), dto.overrideById(), dto.overridePin(),
+                dto.stockDisposition(), dto.cashSessionId(), null);
     }
 
     @GetMapping("/tabs/{tableId}")

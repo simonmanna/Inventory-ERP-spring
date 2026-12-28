@@ -2108,6 +2108,27 @@ says when a day at the till begins.
 Tests: `PosShopEveningIT` (6), `PosRetailShopDayIT` (receipt, parked sales, shift report), `PosBlindCloseAndLedgerReportIT`
 (money pages); web `dates`, `bill-text`, `currency-drawers`, `day-cash`, `pos-ops`, `payment-accounts-panel`.
 
+### Rehearsal on a phone beside the web (2026-12-28; awaiting owner approval)
+
+No route and no field changed. What behaves differently:
+
+1. **"Back to stock" for a line that took nothing out of stock** goes through without a stock movement: a dish without
+   stock tracking or made of ingredients nobody counts, a service, a product that is not counted. It was refused with
+   "Original stock issue location is missing or ambiguous". The phone proposes "Back to stock" and tells the cashier to
+   hand the money back before the server answers. A counted product without an issue row is still refused.
+2. **A refused operation with a correct manager PIN is refused, not half recorded.** The counted PIN attempt committed
+   on its own, so the sync ledger marked every such refusal `PARTIAL_COMMIT` ("Do not re-ring"). It is `BUSINESS_RULE`
+   now and can be sent again (`BusinessOutcome.RETRY_SAFE_TX` on `CredentialGuard`).
+3. **A voided sale leaves the kitchen screen.** Its tickets are cancelled ("Sale voided") unless another bill of the
+   order stands. A refunded sale was cooked and keeps them.
+4. **Android: *Fire* without a kitchen printer says that nothing was sent** and marks nothing as fired. It marked the
+   lines, and the server made no ticket for them at payment either.
+5. **Web: the cash register page of a cashier** lists the registers without the office right `cash_register:read` and
+   offers *Handover* only with `pos:close_session`.
+
+Tests: `PosRestaurantWorkflowIT`, `SyncDeviceIntegrityIT`, `SyncLedgerIT`; Android `KitchenFireTest`; web
+`cash-registers-page`.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

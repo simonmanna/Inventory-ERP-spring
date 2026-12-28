@@ -90,6 +90,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class PosInvoiceService {
 
+    /** How the reason of a refund starts that takes a whole sale back as never made. */
+    public static final String VOID = "VOID: ";
+
     private static final Logger log = LoggerFactory.getLogger(PosInvoiceService.class);
     private static final Map<String, String> MODE_FROM_METHOD = Map.of("cash", "cash", "bank", "card", "card", "card",
             "mobile_money", "mobile_money", "store_credit", "mixed", "gift_card", "mixed");
@@ -185,6 +188,14 @@ public class PosInvoiceService {
     private PosRounding rounding;
     private PosLoyaltyService loyalty;
     private PosSettingsService posSettings;
+
+    private PosKdsService kitchen;
+
+    /** The kitchen screen, for a sale that is voided (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setKitchen(PosKdsService kitchen) {
+        this.kitchen = kitchen;
+    }
 
     /** R-series: retail settings (return window, refund to store credit). */
     @org.springframework.beans.factory.annotation.Autowired
@@ -2205,6 +2216,9 @@ public class PosInvoiceService {
                     "payments", paymentLinks, "approvedById", overrideById)));
             fiscalCreditNote(invoiceId, refundId, total, refundTax[0], reason);
             Map<String, Object> closed = fully ? closeOrderForInvoice(invoiceId) : null;
+            if (fully && reason.startsWith(VOID)) {
+                stopKitchen((String) inv.get("orderId"));
+            }
             Map<String, Object> outcome = Obj.of("invoiceId", invoiceId, "refundId", refundId,
                     "status", fully ? "refunded" : "partially_refunded", "amount", JsNumbers.dec(total),
                     "amountReturned", JsNumbers.dec(payoutTotal), "payments", paymentLinks, "closed", closed);
@@ -2223,6 +2237,19 @@ public class PosInvoiceService {
             BusinessOutcome.record(jdbc, outcome, true);
             return outcome;
         });
+    }
+
+    /** A voided sale is not cooked: its tickets leave the kitchen screen, unless another bill of the order stands. */
+    private void stopKitchen(String orderId) {
+        if (kitchen == null || orderId == null) {
+            return;
+        }
+        long standing = jdbc.sql("SELECT count(*) FROM \"Invoice\" WHERE \"orderId\" = ? AND \"organizationId\" = ?"
+                + " AND status::text NOT IN ('refunded', 'cancelled')").params(orderId, org()).query(Long.class)
+                .single();
+        if (standing == 0) {
+            kitchen.cancelTicketsForOrder(orderId, "Sale voided");
+        }
     }
 
     /** ADR-S106: a refund's pay-out added up per currency (the company's own currency last). */
@@ -2393,6 +2420,9 @@ public class PosInvoiceService {
                 .params(orgId, src.get("productId"), issuedVariant, inv.get("id"), orderKey(inv)));
         Set<Object> locs = new LinkedHashSet<>();
         issues.forEach(i -> locs.add(i.get("locationId")));
+        if (locs.isEmpty() && neverIssuesStock(src)) {
+            return;
+        }
         if (locs.size() != 1) {
             throw ApiException.badRequest(
                     "Original stock issue location is missing or ambiguous; resolve the stock disposition first");
@@ -2478,6 +2508,23 @@ public class PosInvoiceService {
     /** Ledger reference types of a POS sale's stock issue rows (product, recipe, combo and extra components). */
     private static final String[] SALE_ISSUE_TYPES = {"pos_invoice", "pos_order", "menu_recipe", "pos_invoice_combo",
             "pos_invoice_extra"};
+
+    /**
+     * A line whose sale took nothing out of stock, so its refund has nothing to bring back: a dish without stock
+     * tracking or made of ingredients that are not counted (what a recipe did issue was found by its issue rows before
+     * this is asked, and the sale's stock posting is finished), a service, a product that is not counted. A counted
+     * product without an issue row is another matter: something is missing, and the refund says so.
+     */
+    private boolean neverIssuesStock(Map<String, Object> src) {
+        if (src.get("productId") == null) {
+            return src.get("menuItemId") != null;
+        }
+        Map<String, Object> p = SqlRows.one(jdbc.sql("SELECT \"trackInventory\", \"productType\"::text AS t"
+                + " FROM \"Product\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
+                .params(src.get("productId"), org()));
+        return p != null && !(Boolean.TRUE.equals(p.get("trackInventory"))
+                && List.of("stockable", "consumable").contains(String.valueOf(p.get("t"))));
+    }
 
     /**
      * IPR SW-1 / X-5: restock a refunded line against the issue rows of that very line (their {@code sourceLineId}: the

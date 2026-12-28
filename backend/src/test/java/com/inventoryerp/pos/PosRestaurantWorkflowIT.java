@@ -77,6 +77,13 @@ class PosRestaurantWorkflowIT extends ApiTestSupport {
         return id;
     }
 
+    JsonNode money(String path, Object body) {
+        Res r = call("POST", path, body, Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key",
+                UUID.randomUUID().toString()));
+        assertThat(r.status()).as(path + " → " + r.raw().body()).isEqualTo(200);
+        return r.body();
+    }
+
     long tickets(String orderId) {
         return jdbc.sql("SELECT count(*) FROM \"KitchenTicket\" WHERE \"orderId\" = ? AND status::text <> 'cancelled'")
                 .param(orderId).query(Long.class).single();
@@ -176,6 +183,38 @@ class PosRestaurantWorkflowIT extends ApiTestSupport {
         String p = routedProduct();
         String id = order(List.of(line(p, 2), line(p, 3)));
         assertThat(firedCourses(id)).as("course 2 is this order's first course").containsExactly(2);
+    }
+
+    @Test
+    @DisplayName("a voided sale leaves the kitchen screen, a refunded one was cooked and stays; a dish that took nothing"
+            + " out of stock goes back to stock without a movement")
+    void voidStopsTheKitchen() {
+        String untracked = routedProduct();
+        // Tracked, but of an ingredient nobody counts: the sale issues nothing either
+        String water = ok(201, "POST", "/products", Map.of("code", "RW-W-" + sfx, "name", "Tap water " + sfx,
+                "productType", "service", "salesPrice", 0)).get("id").asString();
+        String uncounted = routedProduct();
+        ok(200, "PATCH", "/pos/menu/items/" + uncounted, Map.of("isInventoryTracked", true, "ingredients",
+                List.of(Map.of("productId", water, "quantity", 1))));
+        String adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class)
+                .single();
+        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4321"));
+        for (boolean voided : List.of(true, false)) {
+            String dish = voided ? uncounted : untracked;
+            JsonNode sale = money("/pos/checkout", Map.of("cashSessionId", sessionId, "lines",
+                    List.of(line(dish, null)), "tenders", List.of(Map.of("method", "cash", "amount", 1000))));
+            String orderId = sale.get("orderId").asString();
+            assertThat(tickets(orderId)).isEqualTo(1);
+            String invoiceId = sale.get("invoiceId").asString();
+            money(voided ? "/pos/sales/" + invoiceId + "/void" : "/pos/invoices/" + invoiceId + "/refund",
+                    Map.of("reason", "Wrong dish", "overrideById", adminId, "overridePin", "4321", "stockDisposition",
+                            "restock", "cashSessionId", sessionId));
+            assertThat(jdbc.sql("SELECT status::text FROM \"Invoice\" WHERE id = ?").param(invoiceId)
+                    .query(String.class).single()).isEqualTo("refunded");
+            assertThat(tickets(orderId)).as(voided ? "voided" : "refunded").isEqualTo(voided ? 0 : 1);
+            assertThat(jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"referenceId\" IN (SELECT id FROM"
+                    + " \"PosRefund\" WHERE \"invoiceId\" = ?)").param(invoiceId).query(Long.class).single()).isZero();
+        }
     }
 
     @Test

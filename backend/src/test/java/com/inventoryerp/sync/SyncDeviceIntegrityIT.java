@@ -262,6 +262,8 @@ class SyncDeviceIntegrityIT extends ApiTestSupport {
         assertThat(results.get(1).get("status").asString()).as(results.toString()).isEqualTo("applied");
         assertThat(results.get(2).get("status").asString()).isEqualTo("failed");
         assertThat(results.get(2).get("error").asString()).isEqualTo("Refund line is not on this invoice");
+        assertThat(results.get(2).get("code").asString()).as("refused after the right PIN, so nothing is half recorded")
+                .isEqualTo("BUSINESS_RULE");
         String line1 = jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE \"invoiceId\" = ? AND \"lineNumber\" = 1")
                 .param(invoiceId).query(String.class).single();
         assertThat(jdbc.sql("SELECT \"refundedQty\" FROM \"InvoiceItem\" WHERE id = ?").param(line1)
@@ -269,6 +271,14 @@ class SyncDeviceIntegrityIT extends ApiTestSupport {
         assertThat(jdbc.sql("SELECT string_agg(\"stockDisposition\"::text, ',' ORDER BY \"createdAt\") FROM \"PosRefund\""
                 + " WHERE \"invoiceId\" = ?").param(invoiceId).query(String.class).single()).isEqualTo("waste,restock");
         assertThat(onHand(water)).as("only the restocked bottle comes back").isEqualByComparingTo("8");
+
+        // The till's "Back to stock" on a line that never took stock: the money goes back, no goods move.
+        JsonNode service = push(List.of(op("sale.refund", Map.of("invoiceId", invoiceId, "reason", "cold",
+                "overrideById", adminId, "overridePin", managerPin, "cashSessionId", session, "stockDisposition",
+                "restock", "lines", List.of(Map.of("lineNumber", 2, "quantity", 1))))));
+        assertThat(service.get("results").get(0).get("status").asString()).as(service.toString()).isEqualTo("applied");
+        assertThat(jdbc.sql("SELECT count(*) FROM \"InventoryLedger\" WHERE \"productId\" = ?").param(coffee)
+                .query(Long.class).single()).isZero();
     }
 
     @Test
