@@ -80,7 +80,10 @@ Same as Nest, kept on purpose:
   same set.
 
 Registry seeding: `DmsRegistrySeeder` upserts `classpath:dms/registry.json` on every boot and appends the DMS
-keys to system roles (also as a demo-seed contributor). The JSON is exported from the Nest
+keys to the system roles that administer roles (`role:update`), also as a demo-seed contributor. **Deviation from Nest
+(owner, 2026-12-28):** Nest gives them to every system role, and in the demo companies the staff roles are system roles
+too. V887_9 takes back what those held. Any other role gets the rights of `/documents` under *Roles & Permissions*, and
+the start of the server no longer changes that choice. The JSON is exported from the Nest
 `dms.seed-data.ts` by `node tools/dms-registry/export.mjs` — re-run it when the Nest seed changes.
 
 ## Status

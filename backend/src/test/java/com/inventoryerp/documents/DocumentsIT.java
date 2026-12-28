@@ -3,6 +3,8 @@ package com.inventoryerp.documents;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.inventoryerp.ApiTestSupport;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -79,6 +81,62 @@ class DocumentsIT extends ApiTestSupport {
         long templates = jdbc.sql("SELECT count(*) FROM \"TemplateDefinition\" WHERE \"templateKey\" = 'sales_invoice:a4'")
                 .query(Long.class).single();
         assertThat(templates).isGreaterThanOrEqualTo(1);
+    }
+
+    /** A role of {@code organization} holding {@code permissions}. */
+    String role(String organization, boolean builtIn, String... permissions) {
+        String id = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
+                + " VALUES (?, ?, ?, ?, ?, now())").params(id, organization, "Role " + id, builtIn, permissions).update();
+        return id;
+    }
+
+    List<String> held(String role) {
+        return jdbc.sql("SELECT unnest(permissions) FROM \"Role\" WHERE id = ?").param(role).query(String.class).list();
+    }
+
+    @Test
+    @DisplayName("the per-type document keys go to the role that administers roles, never to another system role")
+    void keysOnlyForAdministrators() {
+        String driver = role(demoOrg, true, "fleet_driver_app:use");
+        new org.springframework.transaction.support.TransactionTemplate(txm)
+                .executeWithoutResult(st -> dmsSeeder.seed(demoOrg));
+        assertThat(held(driver)).containsExactly("fleet_driver_app:use");
+        String administrator = jdbc.sql("SELECT id FROM \"Role\" WHERE \"organizationId\" = ? AND name = 'Administrator'")
+                .param(demoOrg).query(String.class).single();
+        assertThat(held(administrator)).filteredOn(p -> p.startsWith("document:")).hasSizeGreaterThan(200);
+    }
+
+    @Test
+    @DisplayName("V887_9: built-in roles that do not administer roles lose the document keys, in every company; no other"
+            + " role and no other key changes")
+    void keysTakenBack() throws Exception {
+        String sql = Files.readString(Path.of(
+                "src/main/resources/db/migration/V887_9__document_rights_of_built_in_roles.sql"));
+        String[] before = {"pos:read", "document:read", "document:sales_invoice:read", "dms:document:read",
+                "document:sales_invoice:reverse", "fleet_driver_app:use"};
+        String[] after = {"pos:read", "dms:document:read", "fleet_driver_app:use"};
+        String cashier = role(demoOrg, true, before);
+        String elsewhere = role(otherOrg, true, before);
+        String ownRole = role(demoOrg, false, before);
+        String administrator = role(demoOrg, true, "document:read", "role:update");
+        String email = "cashier-" + cashier + "@demo.test";
+        createUser(demoOrg, email, "Cashier@12345", cashier);
+        String token = login("DEMO", email, "Cashier@12345");
+        String id = invoice();
+        assertThat(call("GET", "/documents/" + id, null, token).status()).isEqualTo(200);
+
+        jdbc.sql(sql).update();
+        permissionService.evictAll();
+
+        assertThat(held(cashier)).containsExactly(after);
+        assertThat(held(elsewhere)).containsExactly(after);
+        assertThat(held(ownRole)).containsExactly(before);
+        assertThat(held(administrator)).containsExactly("document:read", "role:update");
+        assertThat(call("GET", "/documents/" + id, null, token).status()).isEqualTo(403);
+        assertThat(call("GET", "/documents", null, token).status()).isEqualTo(403);
+        ok(200, "GET", "/documents/" + id, null);
+        assertThat(jdbc.sql(sql).update()).as("a second run finds nothing to take").isZero();
     }
 
     @Test

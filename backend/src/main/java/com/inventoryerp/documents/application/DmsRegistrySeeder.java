@@ -1,6 +1,7 @@
 package com.inventoryerp.documents.application;
 
 import com.inventoryerp.kernel.security.PermissionService;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.seed.SeedContributor;
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,7 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * DMS boot seeder (port of {@code dms.seeder.ts} + {@code dms.seed-registry.ts}): validates and upserts the global
  * registry — lifecycles, transitions, relation types, document types, v1 templates, permission catalog — on every
- * boot, appends the DMS keys to every system role, then refreshes the type resolver. Data:
+ * boot, appends the DMS keys to the administrators' system roles, then refreshes the type resolver. Data:
  * {@code classpath:dms/registry.json}, exported from the Nest seed by {@code tools/dms-registry/export.mjs}.
  * Also a {@link SeedContributor} so roles created by the demo seed get the keys.
  */
@@ -300,11 +301,16 @@ public class DmsRegistrySeeder implements ApplicationRunner, SeedContributor {
         return new String[0];
     }
 
-    /** Append every DMS key to every system role (idempotent). */
+    /**
+     * Append every DMS key to the system roles that administer roles (idempotent): they could give the keys to
+     * themselves anyway. Any other system role, a cashier's for example, holds what it is given under Roles &amp;
+     * Permissions; V887_9 took back what it was given here before.
+     */
     int wireRoleKeys(Map<String, Object> registry) {
         List<String> keys = list(registry, "permissions").stream().map(p -> (String) p.get("key")).toList();
         record Role(String id, String[] permissions) {}
-        List<Role> roles = jdbc.sql("SELECT id, permissions FROM \"Role\" WHERE \"isSystem\" = true")
+        List<Role> roles = jdbc.sql("SELECT id, permissions FROM \"Role\" WHERE \"isSystem\" = true"
+                        + " AND ? = ANY(permissions)").param(Permissions.ROLE__UPDATE)
                 .query((rs, n) -> new Role(rs.getString("id"), rs.getArray("permissions") == null ? new String[0]
                         : (String[]) rs.getArray("permissions").getArray()))
                 .list();
