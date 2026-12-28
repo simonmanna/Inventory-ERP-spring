@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.inventoryerp.ApiTestSupport;
+import com.inventoryerp.kernel.auth.CredentialGuard;
 import com.inventoryerp.kernel.idempotency.BusinessOutcome;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
@@ -26,6 +27,9 @@ class SyncLedgerIT extends ApiTestSupport {
 
     @Autowired
     SyncLedger ledger;
+
+    @Autowired
+    CredentialGuard credentials;
 
     SyncLedger.Context ctx(String opId) {
         return new SyncLedger.Context(demoOrg, opId, "hash-" + opId, "test.op", null, 1, List.of("device:t"), null);
@@ -97,6 +101,20 @@ class SyncLedgerIT extends ApiTestSupport {
                 writeSetting("o0.retrysafe." + opId);
                 return null;
             });
+            return null;
+        }));
+        assertThat(c.anchored()).isFalse();
+        assertThat(ledger.find(demoOrg, opId)).isNull();
+    }
+
+    @Test
+    @DisplayName("the attempt counter of a PIN does not anchor: an op refused after the right PIN recorded nothing")
+    void pinCounterDoesNotAnchor() {
+        String opId = "ledger-" + UUID.randomUUID();
+        SyncLedger.Context c = ctx(opId);
+        asDemo(() -> ledger.run(c, () -> {
+            assertThat(credentials.attempt(demoOrg, CredentialGuard.MANAGER_PIN, opId).locked()).isFalse();
+            credentials.succeeded(demoOrg, CredentialGuard.MANAGER_PIN, opId);
             return null;
         }));
         assertThat(c.anchored()).isFalse();

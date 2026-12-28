@@ -29,7 +29,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import {
-  useCashRegisters, useDailyReconciliation,
+  tillUserCan, useCashRegisters, useDailyReconciliation,
   useDropTargets, useOpenSession, useRecordDrawerOpening, useRecordMovement,
   useReconcileDay, useReconcileSession,
   useRegisterOpenSession, useSessionHistory, useSessionMovements, useUpdateVariance,
@@ -49,7 +49,7 @@ import { PaymentAccountsPanel } from './PaymentAccountsPanel';
 import { UnsettledTenderNotice } from '@/components/money/UnsettledTenderNotice';
 import { usePosAuthStore } from '@/features/pos/pos-auth.store';
 import type {
-  CashMovementItem, CashRegister, CashSession, DailyReconciliationRow, DayCurrencyFigures,
+  CashMovementItem, CashSession, DailyReconciliationRow, DayCurrencyFigures,
   SessionDetail, SessionHistoryItem, ShiftCurrencyFigures,
 } from '../types';
 import '../pos-pro.css';
@@ -100,7 +100,7 @@ const CashRegistersPage: React.FC = () => {
     }
   }, [openSession?.cashRegisterId]);
 
-  const selectedRegister = registers.find((r: CashRegister) => r.id === registerId);
+  const selectedRegister = registers.find((r) => r.id === registerId);
 
   return (
         <div className="pos-reports-shell">
@@ -143,7 +143,7 @@ const CashRegistersPage: React.FC = () => {
             value={registerId}
             onChange={(e) => setSelectedRegisterId(e.target.value)}
           >
-            {registers.map((r: CashRegister) => (
+            {registers.map((r) => (
               <option key={r.id} value={r.id}>{r.code} — {r.name}</option>
             ))}
           </select>
@@ -244,9 +244,11 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, registerName, o
               <CashInOutButton sessionId={thisSession.id} onDone={onSessionChange} direction="pay_out" />
             </>)}
             <NoSaleButton sessionId={thisSession.id} />
-            <Button variant="outline" className="border-indigo-300 text-indigo-700" onClick={() => setShowHandover(true)}>
-              <ArrowLeftRight className="h-4 w-4 mr-1" /> {tx('Handover')}
-            </Button>
+            {tillUserCan(PERMISSIONS.pos.closeSession) && (
+              <Button variant="outline" className="border-indigo-300 text-indigo-700" onClick={() => setShowHandover(true)}>
+                <ArrowLeftRight className="h-4 w-4 mr-1" /> {tx('Handover')}
+              </Button>
+            )}
             <Button variant="outline" className="border-rose-300 text-rose-700" onClick={() => setShowCloseShift(true)}>
               <LogOut className="h-4 w-4 mr-1" /> {tx('Close register')}
             </Button>

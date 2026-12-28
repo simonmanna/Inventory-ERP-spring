@@ -1048,7 +1048,8 @@ public class SyncPushService {
                 if (!PosSql.truthy(payload.get("invoiceId"))) {
                     throw http(op.type() + " requires an invoiceId", 400);
                 }
-                String reason = isVoid ? "VOID: " + (payload.get("reason") == null ? "" : str(payload.get("reason")))
+                String reason = isVoid
+                        ? PosInvoiceService.VOID + (payload.get("reason") == null ? "" : str(payload.get("reason")))
                         : str(payload.get("reason"));
                 List<Map<String, Object>> lines = null;
                 if (!isVoid && payload.get("lines") instanceof List<?> l && !l.isEmpty()) {

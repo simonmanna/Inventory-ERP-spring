@@ -53,14 +53,14 @@ function State({ f }: { f: FollowUp }) {
 export function FollowUpsPage() {
   const navigate = useNavigate();
   const { write } = useMarketingRights();
-  const { data, isLoading, isError, refetch } = useFollowUps();
+  const { data, isPending, isError, refetch } = useFollowUps();
   const used = new Set((data ?? []).map((f) => f.trigger));
   const ideas = TRIGGERS.filter((t) => !used.has(t));
   return (
     <div className="space-y-4">
       <ListPageHeader icon={Repeat} title={tx('Follow-ups')} description={tx('Messages that leave by themselves: a welcome, a call to come back, a reminder.')}
         actions={write && <Button onClick={() => navigate('/crm/marketing/follow-ups/new')}><Plus className="me-1.5 h-4 w-4" />{tx('New follow-up')}</Button>} />
-      {isError ? <ErrorState message={tx('Could not load the follow-ups.')} onRetry={() => refetch()} /> : isLoading ? <Skeleton className="h-48 w-full" /> : (
+      {isError ? <ErrorState message={tx('Could not load the follow-ups.')} onRetry={() => refetch()} /> : isPending ? <Skeleton className="h-48 w-full" /> : (
         <>
           {(data ?? []).length > 0 && (
             <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">

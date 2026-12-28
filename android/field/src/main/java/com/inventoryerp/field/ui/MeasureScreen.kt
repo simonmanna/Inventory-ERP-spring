@@ -80,10 +80,11 @@ fun MeasureScreen(actions: Actions, row: JobRow, group: Group, back: () -> Unit,
     fun save() {
         if (a == null || b == null) return
         val id = editing
+        val said = label.trim() // taken now: the change runs a moment later, when the chips are empty again
         change { g ->
             if (id == null) {
-                g.copy(rows = g.rows + Size(newId(), a, b, pieces ?: 1, if (pieces == null) Size.INFERRED else Size.STATED, label = label.trim().ifEmpty { null }))
-            } else g.copy(rows = g.rows.map { if (it.id == id) it.resized(a, b, pieces, label) else it })
+                g.copy(rows = g.rows + Size(newId(), a, b, pieces ?: 1, if (pieces == null) Size.INFERRED else Size.STATED, label = said.ifEmpty { null }))
+            } else g.copy(rows = g.rows.map { if (it.id == id) it.resized(a, b, pieces, said) else it })
         }
         fresh(b)
     }

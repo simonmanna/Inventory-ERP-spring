@@ -26,8 +26,8 @@ function UnitCard({ unit }: { unit: DriverUnit }) {
         <p className="flex items-center gap-1 text-sm text-rose-600"><AlertTriangle className="h-4 w-4" aria-hidden /> {tx('{{n}} open defect(s)', { n: unit.openDefects })}</p>
       )}
       <div className="grid grid-cols-2 gap-2">
-        <Button asChild size="lg" variant="outline" className="h-14"><Link to={`/driver/pre-trip?vehicleId=${unit.id}`}><ClipboardCheck className="mr-2 h-5 w-5" /> {tx('Pre-trip check')}</Link></Button>
-        <Button asChild size="lg" variant="outline" className="h-14"><Link to={`/driver/fuel?vehicleId=${unit.id}`}><Fuel className="mr-2 h-5 w-5" /> {tx('Log fuel')}</Link></Button>
+        <Button asChild size="lg" variant="outline" className="h-14 px-3"><Link to={`/driver/pre-trip?vehicleId=${unit.id}`}><ClipboardCheck className="mr-2 h-5 w-5 shrink-0" /> {tx('Pre-trip check')}</Link></Button>
+        <Button asChild size="lg" variant="outline" className="h-14 px-3"><Link to={`/driver/fuel?vehicleId=${unit.id}`}><Fuel className="mr-2 h-5 w-5 shrink-0" /> {tx('Log fuel')}</Link></Button>
       </div>
     </div>
   );

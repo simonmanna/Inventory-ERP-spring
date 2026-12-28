@@ -104,9 +104,11 @@ class ScreensTest {
         tap("Save")
         tap("Steps")
         wait("Length (m)")
-        keys("1.87"); next(); keys("0.44"); next(); keys("5"); next()
+        keys("1.87"); next(); keys("0.44"); next(); keys("5"); tap("Step"); next()
         wait("1.87 × 0.44 · 5")
         wait("1 size · 5 pcs")
+        compose.waitUntil(10_000) { jobs()[0].job.groups[0].rows.size == 1 }
+        assertEquals("Step", jobs()[0].job.groups[0].rows[0].label)
         compose.onNodeWithText("Riser").assertExists()
         compose.onNodeWithText("Semi circle").assertDoesNotExist()
         // The width stays; a row without a count is marked, not taken as counted

@@ -51,7 +51,7 @@ import javax.inject.Inject
  * First-run setup. Three paths:
  *  - ACCOUNT (default, mobile app shell 2026-11-23): an administrator signs in with their ERP account and the phone
  *    registers itself (`POST /sync/devices/register`, `organization:update`); the first pull seeds the catalog and
- *    the admin lands on the dashboard, signed in.
+ *    the app asks for a sign-in: a shared till never sits on the admin's session.
  *  - SERVER: classic enrollment with a device id + token copied from the back office.
  *  - STANDALONE: the tablet IS the whole POS. A local admin + register are
  *    created on the spot; no server, no internet, ever.
@@ -95,7 +95,7 @@ class SetupViewModel @Inject constructor(
         error = null
     }
 
-    /** Register this phone as the admin, pull, then open the app as them. */
+    /** Register this phone as the admin and pull. */
     private suspend fun finishEnrollment(a: Account, onDone: () -> Unit) {
         val device = try {
             account.registerDevice(a, deviceName())

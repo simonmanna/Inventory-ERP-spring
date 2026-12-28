@@ -2824,3 +2824,15 @@ See `docs/spec/accounting.md`, "Report Center page".
 - [x] GET /api/v1/pos/reports/currencies — PosReportsController.currencies (new, `pos:reports`); see `docs/spec/pos-retail.md`,
   "The POS reports in another currency"
 - Tests: `PosReportCurrenciesIT`, `report-currency.test.ts`
+
+## Rehearsal on a phone beside the web (2026-12-28; no new routes; V887_9)
+
+See `docs/spec/pos.md`, "Rehearsal on a phone beside the web", and `docs/spec/documents.md`, "Registry seeding".
+
+- [x] "Back to stock" for a line that took nothing out of stock; a voided sale leaves the kitchen screen
+- [x] An operation refused after the right manager PIN is refused, not half recorded
+- [x] Android till: *Fire* without a kitchen printer says that nothing was sent. AXEN Site Measure keeps *Step* and *Riser*
+- [x] Web: the register page of a cashier, the trips of a driver, the follow-ups without a connection
+- [x] The rights of the document engine only for roles that administer roles (V887_9)
+- Tests: `PosRestaurantWorkflowIT`, `SyncLedgerIT`, `SyncDeviceIntegrityIT`, `DocumentsIT`, `KitchenFireTest`, `ScreensTest`,
+  `cash-registers-page.test.ts`, `fleet-ui.test.ts`

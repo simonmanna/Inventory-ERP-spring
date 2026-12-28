@@ -1,5 +1,6 @@
 package com.inventoryerp.kernel.auth;
 
+import com.inventoryerp.kernel.idempotency.BusinessOutcome;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -48,6 +49,8 @@ public class CredentialGuard {
         this.jdbc = jdbc;
         this.independent = new TransactionTemplate(txm);
         this.independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        // A counted attempt books nothing: an operation refused after the right PIN is refused, not half recorded.
+        this.independent.setName(BusinessOutcome.RETRY_SAFE_TX);
     }
 
     /** Remaining lock, if the subject is locked (read only, on the caller's connection). */

@@ -36,7 +36,8 @@ setup ──► login ──► dashboard (app grid) ──► Point of Sale: PI
   pre-selected). Leaving the till for the dashboard, **Lock**, or the org's idle timeout locks it again. The idle timeout
   locks the till only; the app session stays (owner decision: stay signed in).
 - **Set up by signing in**: a fresh phone asks for the server URL and an administrator's account
-  (`organization:update`); the app registers itself (`POST /sync/devices/register`), pulls, and opens signed in.
+  (`organization:update`); the app registers itself (`POST /sync/devices/register`), pulls, and signs that account out
+  again, so a shared till never sits on an administrator's session. Staff then sign in themselves.
   *Device code* (manual id + token) and *Standalone* remain under "Other ways to set up".
 - **CRM** reuses the account session when the same person is signed in (no second sign-in); the account owns the
   tokens so a rotated refresh token is never held twice.
@@ -147,7 +148,7 @@ Install it:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Toolchain: Gradle 8.13 · AGP 8.13 · Kotlin 2.0.21 · compileSdk/targetSdk 36 · minSdk 26.
+Toolchain: Gradle 9.9 · AGP 9.5 · Kotlin 2.4 · targetSdk 36 · minSdk 26 (versions in `build.gradle.kts`).
 
 ## Stack
 
@@ -348,6 +349,8 @@ the server's shift and stock rules accept (see the protocol doc):
   back to stock, waste or not returned. Lines go to the server as
   `lineNumber` (position in the sale). Mixed dispositions = refund again; a
   void needs an untouched sale. Only "back to stock" restocks the device.
+- **Fire** sends the new lines of a table's order to the printer set up on the device. Without one nothing is sent and
+  nothing is marked as sent: a kitchen screen gets the order when it is paid.
 - **Kitchen voids** (Phase I6): taking a line off a tab after its KOT asks for
   a reason and a manager PIN (`pos:override` + `pos:void`) and queues
   `kitchen.void`; the server wastes the recipe / product once. "Clear" is

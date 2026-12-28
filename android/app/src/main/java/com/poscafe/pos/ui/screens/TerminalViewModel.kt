@@ -345,20 +345,26 @@ class TerminalViewModel @Inject constructor(
         }
     }
 
-    /** Fire the not-yet-sent lines to the kitchen printer as a KOT round. */
+    /**
+     * Fire the not-yet-sent lines to the kitchen printer as a KOT round. A line counts as fired only when it is on
+     * paper: the server sends no ticket to the kitchen screen for a bill whose lines all are.
+     */
     fun fireKitchen() {
         val table = selectedTable.value ?: return
         val round = cart.filter { it.lineId !in firedLineIds }
         if (round.isEmpty()) return
         val target = config.printerTarget()
+        if (target == null) {
+            error = "No printer is set up on this device, so nothing went to the kitchen. " +
+                "A kitchen screen gets the order when it is paid."
+            return
+        }
         viewModelScope.launch {
-            if (target != null) {
-                val printed = runCatching { printer.printKot(target = target, title = tableLabel(table), lines = round) }
-                if (printed.isFailure) {
-                    // ADR-S096: the round did not reach the kitchen, so it stays unfired; pressing again resends it.
-                    error = "KOT print failed: ${printed.exceptionOrNull()?.message} — the items were not sent; try again"
-                    return@launch
-                }
+            val printed = runCatching { printer.printKot(target = target, title = tableLabel(table), lines = round) }
+            if (printed.isFailure) {
+                // ADR-S096: the round did not reach the kitchen, so it stays unfired; pressing again resends it.
+                error = "KOT print failed: ${printed.exceptionOrNull()?.message} — the items were not sent; try again"
+                return@launch
             }
             firedLineIds = firedLineIds + round.map { it.lineId }
             tabRepo.save(table.id, cart, guestCount = 0, partnerId = selectedCustomer?.id, firedLineIds = firedLineIds, actorUserId = auth.current?.userId)

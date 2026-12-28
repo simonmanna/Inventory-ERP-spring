@@ -16,7 +16,7 @@ import { num, toOptions } from '../fleet-format';
  * transporter with a rate card or an agreed basis + rate.
  */
 export function AssignDialog({ trip, onClose }: { trip: TripSummary | null; onClose: () => void }) {
-  const lookups = useDispatchLookups();
+  const lookups = useDispatchLookups(!!trip); // a driver sees the trip but may not ask for these
   const assign = useAssignTrip();
   const [carrier, setCarrier] = useState<'own' | 'transporter'>('own');
   const [vehicleId, setVehicleId] = useState('');

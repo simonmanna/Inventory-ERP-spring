@@ -135,12 +135,17 @@ export function useCreateCustomer() {
 
 /* ============== Cash registers + sessions (shifts) ============== */
 
-export function useCashRegisters() {
-  return useQuery({
+/** The registers of the Cash Register page. A cashier without `cash_register:read` gets the list of the till. */
+export function useCashRegisters(): { data?: Array<Pick<CashRegister, 'id' | 'code' | 'name'>> } {
+  const all = tillUserCan('cash_register:read');
+  const full = useQuery({
     queryKey: ['cash-registers'],
     queryFn: async () => (await api.get<PaginatedResult<CashRegister>>('/cash-registers')).data?.data ?? [],
+    enabled: all,
     staleTime: 5 * 60_000,
   });
+  const till = useTillRegisters(!all);
+  return all ? full : till;
 }
 
 /** A register as the till's open-shift dialog lists it. */
