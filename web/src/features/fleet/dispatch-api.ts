@@ -471,9 +471,10 @@ export interface LoadFactor {
 
 const KEY = ['fleet', 'dispatch'] as const;
 
-export function useDispatchLookups() {
+export function useDispatchLookups(enabled = true) {
   return useQuery({
     queryKey: [...KEY, 'lookups'],
+    enabled,
     staleTime: 30_000,
     queryFn: async () => (await api.get<DispatchLookups>('/fleet/dispatch/lookups')).data,
   });

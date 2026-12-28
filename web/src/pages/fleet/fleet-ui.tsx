@@ -61,7 +61,7 @@ export function OptionalSelect({ value, onChange, options, placeholder, noneLabe
   id?: string;
 }) {
   return (
-    <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? '' : v)} disabled={disabled}>
+    <Select value={value || (noneLabel !== undefined ? NONE : '')} onValueChange={(v) => onChange(v === NONE ? '' : v)} disabled={disabled}>
       <SelectTrigger id={id}><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent>
         {noneLabel !== undefined && <SelectItem value={NONE}>{noneLabel}</SelectItem>}
