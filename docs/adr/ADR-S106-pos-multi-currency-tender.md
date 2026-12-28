@@ -450,6 +450,141 @@ back:
 With 100 USD, worth 380,000, there are 20,000 left to pay. If the supplier takes them as full payment, the rate is 4,000
 and nothing is left.
 
+### Rates through the day: sections 22 to 28 (2026-12-28, design; nothing of it is built)
+
+In some markets the rate changes several times a day. Sections 22 to 28 say what happens then. One rule stands above them:
+
+> A rate can change, a price can change, a till can lose its connection and a sale can arrive hours later. None of that changes
+> the financial meaning of a sale that has already happened.
+
+**Everything here is a setting or a permission of the company, and the default is how it works today.** Each section is one phase
+(FR-1 to FR-7 below), with a pull request of its own. The phase that builds a section says so here.
+
+### 22. A new rate reaches every till (FR-1)
+
+- **A signal, and a question.** Entering, approving or cancelling a till rate publishes a domain event; the POS sends the signal
+  `till_rate` on commit (ADR-S097). A signal can get lost, so a till also asks every 60 seconds and after each reconnect.
+- **An open payment window says so.** It shows the old and the new rate, takes the lines worked out at the old one off the list
+  and waits until the cashier confirms the new amount. No amount changes silently. The server's refusal `TILL_RATE_CHANGED`
+  stays as it is.
+- **The same rate as yesterday is entered too.** "Same as yesterday" writes a new row with the same rate, so the history shows that somebody checked it.
+- **The till shows its rate** in the header, since when it holds, and that it has no connection when it has none.
+- **Which till holds which rate.** A till names the rate rows it *holds* when it asks or syncs, and the server keeps the last answer per till:
+  the rate in force, the planned one, when. That the server sent a rate proves nothing. The office sees per till: up to date,
+  an older rate, not confirmed, offline. A browser that is no registered device counts through its open shift.
+
+### 23. How long a rate is good, and who may go past it (FR-2)
+
+- **Settings** (`multiCurrency` of the POS settings): `rateValidity` is `none` (default), `hours` with a number, or `trading_day`, the day that starts at 06:00
+  company time as in the POS reports. `oldRateAction` is `warn` (default) or `approve`. The till is told `validUntil`.
+- **The company's own currency never waits for a rate.** Only a tender or change in another currency does.
+- **With `approve`, an expired rate needs a manager's PIN and a reason** (approval kind `old_rate`, permission `pos:override`). Without them the server answers
+  `TILL_RATE_EXPIRED`. The approval counts once, for one sale and its amounts, never for the till or the shift.
+- **Without a connection** the till checks the PIN itself: against the hash it holds, with the permissions of its last sync and the same lockout as the sign-in.
+  The PIN is never stored or sent. This ends 24 hours after the last sync (a setting), and exists only on registered devices. The sale carries the rate row,
+  the manager, the cashier, the device, the time, the reason and the version of the staff list. Wrong PINs are sent with the next sync and audited.
+- **A time the till can trust.** At each contact it keeps the server's time together with a running counter that a change of the clock does not touch
+  (`performance.now()`, `elapsedRealtime()`). The time now is the server's time plus the counter; the clock is only compared with it.
+  - More than 5 minutes apart, in either direction: not trusted.
+  - A restart ends the counter, and some devices stop it while they sleep. Then the clock counts, but never earlier than the latest time seen. Earlier than
+    that, or more than 12 hours later (a setting) without any contact: not trusted.
+  - Not trusted means expired: another currency only with a PIN, and a planned rate does not start. The next contact sets it right.
+  - Each sale carries what the till based its time on, and the server works it out again.
+- **Money that changed hands is booked, once.** Whether it was approved and whether somebody looked at it are two facts:
+
+  | | On the payment, never changes | Review (`SyncReviewItem`, kind `old_rate`) |
+  |---|---|---|
+  | The rate was good | `current` | none |
+  | A manager approved, and the server finds that this person had the right | `override` | open until reviewed |
+  | No approval, the right was missing, or the time cannot be believed | `unauthorized` | open until reviewed, marked |
+
+  Whoever approved a sale cannot close its review.
+- **An approval offline is weaker than one online, and is called so.** Whoever controls the device controls its stored data, its clock and the
+  program. A signature on the staff list would not change that, so there is none. The protection is that the server judges every such
+  approval again and lists it. Screens and reports say "approved offline". Managers should use a PIN of 6 digits or more.
+- **Planned rates.** The till is told the approved rate that comes next and moves to it by itself, also offline. It can be cancelled until it starts, and
+  no longer blocks the approval of a rate that starts before it. An offline sale at a cancelled rate is booked and listed.
+
+### 24. A sale keeps the price it was made at (FR-3)
+
+- **The measure is the price the till had.** A till confirms the state of prices it holds by sending back the position of its last sync. The server keeps it
+  per device: the *last confirmed price state*.
+- An offline sale names its price state, time and device; each line its unit price, price version, unit, variant and discounts with
+  where they came from.
+- **A price of the last confirmed state is accepted,** whatever the server's price is by then, and is no reason to list the sale. The bill, the unit prices, the discounts and the
+  total are what the customer paid. A state the server has sent and the till has not confirmed yet counts too: the answer may have been lost.
+- **A price of no such state is not believed.** A price changed by hand needs its approval, as before.
+- **It holds for everything that makes a price:** product, variant, unit and pack, menu item, combo and extras, discounts, promotions (by the time of the sale), price
+  lists, service charge, tax and cash rounding. Every change of a price is kept in a history with a version.
+- A sale that a browser sends again after a lost answer keeps its price in the same way.
+
+| Time | Event | |
+|---|---|---|
+| 08:00 | The till syncs; the price is 10,300 | confirmed |
+| 10:00 | The connection is lost | |
+| 11:00 | The office sets 11,400 | |
+| 12:00 | The till sells at 10,300 | |
+| 14:00 | The till sends the sale | the bill is 10,300, paid, not listed |
+
+### 25. The till's rate is not the rate of the books (FR-4)
+
+- Till rates, the rates of supplier documents and the rates of the books stay separate rows with separate policies (ADR-S082).
+- Setting `booksRate`: `off` (default); `propose`: an approved till rate leaves a *proposed* rate of the books that somebody with `currency:approve` accepts, changes
+  or rejects; `apply`: it is taken over at once, for a company whose accountant has confirmed that in writing.
+- A rate of the books that a posted entry has used is never overwritten; a later one is a new row.
+- The Currency page says when the rate of the books is missing, older than the till's, or more than 10 % away from it.
+
+### 26. Changing money at the drawer (FR-5)
+
+Replaces point 12 of the open points for a company that switches it on.
+
+- **An operation of its own** (`currency_exchange`), never a sale or a payment, and in no sales report. Cash of one currency leaves the drawers of an open shift, cash of another comes in. Online only.
+- It asks for both amounts, the name of the money changer and the receipt number. The amounts say the rate; more than 10 % from the till rate is refused.
+- **Approval by amount,** in the company's own currency. The limits are the company's; an empty one does not apply:
+
+  | Exchange | Approval |
+  |---|---|
+  | Up to the manager's limit | A manager's PIN, also when a manager does it |
+  | Above it | A second person with the right |
+  | Above the limit of the day, over all tills together | `cash_session:exchange_approve` |
+  | Without a receipt | A reason, and it goes on the review list |
+
+  The sum of the day is read under a lock: neither splitting an exchange nor two tills at the same moment gets around it.
+- **One journal entry.** Cash that leaves does so at its book value (section 7); the rest is realised gain or loss. 300 USD carried at 7,600, changed for 2,310,000 SSP:
+
+  | Account | Debit | Credit |
+  |---|---:|---:|
+  | Cash drawer | 2,310,000 | |
+  | Cash drawer USD (300 USD) | | 2,280,000 |
+  | Exchange gain | | 30,000 |
+
+- One line in the cash book with both amounts. A mistake is reversed, never edited.
+
+### 27. Prices when the rate moves (FR-6)
+
+- **A price never changes by itself.** A page lists the items whose price is out of line, says why in words, and suggests one. Somebody with the right to change prices ticks and applies.
+- Shown per item: the price, what it is worth in the other currency at the old and the new rate, the last buying cost with its date and currency, the margin, the suggestion. Costs only to those who may see them.
+- **How to suggest** is set per category, with exceptions per product, and so is whether the cost follows the other currency. Price 10,300, cost 7,186.86, rate from 7,600 to 8,400, steps of 100:
+
+  | Way | Suggestion |
+  |---|---:|
+  | Keep the margin (default), the cost follows the dollar | 11,400 |
+  | Keep the margin, a local item whose cost has not changed | 10,300 |
+  | Keep the value in the other currency | 11,400 |
+  | A fixed amount on top of the cost, the cost follows the dollar | 11,100 |
+  | Leave as it is | 10,300 |
+
+- Applied in one transaction, from a preview that is refused when something has changed since. It is built after section 24, not before.
+
+### 28. Reports in another currency, at the rate of each day (FR-7)
+
+- **A view for managers.** The ledger in the company's currency is the only set of books; page, print and export say so and name the method.
+- Sales and their cost are converted at the till rate in force when the sale was made; gross profit is the difference of the two. A return uses the rate of its original
+  sale and stands on the day of the return. Expenses use the rate of their day. Realised and unrealised exchange differences have lines of their own.
+- **What sales are worth and what was received are two blocks** that nothing adds up. A sale of 760,000 SSP at 7,600, paid in SSP, is worth about 100 USD, and no dollar was received. Calculated amounts carry "≈" and "worth in USD"; counted ones never do.
+- Totals are the sum of their rows. The page shows the first, lowest and last rate of the period. One rate for the whole report stays as a choice.
+- **Known limit, said on the page:** stock bought at an earlier rate has a low cost in a currency that falls, so profit in the other currency looks better than it is.
+
 ## Numeric proofs
 
 Functional currency SSP. One note of 1 USD is the smallest USD denomination.
@@ -541,6 +676,17 @@ been reviewed.
 | MC-4 (built) | Web tills: payment screen, set-up, shift screens, languages, offline | none |
 | MC-5 (built) | Check in the browser as a cashier, a manager and an administrator; the faults it found, fixed; the record in `docs/audits/2026-12-22-pos-multi-currency-browser-check.md` | none |
 | MC-6 (built) | Android till (section 19) | none on the server |
+| FR-0 | Sections 22 to 28 and their acceptance, text only | none |
+| FR-1 | A new rate reaches every till; which till holds which rate (section 22) | one small |
+| FR-2 | How long a rate is good, approval also offline, planned rates (section 23) | one |
+| FR-3 | A sale keeps the price it was made at (section 24) | one |
+| FR-4 | The rate of the books (section 25) | one small |
+| FR-5 | Changing money at the drawer (section 26) | one |
+| FR-6 | Prices when the rate moves (section 27) | one |
+| FR-7 | Reports at the rate of each day (section 28) | none |
+| FR-8 | Sections 22 to 24 on the Android till | none on the server |
+
+FR-1 to FR-3 are released together. The FR phases take the next free migration numbers when they are written, not the range V870–V879.
 
 The plan put every table into MC-1. A table now lands with the phase whose code and tests use it, because a merged
 migration cannot be edited and a table drawn before its code is the one most likely to be wrong.
@@ -604,6 +750,54 @@ How the gate (MC-3.5) was run:
 The payment screen of MC-4 shows only: currency, amount received, its functional value, what is still owed, change due,
 suggested change, and the rate in one line. No setting can be reached from it. It is accepted when a foreign cash sale
 with change takes four taps (currency, amount or quick note, suggestion, settle) and proof A at most nine.
+
+## Acceptance of sections 22 to 28
+
+A point is ticked with the name of the test or record that proves it. A phase is released when its points are ticked.
+
+| # | Must hold | Phase | Proof |
+|---|---|---|---|
+| 1 | An offline price is checked against the till's last confirmed price state | FR-3 | open |
+| 2 | The till uses a time it can trust; a changed clock counts as an expired rate | FR-2 | open |
+| 3 | An offline approval counts once, for one sale and its amounts, and somebody else reviews it | FR-2 | open |
+| 4 | Till rate, supplier rate and rate of the books stay separate | FR-4 | open |
+| 5 | Every payment keeps its amount in its own currency, the rate row and the rate | built (MC-2) | `PosTillCurrencySaleIT` |
+| 6 | A sale has the same unit prices, discounts and total at the till, on the receipt and in the books | FR-3 | open |
+| 7 | Changing money is never a sale and has the approval its amount asks for | FR-5 | open |
+| 8 | Reports keep what sales are worth apart from money received | FR-7 | open |
+| 9 | Whatever moves money can be sent twice and is booked once | every phase | open |
+| 10 | A full day with hours offline closes with no difference in any currency | before each release | open |
+
+Each case is a test:
+
+| Case | Expected |
+|---|---|
+| The rate changes while a payment window is open | The new amount within seconds; the cashier confirms it; the sale has the new rate |
+| The signal is lost | The till has the rate after 60 seconds at most; until then the office sees "older rate" |
+| A new rate while a till is offline | The office sees that it is offline and which rate it holds; the till says so too |
+| No rate today, a sale in the company's currency | Goes through |
+| No rate today, a sale in another currency, online and offline | PIN and reason; `override`; review open |
+| An approval used for another sale or amount | Refused |
+| Five wrong PINs offline | Locked; the attempts are audited after the sync |
+| The manager lost the right while the till was offline | Booked, `unauthorized`, review open |
+| A role changed on the server | The till has it after its next sync |
+| Last sync more than 24 hours ago | No approval offline; the company's currency goes on |
+| The clock is set back or forward while offline | Noticed at the till; the rate counts as expired |
+| Restart while offline | The rate runs to its end when the clock is plausible, else it counts as expired |
+| A planned rate starts while the till is offline | Used from its start; no difference when the sale is sent |
+| The price goes up, or down, between an offline sale and its sync | The bill is what the customer paid: no debt, no cash over |
+| The same for variant, pack, combo, discount, promotion and price list | As above, one test each |
+| A price the till never had | Not believed |
+| Two offline tills with different rates | Each sale keeps its own |
+| The same sale sent twice after a lost answer | Booked once |
+| A till rate is approved, `booksRate` off | The rate of the books is unchanged |
+| 300 USD changed for 2,310,000 SSP | Both drawers right, gain 30,000, no sale, the trial balance balances |
+| Above the manager's limit, the same person twice | Refused |
+| Two exchanges at the same moment that pass the day's limit together | One goes through; the other needs the higher approval |
+| A local item whose cost has not changed | No higher price suggested |
+| A month in another currency | The days add up to the total, and an SQL control sum agrees |
+| A return of a sale from an earlier month | At the rate of the sale |
+| A company whose tills take no other currency | The same answers as before, field by field |
 
 ## Rollback and recovery
 
@@ -680,3 +874,6 @@ All are additions. A client that sends none of the new fields is served as befor
     or sells currency through treasury, and a shift only banks.
 13. The two limits of section 16: a new rate is asked about from 10 % on, a rate is marked as old after 24 hours. Both are
     settings of the company.
+14. Section 25: which rate each kind of document uses (supplier bills, goods received, expenses, month-end valuation) is for the
+    company's accountant to say. Until then `booksRate` stays off.
+15. Section 26: the limits for changing money are for each company to choose; the program proposes none.
