@@ -25,6 +25,14 @@ public interface PricingEngine {
      * its prices: promotions stay off there). Default: {@link #quote}.
      */
     default Quote quoteWithPromotions(PriceQuery query) {
+        return quoteInCompanyCurrency(query);
+    }
+
+    /**
+     * As {@link #quote} for a bill in the company's currency (a till bill): a price list that states another currency
+     * does not apply. {@link #quote} does not know the currency of the document and looks at every list.
+     */
+    default Quote quoteInCompanyCurrency(PriceQuery query) {
         return quote(query);
     }
 

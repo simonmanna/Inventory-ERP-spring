@@ -75,8 +75,12 @@ public class SyncSalesScopes {
         return " AND (" + alias + ".\"homeBranchId\" = ? OR " + alias + ".\"homeBranchId\" IS NULL)";
     }
 
+    /**
+     * The lists a device may price with. It prices in the company's currency and does not compare currencies, so a list
+     * that states another one is not sent; the server does not price a till line with it either.
+     */
     private List<Map<String, Object>> priceLists(String branch) {
-        List<Object> params = new ArrayList<>(List.of(org()));
+        List<Object> params = new ArrayList<>(List.of(org(), org()));
         String b = "";
         if (branch != null) {
             b = " AND (\"branchId\" = ? OR \"branchId\" IS NULL)";
@@ -85,7 +89,10 @@ public class SyncSalesScopes {
         List<Map<String, Object>> lists = SqlRows.list(jdbc.sql("SELECT id, code, name, type::text AS type, \"currencyCode\","
                 + " \"branchId\", \"basePricelistId\", \"validFrom\", \"validTo\", \"isDefault\", \"customerSiteId\","
                 + " \"updatedAt\" FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"isActive\" AND \"deletedAt\" IS NULL"
-                + " AND (\"validTo\" IS NULL OR \"validTo\" >= company_today())" + b + " ORDER BY \"isDefault\" DESC, name")
+                + " AND (\"validTo\" IS NULL OR \"validTo\" >= company_today()) AND (\"currencyCode\" IS NULL"
+                + " OR upper(\"currencyCode\") = (SELECT upper(o.\"currencyCode\") FROM \"Organization\" o"
+                + " WHERE o.id = ?))" + b
+                + " ORDER BY \"isDefault\" DESC, name")
                 .params(params));
         if (lists.isEmpty()) {
             return lists;
