@@ -436,7 +436,8 @@ public class PosSplitService {
             lines.forEach(l -> resolved.add(toResolved(l)));
             Map<String, Object> billOrder = orders.createOrderFromResolved("dine_in", (String) bill.get("tableId"),
                     "pos_split_bill", bill.get("partnerId") != null ? (String) bill.get("partnerId") : (String) order.get("partnerId"),
-                    (String) cashSessionId, (String) order.get("branchId"), null, resolved);
+                    (String) order.get("pricelistId"), (String) cashSessionId, (String) order.get("branchId"), null,
+                    resolved);
             Map<String, Object> genDto = new LinkedHashMap<>();
             genDto.put("expectedTotal", plain.doubleValue());
             genDto.put("cashSessionId", cashSessionId);

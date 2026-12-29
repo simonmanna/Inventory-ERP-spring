@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,6 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
  * Inside a pricelist the best rule wins by priority, then product &gt; category &gt; all, then the highest minimum
  * quantity. Rules can be bound to a unit, a minimum quantity, a delivery zone, a branch and dates. Every result carries
  * the margin floor (minimum price) that drives approvals.
+ *
+ * <p>A till sale may name a pricelist its cashier chose ({@code PriceQuery.pricelistId}, ADR-S113). It is tried in the
+ * place of the customer's lists ({@link #withChosenList}); without one the tiers above are the whole story.
  */
 @Service
 @Primary
@@ -57,6 +61,13 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     public static final List<String> TIERS = List.of("agreement", "promotion", "site_pricelist", "customer_rule", "crm_rule",
             "customer_pricelist",
             "category_pricelist", "price_list", "branch_default", "org_default", "standing_discount");
+
+    /** ADR-S113: the pricelist chosen for this one sale. No tier of a company's order, so not one of {@link #TIERS}. */
+    private static final String CHOSEN_LIST = "chosen_pricelist";
+
+    /** The tiers a chosen pricelist goes in front of: every other list, and what is left without one. */
+    private static final List<String> AFTER_CHOSEN = List.of("customer_pricelist", "category_pricelist", "price_list",
+            "branch_default", "org_default", "standing_discount");
 
     private SalesPricingToolsService limits;
 
@@ -257,10 +268,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                 .setScale(6, RoundingMode.HALF_UP);
         BigDecimal cost = product.get("costPrice") == null || dec(product.get("costPrice")).signum() == 0 ? null
                 : dec(product.get("costPrice")).multiply(factor).setScale(6, RoundingMode.HALF_UP);
-        Map<String, Object> partner = c.partnerId() == null ? null : db.row("SELECT p.\"categoryId\", p.\"pricelistId\","
-                + " p.\"discountPercentOverride\" AS disc, pc.\"discountPercentOverride\" AS \"catDisc\", pc.\"pricelistId\""
-                + " AS \"catPricelistId\" FROM \"Partner\" p LEFT JOIN \"PartnerCategory\" pc ON pc.id = p.\"categoryId\""
-                + " WHERE p.id = ? AND p.\"organizationId\" = ?", c.partnerId(), org());
+        Map<String, Object> partner = c.partnerId() == null ? null : customer(c.partnerId());
         String partnerCat = partner == null ? null : str(partner.get("categoryId"));
         String zone = blank(c.siteId()) ? null : str(value("SELECT zone FROM \"FleetCustomerSite\" WHERE id = ? AND"
                 + " \"organizationId\" = ?", c.siteId(), org()));
@@ -269,7 +277,9 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         boolean incl = Boolean.TRUE.equals(product.get("taxInclusive"));
         String name = str(product.get("name"));
         Floor floor = floor(c, product, partnerCat, cost, on);
-        for (String tier : effectivePrecedence()) {
+        String chosen = named == null || blank(named.pricelistId()) ? null : named.pricelistId();
+        List<String> order = effectivePrecedence();
+        for (String tier : chosen == null ? order : withChosenList(order)) {
             Priced p = switch (tier) {
                 case "agreement" -> agreement(line, taxId, incl, name, floor);
                 case "site_pricelist" -> blank(c.siteId()) ? null : siteList(line, c.siteId(), taxId, incl, name, floor);
@@ -284,6 +294,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                 case "category_pricelist" -> partner == null || partner.get("catPricelistId") == null ? null
                         : pricelist(line, bestItem(line, str(partner.get("catPricelistId")), false), taxId, incl, name,
                                 floor);
+                case CHOSEN_LIST -> pricelist(line, bestItem(line, chosen, false), taxId, incl, name, floor);
                 case "price_list" -> named(line, named, taxId, incl, name, floor);
                 case "branch_default" -> blank(c.branchId()) ? null
                         : defaultList(line, c.branchId(), taxId, incl, name, floor);
@@ -409,14 +420,114 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     }
 
     private Priced defaultList(Line l, String branchId, String taxId, boolean incl, String name, Floor floor) {
-        Object id = branchId == null
+        String id = defaultListId(branchId);
+        return id == null ? null : pricelist(l, bestItem(l, id, false), taxId, incl, name, floor);
+    }
+
+    /** The default pricelist of a branch, or of the organization ({@code branchId} null); null when there is none. */
+    private String defaultListId(String branchId) {
+        return str(branchId == null
                 ? value("SELECT id FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"branchId\" IS NULL AND"
                         + " \"isDefault\" AND \"isActive\" AND \"deletedAt\" IS NULL AND \"customerSiteId\" IS NULL"
                         + " ORDER BY \"createdAt\", id LIMIT 1", org())
                 : value("SELECT id FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"branchId\" = ? AND"
                         + " \"isDefault\" AND \"isActive\" AND \"deletedAt\" IS NULL AND \"customerSiteId\" IS NULL"
-                        + " ORDER BY \"createdAt\", id LIMIT 1", org(), branchId);
-        return id == null ? null : pricelist(l, bestItem(l, str(id), false), taxId, incl, name, floor);
+                        + " ORDER BY \"createdAt\", id LIMIT 1", org(), branchId));
+    }
+
+    /** The customer's category, pricelist and standing discount, and those of the category; null when there is none. */
+    private Map<String, Object> customer(String partnerId) {
+        return db.row("SELECT p.\"categoryId\", p.\"pricelistId\", p.\"discountPercentOverride\" AS disc,"
+                + " pc.\"discountPercentOverride\" AS \"catDisc\", pc.\"pricelistId\" AS \"catPricelistId\""
+                + " FROM \"Partner\" p LEFT JOIN \"PartnerCategory\" pc ON pc.id = p.\"categoryId\""
+                + " WHERE p.id = ? AND p.\"organizationId\" = ?", partnerId, org());
+    }
+
+    // ------------------------------------------------------------------ pricelists at the till (ADR-S113)
+
+    /**
+     * The order for a sale whose pricelist was chosen by hand: that list comes in front of every other list and takes
+     * the place of the customer's and the customer category's own ones. What the company puts first stays first:
+     * agreements, promotions and what was agreed with this customer. An item that is not on the chosen list is priced
+     * by the lists that follow, or at its catalogue price.
+     */
+    private static List<String> withChosenList(List<String> order) {
+        int at = 0;
+        while (at < order.size() && !AFTER_CHOSEN.contains(order.get(at))) {
+            at++;
+        }
+        List<String> out = new ArrayList<>(order);
+        out.add(at, CHOSEN_LIST);
+        out.removeAll(List.of("customer_pricelist", "category_pricelist"));
+        return out;
+    }
+
+    /** SQL: a pricelist that prices till sales on a day (the two parameters), whoever they are for. */
+    private static final String VALID_LIST = " AND \"isActive\" AND \"deletedAt\" IS NULL AND \"customerSiteId\" IS"
+            + " NULL AND (\"validFrom\" IS NULL OR \"validFrom\" <= ?) AND (\"validTo\" IS NULL OR \"validTo\" >= ?)"
+            // a till bill is in the company's currency, and so are the lists that may price it
+            + " AND (\"currencyCode\" IS NULL OR upper(\"currencyCode\") = (SELECT upper(o.\"currencyCode\")"
+            + " FROM \"Organization\" o WHERE o.id = \"Pricelist\".\"organizationId\"))";
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TillList> tillLists(String branchId, LocalDate on) {
+        LocalDate day = on == null ? BusinessZone.today() : on;
+        String standard = defaultListId(null);
+        List<TillList> out = new ArrayList<>();
+        for (Map<String, Object> p : db.rows("SELECT id, code, name, \"tillSelectable\", \"basePricelistId\","
+                + " \"validFrom\", \"validTo\" FROM \"Pricelist\" WHERE \"organizationId\" = ?" + VALID_LIST
+                + " AND (\"branchId\" IS NULL OR \"branchId\" = ?) ORDER BY (id = ?) DESC, name, id", org(), day, day,
+                branchId == null ? "" : branchId, standard == null ? "" : standard)) {
+            boolean byDefault = str(p.get("id")).equals(standard);
+            out.add(new TillList(str(p.get("id")), str(p.get("code")), str(p.get("name")), byDefault,
+                    byDefault || Boolean.TRUE.equals(p.get("tillSelectable")), str(p.get("basePricelistId")),
+                    (LocalDate) p.get("validFrom"), (LocalDate) p.get("validTo")));
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> automaticLists(String partnerId, LocalDate on) {
+        LocalDate day = on == null ? BusinessZone.today() : on;
+        Map<String, Object> partner = blank(partnerId) ? null : customer(partnerId);
+        LinkedHashSet<String> tried = new LinkedHashSet<>();
+        for (String tier : effectivePrecedence()) {
+            switch (tier) {
+                case "customer_pricelist" -> tried.add(partner == null ? null : str(partner.get("pricelistId")));
+                case "category_pricelist" -> tried.add(partner == null ? null : str(partner.get("catPricelistId")));
+                case "org_default" -> tried.add(defaultListId(null));
+                default -> { }
+            }
+        }
+        tried.remove(null);
+        if (tried.isEmpty()) {
+            return List.of();
+        }
+        List<String> valid = db.rows("SELECT id FROM \"Pricelist\" WHERE \"organizationId\" = ?"
+                + " AND id = ANY(?::text[])" + VALID_LIST, org(), tried.toArray(String[]::new), day, day).stream()
+                .map(r -> str(r.get("id"))).toList();
+        return tried.stream().filter(valid::contains).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, List<Map<String, Object>>> tillRules(Collection<String> pricelistIds, LocalDate on) {
+        Map<String, List<Map<String, Object>>> out = new LinkedHashMap<>();
+        if (pricelistIds == null || pricelistIds.isEmpty()) {
+            return out;
+        }
+        for (Map<String, Object> i : db.rows("SELECT id, \"pricelistId\", scope, \"productId\", \"productCategoryId\","
+                + " \"partnerId\", \"partnerCategoryId\", \"variantId\", \"uomId\", \"minQuantity\", \"branchId\","
+                + " \"validFrom\", \"validTo\", compute, CASE WHEN compute = 'cost_plus' THEN NULL ELSE value END AS"
+                + " value, priority, \"createdAt\" FROM \"PricelistItem\" WHERE \"organizationId\" = ?"
+                + " AND \"pricelistId\" = ANY(?::text[]) AND \"siteZone\" IS NULL"
+                + " AND (\"validTo\" IS NULL OR \"validTo\" >= ?) ORDER BY \"createdAt\", id", org(),
+                pricelistIds.toArray(String[]::new), on == null ? BusinessZone.today() : on)) {
+            out.computeIfAbsent(str(i.remove("pricelistId")), k -> new ArrayList<>()).add(i);
+        }
+        return out;
     }
 
     private Priced crm(Line l, String taxId, boolean incl, String name, Floor floor) {

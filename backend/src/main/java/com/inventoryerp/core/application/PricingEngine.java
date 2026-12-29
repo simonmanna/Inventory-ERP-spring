@@ -2,6 +2,9 @@ package com.inventoryerp.core.application;
 
 import com.inventoryerp.core.application.PriceListService.PriceQuery;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -29,9 +32,43 @@ public interface PricingEngine {
     }
 
     /**
+     * ADR-S113: the pricelists a till of {@code branchId} (null: a till of no branch) can price a sale with on that
+     * day, the company's default one first. They are active, valid, in the company's own currency, of no customer site
+     * and of no other branch. A cashier may choose those that are {@link TillList#offered}; the others price a
+     * customer's sale or are what the percentages of another list are taken from.
+     */
+    default List<TillList> tillLists(String branchId, LocalDate on) {
+        return List.of();
+    }
+
+    /**
+     * ADR-S113: the pricelists that price a sale to this customer on that day when nobody chooses one, in the order
+     * they are tried: the customer's own, the one of the customer's category, the company's default. {@code partnerId}
+     * null is a sale to nobody in particular.
+     */
+    default List<String> automaticLists(String partnerId, LocalDate on) {
+        return List.of();
+    }
+
+    /**
+     * ADR-S113: the rules of these pricelists that apply on that day or later, by pricelist id, for a till that shows
+     * prices of its own. A price made from the cost names no value: what an item costs is not the till's to know.
+     */
+    default Map<String, List<Map<String, Object>>> tillRules(Collection<String> pricelistIds, LocalDate on) {
+        return Map.of();
+    }
+
+    /**
      * {@code unitPrice} is per the requested unit; null (named price lists only) means the catalogue price with
      * {@code discountPercent}. {@code breakdown}: base price, discount, net, tax and final price.
      */
     record Quote(String source, BigDecimal unitPrice, BigDecimal discountPercent, String ruleId, String ruleName,
             Map<String, Object> breakdown) {}
+
+    /**
+     * ADR-S113: a pricelist at a till. {@code standard}: the company's default list. {@code offered}: a cashier may
+     * choose it, because it is the default one or ticked for the tills ({@code Pricelist.tillSelectable}).
+     */
+    record TillList(String id, String code, String name, boolean standard, boolean offered, String basePricelistId,
+            LocalDate validFrom, LocalDate validTo) {}
 }

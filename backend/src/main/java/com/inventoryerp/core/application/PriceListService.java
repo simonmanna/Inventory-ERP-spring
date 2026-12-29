@@ -41,13 +41,20 @@ public class PriceListService {
     /**
      * One line to price; {@code uomId} null means the product's default sales unit. {@code variantId} (ADR-S058
      * addendum, audit P-1) prices that product variant: its list price, and the rules that name it.
+     * {@code pricelistId} (ADR-S113): the pricelist chosen for this sale, which then takes the place of the customer's
+     * own one; null, as from every caller that knows no chosen list, prices the line as always.
      */
     public record PriceQuery(String partnerId, String productId, BigDecimal quantity, String uomId, String branchId,
-            String siteId, LocalDate on, String variantId) {
+            String siteId, LocalDate on, String variantId, String pricelistId) {
+
+        public PriceQuery(String partnerId, String productId, BigDecimal quantity, String uomId, String branchId,
+                String siteId, LocalDate on, String variantId) {
+            this(partnerId, productId, quantity, uomId, branchId, siteId, on, variantId, null);
+        }
 
         public PriceQuery(String partnerId, String productId, BigDecimal quantity, String uomId, String branchId,
                 String siteId, LocalDate on) {
-            this(partnerId, productId, quantity, uomId, branchId, siteId, on, null);
+            this(partnerId, productId, quantity, uomId, branchId, siteId, on, null, null);
         }
     }
 

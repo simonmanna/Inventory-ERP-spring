@@ -158,6 +158,7 @@ public class PosService {
                 : input.get("tableId") != null ? "dine_in" : "takeaway");
         createDto.put("tableId", input.get("tableId"));
         createDto.put("partnerId", input.get("partnerId"));
+        createDto.put("pricelistId", input.get("pricelistId"));
         createDto.put("branchId", input.get("branchId"));
         createDto.put("cashSessionId", input.get("cashSessionId"));
         createDto.put("guestCount", input.get("guestCount"));
@@ -549,6 +550,8 @@ public class PosService {
         view.put("guestCount", o.get("guestCount"));
         view.put("partnerId", o.get("partnerId"));
         view.put("customer", customer);
+        view.put("pricelistId", o.get("pricelistId")); // ADR-S113: the price list chosen for the sale, null = none
+        view.put("pricelistName", tillLists.name((String) o.get("pricelistId")));
         view.put("tableId", o.get("tableId"));
         view.put("orderType", o.get("orderType"));
         view.put("waiterId", o.get("waiterId"));
@@ -619,8 +622,9 @@ public class PosService {
             l.put("accompanimentNames", PosSql.strings(it.get("accompanimentNames")));
             l.put("accompanimentPriceImpact", PosSql.js(impact));
             l.put("modifiers", mods);
-            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before
-            if (it.get("originalUnitPrice") != null) {
+            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before.
+            // The reason alone is a typed price that is the list's own one: it stays typed (ADR-S113).
+            if (it.get("originalUnitPrice") != null || it.get("priceOverrideReason") != null) {
                 l.put("overridePrice", PosSql.jsString(orders.typedPrice(it)));
                 l.put("priceOverrideReason", it.get("priceOverrideReason"));
             }
@@ -923,6 +927,14 @@ public class PosService {
     @org.springframework.beans.factory.annotation.Autowired
     void setBelowCost(PosBelowCost belowCost) {
         this.belowCost = belowCost;
+    }
+
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: the price list chosen for a sale (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
     }
 
     private PosTipsService tips;

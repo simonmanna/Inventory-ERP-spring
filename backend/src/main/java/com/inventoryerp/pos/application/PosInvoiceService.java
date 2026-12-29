@@ -223,6 +223,14 @@ public class PosInvoiceService {
         this.belowCost = belowCost;
     }
 
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: the price list a till sale was priced with (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
+    }
+
     private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
 
     /** Accounting Wave D6 (setter, as above): the {@code pos_write_off} pair. */
@@ -737,6 +745,9 @@ public class PosInvoiceService {
                 : belowCost.check(items, builder.prepareLines(PosLines.lineInputs(lineInputs)).prepared(),
                         order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                                 : (String) dto.get("cashSessionId"), dto);
+        // ADR-S113: for the reports, which list this sale was priced with, chosen by hand or not
+        String pricelistId = posSale ? tillLists.inForce((String) order.get("pricelistId"),
+                (String) order.get("partnerId")) : null;
         // R-series (audit P2-21): the number's year is the organisation's local year (Kampala: 1 Jan 00:00–03:00 was
         // numbered with the previous year in UTC).
         int year = localYear(orgId);
@@ -810,6 +821,7 @@ public class PosInvoiceService {
             Instant businessDate = OrgDates.tradingDate(issueDate, zone);
             Map<String, Object> inv = db.insert(Invoice.class, Obj.of("organizationId", orgId,
                     "invoiceNumber", invoiceNumber, "orderId", orderId, "partnerId", order.get("partnerId"),
+                    "pricelistId", pricelistId,
                     "branchId", dto.get("branchId") != null ? dto.get("branchId") : order.get("branchId"),
                     "cashSessionId", cashSessionId, "waiterId", order.get("waiterId"), "tableId", order.get("tableId"),
                     "issueDate", issueDate, "businessDate", businessDate.atOffset(ZoneOffset.UTC).toLocalDate(),

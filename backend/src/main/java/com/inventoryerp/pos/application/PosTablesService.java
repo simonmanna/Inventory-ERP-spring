@@ -132,11 +132,20 @@ public class PosTablesService {
 
     // ─── order helpers ───
 
-    private Map<String, Object> createTabOrder(String tableId, String partnerId, String branchId) {
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: the price lists of the orders items are moved between (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
+    }
+
+    private Map<String, Object> createTabOrder(String tableId, String partnerId, String pricelistId, String branchId) {
         String orgId = org();
         Map<String, Object> order = db.insert(Order.class, Obj.of("organizationId", orgId,
                 "orderNumber", orders.nextOrderNumber(), "orderType", "dine_in", "status", "confirmed", "tableId", tableId,
-                "partnerId", partnerId, "waiterId", user(), "branchId", branchId, "createdBy", user()));
+                "partnerId", partnerId, "pricelistId", pricelistId, "waiterId", user(), "branchId", branchId,
+                "createdBy", user()));
         db.insert(PosTableOrder.class, Obj.of("organizationId", orgId, "tableId", tableId, "orderId", order.get("id")));
         return order;
     }
@@ -824,6 +833,7 @@ public class PosTablesService {
                     && TableStatus.isHeld(targetExisting.get("status"));
             String targetOrderId;
             if (targetOpen) {
+                tillLists.assertSameList(sourceOrder, targetExisting);
                 targetOrderId = (String) targetExisting.get("id");
                 List<Input> all = new ArrayList<>();
                 for (Map<String, Object> l : liveItems(targetOrderId)) {
@@ -833,7 +843,7 @@ public class PosTablesService {
                 rebuildOrderItems(targetOrderId, all);
             } else {
                 Map<String, Object> newOrder = createTabOrder(targetId, (String) sourceOrder.get("partnerId"),
-                        (String) target.get("branchId"));
+                        (String) sourceOrder.get("pricelistId"), (String) target.get("branchId"));
                 targetOrderId = (String) newOrder.get("id");
                 rebuildOrderItems(targetOrderId, moved);
             }
@@ -872,6 +882,9 @@ public class PosTablesService {
                 throw ApiException.badRequest("Only an open (un-billed) bill can be split — a billed sale cannot be re-split");
             }
             orders.assertNoSplitInProgress(sourceOrderId); // IIP P1-A
+            if (partnerId != null) {
+                tillLists.assertSameList(sourceOrder, Obj.merge(sourceOrder, Obj.of("partnerId", partnerId)));
+            }
             List<Map<String, Object>> srcItems = liveItems(sourceOrderId);
             Map<String, Double> used = new LinkedHashMap<>();
             for (Map<String, Object> split : splits) {
@@ -915,6 +928,7 @@ public class PosTablesService {
                 Map<String, Object> child = db.insert(Order.class, Obj.of("organizationId", orgId,
                         "orderNumber", orders.nextOrderNumber(), "orderType", sourceOrder.get("orderType"), "status", "confirmed",
                         "tableId", tableId, "partnerId", partnerId != null ? partnerId : sourceOrder.get("partnerId"),
+                        "pricelistId", sourceOrder.get("pricelistId"), // ADR-S113: the list that made these prices
                         "waiterId", user(), "branchId", sourceOrder.get("branchId"), "createdBy", user()));
                 String childId = (String) child.get("id");
                 db.insert(PosTableOrder.class, Obj.of("organizationId", orgId, "tableId", tableId, "orderId", childId,
