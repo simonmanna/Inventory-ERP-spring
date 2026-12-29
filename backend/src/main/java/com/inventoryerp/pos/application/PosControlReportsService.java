@@ -14,6 +14,7 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -24,9 +25,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * R-series (docs/spec/pos-retail.md, Spring-only): what a manager answers for at the tills — the sales below cost they
- * approved and the shift handovers they witnessed. Both are read from the append-only audit trail, so a row says what
- * was recorded when it happened, whatever changed since. Also the money the tills take in other currencies.
+ * R-series (docs/spec/pos-retail.md, Spring-only): what a manager answers for at the tills — the sales below cost and
+ * the price lists they approved, and the shift handovers they witnessed. These are read from the append-only audit
+ * trail, so a row says what was recorded when it happened, whatever changed since. Also the money the tills take in
+ * other currencies.
  */
 @Service
 public class PosControlReportsService {
@@ -52,11 +54,13 @@ public class PosControlReportsService {
      * The lines sold below cost, one row each, newest sale first: the sale, the till and its cashier, what the line
      * brought in without tax, the reason and who approved it ({@code approved} false = a sale an offline till had made
      * without a valid approval; {@code problem} says what was missing). Cost and loss only for who may see costs.
+     * ADR-S113: with them the lines that only earned less than the smallest margin ({@code belowMargin}): no loss, and
+     * the margin for who may see costs.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> belowCostSales(String fromDate, String toDate, String cashierId, String search) {
         Range r = PosReportsService.parseRange(fromDate, toDate);
-        List<Object> params = new ArrayList<>(List.of(PosBelowCost.KIND));
+        List<Object> params = new ArrayList<>(List.of(PosBelowCost.KIND, PosBelowCost.MARGIN_KIND));
         String where = PosReportsService.saleWhere(org(), r, Filters.of(null, null, null, search), params);
         if (cashierId != null) {
             where += " AND a.\"actorId\" = ?";
@@ -66,7 +70,7 @@ public class PosControlReportsService {
                 + " COALESCE(i.\"issueDate\", i.\"createdAt\") AS \"saleDate\", i.\"cashSessionId\", a.\"actorId\","
                 + " a.\"newValues\" AS record, " + REGISTER + " FROM \"Invoice\" i JOIN \"AuditLog\" a ON"
                 + " a.\"organizationId\" = i.\"organizationId\" AND a.entity = 'Invoice' AND a.\"entityId\" = i.id"
-                + " AND a.\"newValues\"->>'kind' = ? LEFT JOIN \"CashSession\" s ON s.id = i.\"cashSessionId\""
+                + " AND a.\"newValues\"->>'kind' IN (?, ?) LEFT JOIN \"CashSession\" s ON s.id = i.\"cashSessionId\""
                 + " LEFT JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE " + where
                 + " ORDER BY COALESCE(i.\"issueDate\", i.\"createdAt\") DESC, a.\"createdAt\" DESC, a.id").params(params));
         Set<String> people = new LinkedHashSet<>();
@@ -81,17 +85,122 @@ public class PosControlReportsService {
             Map<String, Object> rec = json(s.get("record"));
             for (Object o : PosSql.list(rec.get("lines"))) {
                 Map<String, Object> l = PosSql.map(o);
+                Object margin = l.get("minMarginPercent");
                 out.add(Obj.of("invoiceId", s.get("id"), "invoiceNumber", s.get("invoiceNumber"),
                         "saleDate", iso(s.get("saleDate")), "status", s.get("status"),
                         "registerName", s.get("registerName"), "cashierName", names.get((String) s.get("actorId")),
                         "productId", l.get("productId"), "description", l.get("description"),
                         "quantity", PosSql.js(l.get("quantity")), "net", fx(l.get("net")),
                         "cost", costs ? fx(l.get("cost")) : null, "loss", costs ? fx(l.get("loss")) : null,
+                        "belowMargin", margin != null, "minMarginPercent", costs ? PosSql.js(margin) : null,
                         "reason", rec.get("reason"), "approved", Boolean.TRUE.equals(rec.get("approved")),
                         "approvedByName", names.get(PosSql.str(rec, "approvedById")), "problem", rec.get("problem")));
             }
         }
         return out;
+    }
+
+    /**
+     * ADR-S113: the sales that were priced with a price list, newest first: the till and its cashier, the customer, the
+     * list and whether it was {@code chosen} by hand, the amount with tax, what was given back since, and who approved
+     * the list ({@code approval}; null = nobody had to). An approval is {@code server_checked}, or
+     * {@code till_reported} when only an offline till says so; one that is not {@code approved} names the
+     * {@code problem}. {@code lists} adds up the same sales by list, the largest first.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> priceListSales(String fromDate, String toDate, String cashierId, String registerId,
+            String search) {
+        Range r = PosReportsService.parseRange(fromDate, toDate);
+        List<Object> params = new ArrayList<>(List.of(PosSaleApprovals.ON_BILL));
+        String where = PosReportsService.saleWhere(org(), r, Filters.of(null, null, null, search), params);
+        if (cashierId != null) {
+            where += " AND i.\"createdBy\" = ?";
+            params.add(cashierId);
+        }
+        if (registerId != null) {
+            where += " AND s.\"cashRegisterId\" = ?";
+            params.add(registerId);
+        }
+        List<Map<String, Object>> sales = SqlRows.list(jdbc.sql("SELECT i.id, i.\"invoiceNumber\","
+                + " i.status::text AS status, COALESCE(i.\"issueDate\", i.\"createdAt\") AS \"saleDate\","
+                + " i.\"totalAmount\", i.\"amountRefunded\", i.\"pricelistId\", l.name AS \"pricelistName\","
+                + " o.\"pricelistId\" IS NOT NULL AS chosen, p.name AS \"customerName\", i.\"createdBy\", a.record, "
+                + REGISTER + " FROM \"Invoice\" i"
+                + " LEFT JOIN \"Pricelist\" l ON l.id = i.\"pricelistId\" AND l.\"organizationId\" ="
+                + " i.\"organizationId\""
+                + " LEFT JOIN \"Order\" o ON o.id = i.\"orderId\" AND o.\"organizationId\" = i.\"organizationId\""
+                + " LEFT JOIN \"Partner\" p ON p.id = i.\"partnerId\" AND p.\"organizationId\" = i.\"organizationId\""
+                // only a list chosen by hand can have needed anybody
+                + " LEFT JOIN LATERAL (SELECT x.\"newValues\" AS record FROM \"AuditLog\" x"
+                + " WHERE o.\"pricelistId\" IS NOT NULL AND x.\"organizationId\" = i.\"organizationId\""
+                + " AND x.entity = 'Invoice' AND x.\"entityId\" = i.id AND x.\"newValues\"->>'kind' = ?"
+                + " ORDER BY x.\"createdAt\" DESC LIMIT 1) a ON true"
+                + " LEFT JOIN \"CashSession\" s ON s.id = i.\"cashSessionId\""
+                + " LEFT JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\""
+                + " WHERE i.\"pricelistId\" IS NOT NULL AND " + where
+                + " ORDER BY COALESCE(i.\"issueDate\", i.\"createdAt\") DESC, i.id").params(params));
+        Set<String> people = new LinkedHashSet<>();
+        for (Map<String, Object> s : sales) {
+            people.add((String) s.get("createdBy"));
+            people.add(PosSql.str(json(s.get("record")), "approvedById"));
+        }
+        Map<String, String> names = names(people);
+        Map<String, ListTotal> lists = new HashMap<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> s : sales) {
+            Map<String, Object> rec = json(s.get("record"));
+            boolean approved = Boolean.TRUE.equals(rec.get("approved"));
+            BigDecimal amount = PosSql.dec(s.get("totalAmount"));
+            BigDecimal refunded = PosSql.dec(s.get("amountRefunded"));
+            String name = (String) s.get("pricelistName");
+            lists.computeIfAbsent((String) s.get("pricelistId"), id -> new ListTotal(id, name))
+                    .add(amount, refunded, !rec.isEmpty() && !approved);
+            rows.add(Obj.of("invoiceId", s.get("id"), "invoiceNumber", s.get("invoiceNumber"),
+                    "saleDate", iso(s.get("saleDate")), "status", s.get("status"),
+                    "registerName", s.get("registerName"),
+                    "cashierName", names.get((String) s.get("createdBy")), "customerName", s.get("customerName"),
+                    "pricelistId", s.get("pricelistId"), "pricelistName", name,
+                    "chosen", s.get("chosen"), "amount", PosReportsService.fx(amount),
+                    "refunded", PosReportsService.fx(refunded), "net", PosReportsService.fx(amount.subtract(refunded)),
+                    "approval", rec.isEmpty() ? null : Obj.of("approved", approved, "approvedByName",
+                            names.get(PosSql.str(rec, "approvedById")), "source", rec.get("source"),
+                            "problem", rec.get("problem"))));
+        }
+        return Obj.of("lists", lists.values().stream().sorted(Comparator.comparing(ListTotal::net).reversed()
+                .thenComparing(l -> String.valueOf(l.name))).map(ListTotal::toMap).toList(), "rows", rows);
+    }
+
+    /** What was sold with one price list, and how many of these sales lack an approval that they needed. */
+    private static final class ListTotal {
+
+        private final String id;
+        private final String name;
+        private int sales;
+        private int unapproved;
+        private BigDecimal amount = BigDecimal.ZERO;
+        private BigDecimal refunded = BigDecimal.ZERO;
+
+        ListTotal(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+
+        void add(BigDecimal sold, BigDecimal back, boolean open) {
+            sales++;
+            unapproved += open ? 1 : 0;
+            amount = amount.add(sold);
+            refunded = refunded.add(back);
+        }
+
+        BigDecimal net() {
+            return amount.subtract(refunded);
+        }
+
+        Map<String, Object> toMap() {
+            return Obj.of("pricelistId", id, "pricelistName", name, "sales", sales, "amount",
+                    PosReportsService.fx(amount), "refunded", PosReportsService.fx(refunded), "net",
+                    PosReportsService.fx(net()), "unapproved", unapproved);
+        }
     }
 
     /**

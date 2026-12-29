@@ -223,6 +223,22 @@ public class PosInvoiceService {
         this.belowCost = belowCost;
     }
 
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: the price list a till sale was priced with (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
+    }
+
+    private PosSaleApprovals approvals;
+
+    /** ADR-S113: who approved a chosen price list (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setApprovals(PosSaleApprovals approvals) {
+        this.approvals = approvals;
+    }
+
     private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
 
     /** Accounting Wave D6 (setter, as above): the {@code pos_write_off} pair. */
@@ -472,17 +488,17 @@ public class PosInvoiceService {
     }
 
     /**
-     * R-series: the lines of a saved order that sell below cost, refused without a manager's approval and a reason
-     * before anything of the payment is written ({@link PosBelowCost#check}).
+     * R-series: the lines of a saved order that sell below cost or below the smallest margin, refused without a
+     * manager's approval and a reason before anything of the payment is written ({@link PosBelowCost#check}).
      */
     public void preflightBelowCost(Map<String, Object> order, List<Map<String, Object>> items, Map<String, Object> input) {
         if (!belowCost.active()) {
             return;
         }
         List<Map<String, Object>> live = items.stream().filter(i -> !Boolean.TRUE.equals(i.get("cancelled"))).toList();
+        Object partnerId = PosSql.truthy(input.get("partnerId")) ? input.get("partnerId") : order.get("partnerId");
         belowCost.check(live, serviceCharge.savedOrder(order, live, input).totals().prepared(),
-                input.get("cashSessionId") != null ? (String) input.get("cashSessionId")
-                        : (String) order.get("cashSessionId"), input);
+                PosBelowCost.Bill.of(order, partnerId, input.get("cashSessionId")), input);
     }
 
     /** The total the till showed must be the bill's: {@code due}, or {@code plain} = the same without cash rounding. */
@@ -493,7 +509,7 @@ public class PosInvoiceService {
         BigDecimal expected = dec(expectedTotal);
         BigDecimal eps = new BigDecimal("0.000001");
         if (due.subtract(expected).abs().compareTo(eps) > 0 && plain.subtract(expected).abs().compareTo(eps) > 0) {
-            throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
+            throw ApiException.badRequest(PosOrdersService.PRICE_CHANGED);
         }
     }
 
@@ -636,6 +652,9 @@ public class PosInvoiceService {
         return generateInvoice(orderId, dto, external, true);
     }
 
+    /** In the request of a settle for another customer than the sale was saved for: the list that made its prices. */
+    static final String PRICED_ON = "_pricedOn";
+
     /** In the request of a settle that read the order as not billed yet: it means to write the bill itself. */
     static final String NOT_BILLED_YET = "notBilledYet";
 
@@ -651,7 +670,7 @@ public class PosInvoiceService {
 
     private Map<String, Object> generateInvoice(String orderId, Map<String, Object> dtoIn, boolean external,
             boolean posSale) {
-        Map<String, Object> dto = dtoIn == null ? Map.of() : dtoIn;
+        Map<String, Object> dto = new LinkedHashMap<>(dtoIn == null ? Map.of() : dtoIn);
         String orgId = org();
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", orderId, orgId);
         if (order == null) {
@@ -723,20 +742,27 @@ public class PosInvoiceService {
             }
             fullLineInputs.add(l);
         }
+        // ADR-S113: whatever route bills it, a sale with a chosen price list needs its approval
+        PosSaleApprovals.Sale sale = approvals.sale(order, (String) order.get("partnerId"), items, dto);
+        approvals.attach(dto, sale, orderId);
+        String discountApprover = PricingPolicy.approver(dto, "discount");
         Map<String, Object> discountInput = new LinkedHashMap<>(dto);
         discountInput.put("transactionDiscountType", txDiscType);
         discountInput.put("transactionDiscountAmount", "fixed_amount".equals(txDiscType) ? txDiscValue : 0);
         discountInput.put("transactionDiscountPercent", "percentage".equals(txDiscType) ? txDiscValue : 0);
         discountInput.put("discountReason", discountReason);
-        pricing.assertAuthority(fullLineInputs, discountInput);
-        stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
+        pricing.assertAuthority(fullLineInputs, discountInput, sale);
         List<Map<String, Object>> lineInputs = PricingPolicy.discountedLines(fullLineInputs, discountInput);
         // R-series: whatever route a till sale takes, a line below cost is approved and reasoned here, and recorded with
         // the invoice below.
         PosBelowCost.Finding below = !posSale || !belowCost.active() ? PosBelowCost.Finding.NONE
                 : belowCost.check(items, builder.prepareLines(PosLines.lineInputs(lineInputs)).prepared(),
-                        order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
-                                : (String) dto.get("cashSessionId"), dto);
+                        PosBelowCost.Bill.of(order, order.get("partnerId"), dto.get("cashSessionId")), dto);
+        // ADR-S113: for the reports, which list this sale was priced with, chosen by hand or not. The back office can
+        // bill a parked till sale as well: then only a list that was chosen is known.
+        String pricelistId = !posSale ? (String) order.get("pricelistId")
+                : dto.containsKey(PRICED_ON) ? (String) dto.get(PRICED_ON)
+                : tillLists.inForce((String) order.get("pricelistId"), (String) order.get("partnerId"));
         // R-series (audit P2-21): the number's year is the organisation's local year (Kampala: 1 Jan 00:00–03:00 was
         // numbered with the previous year in UTC).
         int year = localYear(orgId);
@@ -775,6 +801,9 @@ public class PosInvoiceService {
                     + " AND status::text <> 'void'").params(orderId, orgId).query(Long.class).single() > 0) {
                 throw ApiException.badRequest("This order has a split in progress — settle each split bill instead.");
             }
+            approvals.claim(orderId, discountInput);
+            // with the bill, so that an order whose bill is refused does not count as approved
+            stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
             if (order.get("cashSessionId") == null && cashSessionId != null) {
                 db.update(Order.class, Obj.of("cashSessionId", cashSessionId), "id = ?", orderId);
             }
@@ -810,13 +839,14 @@ public class PosInvoiceService {
             Instant businessDate = OrgDates.tradingDate(issueDate, zone);
             Map<String, Object> inv = db.insert(Invoice.class, Obj.of("organizationId", orgId,
                     "invoiceNumber", invoiceNumber, "orderId", orderId, "partnerId", order.get("partnerId"),
+                    "pricelistId", pricelistId,
                     "branchId", dto.get("branchId") != null ? dto.get("branchId") : order.get("branchId"),
                     "cashSessionId", cashSessionId, "waiterId", order.get("waiterId"), "tableId", order.get("tableId"),
                     "issueDate", issueDate, "businessDate", businessDate.atOffset(ZoneOffset.UTC).toLocalDate(),
                     "subtotal", totals.subtotal(), "discountTotal", totals.discountTotal(), "discountType", txDiscType,
                     "discountValue", PosSql.decOf(txDiscValue), "discountSource", "manual", "discountReason", discountReason,
-                    "discountAppliedBy", user(), "discountApprovedBy", dto.get("overrideById"),
-                    "discountApprovedAt", dto.get("overrideById") != null ? PosDb.raw(NOW) : null,
+                    "discountAppliedBy", user(), "discountApprovedBy", discountApprover,
+                    "discountApprovedAt", discountApprover != null ? PosDb.raw(NOW) : null,
                     "taxAmount", totals.taxAmount(), "totalAmount", totals.total(), "amountResidual", totals.total(),
                     "status", "draft", "settlementStatus", "unsettled", "paymentMode", dto.get("paymentMode"),
                     "paymentTermId", dto.get("paymentTermId") != null ? dto.get("paymentTermId") : order.get("paymentTermId"),
@@ -826,6 +856,7 @@ public class PosInvoiceService {
                 flagClosedPeriod("pos.invoice", inv, occurredAt, issueDate);
             }
             belowCost.record(below, invId, invoiceNumber, orderId, cashSessionId);
+            approvals.record(sale, orderId, inv, discountInput);
             for (int i = 0; i < totals.prepared().size(); i++) {
                 PreparedLine p = totals.prepared().get(i);
                 boolean roundingLine = rounded.hasLine() && i == totals.prepared().size() - 1;
@@ -3081,7 +3112,7 @@ public class PosInvoiceService {
     }
 
     /** R-series: who approved the order's manual price changes (V766 {@code OrderItem.priceOverrideBy}). */
-    void stampPriceOverride(String orderId, Object approverId) {
+    private void stampPriceOverride(String orderId, Object approverId) {
         if (orderId == null || approverId == null) {
             return;
         }

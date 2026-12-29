@@ -65,8 +65,9 @@ public class PosReportsController {
     }
 
     /**
-     * R-series (Spring-only): the lines sold below cost with their reason and who approved them. Cost and loss are null
-     * for a caller who may not see costs ({@code inventory_valuation:read}).
+     * R-series (Spring-only): the lines sold below cost or below the smallest margin, with their reason and who
+     * approved them. Cost, loss and margin are null for a caller who may not see costs
+     * ({@code inventory_valuation:read}).
      */
     @GetMapping("/below-cost-sales")
     @RequirePermissions(Permissions.POS__REPORTS)
@@ -74,6 +75,18 @@ public class PosReportsController {
             @RequestParam(required = false) String toDate, @RequestParam(required = false) String cashierId,
             @RequestParam(required = false) String search) {
         return controls.belowCostSales(fromDate, toDate, opt(cashierId), opt(search));
+    }
+
+    /**
+     * ADR-S113 (Spring-only): the sales priced with a price list, with who approved the list and whether the server
+     * checked that or only the till says so; {@code lists} adds them up by list.
+     */
+    @GetMapping("/price-list-sales")
+    @RequirePermissions(Permissions.POS__REPORTS)
+    public Map<String, Object> priceListSales(@RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate, @RequestParam(required = false) String cashierId,
+            @RequestParam(required = false) String registerId, @RequestParam(required = false) String search) {
+        return controls.priceListSales(fromDate, toDate, opt(cashierId), opt(registerId), opt(search));
     }
 
     /** R-series (Spring-only): who handed which till over to whom, with what cash, and who approved it. */

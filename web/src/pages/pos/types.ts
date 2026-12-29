@@ -38,6 +38,9 @@ export interface Product {
   isCombo?: boolean;
   /** Component summary shown under a combo card, e.g. "Croissant + Latte". */
   comboSummary?: string;
+  /** ADR-S113: what one costs on the price list the sale is made with, and the name of that list; only when it is on it. */
+  listPrice?: number;
+  listName?: string;
 }
 
 export interface Customer {
@@ -90,7 +93,7 @@ export interface CashSession {
   bankedAmount?: string | null;
   bankName?: string | null;
   notes?: string | null;
-  cashRegister?: { id: string; code: string; name: string };
+  cashRegister?: { id: string; code: string; name: string; branchId?: string | null };
 }
 
 export interface CashRegister {
@@ -336,6 +339,8 @@ export interface TillProfitFigures {
   estimatedLines: number;
 }
 export type TillProfitGroup = Omit<TillProfitFigures, 'expenses' | 'netProfit' | 'netMarginPercent'>;
+/** By the price list of the sale (ADR-S113). Without one: older sales, sales without a list, goods brought back without a receipt. */
+export type TillProfitList = TillProfitGroup & { pricelistId: string | null; name: string | null };
 export interface TillProfitAccount { accountId: string; code: string; name: string; amount: string }
 
 export interface TillProfitReport {
@@ -345,6 +350,7 @@ export interface TillProfitReport {
   /** Of the whole company, from the ledger. `stockGains`: stock taken over or found, which is not counted as profit. */
   expenses: { accounts: TillProfitAccount[]; total: string; otherIncome: TillProfitAccount[]; otherIncomeTotal: string; stockGains: string } | null;
   periods: Array<TillProfitFigures & { periodKey: string }>;
+  priceLists?: TillProfitList[];
   categories: Array<TillProfitGroup & { categoryId: string | null; name: string | null }>;
   items: Array<TillProfitGroup & { itemId: string; name: string | null; categoryName: string | null }>;
   /** Items in all; the list holds the most profitable ones. */
@@ -469,7 +475,7 @@ export interface CashierShiftSummaryRow {
   difference: string | null;
 }
 
-/** A line sold below cost, with the reason and who approved it. */
+/** A line sold below cost or below the smallest margin, with the reason and who approved it. */
 export interface BelowCostRow {
   invoiceId: string;
   invoiceNumber: string;
@@ -483,13 +489,51 @@ export interface BelowCostRow {
   net: string;
   /** Null for who may not see what items cost. */
   cost: string | null;
+  /** Also null for a line that only left too little. */
   loss: string | null;
+  /** It sold above its cost, but for less than the smallest margin (percent of the price; null as the cost is). */
+  belowMargin?: boolean;
+  minMarginPercent?: number | null;
   reason: string | null;
   approved: boolean;
   approvedByName: string | null;
   /** What was missing on a sale a till had already made offline. */
   problem?: string | null;
 }
+
+/** What was sold with one price list, with tax. `unapproved`: sales that needed a manager and have no approval that counts. */
+export interface PriceListTotal {
+  pricelistId: string; pricelistName: string | null; sales: number;
+  amount: string; refunded: string; net: string; unapproved: number;
+}
+
+/** A sale made with a price list (ADR-S113). */
+export interface PriceListSaleRow {
+  invoiceId: string;
+  invoiceNumber: string;
+  saleDate: string | null;
+  status: string;
+  registerName: string | null;
+  cashierName: string | null;
+  customerName: string | null;
+  pricelistId: string;
+  pricelistName: string | null;
+  /** Chosen by hand; otherwise it is the list this customer's sales have by themselves. */
+  chosen: boolean;
+  amount: string;
+  refunded: string;
+  net: string;
+  /** Null: nobody had to approve it. */
+  approval: {
+    approved: boolean;
+    approvedByName: string | null;
+    /** Who checked it: the server itself, or only the till, which had no connection. */
+    source: 'server_checked' | 'till_reported' | null;
+    problem: string | null;
+  } | null;
+}
+
+export interface PriceListSalesReport { lists: PriceListTotal[]; rows: PriceListSaleRow[] }
 
 /** A shift handed over in the middle of the day. */
 export interface ShiftHandoverRow {

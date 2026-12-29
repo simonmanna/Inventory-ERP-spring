@@ -113,6 +113,9 @@ interface Props {
   shortOf?: Map<string, number>;
   /** Pay was pressed and the till waits for the server's price: the button says so and takes no second press. */
   payPending?: boolean;
+  /** Retail (ADR-S113): the price list of the sale at the end of the head, and what it still asks for under it. */
+  priceLists?: React.ReactNode;
+  priceListNote?: React.ReactNode;
 }
 
 // Use the organization currency like every sibling POS component — OrderPanel
@@ -171,6 +174,8 @@ export const OrderPanel: React.FC<Props> = ({
   payPending = false,
   shortOf,
   lookingUp,
+  priceLists,
+  priceListNote,
 }) => {
   const setCourse = useCartStore((s) => s.setCourse);
   const lines = useCartStore((s) => s.lines);
@@ -363,16 +368,16 @@ export const OrderPanel: React.FC<Props> = ({
   return (
     <div className="pos-order-pro">
       {/* Header */}
-      <div className="pos-order-head">
+      <div className={'pos-order-head' + (priceLists ? ' with-lists' : '')}>
         <div className="flex items-center gap-2 min-w-0">
           <div className="pos-ord-num shrink-0">
             {empty ? tx('No items') : itemCount === 1 ? tx('1 item') : tx('{{n}} items', { n: itemCount })}
           </div>
         </div>
         {customerName ? (
-          <div className="pos-ord-customer ml-2 cursor-pointer" onClick={onCustomerProfile} title={tx('View customer profile')}>
-            <User className="h-3 w-3" />
-            {customerName}
+          <div className={'pos-ord-customer ml-2 cursor-pointer' + (priceLists ? ' min-w-0' : '')} onClick={onCustomerProfile} title={tx('View customer profile')}>
+            <User className="h-3 w-3 shrink-0" />
+            {priceLists ? <span className="truncate">{customerName}</span> : customerName}
           </div>
         ) : null}
         {lookingUp ? (
@@ -381,6 +386,7 @@ export const OrderPanel: React.FC<Props> = ({
             <span className="truncate">{tx('Looking up {{code}}…', { code: lookingUp })}</span>
           </div>
         ) : null}
+        {priceLists}
         {/* A shop sells over the counter: only a café or restaurant chooses the order type. */}
         {hideCafeFeatures ? null : <div className="pos-ord-actions">
           <div className="mr-1 pr-1.5 flex items-center">
@@ -397,6 +403,7 @@ export const OrderPanel: React.FC<Props> = ({
             </select>
           </div>
         </div>}
+        {priceListNote}
       </div>
 
       {/* Lines list — tap to select; numpad edits the selected line. */}

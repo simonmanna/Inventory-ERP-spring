@@ -162,6 +162,11 @@ export const RetailSettingsCard: React.FC<{
             <h3 className="text-sm font-semibold">{tx('Prices')}</h3>
             <Check checked={f.belowCostRequiresApproval} onChange={(v) => set({ belowCostRequiresApproval: v })}
               label={tx('Selling below cost needs a manager PIN and a reason')} />
+            <Check checked={f.minimumMarginRequiresApproval} onChange={(v) => set({ minimumMarginRequiresApproval: v })}
+              label={tx('Selling below the smallest margin needs a manager PIN and a reason')} />
+            <p className="ps-7 text-xs text-slate-500">
+              {tx('You set the smallest margin under Sales → Margin Floors: for everything, for a category or for one product.')}
+            </p>
             <p className="ps-7 text-xs text-slate-500">
               {tx('Judged for each item after every discount. The sales are listed under POS Reports → Sales Below Cost.')}
             </p>

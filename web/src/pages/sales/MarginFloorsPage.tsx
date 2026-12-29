@@ -31,7 +31,8 @@ export function MarginFloorsPage() {
   const err = (e: unknown) => toast.error(apiErrorMessage(e, tx('Could not save')));
   return (
     <div className="space-y-4">
-      <ListPageHeader icon={Percent} title={tx('Margin floors')} description={tx('Quotations and orders priced below the minimum margin go to approval.')}
+      <ListPageHeader icon={Percent} title={tx('Margin floors')}
+        description={`${tx('Quotations and orders priced below the minimum margin go to approval.')} ${tx('A sale at a till asks for a manager when the till settings say so.')}`}
         actions={canManage && <Button onClick={() => setEdit(blank())}><AddIcon className="mr-1 h-4 w-4" />{tx('New floor')}</Button>} />
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full min-w-[640px] text-sm">

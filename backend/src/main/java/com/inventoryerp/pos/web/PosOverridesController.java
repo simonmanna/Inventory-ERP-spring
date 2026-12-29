@@ -36,8 +36,10 @@ public class PosOverridesController {
             String password,
             @NotNull(message = "must be one of the following values: discount, void, manual_refund")
             // R-series (docs/spec/pos-retail.md): price_change, the retail till's manual price approval; no_sale and
-            // cash_out, opening the drawer without a sale and taking cash out of it; below_cost, selling for less than cost
-            @OneOf({"discount", "price_change", "below_cost", "void", "manual_refund", "no_sale", "cash_out"})
+            // cash_out, opening the drawer without a sale and taking cash out of it; below_cost, selling for less than
+            // cost; price_list, a price list chosen at the till (ADR-S113)
+            @OneOf({"discount", "price_change", "below_cost", "price_list", "void", "manual_refund", "no_sale",
+                    "cash_out"})
             String overrideKind) {}
 
     private final PosOverridesService svc;

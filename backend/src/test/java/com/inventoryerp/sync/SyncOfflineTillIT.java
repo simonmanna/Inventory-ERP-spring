@@ -115,7 +115,8 @@ class SyncOfflineTillIT extends ApiTestSupport {
         }
         for (var l : examples.get("lists").properties()) {
             Map<String, Object> body = new LinkedHashMap<>(Map.of("code", "OT-" + sfx(), "name", l.getKey(), "isDefault",
-                    l.getValue().path("isDefault").asBoolean(false)));
+                    l.getValue().path("isDefault").asBoolean(false), "tillSelectable",
+                    l.getValue().path("offered").asBoolean(false)));
             if (l.getValue().has("base")) {
                 body.put("basePricelistId", ids.get("list:" + l.getValue().get("base").asString()));
             }
@@ -133,6 +134,15 @@ class SyncOfflineTillIT extends ApiTestSupport {
                         Map.of("partnerIds", List.of(ids.get("customer:" + c.getKey()))));
             }
         }
+        for (var c : examples.get("categories").properties()) {
+            String category = UUID.randomUUID().toString();
+            jdbc.sql("INSERT INTO \"PartnerCategory\" (id, \"organizationId\", name, \"updatedAt\")"
+                    + " VALUES (?, ?, ?, now())").params(category, demoOrg, "Shops " + sfx()).update();
+            ok(200, "POST", "/sales/pricelists/" + ids.get("list:" + c.getValue().asString()) + "/assign",
+                    Map.of("partnerCategoryIds", List.of(category)));
+            jdbc.sql("UPDATE \"Partner\" SET \"categoryId\" = ? WHERE id = ?").params(category,
+                    ids.get("customer:" + c.getKey())).update();
+        }
         for (JsonNode c : examples.get("cases")) {
             Map<String, Object> line = new LinkedHashMap<>(Map.of("productId", ids.get(c.get("product").asString()),
                     "description", "x", "quantity", c.get("quantity").asInt(), "unitPrice", 0));
@@ -143,11 +153,26 @@ class SyncOfflineTillIT extends ApiTestSupport {
             if (c.has("customer")) {
                 body.put("partnerId", ids.get("customer:" + c.get("customer").asString()));
             }
+            if (c.has("chosen")) {
+                body.put("pricelistId", ids.get("list:" + c.get("chosen").asString()));
+            }
             Res quote = as("POST", "/pos/orders/quote", body);
             assertThat(quote.status()).as(quote.raw().body()).isLessThan(300);
             assertThat(quote.body().get("baseLines").get(0).get("unitPrice").decimalValue()).as(c.get("name").asString())
                     .isEqualByComparingTo(c.get("price").decimalValue());
         }
+
+        // a till cannot tell where the goods go, so it never hears of a price for one zone
+        Res pull = call("GET", "/sync/pull?scopes=priceLists", null, Map.of("X-Device-Token", token));
+        assertThat(pull.status()).as(pull.raw().body()).isEqualTo(200);
+        List<BigDecimal> wholesale = new ArrayList<>();
+        for (JsonNode l : pull.body().get("data").get("priceLists")) {
+            if (ids.get("list:wholesale").equals(l.get("id").asString())) {
+                l.get("items").forEach(i -> wholesale.add(i.get("value").decimalValue()));
+            }
+        }
+        assertThat(wholesale).anyMatch(v -> v.compareTo(new BigDecimal("850")) == 0)
+                .noneMatch(v -> v.compareTo(new BigDecimal("4")) == 0);
     }
 
     @Test
@@ -245,6 +270,9 @@ class SyncOfflineTillIT extends ApiTestSupport {
         }
         if (i.has("customer")) {
             r.put("partnerId", ids.get("customer:" + i.get("customer").asString()));
+        }
+        if (i.has("zone")) {
+            r.put("siteZone", i.get("zone").asString());
         }
         for (String k : List.of("minQuantity", "priority")) {
             if (i.has(k)) {

@@ -22,6 +22,12 @@ describe('the open shift a till keeps for a restart without a connection', () =>
     expect(keptShift('org', 'u1', 'r1', HOUR)).toMatchObject({ id: 's1', status: 'open', kept: true, cashRegister: { name: 'Till 1' } });
     expect(JSON.stringify([...store.values()])).not.toMatch(/900000|5000|defaultAccountId/);
   });
+  it('knows the branch of its register, which decides what price lists the till offers', () => {
+    keepShift('org', 'u1', { ...shift, cashRegister: { ...shift.cashRegister, branchId: 'north' } }, 0);
+    expect(keptShift('org', 'u1', 'r1', HOUR)?.cashRegister).toEqual({ id: 'r1', code: 'TILL1', name: 'Till 1', branchId: 'north' });
+    keepShift('org', 'u1', shift, 0);
+    expect(keptShift('org', 'u1', 'r1', HOUR)?.cashRegister?.branchId).toBeNull();
+  });
   it('is nobody else’s, and no other till’s', () => {
     keepShift('org', 'u1', shift, 0);
     expect(keptShift('org', 'u2', 'r1', HOUR)).toBeNull();

@@ -5,7 +5,7 @@ import DeviceSyncBadge from './DeviceSyncBadge';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PosLogoffButton } from './PosLogoffButton';
 import { useSaleQuote } from '@/features/pos/use-sale-quote';
-import { approvalAsked, approvalsNeeded, belowCostRow, givenReason, namedIn } from '@/features/pos/sale-approval';
+import { approvalAsked, approvalsNeeded, givenReason, lowLines, lowPrice, lowPriceRow, lowPriceTitle, namedIn } from '@/features/pos/sale-approval';
 import { cartLinePayload, cartSignature, draftPricing, draftRestore, serverLineToCart } from '@/features/pos/cart-payload';
 import { useAuthStore } from '@/stores/auth.store';
 /**
@@ -138,7 +138,7 @@ import { PageLoading } from '@/components/page-loading';
 const fmt = (n: number | string) => `${useAuthStore.getState().organization?.currencyCode ?? ''} ${Number(n || 0).toLocaleString()}`;
 
 /** What the approval window says besides the kind of approval. */
-type OverrideMore = Pick<React.ComponentProps<typeof OverrideDialog>, 'title' | 'details' | 'alsoKinds' | 'initialReason'>;
+type OverrideMore = Pick<React.ComponentProps<typeof OverrideDialog>, 'title' | 'details' | 'low' | 'alsoKinds' | 'initialReason'>;
 
 /** Stable signature of an order's line-set — used to detect cart⇄server drift
  * so auto-save only fires on a real change (and never loops with the loader). */
@@ -1360,18 +1360,21 @@ const TerminalPage: React.FC = () => {
   };
 
   /**
-   * A manager's approval, with the reason, to sell what the server says is below cost. The same answer covers a discount
-   * over the limit, so nobody types a PIN twice. `named`: the items the server named, when the quote did not.
+   * A manager's approval, with the reason, to sell what the server says is below cost or below the smallest margin. The
+   * same answer covers a discount over the limit, so nobody types a PIN twice. `refusal`: what the server said to the
+   * payment, which names the items when the quote did not.
    */
-  const askBelowCost = useCallback((named = '') => {
+  const askLowPrice = useCallback((refusal = '') => {
     const authority = saleQuote.data?.authority;
-    const below = authority?.belowCostLines ?? [];
-    const rows = lines.filter((_, i) => below.includes(i)).map((l) => belowCostRow(l, billPriced, fmt));
+    const below = lowLines(authority);
+    const rows = lines.flatMap((l, i) => (below.has(i) ? [lowPriceRow(l, billPriced, fmt, below.get(i))] : []));
+    const named = namedIn(refusal);
+    const low = lowPrice(authority, refusal);
     return requestOverride('below_cost', {
-      title: tx('Manager approval: selling below cost'),
+      title: lowPriceTitle(low), low,
       details: rows.length ? rows : named ? [named] : undefined,
       alsoKinds: approvalsNeeded({ lines, authority, mayChangePrice: true }).filter((k) => k !== 'below_cost'),
-      initialReason: givenReason(lines, below, transactionDiscountReason),
+      initialReason: givenReason(lines, [...below.keys()], transactionDiscountReason),
     });
   }, [saleQuote.data, lines, billPriced, transactionDiscountReason, requestOverride]);
 
@@ -1722,16 +1725,16 @@ const TerminalPage: React.FC = () => {
       return true;
     }
     const asked = approvalAsked(msg);
-    const belowCost = asked === 'below_cost' || (!!asked && !!saleQuote.data?.authority?.belowCostLines?.length);
+    const tooLow = asked === 'below_cost' || (!!asked && lowLines(saleQuote.data?.authority).size > 0);
     // An approval given for the discount says nothing about a line below cost: that one needs its reason too.
-    if (asked && (!input.overrideById || (belowCost && !input.belowCostReason))) {
-      const result = belowCost ? await askBelowCost(asked === 'below_cost' ? namedIn(msg) : '') : await requestOverride(asked);
+    if (asked && (!input.overrideById || (tooLow && !input.belowCostReason))) {
+      const result = tooLow ? await askLowPrice(asked === 'below_cost' ? msg : '') : await requestOverride(asked);
       if (!result) return false;
       await retry({ ...input, overrideById: result.managerId, overridePin: result.pin, belowCostReason: result.reason });
       return true;
     }
     return false;
-  }, [requestDiscountReason, requestOverride, askBelowCost, saleQuote.data]);
+  }, [requestDiscountReason, requestOverride, askLowPrice, saleQuote.data]);
 
   /* A settle that was sent and got no answer (`keptOnDevice`) is already safe:
    * `submitSaleOperation` wrote the operation envelope to IndexedDB BEFORE the
@@ -2700,7 +2703,7 @@ const TerminalPage: React.FC = () => {
         total={total}
         effectiveDiscountPercent={Math.max(transactionDiscountPercent, ...lines.map((l) => l.discountPercent))}
         storeCreditBalance={storeCredit?.balance ?? 0}
-        onRequestOverride={(kind) => (saleQuote.data?.authority?.belowCostLines?.length ? askBelowCost() : requestOverride(kind))}
+        onRequestOverride={(kind) => (lowLines(saleQuote.data?.authority).size > 0 ? askLowPrice() : requestOverride(kind))}
         onClose={() => { setShowPayment(false); setIsTabSettle(false); }}
         onSettle={onSettle}
         creditEnabled={!!customer?.id}

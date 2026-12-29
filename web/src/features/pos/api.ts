@@ -1,7 +1,7 @@
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { offlineRead, variantsFromScopes } from './offline-reads';
+import { customerListsFromScopes, offlineRead, tillListsFromScopes, variantsFromScopes, type TillPlace } from './offline-reads';
 import { fetchAllPages } from './paging';
 import { submitSaleOperation } from '@/features/pos/offline-queue';
 /**
@@ -21,6 +21,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useCartStore } from './cart.store';
 import type { RefundPolicy } from './till-currency-api';
+import type { AutomaticLists, TillPriceList } from './till-price-lists';
 import type {
   CartLine,
   CheckoutResult,
@@ -131,6 +132,39 @@ export function useTillVariantOptions(productId: string | undefined, enabled = t
     queryFn: () => offlineRead(`pos-till-variants:${productId}`,
       async () => (await api.get<TillVariantOption[]>('/pos/catalog/variants', { params: { productId } })).data ?? [],
       (engine) => variantsFromScopes<TillVariantOption[]>(engine, productId!)),
+  });
+}
+
+/**
+ * ADR-S113: the price lists a cashier may choose from at the till of this shift, with the rules the tiles show their
+ * prices by (`GET /pos/catalog/price-lists`, `pos:read`). Empty when there is nothing to choose. Read again now and then:
+ * a till is not loaded anew when the office offers another list. Without a connection they come from what the till has
+ * synced, for its `place`.
+ */
+export function useTillPriceLists(cashSessionId: string | undefined, enabled: boolean, place: TillPlace) {
+  return useQuery({
+    queryKey: ['pos-till-price-lists', cashSessionId],
+    enabled: enabled && !!cashSessionId,
+    networkMode: 'always',
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+    // Kept on the device by register, not by shift: there would be one more copy of every list with each shift.
+    queryFn: () => offlineRead(`pos-till-price-lists:${place.registerId ?? ''}`, async () =>
+      (await api.get<TillPriceList[]>('/pos/catalog/price-lists', { params: { cashSessionId } })).data ?? [],
+      (engine) => tillListsFromScopes(engine, place)),
+  });
+}
+
+/** ADR-S113: the price lists a customer has without anybody choosing one (`GET /pos/customers/:id/price-list`). */
+export function useCustomerPriceLists(partnerId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['pos-customer-price-lists', partnerId],
+    enabled: enabled && !!partnerId,
+    networkMode: 'always',
+    staleTime: 60_000,
+    queryFn: () => offlineRead(`pos-customer-price-lists:${partnerId}`, async () =>
+      (await api.get<AutomaticLists>(`/pos/customers/${partnerId}/price-list`)).data,
+      (engine) => customerListsFromScopes(engine, partnerId!)),
   });
 }
 
@@ -336,6 +370,8 @@ export interface RetailSettings {
   noSaleRequiresApproval?: boolean;
   /** A line below what it costs needs a manager's approval and a reason; the sale keeps both. */
   belowCostRequiresApproval?: boolean;
+  /** So does a line that earns less than the smallest margin set for it (Sales → Margin Floors). */
+  minimumMarginRequiresApproval?: boolean;
   autoPrintReceipt?: boolean;
   taxExemptCustomers?: boolean;
   /** Returns without a receipt: off | refunded to store credit only | cash or store credit. */

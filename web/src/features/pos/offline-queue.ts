@@ -318,7 +318,8 @@ const paying = new Set<string>();
 /** Whether somebody in this window waits for the answer to this payment, and finishes the sale with it. */
 export const isBeingPaid = (key: string): boolean => paying.has(key);
 
-async function keepAndSend(endpoint: string, input: any, key: string) {
+async function keepAndSend(endpoint: string, body: any, key: string) {
+  const { _approvedKind: approvedKind, ...input } = body; // for the manager's PIN below, no part of the payment
   const completed = await completedOperation(key, endpoint);
   if (completed) return completed.response;
   const identity = operationIdentity();
@@ -336,7 +337,7 @@ async function keepAndSend(endpoint: string, input: any, key: string) {
     // The grant is bound to WHAT it authorises; the server rejects it on any
     // other kind of operation, so a refund approval can never settle a discount.
     const overrideKind = /\/refund$/.test(endpoint) ? 'manual_refund' : /\/write-off$/.test(endpoint) ? 'write_off'
-      : payload.belowCostReason ? 'below_cost' : 'discount';
+      : approvedKind ?? (payload.belowCostReason ? 'below_cost' : 'discount');
     const approved = await api.post('/pos/operation-approval', { managerId: payload.overrideById, pin: payload.overridePin, operationKey: key, endpoint, payload, overrideKind })
       .catch((e) => { throw e?.response ? e : refusedHere(tx('This needs a connection: a manager PIN cannot be checked offline.')); });
     payload.approvalToken = approved.data.approvalToken;
@@ -407,7 +408,7 @@ export async function submitEntitySaleOperation(endpoint: string, body: any, own
   if (own !== undefined && own !== localStorage.getItem(slot) && await unansweredEntityOperation(endpoint)) throw refusedHere(earlierPaymentWaits());
   const earlier = own ?? localStorage.getItem(slot), key = earlier ?? newKey();
   const sent = earlier ? await idbGet<QueuedSale>(earlier, COMPLETED_STORE) : undefined;
-  if (sent && Object.keys(body).some((k) => JSON.stringify(sent.payload[k]) !== JSON.stringify(body[k]))) {
+  if (sent && Object.keys(body).some((k) => k !== '_approvedKind' && JSON.stringify(sent.payload[k]) !== JSON.stringify(body[k]))) {
     localStorage.removeItem(slot);
     throw refusedHere(tx('The payment before this one has been saved in the meantime. Look at what is still owed, then take the next one.'));
   }

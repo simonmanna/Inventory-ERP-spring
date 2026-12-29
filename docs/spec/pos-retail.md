@@ -19,6 +19,7 @@ except where noted. Partial `retail` patches merge into the stored object (like 
   "refundToStoreCredit": true,       // the refund dialog may refund to store credit (exchange flow)
   "noSaleRequiresApproval": false,   // a "no sale" drawer opening needs a manager PIN
   "belowCostRequiresApproval": false, // a line below what it costs needs a manager PIN and a reason
+  "minimumMarginRequiresApproval": false, // and so does a line that earns less than the smallest margin (margin floors)
   "autoPrintReceipt": false,         // print the receipt as soon as a sale settles
   "taxExemptCustomers": true,        // a customer flagged taxExempt buys without output tax
   "noReceiptReturns": "store_credit" // off | store_credit (refund as store credit only) | any (cash or store credit)
@@ -149,7 +150,129 @@ keeps both. Off by default: a company that does not switch it on sells as before
 - **`GET /pos/reports/below-cost-sales`** (`pos:reports`; `fromDate`, `toDate`, `cashierId`, `search`): one row per line.
   `cost` and `loss` are null without `inventory_valuation:read`. On screen: POS Reports → *Sales Below Cost*.
 
-The back office has a rule of its own for quotations and orders (the margin floor); this one is about the tills.
+A line above its cost can still earn too little: see the next section.
+
+## Selling below the smallest margin (ADR-S113; needs `retail.minimumMarginRequiresApproval`)
+The company sets its smallest margin under Sales → *Margin Floors* (`/sales/margin-floors`), where quotations and orders
+of the back office have had it all along. With this switch the tills keep to it too: a line that earns less needs a
+manager's approval and a reason. Off by default, whether the company has margin floors or not.
+
+- **What is judged** is what "Selling below cost" judges, with the same cost and the same allowance for rounding: each
+  line after its quantity price, its discount and its share of the sale's discount, without tax, in the company's own
+  currency. The margin is a percent of that price: goods that cost 9,000 need 10,000 for a margin of 10 %.
+- **Which margin**: the floor of the product, else of its category, else the one for everything; among these the one for
+  the customer's category and for the branch of the till's shift first. A menu item and a combo have only the one for
+  everything. Without a floor a line passes.
+- **The approval is the one for below cost**: kind `below_cost`, `belowCostReason`, one PIN for everything the sale needs.
+  A manager who sells is asked too, because the reason is needed.
+- **A line below its cost is always called that.** With this switch alone it is asked for when a floor covers it.
+- **Refusals**: 403 "Selling below cost or below the smallest margin requires manager approval and PIN: {items}", then
+  400 "A reason for selling below cost or below the smallest margin is required: {items}". They hold the words of the
+  refusal below cost on purpose, so that a page loaded before this version asks the right question.
+- **The quote** names the lines in `authority.belowMarginLines` (numbers from 0, only when there are any); a line is in
+  this list or in `belowCostLines`, never in both. The margin is not in the answer, for it would tell what the goods cost.
+- **The record** has kind `below_margin_sale` when no line of the sale is below its cost; such a line carries
+  `minMarginPercent` and no `loss`.
+- **The report** `GET /pos/reports/below-cost-sales` lists both: `belowMargin` true, `loss` null and `minMarginPercent`
+  for a line that only earned too little (null without `inventory_valuation:read`, like the cost).
+- **Without a connection** the till cannot check it: costs are never sent to a till. The sale is kept, and recorded and
+  listed as not approved.
+
+## Price lists (ADR-S113; needs the capability `pricelists`)
+The cashier chooses the price list of a sale on the retail till. How the rules came about is in
+[ADR-S113](../adr/ADR-S113-till-price-lists.md). Answers only gain keys, and prices are those of before until somebody
+chooses a list. A client that sends none (the Android till, the café till, an old page) goes on working; what holds for
+it as well is under "Without a chosen list".
+
+- **Which lists a till offers**: the default list and every one ticked *Offer at the till* under Sales → Pricelists
+  (`Pricelist.tillSelectable`, `sales:pricing:manage`). It must be active, valid that day, in the company's currency,
+  not made for one customer site, and of the branch of the till's shift when it has a branch. A site list cannot be
+  ticked: 400 "A site pricelist cannot be offered at the till".
+- **`GET /pos/catalog/price-lists?cashSessionId=`** (`pos:read`): `[{id, code, name, isDefault, offered,
+  basePricelistId, validFrom, validTo, items}]`, the default list first; `[]` when there is nothing to choose. `offered:
+  false` is a list that is only there because the percentages of another one are taken from it. `items` are the rules,
+  for the prices on the tiles; a rule worked out from the cost has `value: null`.
+- **`GET /pos/customers/{partnerId}/price-list`** (`pos:read`): `{id, name, ids}`, the list of this customer's sales
+  when nobody chooses one, and all those a cashier may choose for them without a manager.
+- **`pricelistId`** on `POST /pos/orders/quote`, `POST /pos/orders`, `PUT /pos/orders/{id}/items` and `POST
+  /pos/checkout`: a list chosen by hand. On a saved order `null` goes back to the usual prices, and left out leaves the
+  choice as it is. A payment of a saved order takes the list of the order. Refused before anything is priced: 400 "This
+  price list cannot be used at this till. Choose another price list.", 403 "Price lists are turned off for this till".
+- **Prices**: the chosen list stands in front of every other one, and the customer's own list does not count for that
+  sale. Agreements, prices of one customer and promotions stay ahead where the company has them ahead. A product that is
+  not on the list has the price of the default list, else the catalogue price. **A price typed by hand stays** when the
+  list changes.
+- **The quote** says `priceList {id, name, chosen, needsApproval, automaticId}`: the list in force, and the one the sale
+  would have without a choice.
+- **Saved orders** say `pricelistId`, `pricelistName` (null: nobody chose one) in the list of open orders and on resume;
+  resume adds `saleApproval {managerId, managerName, kinds, reason, approvedAt}` when an approval stands for the order
+  as it is.
+
+**Who approves.** A list the customer has anyway (their own, the one of their category, the default one) needs nobody.
+Any other one needs `pos:price_override` at the till, or a manager with that right and `pos:override`: approval kind
+`price_list`, with the bill's `overrideById` + `overridePin` like the other kinds. 403 "This price list requires manager
+approval and PIN". The walk-in customer has no list of their own. The rule holds wherever a bill is made, and the
+customer that counts is the one on the bill.
+
+**`POST /pos/orders/{id}/approval`** (`pos:checkout`, 201, 10 a minute): keeps an approval with a saved order that has a
+chosen list. Body `{managerId?, pin?, kinds, reason?, expectedVersion}`; without `managerId` whoever is signed in
+approves, who then holds every right it takes. `kinds`: `price_list`, `price_change`, `discount`, `below_cost`. The
+answer is the `saleApproval` of above. It stands for exactly this list, customer, lines, prices and discounts, so an
+unchanged order is paid later, also by a colleague, without a second PIN; any change ends it, and so does a manager who
+leaves or loses the right. A note, a serial number or a reason is not a change. Errors: 400 "Only a sale with a chosen
+price list keeps its approval", "Say what is approved on this sale", "The manager's PIN is required", "The order is
+empty", "A reason for selling below cost or below the smallest margin is required"; 403 "This sale requires manager
+approval and PIN"; 409 "Order was modified by someone else. Reload and retry."
+
+**One approval pays for one sale.** A checkout that takes the place of the order (`replacesOrderId`) brings the approval
+along, once. After that a payment asks for a PIN again; one that is made at the same moment gets 403 "The manager
+approval of this sale was used for another one. Ask for it again."
+
+**At the payment** of an order with a chosen list the lines are priced again: 400 "The price has changed. Review the
+refreshed quote before taking payment." So are the orders a table was split into (`POST /pos/tables/{id}/split-bill`)
+and the one that items were moved to. A split bill (`/pos/split-bills`) keeps the prices of the order it is taken from,
+and needs an approval of its own. A list that is not offered at the till any more is refused like any other, 400 or 403
+as above; the till then goes back to the usual prices and shows the new total.
+
+**Without a chosen list** these hold too, the first two where the capability `pricelists` is on:
+- An order priced for a registered customer that somebody else pays (the payment names another `partnerId`) is priced
+  again for the one who pays. It is billed as saved when that is no less than they pay today, else 400 as above.
+- Items move only to an order they are priced right for. 409 "These two orders are priced with different price lists.
+  Choose the same price list for both first." when the lists in force differ; 409 "These items have prices of another
+  customer. Choose the same customer for both orders first." when the customer of the other order would pay more for
+  them. This goes for merging tables and orders, moving items, and splitting a table for another customer.
+- A price typed by hand stays one on a split bill and on a moved line: its payment asks for `price_change`.
+- Lines are saved with the prices of the customer and the list the order has at that moment. When another till changed
+  either in between: 409 "Order was modified by someone else. Reload and retry."
+
+**On the till** the lists are buttons at the head of the sale, a drop-down when there are more than three, and stand
+above the products on a phone. Picking a customer brings their list along; after the sale the till is back on the usual
+one. Tiles and sizes show the prices of the list; where only the server can work a price out (from the cost, or by a
+rule for a category of customers), a tile shows the shelf price. That a PIN will be asked is said as soon as the list is
+chosen, and it is asked once, on the way to the payment, for everything the sale needs. The till reads the lists again
+every five minutes. A sale whose list is not offered any more, parked or not, goes back to the usual prices, with a
+message.
+
+**Without a connection** a registered till prices the list itself and checks the PIN against the staff it holds. The PIN
+is neither kept nor sent. The sale carries what was approved (`tillApproval`, [sync.md](sync.md), "Price lists at the
+till"), and the server keeps that as the till's word (`till_reported`), never as an approval it checked. Changed prices
+and discounts above the limit are asked for in the same way. A browser that is not registered cannot sell on a list that
+needs a manager. Prices worked out from the cost, promotions and rules for one customer category stay the server's. When
+the connection goes while the payment window is open, the same questions are asked before the till keeps the sale.
+
+**What stays with the sale**: `Invoice.pricelistId`, the list in force; `Order.pricelistId`, the one chosen by hand; the
+price snapshot of its lines, made with that list; the approvals (`PosSaleApproval`, rows are only added; `carriedFromId`
+is the approval of the parked order this sale took the place of); and, for a bill whose list needed a manager, an audit
+row of the invoice, `kind: price_list_approval` with `approved`, `approvedById`, `source` and `problem`. Whether one was
+needed cannot be found out later, because customers get and lose their lists.
+
+**`GET /pos/reports/price-list-sales`** (`pos:reports`; `fromDate`, `toDate`, `cashierId`, `registerId`, `search`):
+`{lists, rows}`. `rows`: every sale with a list, newest first, with till, cashier, customer, `chosen`, `amount`,
+`refunded`, `net` (as in the Sales Report, with tax) and `approval` (null: nobody had to approve it) `{approved,
+approvedByName, source, problem}`. `source` is `server_checked` or `till_reported`; `problem` is why an approval does
+not count, which only happens to a sale made without a connection. `lists` adds the same sales up by list, with the
+number of sales that lack an approval. Money given back counts with its sale here, and on the day it was given back in
+Profit & Loss. On screen: POS Reports → *Sales* → *Sales by Price List*, where the tills use price lists.
 
 ## Profit and loss of the tills
 `GET /pos/reports/profit-loss` (`pos:reports` **and** `sales:cost:read`; `fromDate`, `toDate`, at most 366 days,
@@ -165,7 +288,10 @@ module (`TillProfitReport`), because the cost rule is that of the sales reports 
 - **Stock gains** (`expenses.stockGains`): income booked by stock adjustments and stock added without a purchase, a shop's
   opening stock among them. Shown, not counted as profit. So the net profit differs from the income statement by them and
   by everything sold outside the tills.
-- `previous` holds the same figures of the period before; `periods`, `categories` and `items` add up to `totals`.
+- `previous` holds the same figures of the period before; `periods`, `priceLists`, `categories` and `items` add up to `totals`.
+- **By price list** (`priceLists`, ADR-S113): the list in force when the sale was billed; a refund counts for the list of its
+  sale. A row with `pricelistId: null` holds what has none: sales from before the list was kept, sales without a list, and
+  goods brought back without a receipt.
 
 ## The POS reports in another currency
 `GET /pos/reports/currencies` (`pos:reports`; `toDate`), Spring only: the company's currency and each other one it has a
@@ -281,8 +407,8 @@ and unreachable = unknown outcome, unconfigured). Certification on the URA sandb
 `Partner.taxExempt` (boolean, default false, V766; `POST/PATCH /partners` accept it) — with
 `retail.taxExemptCustomers` on, the POS prices the customer's taxed lines with the organisation's "Exempt" VAT (code
 `EXEMPT`, rate 0, category exempt, created on first use; a null tax would fall back to the product's), and a
-tax-inclusive price drops its tax share. `pricelists` capability: for a named customer (not WALKIN) the Sales pricing
-engine (`PriceListService.resolve`: agreements, customer / category / branch / default pricelists, named price lists)
+tax-inclusive price drops its tax share. `pricelists` capability (for a list the cashier chooses see "Price lists"): for
+a named customer (not WALKIN) the Sales pricing engine (`PriceListService.resolve`: agreements, customer / category / branch / default pricelists, named price lists)
 prices product lines without modifiers; menu items keep the menu price. Walk-in bills (no customer, or WALKIN) are
 priced by the tiers that do not depend on a customer: active **promotions** (product / category / all, branch, dates,
 minimum quantity) and the branch / organisation default lists. A tier's discount is applied on top of its unit price
@@ -305,6 +431,8 @@ buy quantity and a free quantity above zero", "A buy X get Y promotion must name
   tables `PosGiftCard`, `PosGiftCardLedger`, `PosNoReceiptReturn` (RLS tenant policy). Additive.
 - V832 `pos_gift_card_write_off`: gift card status `written_off`, ledger kinds `write_off` / `write_off_reversal`,
   `PosGiftCardLedger.journalEntryId/note/reversesId` (an undo cancels one write-off at most). Additive.
+- V887_10 `till_price_lists`: `Pricelist.tillSelectable`, `Order.pricelistId`, `Invoice.pricelistId`, table `PosSaleApproval`
+  (rows are only added, RLS tenant policy), review kind `till_approval`. Additive; the version before it runs on it.
 
 ## Not built (left for later, owner to prioritise)
 Mix & match / happy-hour promotions, PLU keyboard, gift card void / reload, offline gift cards. EFRIS sandbox
@@ -341,8 +469,9 @@ shelf price before, so a wholesale customer paid too much and a wholesale sale o
 1. **Prices** (`web/src/features/pos/offline-quote.ts`, `estimatePrice` in `features/sales-field/offline-sales.ts`): the
    customer's own rules, the customer's list, then the default list; sizes, quantity prices, dates and base lists as in
    `SalesPricingEngine`. A rule for another unit (a carton) does not price a bottle. Only with the `pricelists`
-   capability. Promotions, agreements, lists of a customer category and cost-plus rules stay the server's: the sale is
-   booked at the server's price and the difference is noted. Tax added on top of prices is not estimated.
+   capability. Promotions, agreements and cost-plus rules stay the server's: the sale is booked at the server's price and
+   the difference is noted. (The list of a customer category was one of these until ADR-S113.) Tax added on top of
+   prices is not estimated.
    Shared examples for both sides: `contract-tests/sync-protocol/parity/till-prices.json`.
 2. **Sale on account.** The till refuses it for a customer on hold, without a limit, or when the total is above what was
    left at the last sync less this till's unsent sales on account. More than that needs a connection.

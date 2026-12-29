@@ -9,13 +9,13 @@ let n = 0;
 const H = 3_600_000;
 
 async function setup(now: { t: number }, policy = { offlineWindowHours: 72, idleTimeoutMinutes: 30, pinMaxAttempts: 3,
-    pinLockoutMinutes: 5 }) {
+    pinLockoutMinutes: 5 }, more: Array<{ id: string } & Record<string, unknown>> = []) {
   const store = new SyncStore(`session-test-${++n}`);
   await store.applyPull({ staff: [
     { id: 'u1', firstName: 'Ann', lastName: 'Cashier', pinHash: bcrypt.hashSync('1234', 4), isActive: true,
       roles: [{ name: 'Cashier', permissions: ['pos:checkout', 'pos:read'] }, { name: 'X', permissions: ['pos:read'] }] },
     { id: 'u2', firstName: 'Gone', pinHash: bcrypt.hashSync('1111', 4), isActive: false, roles: [] },
-    { id: 'u3', firstName: 'NoPin', pinHash: null, isActive: true, roles: [] },
+    { id: 'u3', firstName: 'NoPin', pinHash: null, isActive: true, roles: [] }, ...more,
   ] }, [], { lastSyncAt: now.t, offlinePolicy: policy });
   return { store, sessions: new OfflineSessions(store, () => now.t) };
 }
@@ -88,5 +88,64 @@ describe('offline sessions (ADR-S083 S2/C4)', () => {
     await sessions.login('u1', '1234');
     now.t += 2 * H;
     expect(await sessions.canWrite('pos:checkout')).toEqual({ ok: false, reason: 'window_expired' });
+  });
+});
+
+describe('a manager approves at a till without a connection (ADR-S113)', () => {
+  const PRICES = ['pos:override', 'pos:price_override'];
+  const DISCOUNTS = ['pos:override', 'pos:discount'];
+  const person = (id: string, pin: string, permissions: string[], over: Record<string, unknown> = {}) =>
+    ({ id, firstName: id, lastName: 'Boss', pinHash: bcrypt.hashSync(pin, 4), isActive: true, roles: [{ name: 'R', permissions }], ...over });
+  const team = [
+    person('all', '5555', [...PRICES, 'pos:discount']), person('discounts', '6666', DISCOUNTS),
+    person('twin-1', '7777', PRICES), person('twin-2', '7777', PRICES), person('left', '8888', PRICES, { isActive: false }),
+  ];
+
+  it('is the one whose PIN it is, when they hold every right that is asked; the cashier stays signed in', async () => {
+    const { sessions } = await setup({ t: 10 * H }, undefined, team);
+    await sessions.login('u1', '1234');
+    expect(await sessions.approve('5555', PRICES)).toEqual({ ok: true, userId: 'all', displayName: 'all Boss' });
+    expect(await sessions.approve('6666', DISCOUNTS)).toEqual({ ok: true, userId: 'discounts', displayName: 'discounts Boss' });
+    expect(await sessions.approve('6666', PRICES)).toEqual({ ok: false, reason: 'wrong_pin' });
+    expect(await sessions.approve('1234', PRICES)).toEqual({ ok: false, reason: 'wrong_pin' }); // the cashier's own
+    expect(await sessions.active()).toMatchObject({ userId: 'u1', permissions: ['pos:checkout', 'pos:read'] });
+  });
+
+  it('is nobody who left, and nobody at all when two people share the PIN', async () => {
+    const { sessions } = await setup({ t: 10 * H }, undefined, team);
+    expect(await sessions.approve('8888', PRICES)).toEqual({ ok: false, reason: 'wrong_pin' });
+    expect(await sessions.approve('7777', PRICES)).toEqual({ ok: false, reason: 'shared_pin' });
+  });
+
+  it('is asked no more after too many wrong PINs, also after a reload; signing in is not held up by that', async () => {
+    const now = { t: 10 * H };
+    const { store, sessions } = await setup(now, undefined, team);
+    expect(await sessions.approve('0000', PRICES)).toEqual({ ok: false, reason: 'wrong_pin' });
+    expect(await sessions.approve('7777', PRICES)).toEqual({ ok: false, reason: 'shared_pin' });
+    const until = now.t + 5 * 60_000;
+    expect(await sessions.approve('0000', DISCOUNTS)).toEqual({ ok: false, reason: 'locked', lockedUntil: until });
+    const reloaded = new OfflineSessions(store, () => now.t);
+    expect(await reloaded.approve('5555', PRICES)).toEqual({ ok: false, reason: 'locked', lockedUntil: until });
+    expect((await reloaded.login('u1', '1234')).ok).toBe(true);
+    now.t = until + 1;
+    expect((await reloaded.approve('5555', PRICES)).ok).toBe(true);
+    // A right one starts the count anew.
+    expect(await reloaded.approve('0000', PRICES)).toEqual({ ok: false, reason: 'wrong_pin' });
+    expect(await reloaded.approve('0000', PRICES)).toEqual({ ok: false, reason: 'wrong_pin' });
+  });
+
+  it('leaves the PIN nowhere on the device', async () => {
+    const { store, sessions } = await setup({ t: 10 * H }, undefined, team);
+    await sessions.approve('5555', PRICES);
+    await sessions.approve('4321', PRICES);
+    const written = await new Promise<unknown[]>((resolve) => {
+      const open = indexedDB.open(store.name);
+      open.onsuccess = () => {
+        const all = open.result.transaction('meta').objectStore('meta').getAll();
+        all.onsuccess = () => resolve(all.result);
+      };
+    });
+    expect(written).toContainEqual({ key: 'pinThrottle:#approvals', value: { failures: 1, lockouts: 0, lockedUntil: 0 } });
+    expect(JSON.stringify(written)).not.toMatch(/5555|4321/);
   });
 });

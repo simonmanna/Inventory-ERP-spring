@@ -275,6 +275,27 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
   `priceVariance` / `creditProblem {reason, limit, owed, amount}`, and `SyncReviewItem` gets a `price_variance` or
   `offline_cap` item with `documentType` `pos_invoice` (for the second: `expectedAmount` = limit, `actualAmount` = owed with
   this sale). Test `SyncOfflineTillIT`.
+- **Price lists at the till (ADR-S113, [pos-retail.md](pos-retail.md) "Price lists"):** the pull scope `priceLists`
+  gains `tillSelectable` (a cashier may choose the list), and `customerCredit` gains `categoryPricelistId` (the list of
+  the customer's category). The rules of a list come in the order in which the server prefers two equal ones, without
+  those for the deliveries to one zone, which price no till sale. `sale.checkout` takes `pricelistId`, the list chosen
+  by hand. The sale is priced, and the list judged, by the day it was made; one that was not valid then is left out, and
+  one that is no longer offered, or was switched off or deleted since, still prices the sale. Without `pricelistId` a
+  sale is priced on the day it arrives, as before.
+- **Staff of a role that changed (ADR-S113):** `staff` also sends everybody again whose role was changed since the
+  cursor. What a manager may approve at a till without a connection comes from it.
+- **What a manager approved at a till without a connection (ADR-S113):** `sale.checkout` and `tab.settle` take
+  `tillApproval {approvedById, kinds, reason?, approvedAt?}`; a till asks for `price_list`, `price_change` and
+  `discount`. It is the till's word, because nobody but the till saw the PIN. The server keeps it as a `PosSaleApproval`
+  row with `source: till_reported`, the device and `opId` it knows from the push itself (for a sale that a branch server
+  passes on: the till that made it), and whether that manager holds the rights now. It is never treated as
+  `overrideById`, and the PIN is not sent. The time counts only when it is not after the sale and not older than 31
+  days. For a parked sale the till names the approval the server keeps as well: the server goes by its own, unless a
+  price changed since. The sale is applied in any case. `SyncReviewItem` gets an item of the new kind `till_approval`
+  when no approval came for a list that needs one, when it could not be verified, when the named manager may not give it
+  or is unknown, or when the list is not offered or not valid any more (`GET /sync/sales-reviews?kind=till_approval`;
+  `reason` says which, `details` whom the till named and for what). Older clients send none of this, and their discounts
+  and changed prices are noted as before. Tests `PosPriceListOfflineIT`, `SyncOfflineTillIT`.
 - **Post-restore reconciliation (C2):** `POST /sync/reconciliation/run`, `GET /sync/reconciliation/runs`,
   `GET /sync/reconciliation/runs/{id}`; nightly and at start-up; V600. See ADR-S083 "C2 reconciliation".
 - **Sync status (S9):** `GET /sync/status`; web Settings → Sync Status. See ADR-S083 "S9 as built".

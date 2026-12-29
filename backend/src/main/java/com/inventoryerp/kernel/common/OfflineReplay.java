@@ -31,6 +31,16 @@ public final class OfflineReplay {
      * {@code accounts} by id. Who approved a difference there approved the difference from these figures.
      */
     public static final String TILL_EXPECTED = "tillExpected";
+    /**
+     * What a manager approved at the till with their PIN while it had no connection: {@code approvedById},
+     * {@code kinds}, {@code reason}, {@code approvedAt}. The till's word: nobody but the till saw the PIN (ADR-S113).
+     */
+    public static final String TILL_APPROVAL = "tillApproval";
+    /**
+     * The device and the operation the work came with ({@code deviceId}, {@code opId}): what the server knows of them
+     * itself, never what the device wrote into the work.
+     */
+    public static final String SENT_BY = "sentBy";
 
     private OfflineReplay() {}
 

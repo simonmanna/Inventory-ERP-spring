@@ -98,7 +98,9 @@ public class PosSalesController {
             // R-series: the open, unbilled order an offline-sold retail cart replaces (cancelled with the sale).
             String replacesOrderId,
             // ADR-S106: how the change is given, when any of it is in a till currency.
-            @Valid List<PosOrderDtos.ChangeLegRequest> change) {}
+            @Valid List<PosOrderDtos.ChangeLegRequest> change,
+            // ADR-S113: the price list the cashier chose
+            String pricelistId) {}
 
     /** R-series {@code POST /pos/line-voids}: lines removed from a cart before they were billed. */
     public record LineVoidRequest(

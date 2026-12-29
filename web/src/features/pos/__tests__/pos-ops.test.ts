@@ -5,10 +5,10 @@ import { InProcessLocks } from '@/lib/offline/lock';
 import { SyncStore } from '@/lib/offline/store';
 import { FakeServer } from '@/lib/offline/__tests__/fake-server';
 import {
-  attentionOps, NeedsConnectionError, openOfflineShifts, opFor, provisionalNumber, recordOffline, refusal, resolveForRest,
+  attentionOps, NeedsConnectionError, openOfflineShifts, opFor, provisionalNumber, recordOffline, refusal, resolveForRest, withoutTillApproval,
 } from '../pos-ops';
 import { menuFromRows, variantsFromRows } from '../offline-shapes';
-import { variantsFromScopes } from '../offline-reads';
+import { tillListsFromScopes, variantsFromScopes } from '../offline-reads';
 import { DEFAULT_POLICY } from '@/lib/offline/types';
 
 let n = 0;
@@ -78,6 +78,18 @@ describe('POS writes as sync ops (ADR-S083 O2)', () => {
       actorUserId: 'u' })).rejects.toThrow(/manager PIN/);
   });
 
+  it('a sale a manager approved at the till says so to the server later, and nothing of it goes over REST (ADR-S113)', async () => {
+    const { engine } = await device();
+    const tillApproval = { approvedById: 'm', kinds: ['price_list'], approvedAt: '2026-12-29T10:00:00.000Z' };
+    const body = { lines: [], pricelistId: 'l', tillApproval };
+    const op = await recordOffline(engine, { endpoint: '/pos/checkout', body, actorUserId: 'u', key: 'approved-1' });
+    expect(op.payload).toMatchObject({ pricelistId: 'l', tillApproval });
+    expect(opFor('/pos/tabs/t1/settle', { tenders: [], tillApproval })?.payload).toMatchObject({ tableId: 't1', tillApproval });
+    expect(withoutTillApproval(body)).toEqual({ lines: [], pricelistId: 'l' });
+    expect(withoutTillApproval({ ...body, tillApproval: undefined })).not.toHaveProperty('tillApproval');
+    expect(body.tillApproval).toBe(tillApproval); // left as it was: the same body may still become an op
+  });
+
   it('a device that never synced cannot record offline', async () => {
     const { engine } = await device(new FakeServer(), { synced: false });
     await expect(recordOffline(engine, { endpoint: '/pos/checkout', body: {}, actorUserId: 'u' })).rejects.toThrow(/not synced/);
@@ -135,5 +147,21 @@ describe('POS writes as sync ops (ADR-S083 O2)', () => {
     expect(variantsFromRows(rows, 'p3')).toBeUndefined();
     const { engine } = await device();
     expect(await variantsFromScopes(engine, 'p1')).toBeUndefined();
+  });
+
+  it('offers the price lists of the till\'s branch, also in a shift that was opened without a connection', async () => {
+    const lists = [{ id: 'shelf', isDefault: true }, { id: 'fair', tillSelectable: true }, { id: 'north', tillSelectable: true, branchId: 'b-north' }];
+    const scopes: Record<string, object[]> = {
+      priceLists: lists.map((l) => ({ name: l.id, tillSelectable: false, items: [], ...l })), cashRegisters: [{ id: 'till-1', branchId: 'b-north' }],
+    };
+    const engine = { store: {
+      getRows: async (scope: string) => scopes[scope] ?? [],
+      getRow: async (scope: string, id: string) => scopes[scope]?.find((r) => (r as { id: string }).id === id),
+    } } as unknown as SyncEngine;
+    const offered = async (place: { registerId?: string; branchId?: string | null }) => (await tillListsFromScopes(engine, place))?.map((l) => l.id);
+    expect(await offered({ registerId: 'till-1' })).toEqual(['shelf', 'fair', 'north']); // the shift names the register only
+    expect(await offered({ registerId: 'till-1', branchId: 'b-north' })).toEqual(['shelf', 'fair', 'north']);
+    expect(await offered({ registerId: 'till-1', branchId: null })).toEqual(['shelf', 'fair']); // the server said: of no branch
+    expect(await offered({ registerId: 'till-2' })).toEqual(['shelf', 'fair']);
   });
 });

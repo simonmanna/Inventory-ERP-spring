@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SyncOp } from '@/lib/offline/types';
 import type { CustomerCredit, PriceItem, PriceList } from '@/features/sales-field/offline-sales';
-import { offlineCredit, offlineQuote, offlineUnitPrice, unsentCredit, type OfflineTillData } from '../offline-quote';
+import { offlineCredit, offlineQuote, offlineUnitPrice, unsentCredit, type DiscountLimit, type OfflineTillData } from '../offline-quote';
 import type { CartLine } from '../types';
 
 const today = '2026-12-24';
@@ -21,14 +21,16 @@ function synced(): OfflineTillData {
     for (const [v, price] of Object.entries<any>(p.variants ?? {})) variantPrices.set(v, price);
   }
   const priceLists = Object.entries<any>(examples.lists).map(([id, l]): PriceList => ({
-    id, name: id, isDefault: !!l.isDefault, basePricelistId: l.base ?? null, validTo: dayFrom(l.validTo),
-    items: l.items.map((i: any, n: number): PriceItem => ({
+    id, name: id, isDefault: !!l.isDefault, basePricelistId: l.base ?? null, validTo: dayFrom(l.validTo), tillSelectable: !!l.offered,
+    // the server keeps a rule for one delivery zone to itself
+    items: l.items.filter((i: any) => !i.zone).map((i: any, n: number): PriceItem => ({
       id: `${id}${n}`, scope: i.product ? 'product' : 'all', productId: i.product ?? null, variantId: i.variant ?? null, uomId: i.unit ?? null,
       partnerId: i.customer ?? null, minQuantity: i.minQuantity ?? 0, priority: i.priority ?? 0, compute: i.compute, value: i.value,
       validFrom: dayFrom(i.validFrom), validTo: dayFrom(i.validTo),
     })),
   }));
-  const credit = new Map<string, CustomerCredit>(Object.entries<any>(examples.customers).map(([id, l]) => [id, { id, pricelistId: l }]));
+  const credit = new Map<string, CustomerCredit>(Object.entries<any>(examples.customers).map(([id, l]) =>
+    [id, { id, pricelistId: l, categoryPricelistId: examples.categories[id] ?? null }]));
   return { products, variantPrices, unitFactors: new Map(), priceLists, credit, ops: [] };
 }
 
@@ -40,7 +42,7 @@ const op = (over: Record<string, unknown>, status: SyncOp['status'] = 'queued') 
 describe('a till without a connection charges what the server would', () => {
   for (const c of examples.cases) {
     it(c.name, () => {
-      expect(offlineUnitPrice(line({ productId: c.product, variantId: c.variant, quantity: c.quantity }), synced(), c.customer, today)).toBeCloseTo(c.price, 6);
+      expect(offlineUnitPrice(line({ productId: c.product, variantId: c.variant, quantity: c.quantity }), synced(), c.customer, today, c.chosen)).toBeCloseTo(c.price, 6);
     });
   }
 
@@ -58,6 +60,16 @@ describe('a till without a connection charges what the server would', () => {
     expect(offlineQuote({ ...base, pricelists: true, lines: [line({ overridePrice: 700 })] }).total).toBe(700);
   });
 
+  it('prices the whole cart on the chosen list, and says what a changed price was before', () => {
+    const q = offlineQuote({ data: synced(), customerId: 'shop', pricelists: true, chosenListId: 'staff', today, decimals: 0,
+      lines: [line({}), line({ lineId: 'b', overridePrice: 700 }), line({ lineId: 'c', overridePrice: 935 })] });
+    expect(q.baseLines).toEqual([
+      { unitPrice: 935, originalUnitPrice: null }, { unitPrice: 700, originalUnitPrice: 935 }, { unitPrice: 935, originalUnitPrice: null },
+    ]);
+    expect(q.total).toBe(2570);
+    expect(q.authority).toBeUndefined(); // nobody said what a cashier may take off
+  });
+
   it('leaves a combo and an unknown product at the price of the cart', () => {
     expect(offlineUnitPrice(line({ productId: undefined, comboId: 'c', unitPrice: 42 }), synced(), 'shop', today)).toBe(42);
     expect(offlineUnitPrice(line({ productId: 'new', unitPrice: 43 }), synced(), 'shop', today)).toBe(43);
@@ -68,6 +80,41 @@ describe('a till without a connection charges what the server would', () => {
     d.products.set('gin', { id: 'gin', salesPrice: 10000, uomId: 'bottle', salesUomId: 'carton' });
     d.unitFactors.set('gin:carton', 12);
     expect(offlineUnitPrice(line({}), d, 'shop', today)).toBe(9600);
+  });
+});
+
+describe('a discount without a connection', () => {
+  const judged = (lines: CartLine[], orderDiscount?: { type?: string; percent?: number; amount?: number }, limit: Partial<DiscountLimit> = {}) =>
+    offlineQuote({ data: synced(), pricelists: false, today, decimals: 0, lines, orderDiscount, limit: { percent: 10, amount: 0, mayDiscount: true, ...limit } }).authority!;
+
+  it('needs a manager above the limit of the company: the one of a line and its share of the one on the sale together', () => {
+    expect(judged([line({})])).toEqual({ maxDiscountPercent: 0, discountAmount: 0, requiresApproval: false });
+    expect(judged([line({ discountPercent: 10 })]).requiresApproval).toBe(false);
+    expect(judged([line({ discountPercent: 11 })]).requiresApproval).toBe(true);
+    const both = judged([line({ discountPercent: 6 }), line({ lineId: 'w', productId: 'wine' })], { type: 'percentage', percent: 5 });
+    expect(both.requiresApproval).toBe(true);
+    expect(both.maxDiscountPercent).toBeCloseTo(10.7, 6); // 60 of the line's own, and 47 of the sale's, of 1,000
+  });
+
+  it('counts an amount like a percentage, shared by what the lines bring in', () => {
+    const lines = [line({}), line({ lineId: 'w', productId: 'wine', quantity: 3 })]; // 1,000 and 9,999
+    const a = judged(lines, { type: 'fixed_amount', amount: 1000 });
+    expect(a.maxDiscountPercent).toBeCloseTo(100_000 / 10_999, 4);
+    expect(a.discountAmount).toBeCloseTo(1000, 6);
+    expect(a.requiresApproval).toBe(false);
+    expect(judged([line({ discountType: 'fixed_amount', discountAmount: 101 })]).requiresApproval).toBe(true);
+  });
+
+  it('needs one above the amount too, where there is a limit for it, and always for a cashier who may give none', () => {
+    const big = [line({ quantity: 100, discountPercent: 5 })]; // 5,000 off
+    expect(judged(big, undefined, { amount: 5000 }).requiresApproval).toBe(false);
+    expect(judged(big, undefined, { amount: 4999 }).requiresApproval).toBe(true);
+    expect(judged([line({ discountPercent: 1 })], undefined, { mayDiscount: false }).requiresApproval).toBe(true);
+    expect(judged([line({})], undefined, { mayDiscount: false }).requiresApproval).toBe(false);
+  });
+
+  it('is not what a changed price is: that is asked for by itself', () => {
+    expect(judged([line({ overridePrice: 100 })]).requiresApproval).toBe(false);
   });
 });
 
