@@ -5,7 +5,7 @@
  * The cashier may choose another one of the lists offered at the till. No list is known by its name here: which ones are
  * offered, which is the default and which a customer has comes from the server, and the server prices the sale.
  */
-import { estimatePrice, type PriceList } from '@/features/sales-field/offline-sales';
+import { estimatePrice, validOn, type CustomerCredit, type PriceList } from '@/features/sales-field/offline-sales';
 import { tx } from '@/lib/i18n/tx';
 
 /** A list as `GET /pos/catalog/price-lists` sends it; one that is not `offered` is only there because another is taken from it. */
@@ -70,6 +70,57 @@ export function listForNextCustomer(lists: readonly TillPriceList[], chosen: str
 /** A refusal of the server because this list is not one a cashier may choose at this till (any more). */
 export const listRefused = (status: number | undefined, message: string): boolean =>
   (status === 400 && /price list cannot be used/i.test(message)) || (status === 403 && /price lists are turned off/i.test(message));
+
+/* ============== Without a connection ============== */
+
+/** The price lists a registered till has synced (`priceLists`), and what decides which of them price a till sale. */
+export interface SyncedLists {
+  priceLists: readonly PriceList[];
+  /** The company's own currency: a till bill is in it, and so are the lists that may price one. */
+  currency: string;
+  today: string;
+}
+
+/** The lists that price till sales today, whoever they are for (the server's `VALID_LIST`). */
+const usable = ({ priceLists, currency, today }: SyncedLists): PriceList[] => priceLists.filter((l) =>
+  !l.customerSiteId && validOn(l, today) && (!l.currencyCode || l.currencyCode.toUpperCase() === currency.toUpperCase()));
+
+const standardOf = (lists: readonly PriceList[]) => lists.find((l) => l.isDefault && !l.branchId);
+
+/** Whether the till can price a sale on this list by itself: it has synced the list, and the list is good today. Without one it can. */
+export const canPriceOn = (synced: SyncedLists, id: string | null | undefined): boolean =>
+  id == null || usable(synced).some((l) => l.id === id);
+
+/**
+ * What `GET /pos/catalog/price-lists` answers for a till of this branch, from what it has synced. Undefined when that does
+ * not say which lists are offered (an older server sent it).
+ */
+export function syncedTillLists(synced: SyncedLists, branchId?: string | null): TillPriceList[] | undefined {
+  if (!synced.priceLists.length || synced.priceLists.some((l) => l.tillSelectable === undefined)) return undefined;
+  const lists = usable(synced).filter((l) => !l.branchId || l.branchId === branchId);
+  const standard = standardOf(lists);
+  const rows = lists.map((l): TillPriceList => ({ ...l, isDefault: l === standard, offered: l === standard || l.tillSelectable === true }))
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+  if (!rows.some((l) => l.offered && !l.isDefault)) return [];
+  const needed = rows.filter((l) => l.offered);
+  for (const l of needed) {
+    const base = rows.find((r) => r.id === l.basePricelistId);
+    if (base && !needed.includes(base)) needed.push(base); // looked at in its turn: it may have a base as well
+  }
+  return needed;
+}
+
+/**
+ * What `GET /pos/customers/:id/price-list` answers, from what the till has synced (`customerCredit` for the customer).
+ * Undefined for a customer it does not know, or whose category an older server did not send.
+ */
+export function syncedCustomerLists(synced: SyncedLists, customer: CustomerCredit | undefined): AutomaticLists | undefined {
+  if (!synced.priceLists.length || customer?.categoryPricelistId === undefined) return undefined;
+  const lists = usable(synced);
+  const ids = [...new Set([customer.pricelistId, customer.categoryPricelistId, standardOf(lists)?.id])]
+    .filter((id): id is string => lists.some((l) => l.id === id));
+  return { id: ids[0] ?? null, name: lists.find((l) => l.id === ids[0])?.name ?? null, ids };
+}
 
 type Row = Record<string, unknown>;
 

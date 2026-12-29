@@ -54,6 +54,8 @@ public class PosBelowCost {
     public static final String MARGIN_KIND = "below_margin_sale";
     /** The override kind its manager approves ({@link PosOverridesService#APPROVER_PERMISSION}). */
     public static final String APPROVAL = "below_cost";
+    /** What such a sale of an offline till lacks when a manager approved it there: the server saw no PIN (ADR-S113). */
+    static final String TILL_REPORTED = "approval reported by the till";
 
     /** Differences up to this share of the cost are rounding of prices and averages, not a sale below cost. */
     private static final BigDecimal TOLERANCE = new BigDecimal("0.001");
@@ -238,9 +240,10 @@ public class PosBelowCost {
         String approver = PricingPolicy.approver(input, APPROVAL);
         boolean named = approver != null;
         if (OfflineReplay.active()) {
+            PosSaleApprovals.Reported said = PosSaleApprovals.reported(input);
             String problem = null;
             if (!named) {
-                problem = "no manager approval";
+                problem = said != null && said.covers(APPROVAL) ? TILL_REPORTED : "no manager approval";
             } else {
                 try {
                     pricing.verifySaleApproval(input, APPROVAL);
@@ -248,11 +251,8 @@ public class PosBelowCost {
                     problem = "manager approval not verified";
                 }
             }
-            if (problem == null && reason == null) {
-                problem = "no reason";
-            }
-            return new Finding(lines, reason, "no manager approval".equals(problem)
-                    || "manager approval not verified".equals(problem) ? null : approver, problem);
+            String by = problem == null ? approver : null;
+            return new Finding(lines, reason, by, problem == null && reason == null ? "no reason" : problem);
         }
         String what = lines.stream().allMatch(Line::belowCost) ? "below cost"
                 : "below cost or below the smallest margin";
@@ -295,8 +295,11 @@ public class PosBelowCost {
     private static String reason(Map<String, Object> input) {
         String r = PosSql.str(input, "belowCostReason");
         PosSaleApprovals.Kept kept = PosSaleApprovals.kept(input);
+        PosSaleApprovals.Reported said = PosSaleApprovals.reported(input);
         if ((r == null || r.isBlank()) && kept != null && kept.covers(APPROVAL)) {
             r = kept.reason(); // given with the approval that is kept with the order (ADR-S113)
+        } else if ((r == null || r.isBlank()) && said != null && said.names(APPROVAL)) {
+            r = said.reason(); // given at the till with the approval it reports
         }
         if (r == null || r.isBlank()) {
             return null;

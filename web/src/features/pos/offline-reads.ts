@@ -6,9 +6,12 @@
  * payment methods), else from that last good answer. A refusal (any HTTP status) is never masked.
  */
 import type { SyncEngine } from '@/lib/offline/engine';
+import { localDay } from '@/lib/dates';
+import type { CustomerCredit, PriceList } from '@/features/sales-field/offline-sales';
+import { orgCur } from './currency';
 import { menuFromRows, variantsFromRows } from './offline-shapes';
 import { posEngine } from './pos-sync';
-
+import { syncedCustomerLists, syncedTillLists, type AutomaticLists, type SyncedLists, type TillPriceList } from './till-price-lists';
 
 export async function offlineRead<T>(key: string, fetch: () => Promise<T>,
     fromScopes?: (engine: SyncEngine) => Promise<T | undefined>): Promise<T> {
@@ -34,6 +37,19 @@ export async function menuFromScopes<T>(engine: SyncEngine): Promise<T | undefin
 
 export async function variantsFromScopes<T>(engine: SyncEngine, productId: string): Promise<T | undefined> {
   return variantsFromRows(await engine.store.getRows('productVariants'), productId) as T | undefined;
+}
+
+const syncedLists = async (engine: SyncEngine): Promise<SyncedLists> =>
+  ({ priceLists: await engine.store.getRows<PriceList>('priceLists'), currency: orgCur(), today: localDay() });
+
+/** ADR-S113: the price lists a till of this branch offers, as far as it has synced them. */
+export async function tillListsFromScopes(engine: SyncEngine, branchId?: string | null): Promise<TillPriceList[] | undefined> {
+  return syncedTillLists(await syncedLists(engine), branchId);
+}
+
+/** ADR-S113: the price lists a customer has without anybody choosing one, as far as the till has synced them. */
+export async function customerListsFromScopes(engine: SyncEngine, partnerId: string): Promise<AutomaticLists | undefined> {
+  return syncedCustomerLists(await syncedLists(engine), await engine.store.getRow<CustomerCredit>('customerCredit', partnerId));
 }
 
 export async function paymentMethodsFromScopes<T>(engine: SyncEngine): Promise<T | undefined> {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   approvalAsked, approvalFor, approvalsAfterRefusal, approvalsNeeded, approved, givenReason, keptApproval, lowLines, lowPrice, lowPriceRow,
-  lowPriceTitle, namedIn, reasonMissing, type SaleApproval,
+  lowPriceTitle, namedIn, reasonMissing, tillApprovalFor, type SaleApproval,
 } from '../sale-approval';
 
 describe('approval of a sale', () => {
@@ -75,6 +75,31 @@ describe('approval of a sale', () => {
     expect(approvalFor(kept, 'cart-1')).toBeUndefined();
     expect(keptApproval({ managerId: 'm', managerName: 'Sara', kinds: ['below_cost'], reason: 'Short date' }, 'k')?.belowCostReason).toBe('Short date');
     expect(keptApproval(null, 'cart-1')).toBeUndefined();
+  });
+
+  it('that the till checked by itself counts as long as there is no connection', () => {
+    const own: SaleApproval = { key: 'cart-1', managerId: 'm', managerName: 'Sara', kinds: ['price_list'], approvedAt: '2026-12-29T10:00:00.000Z' };
+    expect(approved(own, 'cart-1', ['price_list'], false)).toBe(true);
+    expect(approved(own, 'cart-2', ['price_list'], false)).toBe(false);
+    expect(approved(own, 'cart-1', ['price_list'], true)).toBe(false);
+    expect(approved(own, 'cart-1', ['price_list'])).toBe(false);
+    expect(approvalFor(own, 'cart-1')).toBeUndefined();
+    // One the server checked still counts when the connection is gone.
+    expect(approved({ ...own, pin: '1234' }, 'cart-1', ['price_list'], false)).toBe(true);
+    expect(approved({ ...own, kept: true }, 'cart-1', ['price_list'], false)).toBe(true);
+  });
+
+  it('is told with a sale the till keeps for later: who, for what, when and why, and never the PIN', () => {
+    const given: SaleApproval = {
+      key: 'cart-1', managerId: 'm', managerName: 'Sara', pin: '1234', kinds: ['below_cost', 'price_list'], belowCostReason: 'Short date',
+      approvedAt: '2026-12-29T10:00:00.000Z',
+    };
+    expect(tillApprovalFor(given, 'cart-1')).toEqual({
+      approvedById: 'm', kinds: ['below_cost', 'price_list'], approvedAt: '2026-12-29T10:00:00.000Z', reason: 'Short date',
+    });
+    expect(tillApprovalFor(given, 'cart-2')).toBeUndefined();
+    expect(tillApprovalFor(null, 'cart-1')).toBeUndefined();
+    expect(tillApprovalFor({ ...given, kept: true }, 'cart-1')).toBeUndefined(); // the server has it with the parked sale
   });
 });
 

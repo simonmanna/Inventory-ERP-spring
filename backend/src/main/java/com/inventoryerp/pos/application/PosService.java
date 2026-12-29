@@ -257,6 +257,10 @@ public class PosService {
         if (input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG) != null) {
             ordered.put("creditProblem", input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG));
         }
+        Map<String, Object> approvalProblem = PosSaleApprovals.problem(genDto);
+        if (approvalProblem != null) {
+            ordered.put("approvalProblem", approvalProblem); // ADR-S113: only of a sale from an offline till
+        }
         return ordered;
     }
 
@@ -336,7 +340,8 @@ public class PosService {
         d.put("paid", billing.paidBy(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
                 "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "belowCostReason",
-                "expectedTotal", "expectedVersion", "occurredAt", PosSaleApprovals.KEPT)) {
+                "expectedTotal", "expectedVersion", "occurredAt", PosSaleApprovals.KEPT, PosSaleApprovals.REPORTED,
+                PosPriceLists.OFFLINE_LIST_FLAG)) {
             if (input.get(k) != null) {
                 d.put(k, input.get(k));
             }
@@ -946,6 +951,10 @@ public class PosService {
         }
         if (input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG) != null) {
             out.put("creditProblem", input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG));
+        }
+        Map<String, Object> approvalProblem = PosSaleApprovals.problem(bill);
+        if (approvalProblem != null) {
+            out.put("approvalProblem", approvalProblem); // ADR-S113: only of a sale from an offline till
         }
         putReceipt(out, res);
         return out;

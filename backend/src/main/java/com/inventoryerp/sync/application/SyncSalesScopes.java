@@ -21,10 +21,11 @@ import org.springframework.stereotype.Component;
  * branch when it has one: customers whose home branch is that branch (or none), and their documents.
  * <ul>
  *   <li>{@code priceLists}: active pricelists (branch or none) with their current rules — the device's price estimate;
- *   the server reprices every offline order (the O5 price audit).</li>
+ *   the server reprices every offline order (the O5 price audit). {@code tillSelectable}: a cashier may choose the list
+ *   for a sale (ADR-S113).</li>
  *   <li>{@code paymentTerms}: active payment terms.</li>
- *   <li>{@code customerCredit}: per customer its pricelist, payment term, salesperson, limit, hold and, where a limit
- *   applies, the exposure and headroom at pull time.</li>
+ *   <li>{@code customerCredit}: per customer its pricelist and the one of its category, payment term, salesperson,
+ *   limit, hold and, where a limit applies, the exposure and headroom at pull time.</li>
  *   <li>{@code openSalesOrders}: orders of the last 90 days not done or cancelled, with owner — the device shows a rep
  *   their own.</li>
  *   <li>{@code openInvoices}: customer invoices with a balance — what a rep can collect against.</li>
@@ -84,6 +85,10 @@ public class SyncSalesScopes {
         }
         List<Map<String, Object>> lists = SqlRows.list(jdbc.sql("SELECT id, code, name, type::text AS type, \"currencyCode\","
                 + " \"branchId\", \"basePricelistId\", \"validFrom\", \"validTo\", \"isDefault\", \"customerSiteId\","
+                // a till bill is in the company's currency, and so are the lists that may price it
+                + " (\"tillSelectable\" AND (\"currencyCode\" IS NULL OR upper(\"currencyCode\") = (SELECT"
+                + " upper(o.\"currencyCode\") FROM \"Organization\" o WHERE o.id = \"Pricelist\".\"organizationId\")))"
+                + " AS \"tillSelectable\","
                 + " \"updatedAt\" FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"isActive\" AND \"deletedAt\" IS NULL"
                 + " AND (\"validTo\" IS NULL OR \"validTo\" >= company_today())" + b + " ORDER BY \"isDefault\" DESC, name")
                 .params(params));
@@ -107,6 +112,8 @@ public class SyncSalesScopes {
         List<Object> params = new ArrayList<>(List.of(org()));
         String b = customerBranch("p", branch, params);
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT p.id, p.\"pricelistId\", p.\"paymentTermId\","
+                + " (SELECT c.\"pricelistId\" FROM \"PartnerCategory\" c WHERE c.id = p.\"categoryId\" AND"
+                + " c.\"organizationId\" = p.\"organizationId\") AS \"categoryPricelistId\","
                 + " p.\"salespersonId\", p.\"homeBranchId\", p.\"creditLimit\", p.\"creditHold\", (p.\"creditLimit\" > 0 OR"
                 + " EXISTS (SELECT 1 FROM \"CreditLimit\" l WHERE l.\"organizationId\" = p.\"organizationId\" AND"
                 + " l.\"partnerId\" = p.id)) AS limited FROM \"Partner\" p WHERE p.\"organizationId\" = ? AND"
@@ -117,6 +124,7 @@ public class SyncSalesScopes {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.get("id"));
             m.put("pricelistId", r.get("pricelistId"));
+            m.put("categoryPricelistId", r.get("categoryPricelistId"));
             m.put("paymentTermId", r.get("paymentTermId"));
             m.put("salespersonId", r.get("salespersonId"));
             m.put("homeBranchId", r.get("homeBranchId"));

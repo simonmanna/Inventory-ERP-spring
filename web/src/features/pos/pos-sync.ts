@@ -15,9 +15,10 @@ import { dateAs } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { usePosAuthStore, type PosAuthUser } from './pos-auth.store';
 import {
-  NeedsConnectionError, openOfflineShifts, opFor, RecordedOfflineError, recordOffline, resolveForRest,
+  NeedsConnectionError, openOfflineShifts, opFor, RecordedOfflineError, recordOffline, resolveForRest, withoutTillApproval,
   type OfflineShift,
 } from './pos-ops';
+import type { ApprovalKind } from './sale-approval';
 
 /** The sync engine of the current organization when this browser is a registered device, else null. */
 export async function posEngine(): Promise<SyncEngine | null> {
@@ -70,19 +71,41 @@ const loginMessage = (reason: string): string => ({
   unknown_user: tx('This user is not on this device yet. Connect to sync.'),
 })[reason] ?? tx('Invalid PIN');
 
+/** Why no PIN is taken any more, and until when. */
+const lockedMessage = (lockedUntil?: number): string => loginMessage('locked')
+  + (lockedUntil ? ` (${tx('until {{time}}', { time: dateAs(lockedUntil, { timeStyle: 'medium' }) })})` : '');
+
 /** PIN login against the synced staff list (ADR-S083 S2/C4). `message` null = not a registered device. */
 export async function offlinePinLogin(userId: string, pin: string):
     Promise<{ ok: true; user: PosAuthUser } | { ok: false; message: string | null }> {
   const engine = await posEngine();
   if (!engine) return { ok: false, message: null };
   const r = await sessionsFor(engine).login(userId, pin);
-  if (!r.ok) {
-    const until = r.reason === 'locked' && r.lockedUntil ? ` (${tx('until {{time}}', { time: dateAs(r.lockedUntil, { timeStyle: 'medium' }) })})` : '';
-    return { ok: false, message: loginMessage(r.reason) + until };
-  }
+  if (!r.ok) return { ok: false, message: r.reason === 'locked' ? lockedMessage(r.lockedUntil) : loginMessage(r.reason) };
   const staff = await engine.store.getRow<{ firstName?: string; lastName?: string | null; email?: string }>('staff', userId);
   return { ok: true, user: { userId, firstName: staff?.firstName ?? r.session.displayName, lastName: staff?.lastName ?? null,
     email: staff?.email ?? '', permissions: r.session.permissions, offline: true } };
+}
+
+/** What a manager must hold for each kind besides `pos:override`, as the server asks (`APPROVER_PERMISSION`). */
+const APPROVER_RIGHT: Record<ApprovalKind, string> = {
+  below_cost: 'pos:price_override', price_list: 'pos:price_override', discount: 'pos:discount', price_change: 'pos:price_override',
+};
+
+/**
+ * ADR-S113: a manager's PIN for a sale, checked by the till itself against the staff it has synced, because there is no
+ * connection. The PIN is neither kept nor sent. The sale says who approved it, and the server takes that as the till's
+ * word. `message` null = not a registered device: nothing here to check a PIN against.
+ */
+export async function approveAtTill(pin: string, kinds: readonly ApprovalKind[]):
+    Promise<{ ok: true; managerId: string; managerName: string } | { ok: false; message: string | null }> {
+  const engine = await posEngine();
+  if (!engine) return { ok: false, message: null };
+  const r = await sessionsFor(engine).approve(pin, ['pos:override', ...new Set(kinds.map((k) => APPROVER_RIGHT[k]))]);
+  if (r.ok) return { ok: true, managerId: r.userId, managerName: r.displayName };
+  return { ok: false, message: r.reason === 'locked' ? lockedMessage(r.lockedUntil)
+    : r.reason === 'shared_pin' ? tx('This PIN belongs to more than one person. Without a connection each manager needs a PIN of their own.')
+      : tx('Wrong PIN, or its owner may not approve this.') };
 }
 
 /** An offline sign-in must still be live (idle timeout) to record work; activity keeps it alive. */
@@ -106,10 +129,11 @@ async function requireLiveOfflineSession(engine: SyncEngine): Promise<void> {
  */
 export async function routePosWrite(endpoint: string, body: Record<string, unknown>, key: string | undefined,
     hasPriorAttempt: boolean): Promise<Record<string, unknown>> {
-  if (hasPriorAttempt) return body;
+  const rest = withoutTillApproval(body);
+  if (hasPriorAttempt) return rest;
   const engine = await posEngine();
-  if (!engine) return body;
-  const resolved = await resolveForRest(engine, body);
+  if (!engine) return rest;
+  const resolved = await resolveForRest(engine, rest);
   if (!serverUnreachable() && resolved) return resolved;
   if (!opFor(endpoint, body)) {
     if (resolved) return resolved; // no offline form: REST fails as it always did

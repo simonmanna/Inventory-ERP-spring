@@ -47,12 +47,6 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
 
     // ------------------------------------------------------------------------------------------------ helpers
 
-    /** One piece of the good at the counter, paid in cash. */
-    Map<String, Object> sale(String list, String customer, int amount) {
-        return with(with(cart(list, customer, List.of(line(good, 1))), "tenders", cash(amount)), "expectedTotal",
-                amount);
-    }
-
     /** A sale the cashier puts aside. */
     JsonNode parked(String list, String customer, Map<String, Object> line) {
         return parked(cashier, list, customer, line);
@@ -393,15 +387,6 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
                 + " o.\"tableId\" = ? AND o.id <> ? AND l.\"originalUnitPrice\" = 9900 AND l.\"unitPrice\" = 7000"
                 + " AND l.\"priceOverrideReason\" = 'Agreed'").params(table, divided.get("id").asString())
                 .query(Long.class).single()).isEqualTo(2);
-    }
-
-    /** An open table with this line, on a list when one is named; the order as it is saved. */
-    JsonNode tab(String list, Map<String, Object> line) {
-        int n = 800_000 + (int) (Math.random() * 90_000);
-        String table = ok(201, "POST", "/pos/tables", Map.of("name", "List " + n, "number", n)).get("id").asString();
-        JsonNode tab = ok(201, "POST", "/pos/tabs/" + table + "/save", Map.of("cashSessionId", till, "lines",
-                List.of(line(good, 2)), "newRound", true));
-        return done(save(tab, line, listNamed(list)));
     }
 
     /** Divides the table of an order in two; the route that takes the payment of the first half. */

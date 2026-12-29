@@ -3,7 +3,7 @@ import type { TipInput } from '@/features/pos/tips';
 import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { idempotentPost } from '@/lib/idempotent-request';
 import { chosenPricelist, draftPricing } from '@/features/pos/cart-payload';
-import type { ApprovalKind, OverrideKind } from '@/features/pos/sale-approval';
+import type { ApprovalKind, OverrideKind, TillApproval } from '@/features/pos/sale-approval';
 import { creditStatusKey, lastKnownCredit } from '@/features/pos/payment-rules';
 import type { QuoteRounding } from '@/features/pos/retail-money';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
@@ -650,6 +650,8 @@ export interface CheckoutBody {
   overridePin?: string;
   /** Why the sale goes below cost (with a manager's approval). */
   belowCostReason?: string;
+  /** ADR-S113: what a manager approved at a till without a connection. Only in a sale it keeps for later, never sent over REST. */
+  tillApproval?: TillApproval;
   cashSessionId?: string;
   branchId?: string;
   reference?: string;

@@ -4,12 +4,16 @@
  * The server's quote carries the price list, the size and the quantity prices. Without it the till used to charge the
  * shelf price, so a wholesale customer paid too much and a wholesale sale on account was refused when it was sent. This
  * builds the same shape from the synced scopes. The server still prices the sale again when it arrives.
+ *
+ * It also says whether a manager has to approve the discounts (ADR-S113). What the goods cost never goes to a till, so a
+ * price that is too low is only found by the server.
  */
 import type { SyncOp } from '@/lib/offline/types';
 import { estimatePrice, type CustomerCredit, type PriceList } from '@/features/sales-field/offline-sales';
 import type { CreditStanding } from './payment-rules';
 import { pricedCart } from './priced-cart';
 import type { CartLine } from './types';
+import type { QuoteAuthority } from './use-sale-quote';
 
 type Row = Record<string, unknown>;
 
@@ -26,9 +30,21 @@ export interface OfflineTillData {
 }
 
 export interface OfflineQuote {
-  baseLines: Array<{ unitPrice: number }>;
+  /** The price charged, and for one the cashier changed the one before, where the device knows it. */
+  baseLines: Array<{ unitPrice: number; originalUnitPrice: number | null }>;
   total: number;
+  authority?: QuoteAuthority;
 }
+
+/** What a cashier may take off without a manager: the company's limits (`GET /pos/settings`) and their own right to it. */
+export interface DiscountLimit {
+  percent: number;
+  /** In money, for the whole sale; 0 for none. */
+  amount: number;
+  mayDiscount: boolean;
+}
+
+type OrderDiscount = { type?: string; percent?: number; amount?: number };
 
 const finite = (v: unknown): number | undefined => {
   if (v == null || v === '') return undefined;
@@ -37,31 +53,68 @@ const finite = (v: unknown): number | undefined => {
 };
 const at6 = (n: number) => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
 
-/** The price the server would charge for a line, as far as the device can tell. */
-export function offlineUnitPrice(line: CartLine, data: OfflineTillData, customerId: string | undefined, today: string): number {
+/** The price the server would charge for a line, as far as the device can tell. `chosenListId`: the sale's own list (ADR-S113). */
+export function offlineUnitPrice(line: CartLine, data: OfflineTillData, customerId: string | undefined, today: string,
+    chosenListId?: string | null): number {
   if (line.overridePrice != null) return Number(line.overridePrice);
   const product = line.productId ? data.products.get(line.productId) : undefined;
   if (!product || line.menuItemId || line.comboId || line.modifiers?.length) return Number(line.unitPrice) || 0;
   const variantPrice = line.variantId ? data.variantPrices.get(line.variantId) : undefined;
   if ((line.variantId ? variantPrice : finite(product.salesPrice)) == null) return Number(line.unitPrice) || 0;
   const e = estimatePrice({
-    product, quantity: line.quantity, variantId: line.variantId, variantPrice, today, priceLists: data.priceLists,
+    product, quantity: line.quantity, variantId: line.variantId, variantPrice, today, priceLists: data.priceLists, chosenListId,
     customer: customerId ? data.credit.get(customerId) ?? { id: customerId } : undefined,
     salesUnitFactor: data.unitFactors.get(`${line.productId}:${product.salesUomId}`),
   });
   return at6(e.unitPrice * (1 - e.discountPercent / 100));
 }
 
-/** The quote of a cart. `pricelists`: the till uses price lists (`capabilities.pricelists`). */
+/**
+ * Whether a manager has to approve what is taken off the sale: the server's rule (`PricingPolicy.evaluate`), worked out in
+ * the same steps, so that a till without a connection asks for the same sales. The discount on the sale counts on every
+ * line by its share.
+ */
+export function discountAuthority(lines: readonly CartLine[], prices: readonly number[], order: OrderDiscount | undefined,
+    limit: DiscountLimit): QuoteAuthority {
+  const rows = lines.map((l, i) => {
+    const gross = (Number(l.quantity) || 0) * prices[i];
+    const own = l.discountType === 'fixed_amount' ? Number(l.discountAmount) || 0 : (gross * (Number(l.discountPercent) || 0)) / 100;
+    return { gross, own, net: Math.max(0, gross - own) };
+  });
+  const net = rows.reduce((s, r) => s + r.net, 0);
+  const fixed = order?.type === 'fixed_amount' ? Math.min(Number(order.amount) || 0, net) : null;
+  let maxDiscountPercent = 0, discountAmount = 0, shared = 0;
+  rows.forEach((r, i) => {
+    const share = fixed == null ? (r.net * (Number(order?.percent) || 0)) / 100
+      : net === 0 ? 0 : i === rows.length - 1 ? fixed - shared : at6((fixed * r.net) / net);
+    shared += share;
+    const off = r.own + share;
+    discountAmount += off;
+    if (r.gross > 0) maxDiscountPercent = Math.max(maxDiscountPercent, (off / r.gross) * 100);
+  });
+  const requiresApproval = maxDiscountPercent > 0
+    && (!limit.mayDiscount || maxDiscountPercent > limit.percent || (limit.amount > 0 && discountAmount > limit.amount));
+  return { maxDiscountPercent, discountAmount, requiresApproval };
+}
+
+/**
+ * The quote of a cart. `pricelists`: the till uses price lists (`capabilities.pricelists`); `chosenListId`: the one chosen
+ * for this sale. Whether its discounts need a manager is only said when the `limit` for them is given.
+ */
 export function offlineQuote(input: {
-  lines: readonly CartLine[]; data: OfflineTillData; customerId?: string; pricelists: boolean; today: string;
-  orderDiscount?: { type?: string; percent?: number; amount?: number }; decimals: number;
+  lines: readonly CartLine[]; data: OfflineTillData; customerId?: string; pricelists: boolean; chosenListId?: string | null; today: string;
+  orderDiscount?: OrderDiscount; decimals: number; limit?: DiscountLimit;
 }): OfflineQuote {
-  const baseLines = input.lines.map((l) => ({
-    unitPrice: offlineUnitPrice(l, input.pricelists ? input.data : { ...input.data, priceLists: [] }, input.customerId, input.today),
-  }));
+  const data = input.pricelists ? input.data : { ...input.data, priceLists: [] };
+  const priceOf = (l: CartLine) => offlineUnitPrice(l, data, input.customerId, input.today, input.chosenListId);
+  const baseLines = input.lines.map((l) => {
+    const unitPrice = priceOf(l);
+    const before = l.overridePrice == null ? unitPrice : priceOf({ ...l, overridePrice: undefined });
+    return { unitPrice, originalUnitPrice: before === unitPrice ? null : before };
+  });
   const { total } = pricedCart({ lines: input.lines, quote: { baseLines }, orderDiscount: input.orderDiscount, decimals: input.decimals });
-  return { baseLines, total };
+  const prices = baseLines.map((l) => l.unitPrice);
+  return { baseLines, total, authority: input.limit && discountAuthority(input.lines, prices, input.orderDiscount, input.limit) };
 }
 
 /** Sales on account of this till for a customer that the server has not booked yet. */

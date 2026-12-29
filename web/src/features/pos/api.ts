@@ -1,7 +1,7 @@
 import { PERMISSIONS } from '@erp/shared';
 import { useAuthStore } from '@/stores/auth.store';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { offlineRead, variantsFromScopes } from './offline-reads';
+import { customerListsFromScopes, offlineRead, tillListsFromScopes, variantsFromScopes } from './offline-reads';
 import { fetchAllPages } from './paging';
 import { submitSaleOperation } from '@/features/pos/offline-queue';
 /**
@@ -138,9 +138,10 @@ export function useTillVariantOptions(productId: string | undefined, enabled = t
 /**
  * ADR-S113: the price lists a cashier may choose from at the till of this shift, with the rules the tiles show their
  * prices by (`GET /pos/catalog/price-lists`, `pos:read`). Empty when there is nothing to choose. Read again now and then:
- * a till is not loaded anew when the office offers another list.
+ * a till is not loaded anew when the office offers another list. Without a connection they come from what the till has
+ * synced; `branchId` is the branch of its shift.
  */
-export function useTillPriceLists(cashSessionId: string | undefined, enabled: boolean) {
+export function useTillPriceLists(cashSessionId: string | undefined, enabled: boolean, branchId?: string | null) {
   return useQuery({
     queryKey: ['pos-till-price-lists', cashSessionId],
     enabled: enabled && !!cashSessionId,
@@ -148,7 +149,8 @@ export function useTillPriceLists(cashSessionId: string | undefined, enabled: bo
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
     queryFn: () => offlineRead(`pos-till-price-lists:${cashSessionId}`, async () =>
-      (await api.get<TillPriceList[]>('/pos/catalog/price-lists', { params: { cashSessionId } })).data ?? []),
+      (await api.get<TillPriceList[]>('/pos/catalog/price-lists', { params: { cashSessionId } })).data ?? [],
+      (engine) => tillListsFromScopes(engine, branchId)),
   });
 }
 
@@ -160,7 +162,8 @@ export function useCustomerPriceLists(partnerId: string | undefined, enabled: bo
     networkMode: 'always',
     staleTime: 60_000,
     queryFn: () => offlineRead(`pos-customer-price-lists:${partnerId}`, async () =>
-      (await api.get<AutomaticLists>(`/pos/customers/${partnerId}/price-list`)).data),
+      (await api.get<AutomaticLists>(`/pos/customers/${partnerId}/price-list`)).data,
+      (engine) => customerListsFromScopes(engine, partnerId!)),
   });
 }
 

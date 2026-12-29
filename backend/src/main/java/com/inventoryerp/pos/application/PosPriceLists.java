@@ -5,6 +5,7 @@ import static com.inventoryerp.pos.application.PosSql.org;
 import com.inventoryerp.core.application.PricingEngine;
 import com.inventoryerp.core.application.PricingEngine.TillList;
 import com.inventoryerp.kernel.common.BusinessZone;
+import com.inventoryerp.kernel.common.EffectiveTime;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.common.OfflineReplay;
 import com.inventoryerp.kernel.common.ReadMemo;
@@ -30,8 +31,8 @@ import org.springframework.stereotype.Component;
 public class PosPriceLists {
 
     /**
-     * Input key set while a sale is replayed from an offline till: the list it was sold on is not one a cashier may
-     * choose there now (value: why). The sale is kept, for somebody to look at.
+     * Input key set while a sale is replayed from an offline till: what is wrong with the list it was sold on, in
+     * words ({@link #flag}). The sale is kept, for somebody to look at ({@link PosSaleApprovals#problem}).
      */
     public static final String OFFLINE_LIST_FLAG = "_offlinePriceList";
 
@@ -60,8 +61,9 @@ public class PosPriceLists {
      * a cashier may choose at this till today is refused before a price is made with it.
      *
      * <p>A sale replayed from an offline till is never refused for its list, because the customer has paid. A list that
-     * is only no longer offered still prices the sale; any other one is left out, and the sale is priced without a
-     * choice. The request is told which it was ({@link #OFFLINE_LIST_FLAG}) and is left with the list that is used.
+     * is only no longer offered still prices the sale; one that was not valid on the day of the sale is left out, and
+     * the sale is priced without a choice. The request is told which it was ({@link #OFFLINE_LIST_FLAG}) and is left
+     * with the list that is used.
      */
     String chosen(Map<String, Object> request) {
         Object id = request.get("pricelistId");
@@ -75,14 +77,33 @@ public class PosPriceLists {
         }
         TillList list = active() ? find(id, lists(branchOf(cashSessionId, branchId))) : null;
         if (list == null) {
-            request.put(OFFLINE_LIST_FLAG, "price list not valid any more, sale priced without it");
+            flag(request, "The price list is not valid any more, the sale was priced without it");
             request.put("pricelistId", null);
             return null;
         }
         if (!list.offered()) {
-            request.put(OFFLINE_LIST_FLAG, "price list no longer offered at the till");
+            flag(request, "The price list is no longer offered at the tills");
         }
         return list.id();
+    }
+
+    /** Note on a sale from an offline till what is wrong with its price list, each thing once. */
+    static void flag(Map<String, Object> request, String why) {
+        Object before = request.get(OFFLINE_LIST_FLAG);
+        if (before == null) {
+            request.put(OFFLINE_LIST_FLAG, why);
+        } else if (!before.toString().contains(why)) {
+            request.put(OFFLINE_LIST_FLAG, before + ". " + why);
+        }
+    }
+
+    /**
+     * The day whose lists count: today, and for a sale from an offline till the day it was made. The customer paid by
+     * the lists of that day, so one that ended before the sale got here still prices it.
+     */
+    static LocalDate day() {
+        EffectiveTime.Context sold = OfflineReplay.active() ? EffectiveTime.current() : null;
+        return sold == null || sold.at() == null ? BusinessZone.today() : BusinessZone.day(sold.at());
     }
 
     /** As {@link #chosen(Map)} for the list of a sale made at the till of this shift (else at this branch). */
@@ -139,7 +160,7 @@ public class PosPriceLists {
 
     private List<String> automaticLists(String partnerId) {
         PricingEngine e = engine.getIfAvailable();
-        return e == null ? List.of() : e.automaticLists(namedCustomer(partnerId), BusinessZone.today());
+        return e == null ? List.of() : e.automaticLists(namedCustomer(partnerId), day());
     }
 
     /** The customer whose own lists count: not the walk-in customer, who is nobody in particular, nor a deleted one. */
@@ -225,9 +246,9 @@ public class PosPriceLists {
 
     private List<TillList> lists(String branchId) {
         PricingEngine e = engine.getIfAvailable();
-        LocalDate today = BusinessZone.today();
-        return e == null ? List.of() : ReadMemo.get(() -> e.tillLists(branchId, today), "PosPriceLists.lists", org(),
-                branchId, today);
+        LocalDate day = day();
+        return e == null ? List.of() : ReadMemo.get(() -> e.tillLists(branchId, day), "PosPriceLists.lists", org(),
+                branchId, day);
     }
 
     /** The branch a sale is made at: the one of the till's shift, else the one the request names. */

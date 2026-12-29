@@ -93,7 +93,7 @@ export interface CashSession {
   bankedAmount?: string | null;
   bankName?: string | null;
   notes?: string | null;
-  cashRegister?: { id: string; code: string; name: string };
+  cashRegister?: { id: string; code: string; name: string; branchId?: string | null };
 }
 
 export interface CashRegister {

@@ -165,43 +165,67 @@ public class PricingPolicy {
         return assertAuthority(lines, input);
     }
 
-    /** Input key: the user who approved the price list chosen for the sale (set by {@link #assertPriceList}). */
+    /** Input key: who approved the price list chosen for the sale ({@link PosSaleApprovals.By}, set below). */
     public static final String PRICE_LIST_BY = "_priceListBy";
 
     /**
      * ADR-S113: a price list chosen by hand that the bill's customer does not have anyway needs the
      * {@code pos:price_override} right, else a manager's approval for {@code price_list}: the one named with the
-     * payment, or the one kept with the order for exactly this sale. An offline replay is never refused: the sale is
-     * kept, and flagged ({@link PosPriceLists#OFFLINE_LIST_FLAG}) when the server checked no approval of it.
+     * payment, or the one kept with the order for exactly this sale. A sale from an offline till is never refused, the
+     * customer has paid: without an approval it is kept and flagged ({@link PosPriceLists#flag}).
      */
     void assertPriceList(PosSaleApprovals.Sale sale, Map<String, Object> input) {
         input.remove(PRICE_LIST_BY);
         if (sale.pricelistId() == null || !tillLists.needsApproval(sale.pricelistId(), sale.partnerId())) {
             return;
         }
+        boolean offline = com.inventoryerp.kernel.common.OfflineReplay.active();
+        boolean mayDecide = TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__PRICE_OVERRIDE);
         String approver = approver(input, PosSaleApprovals.PRICE_LIST);
-        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
-            try {
-                if (approver == null) {
-                    input.putIfAbsent(PosPriceLists.OFFLINE_LIST_FLAG, "price list without manager approval");
-                    return;
-                }
-                verifySaleApproval(input, PosSaleApprovals.PRICE_LIST);
-            } catch (RuntimeException e) {
-                input.putIfAbsent(PosPriceLists.OFFLINE_LIST_FLAG, "price list approval not verified");
-                return;
-            }
-        } else if (!kept(input, approver, PosSaleApprovals.PRICE_LIST)) {
+        if (kept(input, approver, PosSaleApprovals.PRICE_LIST)) {
             // One approved before the payment stays approved by that manager, whoever takes the money.
-            if (TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__PRICE_OVERRIDE)) {
-                approver = TenantContext.userId();
-            } else if (approver == null) {
-                throw ApiException.forbidden("This price list requires manager approval and PIN");
-            } else {
-                verifySaleApproval(input, PosSaleApprovals.PRICE_LIST);
+            input.put(PRICE_LIST_BY, new PosSaleApprovals.By(approver, true));
+        } else if (offline) {
+            OfflineApproval state = offlineApproval(input, PosSaleApprovals.PRICE_LIST);
+            if (state == OfflineApproval.CHECKED) {
+                input.put(PRICE_LIST_BY, new PosSaleApprovals.By(approver, true));
+            } else if (state != OfflineApproval.REPORTED && mayDecide) {
+                // Whoever sold it decides themselves. Who that was, only the till says.
+                input.put(PRICE_LIST_BY, new PosSaleApprovals.By(TenantContext.userId(), false));
+            } else if (state == OfflineApproval.MISSING) {
+                PosPriceLists.flag(input, "The price list needs a manager's approval for this customer, and none came");
+            } else if (state == OfflineApproval.NOT_VERIFIED) {
+                PosPriceLists.flag(input, "The approval of the price list could not be verified");
+            } // else the till names somebody: PosSaleApprovals records it, and says when they had no right to
+        } else if (mayDecide) {
+            input.put(PRICE_LIST_BY, new PosSaleApprovals.By(TenantContext.userId(), true));
+        } else if (approver == null) {
+            throw ApiException.forbidden("This price list requires manager approval and PIN");
+        } else {
+            verifySaleApproval(input, PosSaleApprovals.PRICE_LIST);
+            input.put(PRICE_LIST_BY, new PosSaleApprovals.By(approver, true));
+        }
+    }
+
+    /**
+     * The approval of {@code kind} on a sale from an offline till: {@code CHECKED} by the server (kept with the order,
+     * or named with the sale and verified now), {@code REPORTED} by the till for a manager who has the right to it,
+     * {@code REFUSED} when that manager has not, {@code NOT_VERIFIED} for one that is named and wrong.
+     */
+    private enum OfflineApproval { CHECKED, REPORTED, REFUSED, NOT_VERIFIED, MISSING }
+
+    private OfflineApproval offlineApproval(Map<String, Object> input, String kind) {
+        if (approver(input, kind) != null) {
+            try {
+                verifySaleApproval(input, kind);
+                return OfflineApproval.CHECKED;
+            } catch (RuntimeException e) {
+                return OfflineApproval.NOT_VERIFIED;
             }
         }
-        input.put(PRICE_LIST_BY, approver);
+        PosSaleApprovals.Reported said = PosSaleApprovals.reported(input);
+        return said == null || !said.names(kind) ? OfflineApproval.MISSING
+                : said.covers(kind) ? OfflineApproval.REPORTED : OfflineApproval.REFUSED;
     }
 
     /**
@@ -242,15 +266,12 @@ public class PricingPolicy {
             // without a reason or a verifiable manager approval is kept and flagged for review, never dead-lettered.
             String problem = v.requiresReason() ? "no reason" : null;
             if (problem == null && v.requiresApproval()) {
-                if (approver(input, "discount") == null) {
-                    problem = "no manager approval";
-                } else {
-                    try {
-                        verifySaleApproval(input, "discount");
-                    } catch (RuntimeException e) {
-                        problem = "manager approval not verified";
-                    }
-                }
+                problem = switch (offlineApproval(input, "discount")) {
+                    case CHECKED, REPORTED -> null;
+                    case REFUSED -> "approved by somebody who may not";
+                    case NOT_VERIFIED -> "manager approval not verified";
+                    case MISSING -> "no manager approval";
+                };
             }
             if (problem != null && input != null) {
                 String note = "Offline discount without approval (" + problem + ")";
@@ -341,16 +362,12 @@ public class PricingPolicy {
         }
         String approver = approver(input, "price_change");
         if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
-            String problem = null;
-            if (approver == null) {
-                problem = "price change without manager approval";
-            } else {
-                try {
-                    verifySaleApproval(input, "price_change");
-                } catch (RuntimeException e) {
-                    problem = "price change approval not verified";
-                }
-            }
+            String problem = switch (offlineApproval(input, "price_change")) {
+                case CHECKED, REPORTED -> null;
+                case REFUSED -> "price change approved by somebody who may not";
+                case NOT_VERIFIED -> "price change approval not verified";
+                case MISSING -> "price change without manager approval";
+            };
             if (input != null) {
                 if (problem != null) {
                     String note = "Offline " + problem;
@@ -359,7 +376,7 @@ public class PricingPolicy {
                         input.put("notes", notes == null || notes.toString().isBlank() ? note : notes + " | " + note);
                     }
                     input.put(OFFLINE_DISCOUNT_FLAG, problem);
-                } else {
+                } else if (approver != null) { // one the till reports is kept apart (PosSaleApprovals)
                     input.put(PRICE_OVERRIDE_BY, approver);
                 }
             }

@@ -219,6 +219,12 @@ abstract class PosPriceListSupport extends ApiTestSupport {
         return List.of(Map.of("method", "cash", "amount", amount));
     }
 
+    /** One piece of the good at the counter, paid in cash. */
+    Map<String, Object> sale(String list, String customer, int amount) {
+        return with(with(cart(list, customer, List.of(line(good, 1))), "tenders", cash(amount)), "expectedTotal",
+                amount);
+    }
+
     /** The payment of a saved sale. */
     Map<String, Object> pay(int amount) {
         return Map.of("cashSessionId", till, "expectedTotal", amount, "tenders", cash(amount));
@@ -236,6 +242,15 @@ abstract class PosPriceListSupport extends ApiTestSupport {
     JsonNode parked(Who who, String list, String customer, Map<String, Object> line) {
         return done(by(who, "/pos/orders", with(with(cart(list, customer, List.of(line)), "orderType", "takeaway"),
                 "guestCount", 1)));
+    }
+
+    /** An open table with this line, on a list when one is named; the order as it is saved. */
+    JsonNode tab(String list, Map<String, Object> line) {
+        int n = 800_000 + (int) (Math.random() * 90_000);
+        String table = ok(201, "POST", "/pos/tables", Map.of("name", "List " + n, "number", n)).get("id").asString();
+        JsonNode tab = ok(201, "POST", "/pos/tabs/" + table + "/save", Map.of("cashSessionId", till, "lines",
+                List.of(line(good, 2)), "newRound", true));
+        return done(save(tab, line, listNamed(list)));
     }
 
     /** The route that keeps an approval with a sale. */

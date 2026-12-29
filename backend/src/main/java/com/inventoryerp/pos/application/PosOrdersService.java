@@ -1277,7 +1277,8 @@ public class PosOrdersService {
             try {
                 com.inventoryerp.core.application.PriceListService.ListPrice lp = priceLists.resolveWithPromotions(
                         new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(), r.productId(),
-                                BigDecimal.valueOf(r.quantity()), null, null, null, BusinessZone.today(),
+                                BigDecimal.valueOf(r.quantity()), null, null, null,
+                                rc.pricelistId() == null ? BusinessZone.today() : PosPriceLists.day(),
                                 r.variantId(), rc.pricelistId()));
                 if (lp != null) {
                     // the tier's unit price (or the catalog price) less the tier's discount: a percent promotion

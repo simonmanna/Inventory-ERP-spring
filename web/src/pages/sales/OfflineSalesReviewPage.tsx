@@ -1,7 +1,8 @@
 /**
  * ADR-S083 O5 — the offline sales review queue: orders and quotes the server priced beyond the tolerance of what the
- * rep saw, orders it could not confirm, the rep's offline order cap exceeded, and payments whose allocations could
- * not all be applied. Open the document to act on it (confirm, release, re-price, allocate), then resolve the item.
+ * rep saw, orders it could not confirm, the rep's offline order cap exceeded, payments whose allocations could
+ * not all be applied, and till sales without an approval they needed (ADR-S113). Open the document to act on it (confirm,
+ * release, re-price, allocate), then resolve the item.
  */
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -26,16 +27,18 @@ interface ReviewItem {
   reason: string; resolutionNote: string | null; resolvedAt: string | null;
 }
 
-const KINDS: Record<string, string> = {
-  price_variance: 'Price differs',
-  confirm_refused: 'Not confirmed',
-  offline_cap: 'Offline cap exceeded',
-  payment_allocation: 'Payment left on account',
-};
+/** Said when the page is drawn, in the language in use by then. */
+const kinds = (): Record<string, string> => ({
+  price_variance: tx('Price differs'),
+  confirm_refused: tx('Not confirmed'),
+  offline_cap: tx('Offline cap exceeded'),
+  payment_allocation: tx('Payment left on account'),
+  till_approval: tx('Approval missing'),
+});
 
 /** A till sale has no offline cap: there the kind stands for the customer's credit. */
 const kindLabel = (r: ReviewItem) => (r.documentType === 'pos_invoice' && r.kind === 'offline_cap' ? tx('Credit limit exceeded')
-  : tx(KINDS[r.kind] ?? r.kind));
+  : kinds()[r.kind] ?? r.kind);
 
 function documentLink(r: ReviewItem): string | null {
   if (!r.documentId) return null;
@@ -79,7 +82,7 @@ export function OfflineSalesReviewPage() {
         <div className="grid gap-1"><Label>{tx('Kind')}</Label>
           <select className={select} value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">{tx('All')}</option>
-            {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{tx(v)}</option>)}
+            {Object.entries(kinds()).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select></div>
         <div className="grid gap-1"><Label>{tx('Status')}</Label>
           <select className={select} value={status} onChange={(e) => setStatus(e.target.value)}>

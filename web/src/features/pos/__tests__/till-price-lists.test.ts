@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { PriceItem } from '@/features/sales-field/offline-sales';
+import type { CustomerCredit, PriceItem, PriceList } from '@/features/sales-field/offline-sales';
 import {
-  chosenList, listChoices, listForNextCustomer, listInForce, listNeedsManager, listPricer, listRefused, listsOfAnybody,
-  type AutomaticLists, type TillPriceList,
+  canPriceOn, chosenList, listChoices, listForNextCustomer, listInForce, listNeedsManager, listPricer, listRefused, listsOfAnybody,
+  syncedCustomerLists, syncedTillLists, type AutomaticLists, type SyncedLists, type TillPriceList,
 } from '../till-price-lists';
 
 const rule = (over: Partial<PriceItem> = {}): PriceItem =>
@@ -80,6 +80,52 @@ describe('a chosen list', () => {
     expect(listRefused(403, 'This price list requires manager approval and PIN')).toBe(false);
     expect(listRefused(400, 'Product not found')).toBe(false);
     expect(listRefused(undefined, '')).toBe(false);
+  });
+});
+
+describe('the lists of a till without a connection, from what it has synced', () => {
+  const row = (id: string, over: Partial<PriceList> = {}): PriceList => ({ id, name: `${id} prices`, tillSelectable: false, items: [], ...over });
+  const synced = (...priceLists: PriceList[]): SyncedLists => ({ priceLists, currency: 'UGX', today: '2026-12-29' });
+  const rows = [
+    row('staff', { tillSelectable: true, basePricelistId: 'contract' }), row('contract', { basePricelistId: 'import' }), row('import'), row('plain'),
+    row('shelf', { isDefault: true }), row('government', { tillSelectable: true }),
+  ];
+  const told = (all: TillPriceList[] | undefined) => all?.map((l) => `${l.id}${l.isDefault ? ', default' : ''}${l.offered ? '' : ', not offered'}`);
+
+  it('are the default one first, then the offered ones, and those they are taken from', () => {
+    expect(told(syncedTillLists(synced(...rows)))).toEqual(['shelf, default', 'government', 'staff', 'contract, not offered', 'import, not offered']);
+  });
+
+  it('are none when only the default one is offered, and unknown when an older server did not say which ones are', () => {
+    expect(syncedTillLists(synced(row('shelf', { isDefault: true }), row('contract')))).toEqual([]);
+    expect(syncedTillLists(synced())).toBeUndefined();
+    expect(syncedTillLists(synced(row('shelf', { isDefault: true }), row('old', { tillSelectable: undefined })))).toBeUndefined();
+  });
+
+  it('are only those that may price a sale at this till today', () => {
+    const offered = { tillSelectable: true };
+    const all = synced(row('shelf', { isDefault: true }), row('fair', offered), row('over', { ...offered, validTo: '2026-12-28T00:00:00.000Z' }),
+      row('next', { ...offered, validFrom: '2026-12-30' }), row('site', { ...offered, customerSiteId: 's' }), row('dollars', { ...offered, currencyCode: 'USD' }),
+      row('shillings', { ...offered, currencyCode: 'ugx' }), row('north', { ...offered, branchId: 'north' }));
+    expect(told(syncedTillLists(all))).toEqual(['shelf, default', 'fair', 'shillings']);
+    expect(told(syncedTillLists(all, 'north'))).toEqual(['shelf, default', 'fair', 'north', 'shillings']);
+    expect(['fair', 'shillings', null, undefined].map((id) => canPriceOn(all, id))).toEqual([true, true, true, true]);
+    expect(['over', 'next', 'site', 'dollars', 'unknown'].map((id) => canPriceOn(all, id))).toEqual([false, false, false, false, false]);
+  });
+
+  it('are for a customer their own, the one of their category and the default one; the first of them prices the sale', () => {
+    const of = (c: Partial<CustomerCredit>) => syncedCustomerLists(synced(...rows), { id: 'c', categoryPricelistId: null, ...c });
+    expect(of({ pricelistId: 'contract', categoryPricelistId: 'government' }))
+      .toEqual({ id: 'contract', name: 'contract prices', ids: ['contract', 'government', 'shelf'] });
+    expect(of({ categoryPricelistId: 'government' })).toEqual({ id: 'government', name: 'government prices', ids: ['government', 'shelf'] });
+    expect(of({ pricelistId: 'gone', categoryPricelistId: 'shelf' })).toEqual({ id: 'shelf', name: 'shelf prices', ids: ['shelf'] });
+    expect(of({})).toEqual({ id: 'shelf', name: 'shelf prices', ids: ['shelf'] });
+  });
+
+  it('are unknown for a customer the till does not have, or whose category it was not told: then a manager is asked', () => {
+    expect(syncedCustomerLists(synced(...rows), undefined)).toBeUndefined();
+    expect(syncedCustomerLists(synced(...rows), { id: 'c', pricelistId: 'government' })).toBeUndefined();
+    expect(syncedCustomerLists(synced(), { id: 'c', categoryPricelistId: null })).toBeUndefined();
   });
 });
 

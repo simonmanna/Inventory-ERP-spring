@@ -955,6 +955,7 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
 /** What an offline till's sale came without, in words; the server's own words for anything newer. */
 const belowCostProblem = (problem?: string | null) => ({
   'no manager approval': tx('Sold offline without approval'),
+  'approval reported by the till': tx('Approved at the till, not checked by the server'),
   'manager approval not verified': tx('Sold offline, approval could not be checked'),
   'no reason': tx('Sold offline without a reason'),
 }[problem ?? ''] ?? problem ?? tx('Not approved'));

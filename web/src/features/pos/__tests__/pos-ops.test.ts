@@ -5,7 +5,7 @@ import { InProcessLocks } from '@/lib/offline/lock';
 import { SyncStore } from '@/lib/offline/store';
 import { FakeServer } from '@/lib/offline/__tests__/fake-server';
 import {
-  attentionOps, NeedsConnectionError, openOfflineShifts, opFor, provisionalNumber, recordOffline, refusal, resolveForRest,
+  attentionOps, NeedsConnectionError, openOfflineShifts, opFor, provisionalNumber, recordOffline, refusal, resolveForRest, withoutTillApproval,
 } from '../pos-ops';
 import { menuFromRows, variantsFromRows } from '../offline-shapes';
 import { variantsFromScopes } from '../offline-reads';
@@ -76,6 +76,18 @@ describe('POS writes as sync ops (ADR-S083 O2)', () => {
       .rejects.toBeInstanceOf(NeedsConnectionError);
     await expect(recordOffline(engine, { endpoint: '/pos/checkout', body: { overrideById: 'm', overridePin: '1' },
       actorUserId: 'u' })).rejects.toThrow(/manager PIN/);
+  });
+
+  it('a sale a manager approved at the till says so to the server later, and nothing of it goes over REST (ADR-S113)', async () => {
+    const { engine } = await device();
+    const tillApproval = { approvedById: 'm', kinds: ['price_list'], approvedAt: '2026-12-29T10:00:00.000Z' };
+    const body = { lines: [], pricelistId: 'l', tillApproval };
+    const op = await recordOffline(engine, { endpoint: '/pos/checkout', body, actorUserId: 'u', key: 'approved-1' });
+    expect(op.payload).toMatchObject({ pricelistId: 'l', tillApproval });
+    expect(opFor('/pos/tabs/t1/settle', { tenders: [], tillApproval })?.payload).toMatchObject({ tableId: 't1', tillApproval });
+    expect(withoutTillApproval(body)).toEqual({ lines: [], pricelistId: 'l' });
+    expect(withoutTillApproval({ ...body, tillApproval: undefined })).not.toHaveProperty('tillApproval');
+    expect(body.tillApproval).toBe(tillApproval); // left as it was: the same body may still become an op
   });
 
   it('a device that never synced cannot record offline', async () => {

@@ -29,6 +29,11 @@ export interface SaleApproval {
   /** Goes with the payment; the till never writes it down. */
   pin?: string;
   /**
+   * When it was given. Without a `pin`, and not `kept`, the till checked it by itself because it had no connection; that
+   * counts as long as it has none (`approved`).
+   */
+  approvedAt?: string;
+  /**
    * The server keeps this approval with the saved sale (ADR-S113, sales on a chosen price list) and finds it itself: no
    * PIN goes with the payment, also not when the sale was parked, or the page was loaded again.
    */
@@ -82,10 +87,14 @@ export function approvalsAfterRefusal(kind: ApprovalKind, needed: readonly Appro
   return (['below_cost', 'price_list', 'discount', 'price_change'] as const).filter((k) => k === kind || needed.includes(k));
 }
 
-/** True when this very cart was approved for all of `kinds`; a low price also needs its reason. */
-export function approved(approval: SaleApproval | null | undefined, key: string, kinds: readonly ApprovalKind[]): boolean {
+/**
+ * True when this very cart was approved for all of `kinds`; a low price also needs its reason. One that the till checked
+ * by itself is good for a sale it keeps for later: once `connected` again, the server asks for the PIN as for every sale.
+ */
+export function approved(approval: SaleApproval | null | undefined, key: string, kinds: readonly ApprovalKind[], connected = true): boolean {
   return !!approval && approval.key === key && kinds.every((k) => approval.kinds.includes(k))
-    && (!kinds.includes('below_cost') || !!approval.belowCostReason);
+    && (!kinds.includes('below_cost') || !!approval.belowCostReason)
+    && (!connected || !!approval.pin || !!approval.kept);
 }
 
 /** The approval the server keeps with a sale that was called back, for the cart it is now (`key`). */
@@ -105,6 +114,26 @@ export function approvalFor(approval: SaleApproval | null | undefined, key: stri
   return {
     overrideById: approval.managerId, overridePin: approval.pin,
     ...(approval.belowCostReason ? { belowCostReason: approval.belowCostReason } : {}),
+  };
+}
+
+/** What a sale that a till makes without a connection says about its approval (ADR-S113): the till's word, never the PIN. */
+export interface TillApproval {
+  approvedById: string;
+  kinds: ApprovalKind[];
+  approvedAt?: string;
+  reason?: string;
+}
+
+/**
+ * The approval that goes with a sale the till keeps for later: the one given for this very cart. Nothing for one the
+ * server keeps with the parked sale: it finds that itself, and has checked it.
+ */
+export function tillApprovalFor(approval: SaleApproval | null | undefined, key: string): TillApproval | undefined {
+  if (!approval || approval.kept || approval.key !== key) return undefined;
+  return {
+    approvedById: approval.managerId, kinds: approval.kinds, approvedAt: approval.approvedAt,
+    ...(approval.belowCostReason ? { reason: approval.belowCostReason } : {}),
   };
 }
 
