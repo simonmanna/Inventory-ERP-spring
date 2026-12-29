@@ -1383,6 +1383,9 @@ phase adds its own entry here with its routes, messages and tests.
 Rates that change several times a day (planned 2026-12-28, **not built**): ADR-S106, sections 22 to 28, phases FR-1 to FR-8, with
 their acceptance. Each phase adds its routes, settings, messages and tests here when it is built.
 
+Books in one currency and shelf prices in another (planned 2026-12-29, **not built**): [ADR-S112](../adr/ADR-S112-selling-currency.md),
+steps UB-1 to UB-9. Until then a till bill is in the currency of the books.
+
 #### MC-1: set-up (V870–V871). No sale, shift or receipt reads it yet
 
 Off on an installation until `POS_MULTI_CURRENCY_ENABLED=true` (`TillCurrencySwitch`). While off, the three set-up
