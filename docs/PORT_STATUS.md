@@ -2855,3 +2855,13 @@ and in `docs/spec/sync.md`, "Price lists at the till". Prices are those of befor
 - Tests: `PosPriceListIT`, `PosPriceListApprovalIT`, `PosPriceListOfflineIT`, `PosPriceListReportIT`, `PosPriceListDatabaseIT`,
   `PosSmallestMarginIT`, `PosSaleApprovalsTest`, `TillProfitIT`, `SyncOfflineTillIT`; web `till-price-lists`, `cart-price-list`,
   `sale-approval`, `till-approval`, `offline-quote`, `session`, `report-approval`, `till-offer`
+
+## Item check, step 0: the test app (ADR-S114; 2026-12-29; no Nest counterpart)
+
+[ADR](adr/ADR-S114-item-check.md), app in [`android/itemcheck`](../android/itemcheck/README.md). No route, table or permission; the till
+and AXEN Site Measure do not change.
+
+- [x] AXEN Item Check: item list, eight photos of each item, scans judged on the phone without a connection, pass marks, sharing the result
+- [x] Whether a phone may act as the till's Bluetooth scanner can be tried in it
+- [ ] The trial in the shop. Steps 1 to 6 of the ADR start only when it has passed
+- Tests: `CoreTest`, `JudgeTest`, `ShopTest`, `ScreensTest`, `ThemeTest`; on an emulator `WholeCheckTest`, `PhoneTest`
