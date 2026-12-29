@@ -150,6 +150,70 @@ class SyncOfflineTillIT extends ApiTestSupport {
         }
     }
 
+    @Test
+    @DisplayName("a price list in another currency never prices a till line, with or without a connection")
+    void otherCurrency() {
+        String own = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg)
+                .query(String.class).single();
+        String other = "USD".equals(own) ? "EUR" : "USD";
+        String gin = product("Gin", 10300);
+        String foreign = currencyList(other, null);
+        currencyRule(foreign, gin, "fixed", 5, null);
+        String ownList = currencyList(own.toLowerCase(java.util.Locale.ROOT), null);
+        currencyRule(ownList, gin, "fixed", 9300, null);
+        String based = currencyList(own, foreign);
+        currencyRule(based, gin, "surcharge", 10, null);
+
+        assertThat(tillPrice(gin, currencyCustomer(foreign))).as("the shelf price, not 5").isEqualByComparingTo("10300");
+        assertThat(tillPrice(gin, currencyCustomer(ownList))).as("its own currency, however it is written")
+                .isEqualByComparingTo("9300");
+        assertThat(tillPrice(gin, currencyCustomer(based))).as("10 % on the shelf price, not on 5")
+                .isEqualByComparingTo("11330");
+        String bound = customer(0);
+        currencyRule(foreign, gin, "fixed", 6, bound);
+        assertThat(tillPrice(gin, bound)).as("a rule bound to the customer").isEqualByComparingTo("10300");
+
+        // a till without a connection prices from the lists it was sent
+        Res pull = call("GET", "/sync/pull?scopes=priceLists", null, Map.of("X-Device-Token", token));
+        assertThat(pull.status()).as(pull.raw().body()).isEqualTo(200);
+        List<String> sent = new ArrayList<>();
+        pull.body().get("data").get("priceLists").forEach(l -> sent.add(l.get("id").asString()));
+        assertThat(sent).contains(ownList, based).doesNotContain(foreign);
+    }
+
+    String currencyList(String currency, String base) {
+        Map<String, Object> body = new LinkedHashMap<>(Map.of("code", "OT-" + sfx(), "name", "List in " + currency,
+                "currencyCode", currency));
+        if (base != null) {
+            body.put("basePricelistId", base);
+        }
+        String id = ok(201, "POST", "/sales/pricelists", body).get("id").asString();
+        lists.add(id);
+        return id;
+    }
+
+    void currencyRule(String list, String product, String compute, int value, String customer) {
+        Map<String, Object> rule = new LinkedHashMap<>(Map.of("scope", "product", "productId", product, "compute",
+                compute, "value", value));
+        if (customer != null) {
+            rule.put("partnerId", customer);
+        }
+        ok(201, "POST", "/sales/pricelists/" + list + "/items", rule);
+    }
+
+    String currencyCustomer(String list) {
+        String id = customer(0);
+        ok(200, "POST", "/sales/pricelists/" + list + "/assign", Map.of("partnerIds", List.of(id)));
+        return id;
+    }
+
+    BigDecimal tillPrice(String product, String customer) {
+        Res quote = as("POST", "/pos/orders/quote", Map.of("partnerId", customer, "lines", List.of(Map.of("productId",
+                product, "description", "x", "quantity", 1, "unitPrice", 0))));
+        assertThat(quote.status()).as(quote.raw().body()).isLessThan(300);
+        return quote.body().get("baseLines").get(0).get("unitPrice").decimalValue();
+    }
+
     void variants(String product, JsonNode sizes, Map<String, String> ids) {
         List<Map<String, Object>> values = new ArrayList<>();
         sizes.properties().forEach(s -> values.add(Map.of("name", s.getKey())));
