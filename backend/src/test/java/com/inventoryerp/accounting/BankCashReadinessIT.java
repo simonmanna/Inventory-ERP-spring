@@ -19,6 +19,9 @@ import tools.jackson.databind.JsonNode;
  */
 class BankCashReadinessIT extends AccountingFixtures {
 
+    /** The table of currencies is shared and other tests add random codes made of letters: digits stay unknown. */
+    private static final String UNKNOWN_CURRENCY = "000";
+
     static String daysAgo(int n) {
         return LocalDate.now().minusDays(n).toString();
     }
@@ -328,8 +331,10 @@ class BankCashReadinessIT extends AccountingFixtures {
     void accountChangesAreAudited() {
         Books b = freshBooks();
         Map<String, Object> body = new HashMap<>(Map.of("code", "RDY-1", "name", "Second bank", "accountType", "bank",
-                "currencyId", "QQQ", "accountNumber", "0011"));
-        assertThat(as(b, "POST", "/accounts/cash-flow", body).status()).isEqualTo(400);
+                "currencyId", UNKNOWN_CURRENCY, "accountNumber", "0011"));
+        Res unknown = as(b, "POST", "/accounts/cash-flow", body);
+        assertThat(unknown.status()).isEqualTo(400);
+        assertThat(unknown.body().get("message").asString()).isEqualTo("Currency " + UNKNOWN_CURRENCY + " is not known");
         body.put("currencyId", baseCurrency(b.org()));
         String id = okAs(b, 201, "POST", "/accounts/cash-flow", body).get("id").asString();
         okAs(b, 200, "PATCH", "/accounts/cash-flow/" + id, Map.of("accountNumber", "0099"));
