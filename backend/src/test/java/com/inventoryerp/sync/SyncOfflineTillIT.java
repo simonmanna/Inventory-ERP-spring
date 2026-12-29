@@ -164,7 +164,8 @@ class SyncOfflineTillIT extends ApiTestSupport {
         String based = currencyList(own, foreign);
         currencyRule(based, gin, "surcharge", 10, null);
 
-        assertThat(tillPrice(gin, currencyCustomer(foreign))).as("the shelf price, not 5").isEqualByComparingTo("10300");
+        assertThat(tillPrice(gin, currencyCustomer(foreign))).as("the shelf price, not 5")
+                .isEqualByComparingTo("10300");
         assertThat(tillPrice(gin, currencyCustomer(ownList))).as("its own currency, however it is written")
                 .isEqualByComparingTo("9300");
         assertThat(tillPrice(gin, currencyCustomer(based))).as("10 % on the shelf price, not on 5")
