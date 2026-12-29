@@ -167,6 +167,8 @@ public class PricingPolicy {
 
     /** Input key: who approved the price list chosen for the sale ({@link PosSaleApprovals.By}, set below). */
     public static final String PRICE_LIST_BY = "_priceListBy";
+    /** Input key: why the chosen price list of a sale from an offline till has no approval that counts (set below). */
+    static final String PRICE_LIST_PROBLEM = "_priceListProblem";
 
     /**
      * ADR-S113: a price list chosen by hand that the bill's customer does not have anyway needs the
@@ -176,6 +178,7 @@ public class PricingPolicy {
      */
     void assertPriceList(PosSaleApprovals.Sale sale, Map<String, Object> input) {
         input.remove(PRICE_LIST_BY);
+        input.remove(PRICE_LIST_PROBLEM);
         if (sale.pricelistId() == null || !tillLists.needsApproval(sale.pricelistId(), sale.partnerId())) {
             return;
         }
@@ -193,8 +196,10 @@ public class PricingPolicy {
                 // Whoever sold it decides themselves. Who that was, only the till says.
                 input.put(PRICE_LIST_BY, new PosSaleApprovals.By(TenantContext.userId(), false));
             } else if (state == OfflineApproval.MISSING) {
+                input.put(PRICE_LIST_PROBLEM, "no manager approval");
                 PosPriceLists.flag(input, "The price list needs a manager's approval for this customer, and none came");
             } else if (state == OfflineApproval.NOT_VERIFIED) {
+                input.put(PRICE_LIST_PROBLEM, "manager approval not verified");
                 PosPriceLists.flag(input, "The approval of the price list could not be verified");
             } // else the till names somebody: PosSaleApprovals records it, and says when they had no right to
         } else if (mayDecide) {

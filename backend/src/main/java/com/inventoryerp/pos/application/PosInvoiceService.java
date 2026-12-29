@@ -852,7 +852,7 @@ public class PosInvoiceService {
                 flagClosedPeriod("pos.invoice", inv, occurredAt, issueDate);
             }
             belowCost.record(below, invId, invoiceNumber, orderId, cashSessionId);
-            approvals.record(sale, orderId, discountInput);
+            approvals.record(sale, orderId, inv, discountInput);
             for (int i = 0; i < totals.prepared().size(); i++) {
                 PreparedLine p = totals.prepared().get(i);
                 boolean roundingLine = rounded.hasLine() && i == totals.prepared().size() - 1;

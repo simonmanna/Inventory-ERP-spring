@@ -21,6 +21,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
  * Profit and loss of the tills, for the POS reports: what the tills sold, what those goods cost, and what the company
  * spent in the same days. Sales and their cost come from the sales fact ({@link SalesReportFacts#tills}), so an item earns
  * here what it earns in the sales reports; the days are trading days (06:00 to 06:00), as in every other POS report.
+ *
+ * <p>ADR-S113: the same figures per price list, by the list that was in force when the sale was billed. A sale from
+ * before that was kept, one without any list, and goods brought back without a receipt are in a row without a list; so
+ * the lists add up to the total.
  *
  * <p>Expenses are those of the ledger, for the whole company: rent and wages belong to no till. They are answered only to
  * someone who may read the accounts and works at every branch, and without them there is no net profit to show. Cost of
@@ -120,6 +125,7 @@ public class TillProfitReport {
             periods.add(p);
         }
         out.put("periods", periods);
+        out.put("priceLists", now.priceLists());
         out.put("categories", now.categories());
         out.put("items", now.items().size() > MAX_ITEMS ? now.items().subList(0, MAX_ITEMS) : now.items());
         out.put("itemCount", now.items().size());
@@ -129,30 +135,42 @@ public class TillProfitReport {
     // ------------------------------------------------------------------ sales
 
     private record Sales(Map<String, Object> total, Map<String, Map<String, Object>> periods,
-            List<Map<String, Object>> categories, List<Map<String, Object>> items) {}
+            List<Map<String, Object>> priceLists, List<Map<String, Object>> categories,
+            List<Map<String, Object>> items) {}
 
-    /** The measures in all, by period, by category and by item, in one read of the fact. */
+    /** The measures in all, by period, by price list, by category and by item, in one read of the fact. */
     private Sales sales(Filter f, Bucket bucket) {
-        Sql s = facts.tills(f, "SELECT GROUPING(" + bucket.sql("f.date") + ", f.\"categoryId\", f.\"itemId\") AS g, "
-                + bucket.sql("f.date") + " AS period, f.\"categoryId\" AS category, f.\"itemId\" AS item,"
+        Sql s = facts.tills(f, "SELECT GROUPING(" + bucket.sql("f.date") + ", f.\"categoryId\", f.\"itemId\","
+                + " f.\"pricelistId\") AS g, " + bucket.sql("f.date") + " AS period, f.\"categoryId\" AS category,"
+                + " f.\"itemId\" AS item, f.\"pricelistId\" AS pricelist,"
                 + " max(f.\"itemName\") AS name, max(f.\"categoryId\") AS \"itemCategory\", " + MEASURES)
-                .add(" GROUP BY GROUPING SETS ((" + bucket.sql("f.date") + "), (f.\"categoryId\"), (f.\"itemId\"), ())");
+                .add(" GROUP BY GROUPING SETS ((" + bucket.sql("f.date") + "), (f.\"categoryId\"), (f.\"itemId\"),"
+                        + " (f.\"pricelistId\"), ())");
         Map<String, Object> total = Map.of();
         Map<String, Map<String, Object>> periods = new TreeMap<>();
+        List<Map<String, Object>> priceLists = new ArrayList<>();
         List<Map<String, Object>> categories = new ArrayList<>();
         List<Map<String, Object>> items = new ArrayList<>();
         for (Map<String, Object> r : db.rows(s.toString(), s.params)) {
             // a bit per column, the period highest: set when the row is not split by it
             switch (dec(r.get("g")).intValue()) {
-                case 0b011 -> periods.put(str(r.get("period")), r);
-                case 0b101 -> categories.add(r);
-                case 0b110 -> items.add(r);
+                case 0b0111 -> periods.put(str(r.get("period")), r);
+                case 0b1011 -> categories.add(r);
+                case 0b1101 -> items.add(r);
+                case 0b1110 -> priceLists.add(r);
                 default -> total = r;
             }
         }
         Map<String, String> names = facts.names(Dim.CATEGORY, categories.stream().map(r -> str(r.get("category"))).toList());
-        return new Sales(total, periods, ranked(categories.stream().map(r -> named(r, "categoryId", "category",
-                names.get(str(r.get("category"))))).toList()), ranked(items.stream().map(r -> {
+        Map<String, String> lists = new HashMap<>();
+        db.rows("SELECT id, name FROM \"Pricelist\" WHERE \"organizationId\" = ?", org())
+                .forEach(l -> lists.put(str(l.get("id")), str(l.get("name"))));
+        return new Sales(total, periods,
+                ranked(priceLists.stream().map(r -> named(r, "pricelistId", "pricelist",
+                        lists.get(str(r.get("pricelist"))))).toList()),
+                ranked(categories.stream().map(r -> named(r, "categoryId", "category",
+                        names.get(str(r.get("category"))))).toList()),
+                ranked(items.stream().map(r -> {
                     Map<String, Object> row = named(r, "itemId", "item", str(r.get("name")));
                     row.put("categoryName", names.get(str(r.get("itemCategory"))));
                     return row;

@@ -477,6 +477,9 @@ public class SalesReportFacts {
     private static final String POS_TEXT = "concat_ws(' ', v.\"invoiceNumber\", v.reference, p.name, p.code, pr.code, pr.name,"
             + " mi.name, i.description)";
 
+    private static final String NO_RECEIPT_TEXT = "concat_ws(' ', n.number, p.name, p.code, pr.code, pr.name,"
+            + " n.description)";
+
     /** Base quantity of a line; a charge is not a quantity of anything. */
     private static String baseQty(String l, String quantity) {
         return ("(CASE WHEN %1$s.\"productId\" IS NULL AND %1$s.\"menuItemId\" IS NULL THEN 0"
@@ -561,7 +564,7 @@ public class SalesReportFacts {
                    -n.qty, -n."baseQty", -n.net, 0::numeric, -n.tax,
                    {noReceiptCost}
                    0::numeric, n.price, pr."salesPrice", 'pos',
-                   concat_ws(' ', n.number, p.name, p.code, pr.code, pr.name, n.description)
+                   {noReceiptText}
               FROM {noReceipt} n
               LEFT JOIN "Partner" p ON p.id = n."partnerId"
               LEFT JOIN "Product" pr ON pr.id = n."productId"
@@ -579,6 +582,7 @@ public class SalesReportFacts {
             .replace("{posDiscount}", discount("i", "i.subtotal", "i.quantity"))
             .replace("{refundDiscount}", discount("i", "rq.sub", "rq.qty"))
             .replace("{noReceipt}", NO_RECEIPT).replace("{charge}", CHARGE).replace("{posText}", POS_TEXT)
+            .replace("{noReceiptText}", NO_RECEIPT_TEXT)
             .replace("{posRate}", posRate("v"))
             .replace("{refundRate}", refundRate("r", "v")).replace("{posJoins}", POS_JOINS)
             .replace("{posSale}", isSale("i")).replace("{posSold}", POS_SOLD);
@@ -593,7 +597,10 @@ public class SalesReportFacts {
     /** {@link #TILL_DAY} of what else happened at a till at {@code %s}. */
     private static final String TILL_AT = "%s - interval '" + OrgDates.TRADING_DAY_START_HOUR + " hours'";
 
-    /** {@link #COSTED_FACT} of the tills alone, on their trading days. */
+    /**
+     * {@link #COSTED_FACT} of the tills alone, on their trading days, with the price list of the sale (ADR-S113): a
+     * refund has the one of its sale, a return without a receipt belongs to no sale and has none.
+     */
     private static final String TILL_FACT = tillFact();
 
     private static String tillFact() {
@@ -602,6 +609,8 @@ public class SalesReportFacts {
             throw new IllegalStateException("The sales fact has " + kinds.length + " kinds of line, not 4");
         }
         String tills = String.join("UNION ALL\n", kinds[1], kinds[2], kinds[3])
+                .replace(POS_TEXT, POS_TEXT + ", v.\"pricelistId\"")
+                .replace(NO_RECEIPT_TEXT, NO_RECEIPT_TEXT + ", NULL::text")
                 .replace("company_day(v.\"issueDate\")", TILL_DAY)
                 .replace("company_between(v.\"issueDate\", ?, ?)", "v.\"orderId\" IS NOT NULL AND " + TILL_DAY + " >= ? AND "
                         + TILL_DAY + " < ?");
@@ -614,7 +623,8 @@ public class SalesReportFacts {
         return " fact (\"documentId\", \"saleId\", number, type, date, \"partnerId\", \"customerCategoryId\", \"branchId\","
                 + " \"salespersonId\", \"teamId\", \"orderId\", \"productId\", \"itemId\", \"itemType\", \"itemName\","
                 + " \"categoryId\", \"uomId\", channel, \"paymentMode\", quantity, \"baseQty\", revenue, discount, tax, cost,"
-                + " \"actualCost\", \"discountPercent\", \"unitPrice\", \"listPrice\", source, text) AS (\n" + tills;
+                + " \"actualCost\", \"discountPercent\", \"unitPrice\", \"listPrice\", source, text, \"pricelistId\")"
+                + " AS (\n" + tills;
     }
 
     /** {@link #FACT} without {@code cost} and {@code "actualCost"}: it reads no stock ledger, and takes half the time. */

@@ -46,7 +46,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
-  BelowCostRow, ReportCurrencies, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
+  BelowCostRow, PriceListSalesReport, ReportCurrencies, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -1212,6 +1212,18 @@ export function useBelowCostSales(fromDate: string, toDate: string, filters: Rep
     queryKey: ['pos-reports', 'below-cost-sales', fromDate, toDate, filterKey({ waiterId, search })],
     queryFn: async () => (await api.get<BelowCostRow[]>('/pos/reports/below-cost-sales', {
       params: { fromDate, toDate, ...clean({ search }), cashierId: waiterId?.trim() || undefined },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The sales made with a price list in these days, by list and one by one, with who approved the list (ADR-S113). */
+export function usePriceListSales(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { waiterId, registerId, search } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'price-list-sales', fromDate, toDate, filterKey({ waiterId, registerId, search })],
+    queryFn: async () => (await api.get<PriceListSalesReport>('/pos/reports/price-list-sales', {
+      params: { fromDate, toDate, ...clean({ registerId, search }), cashierId: waiterId?.trim() || undefined },
     })).data,
     enabled: !!fromDate && !!toDate && enabled,
   });

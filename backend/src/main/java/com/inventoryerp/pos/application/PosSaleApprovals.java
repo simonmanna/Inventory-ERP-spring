@@ -50,6 +50,12 @@ public class PosSaleApprovals {
     /** Input key: what the offline till that made the sale says a manager approved ({@link Reported}, as above). */
     static final String REPORTED = "_reportedApproval";
 
+    /** The kind of the audit row by which a bill says who approved its price list ({@link #noteOnBill}). */
+    static final String ON_BILL = "price_list_approval";
+    /** Who checked an approval: the server, or only the till. */
+    private static final String BY_SERVER = "server_checked";
+    private static final String BY_TILL = "till_reported";
+
     /** The kinds of approval in the words of the offline sales review. */
     private static final Map<String, String> KIND_NAMES = Map.of(PRICE_LIST, "price list", "price_change",
             "changed price", "discount", "discount", PosBelowCost.APPROVAL, "price too low");
@@ -340,9 +346,11 @@ public class PosSaleApprovals {
     /**
      * Who approved the sale, written with its bill: they stand or fall together. For a chosen list nothing is written
      * when the approval is on the order already; one of the order a checkout replaces is written to the new order with
-     * the time it was given. What an offline till says was approved is written for any sale, as the till's word.
+     * the time it was given. What an offline till says was approved is written for any sale, as the till's word. The
+     * bill itself says who approved its price list ({@link #noteOnBill}).
      */
-    void record(Sale sale, String orderId, Map<String, Object> request) {
+    void record(Sale sale, String orderId, Map<String, Object> invoice, Map<String, Object> request) {
+        noteOnBill(sale, orderId, invoice, request);
         Reported said = reported(request);
         if (said != null) {
             insert(sale, orderId, said.kinds(), said.approvedById(), said.reason(), said.approvedAt(),
@@ -366,6 +374,34 @@ public class PosSaleApprovals {
                         said == null ? till : new Till(till.deviceId(), null, true));
             }
         }
+    }
+
+    /**
+     * Who approved the price list of a bill, on the bill itself: the reports read it there. A bill whose list needed
+     * nobody has no such row, and that could not be found out later, because customers get and lose their lists.
+     * {@code source} says who checked the approval ({@code till_reported}: only the till says so). {@code approved} is
+     * false on a sale an offline till had already made without an approval that counts, and {@code problem} says why.
+     */
+    private void noteOnBill(Sale sale, String orderId, Map<String, Object> invoice, Map<String, Object> request) {
+        if (sale.pricelistId() == null) {
+            return;
+        }
+        By by = request.get(PricingPolicy.PRICE_LIST_BY) instanceof By b ? b : null;
+        Object problem = request.get(PricingPolicy.PRICE_LIST_PROBLEM);
+        Reported said = reported(request);
+        if (by == null && problem == null && said != null && said.names(PRICE_LIST)
+                && tillLists.needsApproval(sale.pricelistId(), sale.partnerId())) { // a till can ask for too much
+            by = new By(said.approvedById(), false);
+            problem = said.covers(PRICE_LIST) ? null : "approved by somebody who may not";
+        }
+        if (by == null && problem == null) {
+            return;
+        }
+        audit.recordWithCommand(AuditInput.of("Invoice", (String) invoice.get("id"), problem == null ? "approve"
+                : "update", null, PosSql.defined("kind", ON_BILL, "invoiceNumber", invoice.get("invoiceNumber"),
+                        "orderId", orderId, "pricelistId", sale.pricelistId(), "partnerId", sale.partnerId(),
+                        "approved", problem == null, "approvedById", by == null ? null : by.userId(), "source",
+                        by == null ? null : by.checked() ? BY_SERVER : BY_TILL, "problem", problem)));
     }
 
     /**
@@ -433,7 +469,7 @@ public class PosSaleApprovals {
                 + " ?, ?, ?, " + NOW + ") ON CONFLICT DO NOTHING")
                 .params(UUID.randomUUID().toString(), org(), orderId, sale.pricelistId(), sale.partnerId(),
                         PosSql.arr(kinds), approvedById, user(), reason, till == null ? sale.fingerprint() : null,
-                        till == null ? "server_checked" : "till_reported", till == null || till.rightsHeld(),
+                        till == null ? BY_SERVER : BY_TILL, till == null || till.rightsHeld(),
                         till == null ? null : till.deviceId(), till == null ? null : till.opId(),
                         SqlRows.ts(approvedAt))
                 .update();
