@@ -23,8 +23,11 @@ export const cartSignature = (lines: CartLine[]) => JSON.stringify(lines.map(car
 export function draftPricing(state: any) {
   return { transactionDiscountPercent: Number(state.transactionDiscountPercent ?? 0), transactionDiscountType: state.transactionDiscountType ?? 'percentage', transactionDiscountAmount: Number(state.transactionDiscountAmount ?? 0), discountReason: state.transactionDiscountReason ?? state.discountReason };
 }
-/** The saved order's discount and customer. A sale to nobody in particular is stored on the walk-in customer: for the till that is no customer (no credit, no e-mail). */
-export function draftRestore(view: any) { return { ...draftPricing(view ?? {}), transactionDiscountReason: view?.discountReason, customer: view?.customer?.code === 'WALKIN' ? null : view?.customer ?? null }; }
+/** The price list chosen for the sale (ADR-S113), as a create or a save sends it: only a till with price lists has one. */
+export const chosenPricelist = (state: { pricelistId?: string | null }): { pricelistId?: string | null } =>
+  (state.pricelistId === undefined ? {} : { pricelistId: state.pricelistId });
+/** The saved order's discount, customer and chosen price list. A sale to nobody in particular is stored on the walk-in customer: for the till that is no customer (no credit, no e-mail). */
+export function draftRestore(view: any) { return { ...draftPricing(view ?? {}), transactionDiscountReason: view?.discountReason, customer: view?.customer?.code === 'WALKIN' ? null : view?.customer ?? null, pricelistId: view?.pricelistId ?? undefined }; }
 export function serverLineToCart(l: any): CartLine {
   return { lineId: l.id ?? crypto.randomUUID(), productId: l.productId ?? undefined, menuItemId: l.menuItemId ?? undefined,
     comboId: l.comboId ?? undefined,

@@ -2,7 +2,8 @@ import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
 import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { draftPricing } from '@/features/pos/cart-payload';
+import { chosenPricelist, draftPricing } from '@/features/pos/cart-payload';
+import type { ApprovalKind, OverrideKind } from '@/features/pos/sale-approval';
 import { creditStatusKey, lastKnownCredit } from '@/features/pos/payment-rules';
 import type { QuoteRounding } from '@/features/pos/retail-money';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
@@ -654,6 +655,8 @@ export interface CheckoutBody {
   reference?: string;
   notes?: string;
   partnerId?: string;
+  /** ADR-S113: the price list chosen for the sale. */
+  pricelistId?: string;
   tableId?: string;
   guestCount?: number;
   orderType?: 'dine_in' | 'takeaway' | 'delivery';
@@ -790,6 +793,9 @@ export interface OpenOrderRow {
   /** The shift the order was opened in and its till: it is paid there, and refused at any other. */
   cashSessionId?: string | null;
   registerName?: string | null;
+  /** ADR-S113: the price list chosen for it, null for none. */
+  pricelistId?: string | null;
+  pricelistName?: string | null;
 }
 
 export interface OpenOrdersFeed { count: number; rows: OpenOrderRow[]; }
@@ -799,7 +805,31 @@ export type OrderResumeView = TabDocument & {
   tableId: string | null;
   orderType: 'dine_in' | 'takeaway' | 'delivery' | null;
   partnerId: string | null;
+  /** ADR-S113: the price list chosen for the sale and who approved it as it is saved; null for none. */
+  pricelistId?: string | null;
+  pricelistName?: string | null;
+  saleApproval?: KeptApproval | null;
 };
+
+/** A manager's approval the server keeps with a sale on a chosen price list, for exactly that sale (ADR-S113). */
+export interface KeptApproval {
+  managerId: string;
+  managerName: string;
+  kinds: ApprovalKind[];
+  reason?: string | null;
+  approvedAt: string;
+}
+
+/** Keep a manager's approval with the saved sale, so that it can be parked and paid later without a second PIN. */
+export function useApproveSale() {
+  return useMutation({
+    mutationFn: async ({ orderId, ...body }: {
+      orderId: string; kinds: ApprovalKind[]; expectedVersion: number; reason?: string;
+      /** Without them it is approved by whoever is signed in at the till, if they may. */
+      managerId?: string; pin?: string;
+    }) => (await api.post<KeptApproval | null>(`/pos/orders/${orderId}/approval`, body, { silentForbidden: true } as object)).data,
+  });
+}
 
 /** Live feed of every open order across all types + a count for the nav badge. */
 export function useOrdersList(filter: { orderType?: string; search?: string } = {}, enabled = true) {
@@ -1034,7 +1064,7 @@ export function useSendToKitchen() {
 
 export function useVerifyOverride() {
   return useMutation({
-    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' | 'below_cost' | 'no_sale' | 'cash_out' }) =>
+    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: OverrideKind }) =>
       (await api.post('/pos/override/verify', body)).data,
   });
 }
@@ -1361,7 +1391,7 @@ export function useCreateOrder() {
       // order it already made instead of opening a second one. #113 review: the key is the cart's sale key, not the
       // payload's — the next attempt usually carries more lines, and must still find the first order.
       const cart = useCartStore.getState();
-      return (await api.post<Order>('/pos/orders', { ...draftPricing(cart), ...body },
+      return (await api.post<Order>('/pos/orders', { ...draftPricing(cart), ...chosenPricelist(cart), ...body },
         { headers: { 'Idempotency-Key': `order-create-${cart.idempotencyKey}` } })).data;
     },
     onSuccess: () => {
@@ -1381,7 +1411,10 @@ export function useSaveOrderItems() {
     }) => (await api.put<Order>(
       `/pos/orders/${orderId}/items`,
       // null, not left out: a customer taken off the cart must come off the saved order too (name and prices)
-      { ...draftPricing(useCartStore.getState()), partnerId: useCartStore.getState().customer?.id ?? null, ...body },
+      {
+        ...draftPricing(useCartStore.getState()), ...chosenPricelist(useCartStore.getState()),
+        partnerId: useCartStore.getState().customer?.id ?? null, ...body,
+      },
       { timeout: 8000 },
     )).data,
     onSuccess: (_d, v) => {

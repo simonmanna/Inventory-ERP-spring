@@ -272,6 +272,9 @@ export const OrdersListPanel: React.FC<Props> = ({ open, activeOrderId, onOpenOr
                     {row.tableName ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-700">{row.tableName}</span>
                     ) : null}
+                    {row.pricelistName ? (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-teal-100 text-teal-800">{row.pricelistName}</span>
+                    ) : null}
                     {otherTill(row) ? (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">{tx('Parked at {{till}}', { till: otherTill(row)! })}</span>
                     ) : null}

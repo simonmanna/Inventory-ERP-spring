@@ -68,7 +68,8 @@ class PosPriceListIT extends PosPriceListSupport {
     }
 
     @Test
-    @DisplayName("the list a customer's sales have by themselves: the customer's own, the category's, else the default")
+    @DisplayName("the list a customer's sales have by themselves: the customer's own, the category's, else the default;"
+            + " and those that need no manager for them")
     void listOfACustomer() {
         String own = customer("Own list");
         ok(200, "POST", "/sales/pricelists/" + staff + "/assign", Map.of("partnerIds", List.of(own)));
@@ -77,7 +78,15 @@ class PosPriceListIT extends PosPriceListSupport {
             JsonNode l = ok(200, "GET", "/pos/customers/" + e.getKey() + "/price-list", null);
             assertThat(l.get("id").asString()).isEqualTo(e.getValue());
             assertThat(l.get("name").asString()).endsWith(sfx);
+            assertThat(texts(l.get("ids"))).isEqualTo(e.getValue().equals(shelf) ? List.of(shelf)
+                    : List.of(e.getValue(), shelf));
         }
+    }
+
+    static List<String> texts(JsonNode array) {
+        List<String> out = new ArrayList<>();
+        array.forEach(n -> out.add(n.asString()));
+        return out;
     }
 
     // ------------------------------------------------------------------------------------------------ prices

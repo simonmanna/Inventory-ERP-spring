@@ -8,17 +8,17 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useVerifyOverride } from './api';
 import { tx } from '@/lib/i18n/tx';
-import type { LowPrice } from '@/features/pos/sale-approval';
+import type { LowPrice, OverrideKind } from '@/features/pos/sale-approval';
 
 export interface OverrideResult {
   managerId: string;
+  managerName?: string;
   pin: string;
   /** Why, where the approval is kept with a reason (selling below cost or below the smallest margin). */
   reason?: string;
 }
 
-/** What a manager approves (the server's `APPROVER_PERMISSION` kinds the till asks for). */
-export type OverrideKind = 'discount' | 'void' | 'manual_refund' | 'price_change' | 'below_cost' | 'no_sale' | 'cash_out';
+export type { OverrideKind } from '@/features/pos/sale-approval';
 
 interface Props {
   open: boolean;
@@ -48,6 +48,7 @@ const kindText = (kind: OverrideKind, low?: LowPrice): string => ({
   below_cost: low === 'margin'
     ? tx('This leaves less than the smallest margin. A manager must approve it and say why; both are kept with the sale.')
     : tx('This is less than the goods cost. A manager must approve it and say why; both are kept with the sale.'),
+  price_list: tx('A manager must approve this price list for this customer.'),
   no_sale: tx('A manager must approve opening the drawer without a sale.'),
   cash_out: tx('A manager must approve taking this cash out of the drawer.'),
 }[kind]);
@@ -85,7 +86,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
       return;
     }
     try {
-      let managerId: string | null = null;
+      let managerId: string | null = null, managerName: string | undefined;
       for (const k of [kind, ...(alsoKinds ?? [])]) {
         const res = await verify.mutateAsync({
           email: usePassword ? email.trim().toLowerCase() : undefined,
@@ -96,9 +97,10 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
         // One person approves the sale: a PIN two managers share could answer for one of them here and the other there.
         if (managerId && res.managerId !== managerId) { setErr(tx('Use the manager\'s email and password: this PIN belongs to more than one person.')); return; }
         managerId = res.managerId;
+        managerName = res.managerName;
       }
       onVerified({
-        managerId: managerId!, pin: usePassword ? `password:${password}` : pin,
+        managerId: managerId!, managerName, pin: usePassword ? `password:${password}` : pin,
         ...(wantsReason ? { reason: reason.trim() } : {}),
       });
     } catch (e: any) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  approvalAsked, approvalFor, approvalsNeeded, givenReason, lowLines, lowPrice, lowPriceRow, lowPriceTitle, namedIn, reasonMissing,
+  approvalAsked, approvalFor, approvalsAfterRefusal, approvalsNeeded, approved, givenReason, keptApproval, lowLines, lowPrice, lowPriceRow,
+  lowPriceTitle, namedIn, reasonMissing, type SaleApproval,
 } from '../sale-approval';
 
 describe('approval of a sale', () => {
@@ -34,16 +35,46 @@ describe('approval of a sale', () => {
     expect(approvalsNeeded({ lines: [plain], authority: { belowMarginLines: [] }, mayChangePrice: true })).toEqual([]);
   });
 
+  it('is needed for a price list the customer does not have, unless the cashier may change prices', () => {
+    const other = { needsApproval: true };
+    expect(approvalsNeeded({ lines: [plain], authority: {}, priceList: other, mayChangePrice: false })).toEqual(['price_list']);
+    expect(approvalsNeeded({ lines: [plain], authority: {}, priceList: other, mayChangePrice: true })).toEqual([]);
+    expect(approvalsNeeded({ lines: [plain], authority: {}, priceList: { needsApproval: false }, mayChangePrice: false })).toEqual([]);
+    expect(approvalsNeeded({
+      lines: [changed], authority: { requiresApproval: true, belowMarginLines: [0] }, priceList: other, mayChangePrice: false,
+    })).toEqual(['below_cost', 'price_list', 'discount', 'price_change']);
+  });
+
   it('goes with the payment together with the reason', () => {
-    const given = { key: 'cart-1', managerId: 'm', pin: '1234', belowCostReason: 'Short date' };
+    const given: SaleApproval = { key: 'cart-1', managerId: 'm', pin: '1234', kinds: ['below_cost'], belowCostReason: 'Short date' };
     expect(approvalFor(given, 'cart-1')).toEqual({ overrideById: 'm', overridePin: '1234', belowCostReason: 'Short date' });
   });
 
   it('holds for the cart it was given for only', () => {
-    const given = { key: 'cart-1', managerId: 'm', pin: '1234' };
+    const given: SaleApproval = { key: 'cart-1', managerId: 'm', pin: '1234', kinds: ['discount'] };
     expect(approvalFor(given, 'cart-1')).toEqual({ overrideById: 'm', overridePin: '1234' });
     expect(approvalFor(given, 'cart-2')).toBeUndefined();
     expect(approvalFor(null, 'cart-1')).toBeUndefined();
+    expect(approved(given, 'cart-1', ['discount'])).toBe(true);
+    expect(approved(given, 'cart-2', ['discount'])).toBe(false);
+    expect(approved(null, 'cart-1', [])).toBe(false);
+  });
+
+  it('covers what was asked and no more: a low price also needs its reason', () => {
+    const given: SaleApproval = { key: 'cart-1', managerId: 'm', pin: '1234', kinds: ['price_list', 'below_cost'] };
+    expect(approved(given, 'cart-1', ['price_list'])).toBe(true);
+    expect(approved(given, 'cart-1', ['price_list', 'discount'])).toBe(false);
+    expect(approved(given, 'cart-1', ['below_cost', 'price_list'])).toBe(false);
+    expect(approved({ ...given, belowCostReason: 'Short date' }, 'cart-1', ['below_cost', 'price_list'])).toBe(true);
+  });
+
+  it('that the server keeps with a parked sale counts as given, and sends no PIN', () => {
+    const kept = keptApproval({ managerId: 'm', managerName: 'Sara', kinds: ['price_list'], reason: null }, 'cart-1');
+    expect(kept).toEqual({ key: 'cart-1', managerId: 'm', managerName: 'Sara', kinds: ['price_list'], kept: true });
+    expect(approved(kept, 'cart-1', ['price_list'])).toBe(true);
+    expect(approvalFor(kept, 'cart-1')).toBeUndefined();
+    expect(keptApproval({ managerId: 'm', managerName: 'Sara', kinds: ['below_cost'], reason: 'Short date' }, 'k')?.belowCostReason).toBe('Short date');
+    expect(keptApproval(null, 'cart-1')).toBeUndefined();
   });
 });
 
@@ -53,9 +84,18 @@ describe('a refusal of the server', () => {
     expect(approvalAsked('A reason for selling below cost is required: Gin')).toBe('below_cost'); // approved for the discount only
     expect(approvalAsked('Selling below cost or below the smallest margin requires manager approval and PIN: Gin')).toBe('below_cost');
     expect(approvalAsked('This price change requires manager approval and PIN')).toBe('price_change');
+    expect(approvalAsked('This price list requires manager approval and PIN')).toBe('price_list');
+    expect(approvalAsked('Selling below cost requires manager approval and PIN: Price list holder')).toBe('below_cost');
     expect(approvalAsked('This discount requires manager approval and PIN')).toBe('discount');
     expect(approvalAsked('Insufficient stock for Gin')).toBeNull();
     expect(approvalAsked('')).toBeNull();
+  });
+
+  it('is answered with one approval for all the sale needs, a low price first', () => {
+    expect(approvalsAfterRefusal('price_list', [])).toEqual(['price_list']);
+    expect(approvalsAfterRefusal('discount', ['price_list'])).toEqual(['price_list', 'discount']);
+    expect(approvalsAfterRefusal('below_cost', ['price_list', 'discount', 'price_change'])).toEqual(['below_cost', 'price_list', 'discount', 'price_change']);
+    expect(approvalsAfterRefusal('price_change', ['price_change'])).toEqual(['price_change']);
   });
 
   it('names the items after its colon', () => {

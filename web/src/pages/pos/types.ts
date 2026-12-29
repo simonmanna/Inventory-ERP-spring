@@ -38,6 +38,9 @@ export interface Product {
   isCombo?: boolean;
   /** Component summary shown under a combo card, e.g. "Croissant + Latte". */
   comboSummary?: string;
+  /** ADR-S113: what one costs on the price list the sale is made with, and the name of that list; only when it is on it. */
+  listPrice?: number;
+  listName?: string;
 }
 
 export interface Customer {

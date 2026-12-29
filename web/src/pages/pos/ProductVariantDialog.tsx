@@ -14,6 +14,8 @@ interface Props {
   product: { id: string; name: string } | null;
   onClose: () => void;
   onPick: (variant: TillVariantOption) => void;
+  /** ADR-S113: the price of a size on the price list the sale is made with; null for one that is not on it. */
+  listPrice?: (variant: TillVariantOption) => number | null;
 }
 
 /**
@@ -21,7 +23,7 @@ interface Props {
  * effective sales price (fixed variant price, else product price + attribute extras — the price the server charges);
  * one tap adds that variant to the cart.
  */
-export const ProductVariantDialog: React.FC<Props> = ({ product, onClose, onPick }) => {
+export const ProductVariantDialog: React.FC<Props> = ({ product, onClose, onPick, listPrice }) => {
   const { data: variants = [], isLoading, isError } = useTillVariantOptions(product?.id, !!product);
 
   return (
@@ -55,7 +57,7 @@ export const ProductVariantDialog: React.FC<Props> = ({ product, onClose, onPick
                     <span className="block truncate text-xs text-slate-500">{[v.sku, v.barcode].filter(Boolean).join(' · ')}</span>
                   ) : null}
                 </span>
-                <span className="shrink-0 font-mono text-sm font-bold">{fmt(v.salesPrice)}</span>
+                <span className="shrink-0 font-mono text-sm font-bold">{fmt(listPrice?.(v) ?? v.salesPrice)}</span>
               </button>
             ))
           )}

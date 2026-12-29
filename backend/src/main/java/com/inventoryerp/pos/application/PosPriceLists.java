@@ -164,10 +164,14 @@ public class PosPriceLists {
                 chosen != null && !own.contains(chosen), "automaticId", automatic);
     }
 
-    /** {@code GET /pos/customers/:partnerId/price-list}: the list of this customer's sales when nobody chooses one. */
+    /**
+     * {@code GET /pos/customers/:partnerId/price-list}: the list of this customer's sales when nobody chooses one, and
+     * all those a cashier may choose for them without a manager ({@code ids}, that one first).
+     */
     public Map<String, Object> ofCustomer(String partnerId) {
-        String id = active() ? automatic(partnerId) : null;
-        return Obj.of("id", id, "name", name(id));
+        List<String> own = active() ? automaticLists(partnerId) : List.of();
+        String id = own.isEmpty() ? null : own.getFirst();
+        return Obj.of("id", id, "name", name(id), "ids", own);
     }
 
     /** The name of a list of this company, also of one that is not used any more; null when there is none. */

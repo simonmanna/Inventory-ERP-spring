@@ -8,7 +8,10 @@ import { tx } from '@/lib/i18n/tx';
 import type { PricedCart } from './priced-cart';
 import type { QuoteAuthority } from './use-sale-quote';
 
-export type ApprovalKind = 'below_cost' | 'discount' | 'price_change';
+/** What a manager approves about a sale (`price_list`: ADR-S113, a list its customer does not have anyway). */
+export type ApprovalKind = 'below_cost' | 'price_list' | 'discount' | 'price_change';
+/** All a manager approves at a till (the server's `APPROVER_PERMISSION` kinds the till asks for). */
+export type OverrideKind = ApprovalKind | 'void' | 'manual_refund' | 'no_sale' | 'cash_out';
 
 /**
  * What a price that is too low is below: the cost of the goods, or only the smallest margin the company wants on them.
@@ -20,7 +23,16 @@ export type LowPrice = 'cost' | 'margin';
 export interface SaleApproval {
   key: string;
   managerId: string;
-  pin: string;
+  managerName?: string;
+  /** What was approved. */
+  kinds: ApprovalKind[];
+  /** Goes with the payment; the till never writes it down. */
+  pin?: string;
+  /**
+   * The server keeps this approval with the saved sale (ADR-S113, sales on a chosen price list) and finds it itself: no
+   * PIN goes with the payment, also not when the sale was parked, or the page was loaded again.
+   */
+  kept?: boolean;
   /** Why the price is that low, which the server wants next to the approval and keeps with the sale. */
   belowCostReason?: string;
 }
@@ -48,21 +60,48 @@ export function approvalsNeeded(input: {
   lines: ReadonlyArray<{ overridePrice?: number }>;
   /** The server's reading of the discounts (`authority` of the quote). */
   authority?: QuoteAuthority | null;
-  /** The cashier may change prices themselves (`pos:price_override`). */
+  /** The price list of the sale, as the quote has it. */
+  priceList?: { needsApproval?: boolean } | null;
+  /** The cashier may change prices themselves (`pos:price_override`), and so choose any price list. */
   mayChangePrice: boolean;
 }): ApprovalKind[] {
   const out: ApprovalKind[] = [];
   // Whoever is at the till: the owner's rule asks a manager for it too.
   if (lowLines(input.authority).size > 0) out.push('below_cost');
+  if (!input.mayChangePrice && input.priceList?.needsApproval) out.push('price_list');
   if (input.authority?.requiresApproval) out.push('discount');
   if (!input.mayChangePrice && input.lines.some((l) => l.overridePrice != null)) out.push('price_change');
   return out;
 }
 
-/** The approval to send with the payment: only the one given for this very cart. */
+/**
+ * The question after the server refused a payment for want of `kind`: that and everything else the sale needs, in the
+ * order of the till. The reason for a low price is only asked when it comes first, and a new approval replaces the last.
+ */
+export function approvalsAfterRefusal(kind: ApprovalKind, needed: readonly ApprovalKind[]): ApprovalKind[] {
+  return (['below_cost', 'price_list', 'discount', 'price_change'] as const).filter((k) => k === kind || needed.includes(k));
+}
+
+/** True when this very cart was approved for all of `kinds`; a low price also needs its reason. */
+export function approved(approval: SaleApproval | null | undefined, key: string, kinds: readonly ApprovalKind[]): boolean {
+  return !!approval && approval.key === key && kinds.every((k) => approval.kinds.includes(k))
+    && (!kinds.includes('below_cost') || !!approval.belowCostReason);
+}
+
+/** The approval the server keeps with a sale that was called back, for the cart it is now (`key`). */
+export function keptApproval(
+  kept: { managerId: string; managerName: string; kinds: ApprovalKind[]; reason?: string | null } | null | undefined, key: string,
+): SaleApproval | undefined {
+  return kept ? {
+    key, managerId: kept.managerId, managerName: kept.managerName, kinds: kept.kinds, kept: true,
+    ...(kept.reason ? { belowCostReason: kept.reason } : {}),
+  } : undefined;
+}
+
+/** The approval to send with the payment: only the one given for this very cart, by a PIN. */
 export function approvalFor(approval: SaleApproval | null | undefined, key: string):
   { overrideById: string; overridePin: string; belowCostReason?: string } | undefined {
-  if (!approval || approval.key !== key) return undefined;
+  if (!approval?.pin || approval.key !== key) return undefined;
   return {
     overrideById: approval.managerId, overridePin: approval.pin,
     ...(approval.belowCostReason ? { belowCostReason: approval.belowCostReason } : {}),
@@ -77,6 +116,7 @@ export function approvalAsked(message: string): ApprovalKind | null {
   // Without an approval, or with one (for a discount) that came without the reason.
   if (/selling below cost/i.test(message)) return 'below_cost';
   if (!/manager (override|approval)/i.test(message)) return null;
+  if (/price list/i.test(message)) return 'price_list';
   return /price/i.test(message) ? 'price_change' : 'discount';
 }
 

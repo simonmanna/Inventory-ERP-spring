@@ -11,6 +11,7 @@ import { usePosAuthStore } from './pos-auth.store';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { CartLine, DiscountType } from './types';
+import type { SaleApproval } from './sale-approval';
 import { tx } from '@/lib/i18n/tx';
 
 export type OrderType = 'dine-in' | 'takeaway' | 'delivery';
@@ -18,6 +19,14 @@ export type OrderType = 'dine-in' | 'takeaway' | 'delivery';
 interface CartState {
   customer: { id: string; code: string; name: string } | null;
   setCustomer: (customer: CartState['customer']) => void;
+  /**
+   * ADR-S113: the price list the cashier chose for this sale. Null after going back to the one the sale has without a
+   * choice, which a saved order has to be told; undefined while nothing was ever chosen, and then nothing is sent.
+   */
+  pricelistId?: string | null;
+  setPricelist: (id: string | null) => void;
+  /** What a manager approved for this cart (retail till). Written to this device only once the server keeps it, without the PIN. */
+  approval?: SaleApproval;
   operationPending: boolean;
   lines: CartLine[];
   transactionDiscountPercent: number;
@@ -114,6 +123,7 @@ interface CartState {
       transactionDiscountAmount?: number;
       transactionDiscountReason?: string;
       customer?: CartState['customer'];
+      pricelistId?: string | null;
       overrideById?: string;
       overridePin?: string;
     },
@@ -137,6 +147,8 @@ export const useCartStore = create<CartState>()(
       operationPending: false,
       customer: null,
       setCustomer: (customer) => set({ customer }),
+      pricelistId: undefined,
+      setPricelist: (id) => set({ pricelistId: id }),
       lines: [],
       transactionDiscountPercent: 0,
       transactionDiscountType: 'percentage' as DiscountType,
@@ -287,6 +299,8 @@ export const useCartStore = create<CartState>()(
         set({
           lines,
           customer: opts?.customer ?? null,
+          pricelistId: opts?.pricelistId ?? undefined,
+          approval: undefined,
           transactionDiscountPercent: opts?.transactionDiscountPercent ?? 0,
           transactionDiscountType: opts?.transactionDiscountType ?? 'percentage',
           transactionDiscountAmount: opts?.transactionDiscountAmount ?? 0,
@@ -299,7 +313,7 @@ export const useCartStore = create<CartState>()(
           idempotencyKey: newLineId(),
         }),
       clear: () => set({
-        customer: null,
+        customer: null, pricelistId: undefined, approval: undefined,
         operationPending: false, lines: [], transactionDiscountPercent: 0, transactionDiscountType: 'percentage',
         transactionDiscountAmount: 0, transactionDiscountReason: undefined,
         overrideById: undefined, overridePin: undefined,
@@ -317,7 +331,9 @@ export const useCartStore = create<CartState>()(
         setItem: (_name, value) => localStorage.setItem(cartStorageKey(), value),
         removeItem: () => localStorage.removeItem(cartStorageKey()),
       })),
-      partialize: ({ overridePin: _pin, lastAdded: _added, ...state }) => state,
+      partialize: ({ overridePin: _pin, lastAdded: _added, approval, ...state }) => ({
+        ...state, approval: approval?.kept ? { ...approval, pin: undefined } : undefined,
+      }),
     },
   ),
 );
