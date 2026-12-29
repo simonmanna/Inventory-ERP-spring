@@ -49,7 +49,7 @@ export function PricelistsPage() {
             {data?.map((p) => (
               <tr key={p.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`/sales/pricelists/${p.id}`)}>
                 <td className="px-3 py-2 font-medium">{p.code}</td>
-                <td className="px-3 py-2">{p.name}{p.isDefault && <span className="ml-2 rounded bg-primary/10 px-1.5 text-xs text-primary">{tx('Default')}</span>}</td>
+                <td className="px-3 py-2">{p.name}{p.isDefault && <span className="ml-2 rounded bg-primary/10 px-1.5 text-xs text-primary">{tx('Default')}</span>}{p.tillSelectable && <span className="ml-2 rounded bg-primary/10 px-1.5 text-xs text-primary">{tx('At the till')}</span>}</td>
                 <td className="px-3 py-2">{PRICELIST_TYPE_LABEL[p.type]}</td>
                 <td className="px-3 py-2">{p.currencyCode ?? tx('Any')}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p.itemCount ?? 0}</td>

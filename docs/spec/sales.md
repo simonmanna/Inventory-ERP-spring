@@ -183,7 +183,8 @@ are reviewed.
 ## 6. Pricing (S2)
 
 - `Pricelist`: type (retail / wholesale / contractor / distributor / contract), currency, validity, branch, optional
-  base pricelist + formula.
+  base pricelist + formula. `tillSelectable` (ADR-S113): a cashier may choose it for a sale at the retail till
+  (`docs/spec/pos-retail.md`, "Price lists"); not for a list of one customer site.
 - `PricelistItem`: product / category / all × min qty × unit × site zone × branch × date range; compute fixed /
   discount % / surcharge on base / cost + margin; priority.
 - `MarginFloor`: product / category × branch × customer category × effective dates.
