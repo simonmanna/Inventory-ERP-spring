@@ -14,6 +14,7 @@ import com.inventoryerp.core.application.ProductVariantService;
 import com.inventoryerp.core.application.UomConversionService;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.common.Obj;
+import com.inventoryerp.kernel.common.ReadMemo;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -163,6 +164,24 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     @Override
     @Transactional(readOnly = true)
     public Quote quote(PriceQuery q) {
+        return quote(q, null);
+    }
+
+    /** {@link PricingEngine}: a till bill is in the company's currency, and so are the lists that may price it. */
+    @Override
+    @Transactional(readOnly = true)
+    public Quote quoteInCompanyCurrency(PriceQuery q) {
+        return quote(q, companyCurrency());
+    }
+
+    private static final String CURRENCY_SQL = "SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?";
+
+    private String companyCurrency() {
+        return ReadMemo.get(() -> str(value(CURRENCY_SQL, org())), "org.currencyCode", org());
+    }
+
+    /** {@code currency}: a list that states another one does not apply ({@code null}: every list does). */
+    private Quote quote(PriceQuery q, String currency) {
         Map<String, Object> product = db.row("SELECT \"uomId\", \"salesUomId\" FROM \"Product\" WHERE id = ? AND"
                 + " \"organizationId\" = ? AND \"deletedAt\" IS NULL", q.productId(), org());
         if (product == null) {
@@ -171,8 +190,8 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         String uomId = !blank(q.uomId()) ? q.uomId() : product.get("salesUomId") != null ? str(product.get("salesUomId"))
                 : str(product.get("uomId"));
         BigDecimal qty = q.quantity() == null ? BigDecimal.ONE : q.quantity();
-        Priced p = price(new Context(q.partnerId(), q.productId(), qty, uomId, q.siteId(), q.branchId(), null, q.on(),
-                null, blank(q.variantId()) ? null : q.variantId()), q);
+        Priced p = price(new Context(q.partnerId(), q.productId(), qty, uomId, q.siteId(), q.branchId(), currency,
+                q.on(), null, blank(q.variantId()) ? null : q.variantId()), q);
         Result r = p.result();
         return new Quote(r.source(), p.catalogueUnit() ? null : r.unitPrice(), r.discountPercent(), r.itemId(),
                 r.pricelistName(), breakdown(r));
@@ -184,7 +203,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     public Quote quoteWithPromotions(PriceQuery q) {
         PROMOTIONS.set(Boolean.TRUE);
         try {
-            return quote(q);
+            return quoteInCompanyCurrency(q);
         } finally {
             PROMOTIONS.remove();
         }
@@ -764,7 +783,8 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                    AND (p."validFrom" IS NULL OR p."validFrom" <= ?) AND (p."validTo" IS NULL OR p."validTo" >= ?)
                    AND (i."validFrom" IS NULL OR i."validFrom" <= ?) AND (i."validTo" IS NULL OR i."validTo" >= ?)
                 """);
-        sql.append(" AND (p.\"currencyCode\" IS NULL OR ?::text IS NULL OR p.\"currencyCode\" = ?)");
+        sql.append(" AND (p.\"currencyCode\" IS NULL OR ?::text IS NULL"
+                + " OR upper(p.\"currencyCode\") = upper(?::text))");
         params.add(c.currencyCode());
         params.add(c.currencyCode());
         // ADR-S075: a site-scoped pricelist prices only deliveries to its site.

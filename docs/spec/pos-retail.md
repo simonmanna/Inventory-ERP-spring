@@ -412,7 +412,9 @@ a named customer (not WALKIN) the Sales pricing engine (`PriceListService.resolv
 prices product lines without modifiers; menu items keep the menu price. Walk-in bills (no customer, or WALKIN) are
 priced by the tiers that do not depend on a customer: active **promotions** (product / category / all, branch, dates,
 minimum quantity) and the branch / organisation default lists. A tier's discount is applied on top of its unit price
-(a percent promotion comes back as the list price + discount). Promotions apply at the till only
+(a percent promotion comes back as the list price + discount). A price list that states another currency than the
+company's does not price a till line, and is not sent to devices (`priceLists` of `/sync/pull`); one that states no
+currency does. Promotions apply at the till only
 (`PriceListService.resolveWithPromotions`); sales documents keep their prices as before.
 
 ## Promotions (`/sales/promotions`)

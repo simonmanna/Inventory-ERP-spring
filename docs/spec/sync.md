@@ -253,7 +253,8 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
   `occurredAt` on `StockTransfer`, `StockAdjustment`, `GoodsReceiptNote` (V596). See ADR-S083 "O4 as built".
 - **Field sales (O5):** push op types `salesOrder.create`, `quote.create`, `payment.receive` (money); their result
   carries `outcome {state, reason?, total}`. Pull scopes `priceLists`, `paymentTerms`, `customerCredit`,
-  `openSalesOrders`, `openInvoices` (named only, full sets, device branch); `offlinePolicy` gains `offlineOrderCap`
+  `openSalesOrders`, `openInvoices` (named only, full sets, device branch; `priceLists` without lists that state another
+  currency than the company's); `offlinePolicy` gains `offlineOrderCap`
   and `varianceTolerance`. New routes `GET /sync/sales-reviews`, `POST /sync/sales-reviews/{id}/resolve`,
   `GET /sync/payment-reconciliation`. V597: `recordedOffline` / `occurredAt` on `SalesOrder`, `SalesQuotation`,
   `Payment` (+ `offlineActorId`), table `SyncReviewItem`, `guard_payment` allows the one-time stamp. See ADR-S083

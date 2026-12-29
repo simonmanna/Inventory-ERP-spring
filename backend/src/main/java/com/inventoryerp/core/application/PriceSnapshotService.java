@@ -103,9 +103,11 @@ public class PriceSnapshotService {
             PricingEngine.Quote q = null;
             if (priceable) {
                 try {
-                    q = e.quote(new PriceQuery(partnerId, productId, qty, (String) l.get("uomId"),
+                    PriceQuery asked = new PriceQuery(partnerId, productId, qty, (String) l.get("uomId"),
                             (String) h.get("branchId"), (String) h.get("siteId"), on, (String) l.get("variantId"),
-                            (String) h.get("pricelistId")));
+                            (String) h.get("pricelistId"));
+                    // billed at a till: in the company's currency, like the price the till charged
+                    q = "order".equals(documentType) ? e.quoteInCompanyCurrency(asked) : e.quote(asked);
                 } catch (ApiException unpriceable) {
                     q = null; // e.g. a unit with no conversion: the agreed price stands alone
                 }
