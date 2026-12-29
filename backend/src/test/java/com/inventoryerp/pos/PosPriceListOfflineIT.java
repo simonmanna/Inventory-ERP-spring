@@ -331,7 +331,7 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
 
     @Test
     @DisplayName("a table paid without a connection obeys the same rules")
-    void table() {
+    void atATable() {
         JsonNode approved = tab(government, line(good, 2));
         String invoice = sent(op("tab.settle", cashier, Instant.now().minusSeconds(300), with(paid(approved),
                 "tillApproval", said(manager.id(), null, null, "price_list"))));
