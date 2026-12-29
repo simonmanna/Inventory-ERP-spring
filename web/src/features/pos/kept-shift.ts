@@ -11,7 +11,7 @@ export interface KeptShift {
   status: 'open';
   openedAt: string | null;
   openingFloat: string;
-  cashRegister?: { id: string; code: string; name: string };
+  cashRegister?: { id: string; code: string; name: string; branchId?: string | null };
   /** From the device, not from the server: to be asked for again as soon as it answers. */
   kept: true;
 }
@@ -30,7 +30,7 @@ export function keepShift(org: string | undefined, operator: string | undefined,
     const kept: KeptShift = {
       id: shift.id, cashRegisterId: shift.cashRegisterId, userId: shift.userId ?? null, status: 'open',
       openedAt: shift.openedAt ?? null, openingFloat: String(shift.openingFloat ?? '0'),
-      cashRegister: r ? { id: r.id, code: r.code, name: r.name } : undefined, kept: true,
+      cashRegister: r ? { id: r.id, code: r.code, name: r.name, branchId: r.branchId ?? null } : undefined, kept: true,
     };
     localStorage.setItem(slot(org, operator), JSON.stringify({ at: now, shift: kept }));
   } catch { /* storage full or blocked: the till works, it only does not survive a restart offline */ }

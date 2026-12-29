@@ -508,13 +508,16 @@ public class SyncPullService {
 
     /**
      * Staff for offline PIN login: raw (no soft-delete filter, no isActive filter) so revocations arrive as
-     * tombstones; {@code isActive} = POS eligibility, and a revoked account never ships a usable PIN hash.
+     * tombstones; {@code isActive} = POS eligibility, and a revoked account never ships a usable PIN hash. A change of
+     * a role sends everybody who has it again: what they may approve at a till without a connection comes from it.
      */
     private List<Map<String, Object>> staff(Instant since) {
         List<Object> params = new ArrayList<>(List.of(org()));
         String where = "u.\"organizationId\" = ?";
         if (since != null) {
-            where += " AND u.\"updatedAt\" > ?";
+            where += " AND (u.\"updatedAt\" > ? OR EXISTS (SELECT 1 FROM \"_UserRoles\" ur JOIN \"Role\" r"
+                    + " ON r.id = ur.\"A\" WHERE ur.\"B\" = u.id AND r.\"updatedAt\" > ?))";
+            params.add(SqlRows.ts(since));
             params.add(SqlRows.ts(since));
         }
         List<Map<String, Object>> users = SqlRows.list(jdbc.sql("SELECT u.id, u.\"firstName\", u.\"lastName\", u.email,"

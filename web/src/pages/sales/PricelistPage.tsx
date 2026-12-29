@@ -15,6 +15,9 @@ import { tx } from '@/lib/i18n/tx';
 import { useAsk } from '@/components/ask-dialog';
 import { useCategoryOptions, useProductOptions } from '@/features/crm/suite-api';
 import { pricingApi, usePricelist, useSalesMutation, type PriceCompute, type PricelistItem, type PricelistType } from '@/features/sales/api';
+import { tillOffer } from '@/features/sales/till-offer';
+import { localDay } from '@/lib/dates';
+import { useOrgCurrency } from '@/lib/format';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 import { RuleVariantSelect } from '@/features/products/variant-select';
@@ -44,6 +47,8 @@ export function PricelistPage() {
   const [currency, setCurrency] = useState('');
   const [isDefault, setIsDefault] = useState(false);
   const [isActive, setIsActive] = useState(true);
+  const [atTill, setAtTill] = useState(false);
+  const ownCurrency = useOrgCurrency();
   const [edit, setEdit] = useState<PricelistItem | null>(null);
   const [assignCat, setAssignCat] = useState('');
   const save = useSalesMutation(pricingApi.savePricelist);
@@ -53,8 +58,9 @@ export function PricelistPage() {
   const del = useSalesMutation(pricingApi.deletePricelist);
   const { ask, dialog } = useAsk();
 
-  useEffect(() => { if (p) { setName(p.name); setType(p.type); setCurrency(p.currencyCode ?? ''); setIsDefault(p.isDefault); setIsActive(p.isActive); } }, [p]);
+  useEffect(() => { if (p) { setName(p.name); setType(p.type); setCurrency(p.currencyCode ?? ''); setIsDefault(p.isDefault); setIsActive(p.isActive); setAtTill(!!p.tillSelectable); } }, [p]);
   if (isLoading || !p) return <Skeleton className="h-96 w-full" />;
+  const offer = tillOffer({ ...p, currencyCode: currency, isDefault, isActive }, ownCurrency, localDay());
   const err = (e: unknown) => toast.error(apiErrorMessage(e, tx('Could not save')));
 
   return (
@@ -72,9 +78,11 @@ export function PricelistPage() {
         <div className="flex flex-col justify-end gap-1 text-sm">
           <label className="flex items-center gap-2"><input type="checkbox" disabled={!canManage} checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />{tx('Organization default')}</label>
           <label className="flex items-center gap-2"><input type="checkbox" disabled={!canManage} checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />{tx('Active')}</label>
+          <label className="flex items-center gap-2"><input type="checkbox" aria-describedby="till-offer" disabled={!canManage || (!offer.possible && !atTill)} checked={atTill} onChange={(e) => setAtTill(e.target.checked)} />{tx('Offer at the till')}</label>
         </div>
+        <p id="till-offer" className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-5"><span className="font-medium">{tx('Offer at the till')}:</span> {offer.hint}</p>
         {canManage && <div className="flex gap-2 lg:col-span-5">
-          <Button onClick={() => save.mutate({ id: p.id, name, type, currencyCode: currency || null, isDefault, isActive }, { onSuccess: () => toast.success(tx('Saved')), onError: err })}>{tx('Save')}</Button>
+          <Button onClick={() => save.mutate({ id: p.id, name, type, currencyCode: currency || null, isDefault, isActive, tillSelectable: atTill }, { onSuccess: () => toast.success(tx('Saved')), onError: err })}>{tx('Save')}</Button>
           <Button variant="ghost" className="text-destructive" onClick={async () => { if (await ask({ title: tx('Delete this pricelist?'), description: tx('Customers and categories using it fall back to the default prices.'), confirmLabel: tx('Delete'), destructive: true }) !== null) del.mutate(p.id, { onSuccess: () => navigate('/sales/pricelists'), onError: err }); }}><Trash2 className="h-4 w-4" /></Button>
         </div>}
       </div>

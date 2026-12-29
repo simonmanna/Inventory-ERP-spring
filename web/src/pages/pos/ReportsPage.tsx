@@ -29,7 +29,7 @@ import {
   useXReport, useZReport, useSalesByHour, useTopItems, useOpenSession, useSalesSummary,
   useSoldItems, useSalesReport, useOrderReport, useCashierReport, useCashierShiftSummary,
   useWaiterReport, useItemsByGroup, useItemsByServer, useItemSales, useReportFilterOptions, useOpenTills,
-  useBelowCostSales, useShiftHandovers, useCurrencyTakings, useCurrencyCheck, useReportCurrencies,
+  useBelowCostSales, usePriceListSales, useShiftHandovers, useCurrencyTakings, useCurrencyCheck, useReportCurrencies,
 } from './api';
 import type {
   XReport as XReportType, SalesSummaryReport, SoldItem, SalesReportRow, OrderReportRow,
@@ -44,6 +44,8 @@ import ReportTable, { ShopReports } from './ReportTable';
 import type { ReportColumn } from './ReportTable';
 import { fmt, num, qtyNum, ReportCard, ReportChartCard, ReportSkeleton } from './report-ui';
 import ProfitLossReport, { useProfitLoss } from './ProfitLossReport';
+import PriceListSales from './PriceListSalesReport';
+import { approvalProblem } from './report-approval';
 import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise, todayIso } from './report-utils';
 import { rateLine, showReportsIn } from './report-currency';
 import './pos-pro.css';
@@ -54,7 +56,7 @@ import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
 
 import { usePosSettings } from '@/features/pos/api';
-import { counterShop } from '@/features/pos/capabilities';
+import { counterShop, resolveCapabilities } from '@/features/pos/capabilities';
 
 /** A quantity: whole numbers as they are ("3", not "3.00"), measured goods with their decimals. */
 const qty = (n: number | string | null | undefined) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -65,7 +67,7 @@ const totalRows = (n: number) => `${tx('Total')} (${n})`;
 type TabId =
   | 'sales' | 'items' | 'item-sales' | 'items-by-group' | 'items-by-server' | 'orders' | 'cashier'
   | 'cashier-summary' | 'waiter' | 'daily' | 'weekly' | 'monthly' | 'hourly'
-  | 'top' | 'profit-loss' | 'below-cost' | 'handovers' | 'currencies' | 'x' | 'z';
+  | 'top' | 'profit-loss' | 'below-cost' | 'price-lists' | 'handovers' | 'currencies' | 'x' | 'z';
 
 /**
  * Which filters each tab supports. This is the contract: a field listed here is
@@ -89,6 +91,7 @@ const TAB_FIELDS: Record<TabId, readonly ReportFilterField[]> = {
   top: ['category', 'waiter', 'payment', 'orderType'],
   'profit-loss': [],
   'below-cost': ['cashier', 'search'],
+  'price-lists': ['cashier', 'register', 'search'],
   handovers: ['register'],
   currencies: ['register'],
   x: [],
@@ -135,6 +138,7 @@ const tabGroups = (shop: boolean): TabGroup[] => [
       { id: 'weekly', label: tx('Weekly Sales'), about: tx('What was sold in each week.') },
       { id: 'monthly', label: tx('Monthly Sales'), about: tx('What was sold in each month.') },
       { id: 'hourly', label: tx('Sales by hour'), about: tx('The busy and the quiet hours of the day.') },
+      { id: 'price-lists', label: tx('Sales by Price List'), about: tx('What was sold with each price list, and who approved it.') },
       { id: 'orders', label: tx('Order Reports'), about: tx('Orders, with those that are still open.') },
     ],
   },
@@ -179,10 +183,14 @@ const ReportsPage: React.FC = () => {
   const setTab = (id: TabId) => setParams((p) => { const next = new URLSearchParams(p); next.set('tab', id); return next; }, { replace: true });
   // Report visibility is configurable per role (Settings → Report Permissions).
   const canViewReport = useCanViewReport();
-  const shop = counterShop(usePosSettings().data?.posMode);
-  const groups = useMemo(() => tabGroups(shop)
-    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => canViewReport(`pos.${t.id}`)) })).filter((g) => g.tabs.length > 0), [canViewReport, shop]);
+  const settings = usePosSettings().data;
+  const shop = counterShop(settings?.posMode);
   const wanted = params.get('tab') ?? 'sales';
+  // Not offered where the tills use no price lists; its address still opens it, for the sales from before that.
+  const withLists = wanted === 'price-lists' || resolveCapabilities(settings).pricelists;
+  const groups = useMemo(() => tabGroups(shop)
+    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => canViewReport(`pos.${t.id}`) && (withLists || t.id !== 'price-lists')) }))
+    .filter((g) => g.tabs.length > 0), [canViewReport, shop, withLists]);
   const group = groups.find((g) => g.tabs.some((t) => t.id === wanted)) ?? groups[0];
   const report = group?.tabs.find((t) => t.id === wanted) ?? group?.tabs[0];
   const tab: TabId = report?.id ?? 'sales';
@@ -240,14 +248,15 @@ const ReportsPage: React.FC = () => {
   const monthly = useSalesSummary(fromDate, toDate, 'month', scoped, tab === 'monthly');
   const profit = useProfitLoss(filters, tab === 'profit-loss' && permitted);
   const belowCost = useBelowCostSales(fromDate, toDate, scoped, tab === 'below-cost');
+  const priceLists = usePriceListSales(fromDate, toDate, scoped, tab === 'price-lists');
   const handovers = useShiftHandovers(fromDate, toDate, scoped, tab === 'handovers');
   const currencies = useCurrencyTakings(fromDate, toDate, scoped, tab === 'currencies');
 
   const active: Record<TabId, { data?: any; isLoading: boolean; isFetching: boolean; refetch: () => void; error?: unknown }> = {
     x, z, hourly, top, sales, items, 'item-sales': itemSales, 'items-by-group': itemsByGroup,
     'items-by-server': itemsByServer,
-    orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly, 'profit-loss': profit, 'below-cost': belowCost, handovers,
-    currencies,
+    orders, cashier, 'cashier-summary': shifts, waiter, daily, weekly, monthly, 'profit-loss': profit, 'below-cost': belowCost,
+    'price-lists': priceLists, handovers, currencies,
   } as any;
   const current = active[tab];
 
@@ -441,6 +450,8 @@ const ReportsPage: React.FC = () => {
             <ProfitLossReport report={profit.data} range={filters} groupBy={profit.groupBy} onGroupBy={profit.setGroupBy} />
           ) : tab === 'below-cost' ? (
             <BelowCostView rows={belowCost.data ?? []} loading={belowCost.isLoading} range={filters} />
+          ) : tab === 'price-lists' ? (
+            <PriceListSales report={priceLists.data} loading={priceLists.isLoading} range={filters} />
           ) : tab === 'handovers' ? (
             <HandoversView rows={handovers.data ?? []} loading={handovers.isLoading} range={filters} />
           ) : tab === 'currencies' ? (
@@ -952,51 +963,58 @@ const CashierShiftSummaryView: React.FC<{ rows: CashierShiftSummaryRow[]; loadin
 
 /* ============== Sales below cost ============== */
 
-/** What an offline till's sale came without, in words; the server's own words for anything newer. */
-const belowCostProblem = (problem?: string | null) => ({
-  'no manager approval': tx('Sold offline without approval'),
-  'manager approval not verified': tx('Sold offline, approval could not be checked'),
-  'no reason': tx('Sold offline without a reason'),
-}[problem ?? ''] ?? problem ?? tx('Not approved'));
-
 const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: Range }> = ({ rows, loading, range }) => {
   // What an item costs is not for everybody who may see the sales: without that right the columns are not there.
   const costs = rows.some((r) => r.cost != null);
   const open = rows.filter((r) => !r.approved).length;
-  const sales = new Set(rows.map((r) => r.invoiceId)).size;
+  const salesOf = (list: BelowCostRow[]) => salesCount(new Set(list.map((r) => r.invoiceId)).size);
+  // Sold above their cost, but for less than the smallest margin: these lose nothing.
+  const thin = rows.filter((r) => r.belowMargin);
+  const lost = rows.filter((r) => !r.belowMargin);
+  const { data: settings } = usePosSettings();
+  const withMargin = thin.length > 0 || settings?.retail?.minimumMarginRequiresApproval === true;
+  const what = (r: BelowCostRow) => (!r.belowMargin ? tx('Below cost')
+    : r.minMarginPercent == null ? tx('Below the smallest margin') : tx('Below the smallest margin of {{n}}%', { n: r.minMarginPercent }));
   const columns: Array<ReportColumn<BelowCostRow>> = [
     { key: 'date', header: tx('Date'), sort: (r) => r.saleDate ?? '', cell: (r) => <span className="whitespace-nowrap text-sm">{fmtDateTime(r.saleDate)}</span>, text: (r) => fmtDateTime(r.saleDate), footer: () => totalRows(rows.length) },
     { key: 'sale', header: tx('Sale'), sort: (r) => r.invoiceNumber, cell: (r) => <span className="font-mono text-sm">{r.invoiceNumber}</span>, text: (r) => r.invoiceNumber },
     { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
     { key: 'cashier', header: tx('Cashier'), sort: (r) => r.cashierName ?? '', cell: (r) => <span className="text-sm">{r.cashierName ?? '—'}</span>, text: (r) => r.cashierName ?? '—' },
     { key: 'item', header: tx('Item'), sort: (r) => r.description ?? '', cell: (r) => <span className="text-sm">{r.description ?? '—'}</span>, text: (r) => r.description ?? '—' },
+    ...(thin.length ? [
+      { key: 'what', header: tx('Price'), sort: what, cell: (r) => <span className="text-sm">{what(r)}</span>, text: what },
+    ] satisfies Array<ReportColumn<BelowCostRow>> : []),
     { key: 'qty', header: tx('Qty'), align: 'right', sort: (r) => Number(r.quantity), cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => qty(r.quantity) },
     { key: 'net', header: tx('Sold for (before tax)'), align: 'right', sort: (r) => Number(r.net), cell: (r) => money(r.net), text: (r) => num(r.net), pdf: (r) => fmt(r.net), footer: totalOf((r: BelowCostRow) => r.net) },
     ...(costs ? [
       { key: 'cost', header: tx('Cost'), align: 'right', sort: (r) => Number(r.cost ?? 0), cell: (r) => money(r.cost), text: (r) => num(r.cost), pdf: (r) => fmt(r.cost), footer: totalOf((r: BelowCostRow) => r.cost) },
-      { key: 'loss', header: tx('Loss'), align: 'right', sort: (r) => Number(r.loss ?? 0), cell: (r) => <span className="font-mono font-bold text-rose-600">{fmt(r.loss)}</span>, text: (r) => num(r.loss), pdf: (r) => fmt(r.loss), footer: totalOf((r: BelowCostRow) => r.loss) },
+      { key: 'loss', header: tx('Loss'), align: 'right', sort: (r) => Number(r.loss ?? 0), cell: (r) => (r.loss == null ? <span>—</span> : <span className="font-mono font-bold text-rose-600">{fmt(r.loss)}</span>), text: (r) => (r.loss == null ? '—' : num(r.loss)), pdf: (r) => (r.loss == null ? '—' : fmt(r.loss)), footer: totalOf((r: BelowCostRow) => r.loss) },
     ] satisfies Array<ReportColumn<BelowCostRow>> : []),
     { key: 'reason', header: tx('Reason'), sort: (r) => r.reason ?? '', cell: (r) => <span className="text-sm">{r.reason ?? '—'}</span>, text: (r) => r.reason ?? '—' },
     {
       key: 'approved', header: tx('Approved by'), sort: (r) => (r.approved ? r.approvedByName ?? '' : ''),
       cell: (r) => (r.approved ? <span className="text-sm">{r.approvedByName ?? '—'}</span>
-        : <span className="text-sm font-semibold text-rose-600">{belowCostProblem(r.problem)}</span>),
-      text: (r) => (r.approved ? r.approvedByName ?? '—' : belowCostProblem(r.problem)),
+        : <span className="text-sm font-semibold text-rose-600">{approvalProblem(r.problem)}</span>),
+      text: (r) => (r.approved ? r.approvedByName ?? '—' : approvalProblem(r.problem)),
     },
   ];
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard icon={Package} title={tx('Items sold below cost')} value={String(rows.length)} sub={salesCount(sales)} />
+        <ReportCard icon={Package} title={tx('Items sold below cost')} value={String(lost.length)} sub={salesOf(lost)} />
+        {withMargin ? <ReportCard icon={Package} title={tx('Items sold below the smallest margin')} value={String(thin.length)} sub={salesOf(thin)} /> : null}
         {costs ? <ReportCard icon={Scale} title={tx('Loss')} value={fmt(sumMoney(rows, (r) => r.loss))} sub={tx('cost less what the items brought in, before tax')} /> : null}
         <ReportCard icon={Eye} title={tx('Without approval')} value={String(open)} sub={open ? tx('Sold while the till was offline: check these') : tx('Every one approved by a manager')} />
       </div>
       <ReportTable<BelowCostRow>
         title={heading(tx('Sales Below Cost'), range)}
-        note={tx('One row for each item sold for less than it cost at that moment. A sale refunded later stays in the list.')}
+        note={withMargin
+          ? tx('One row for each item sold for less than it cost, or for less than the smallest margin, at that moment. A sale refunded later stays in the list.')
+          : tx('One row for each item sold for less than it cost at that moment. A sale refunded later stays in the list.')}
         rows={rows} loading={loading}
         exportName={`sales-below-cost-${suffix(range)}`}
-        emptyMessage={tx('Nothing was sold below cost in these days.')}
+        emptyMessage={withMargin ? tx('Nothing was sold below cost or below the smallest margin in these days.')
+          : tx('Nothing was sold below cost in these days.')}
         initialSortKey="date"
         rowKey={(r, i) => `${r.invoiceId}-${i}`}
         columns={columns}

@@ -196,6 +196,34 @@ class SyncIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("staff scope: when a role changes, everybody who has it is sent again with what they may do now")
+    void roleChange() {
+        String role = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
+                + " VALUES (?, ?, ?, false, ?, now() - interval '1 hour')").params(role, demoOrg, "Approver-" + role,
+                        new String[] {"pos:access", "pos:override", "pos:price_override"}).update();
+        String manager = createUser(demoOrg, "sync-m-" + UUID.randomUUID() + "@demo.test", "Sync@12345", role);
+        String other = createUser(demoOrg, "sync-o-" + UUID.randomUUID() + "@demo.test", "Sync@12345", null);
+        jdbc.sql("UPDATE \"User\" SET \"updatedAt\" = now() - interval '1 hour' WHERE id IN (?, ?)")
+                .params(manager, other).update();
+        String cursor = device("GET", "/sync/pull?scopes=staff", null).body().get("cursor").asString();
+        assertThat(staffSince(cursor)).doesNotContainKeys(manager, other);
+
+        ok(200, "PATCH", "/roles/" + role, Map.of("permissions", List.of("pos:read")));
+        Map<String, JsonNode> sent = staffSince(cursor);
+        assertThat(sent).containsKey(manager).doesNotContainKey(other);
+        assertThat(sent.get(manager).get("roles").get(0).get("permissions").toString()).isEqualTo("[\"pos:read\"]");
+    }
+
+    /** The staff a till hears of when it asks for what is new. */
+    Map<String, JsonNode> staffSince(String cursor) {
+        Map<String, JsonNode> byId = new HashMap<>();
+        device("GET", "/sync/pull?scopes=staff&cursor=" + cursor, null).body().get("data").get("staff")
+                .forEach(r -> byId.put(r.get("id").asString(), r));
+        return byId;
+    }
+
+    @Test
     @DisplayName("push: shift open → sale (provisional → final numbers) → pay-out → close; replay; 424; dead letters")
     void shiftAndSale() {
         String session = "sess-" + UUID.randomUUID();

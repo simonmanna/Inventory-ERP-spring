@@ -2,7 +2,8 @@ import { useEffect, useReducer } from 'react';
 import type { TipInput } from '@/features/pos/tips';
 import { CUSTOMERS_KEPT, CUSTOMERS_SHOWN, matchingCustomers } from '@/features/pos/customer-search';
 import { idempotentPost } from '@/lib/idempotent-request';
-import { draftPricing } from '@/features/pos/cart-payload';
+import { chosenPricelist, draftPricing } from '@/features/pos/cart-payload';
+import type { ApprovalKind, OverrideKind, TillApproval } from '@/features/pos/sale-approval';
 import { creditStatusKey, lastKnownCredit } from '@/features/pos/payment-rules';
 import type { QuoteRounding } from '@/features/pos/retail-money';
 import { offlineShifts, posEngine, routePosWrite } from '@/features/pos/pos-sync';
@@ -45,7 +46,7 @@ import type {
   CashRegister, CashSession, Category, Customer, Product, MovementsResponse,
   ChangeLegInput, Order, InvoiceResult, PaymentResult, PaymentTender, Receipt, ReceiptLine,
   CreditStatus, SettleMode,
-  BelowCostRow, ReportCurrencies, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
+  BelowCostRow, PriceListSalesReport, ReportCurrencies, TillProfitReport, ShiftHandoverRow, CurrencyTakingsReport,
 } from './types';
 
 /* ============== Catalog ============== */
@@ -649,11 +650,15 @@ export interface CheckoutBody {
   overridePin?: string;
   /** Why the sale goes below cost (with a manager's approval). */
   belowCostReason?: string;
+  /** ADR-S113: what a manager approved at a till without a connection. Only in a sale it keeps for later, never sent over REST. */
+  tillApproval?: TillApproval;
   cashSessionId?: string;
   branchId?: string;
   reference?: string;
   notes?: string;
   partnerId?: string;
+  /** ADR-S113: the price list chosen for the sale. */
+  pricelistId?: string;
   tableId?: string;
   guestCount?: number;
   orderType?: 'dine_in' | 'takeaway' | 'delivery';
@@ -663,6 +668,8 @@ export interface CheckoutBody {
   /** Client-only: the cart's stable Idempotency-Key. Stripped before POST so it
    *  never reaches the (forbidNonWhitelisted) DTO; sent as the header instead. */
   _idemKey?: string;
+  /** Client-only: what the manager approved, for the question that goes out with their PIN (`submitSaleOperation`). */
+  _approvedKind?: ApprovalKind;
 }
 
 export function useCheckout() {
@@ -790,6 +797,9 @@ export interface OpenOrderRow {
   /** The shift the order was opened in and its till: it is paid there, and refused at any other. */
   cashSessionId?: string | null;
   registerName?: string | null;
+  /** ADR-S113: the price list chosen for it, null for none. */
+  pricelistId?: string | null;
+  pricelistName?: string | null;
 }
 
 export interface OpenOrdersFeed { count: number; rows: OpenOrderRow[]; }
@@ -799,7 +809,31 @@ export type OrderResumeView = TabDocument & {
   tableId: string | null;
   orderType: 'dine_in' | 'takeaway' | 'delivery' | null;
   partnerId: string | null;
+  /** ADR-S113: the price list chosen for the sale and who approved it as it is saved; null for none. */
+  pricelistId?: string | null;
+  pricelistName?: string | null;
+  saleApproval?: KeptApproval | null;
 };
+
+/** A manager's approval the server keeps with a sale on a chosen price list, for exactly that sale (ADR-S113). */
+export interface KeptApproval {
+  managerId: string;
+  managerName: string;
+  kinds: ApprovalKind[];
+  reason?: string | null;
+  approvedAt: string;
+}
+
+/** Keep a manager's approval with the saved sale, so that it can be parked and paid later without a second PIN. */
+export function useApproveSale() {
+  return useMutation({
+    mutationFn: async ({ orderId, ...body }: {
+      orderId: string; kinds: ApprovalKind[]; expectedVersion: number; reason?: string;
+      /** Without them it is approved by whoever is signed in at the till, if they may. */
+      managerId?: string; pin?: string;
+    }) => (await api.post<KeptApproval | null>(`/pos/orders/${orderId}/approval`, body, { silentForbidden: true } as object)).data,
+  });
+}
 
 /** Live feed of every open order across all types + a count for the nav badge. */
 export function useOrdersList(filter: { orderType?: string; search?: string } = {}, enabled = true) {
@@ -851,6 +885,7 @@ export function useSettleOrder() {
       /** Customer picked at charge time; moved onto the order before billing. */
       partnerId?: string;
       _idemKey?: string;
+      _approvedKind?: ApprovalKind;
     }) => submitSaleOperation(`/pos/orders/${orderId}/settle`, body, _idemKey ?? uuid()),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-orders', 'open'] });
@@ -1034,7 +1069,7 @@ export function useSendToKitchen() {
 
 export function useVerifyOverride() {
   return useMutation({
-    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: 'discount' | 'void' | 'manual_refund' | 'price_change' | 'below_cost' | 'no_sale' | 'cash_out' }) =>
+    mutationFn: async (body: { email?: string; pin?: string; password?: string; overrideKind: OverrideKind }) =>
       (await api.post('/pos/override/verify', body)).data,
   });
 }
@@ -1180,6 +1215,18 @@ export function useBelowCostSales(fromDate: string, toDate: string, filters: Rep
     queryKey: ['pos-reports', 'below-cost-sales', fromDate, toDate, filterKey({ waiterId, search })],
     queryFn: async () => (await api.get<BelowCostRow[]>('/pos/reports/below-cost-sales', {
       params: { fromDate, toDate, ...clean({ search }), cashierId: waiterId?.trim() || undefined },
+    })).data,
+    enabled: !!fromDate && !!toDate && enabled,
+  });
+}
+
+/** The sales made with a price list in these days, by list and one by one, with who approved the list (ADR-S113). */
+export function usePriceListSales(fromDate: string, toDate: string, filters: ReportFilters = {}, enabled = true) {
+  const { waiterId, registerId, search } = filters;
+  return useQuery({
+    queryKey: ['pos-reports', 'price-list-sales', fromDate, toDate, filterKey({ waiterId, registerId, search })],
+    queryFn: async () => (await api.get<PriceListSalesReport>('/pos/reports/price-list-sales', {
+      params: { fromDate, toDate, ...clean({ registerId, search }), cashierId: waiterId?.trim() || undefined },
     })).data,
     enabled: !!fromDate && !!toDate && enabled,
   });
@@ -1361,7 +1408,7 @@ export function useCreateOrder() {
       // order it already made instead of opening a second one. #113 review: the key is the cart's sale key, not the
       // payload's — the next attempt usually carries more lines, and must still find the first order.
       const cart = useCartStore.getState();
-      return (await api.post<Order>('/pos/orders', { ...draftPricing(cart), ...body },
+      return (await api.post<Order>('/pos/orders', { ...draftPricing(cart), ...chosenPricelist(cart), ...body },
         { headers: { 'Idempotency-Key': `order-create-${cart.idempotencyKey}` } })).data;
     },
     onSuccess: () => {
@@ -1381,7 +1428,10 @@ export function useSaveOrderItems() {
     }) => (await api.put<Order>(
       `/pos/orders/${orderId}/items`,
       // null, not left out: a customer taken off the cart must come off the saved order too (name and prices)
-      { ...draftPricing(useCartStore.getState()), partnerId: useCartStore.getState().customer?.id ?? null, ...body },
+      {
+        ...draftPricing(useCartStore.getState()), ...chosenPricelist(useCartStore.getState()),
+        partnerId: useCartStore.getState().customer?.id ?? null, ...body,
+      },
       { timeout: 8000 },
     )).data,
     onSuccess: (_d, v) => {
@@ -1774,9 +1824,10 @@ export function useSettleSplitBill() {
       overridePin?: string;
       belowCostReason?: string;
       _idemKey?: string;
+      _approvedKind?: ApprovalKind;
     }) => {
       const body = {
-        overrideById: vars.overrideById, overridePin: vars.overridePin, belowCostReason: vars.belowCostReason,
+        overrideById: vars.overrideById, overridePin: vars.overridePin, belowCostReason: vars.belowCostReason, _approvedKind: vars._approvedKind,
         tenders: vars.tenders,
         paymentMethod: vars.paymentMethod,
         amountTendered: vars.amountTendered,

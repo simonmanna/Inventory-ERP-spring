@@ -79,6 +79,8 @@ public class PosController {
             Boolean noSaleRequiresApproval,
             // a sale below cost needs a manager's approval and a reason
             Boolean belowCostRequiresApproval,
+            // ADR-S113: and so does one below the smallest margin the company set (its margin floors)
+            Boolean minimumMarginRequiresApproval,
             Boolean autoPrintReceipt,
             Boolean taxExemptCustomers,
             @OneOf({"off", "store_credit", "any"}) String noReceiptReturns) {}
@@ -120,7 +122,7 @@ public class PosController {
             @NotNull(message = STR) String operationKey,
             @NotNull(message = STR) String endpoint,
             @NotNull(message = OBJ) Map<String, Object> payload,
-            @OneOf({"discount", "price_change", "below_cost", "void", "manual_refund", "write_off"})
+            @OneOf({"discount", "price_change", "below_cost", "price_list", "void", "manual_refund", "write_off"})
             String overrideKind) {}
 
     private final PosSettingsService settings;

@@ -79,6 +79,16 @@ public class PosService {
         this.detached = detached;
     }
 
+    /**
+     * A copy of the request that the sale works on. Keys with a leading underscore are notes this service makes on it
+     * (who approved what, what an offline sale lacked): none is taken from a request, also not from a till's.
+     */
+    private static Map<String, Object> request(Map<String, Object> in) {
+        Map<String, Object> input = new LinkedHashMap<>(in);
+        input.keySet().removeIf(k -> k.startsWith("_"));
+        return input;
+    }
+
     private static String recoveryOrderId() {
         BusinessOutcome.Operation op = BusinessOutcome.current();
         if (op == null || op.recovery() == null) {
@@ -102,7 +112,7 @@ public class PosService {
     }
 
     private Map<String, Object> checkoutInScope(Map<String, Object> inputIn) {
-        Map<String, Object> input = new LinkedHashMap<>(inputIn);
+        Map<String, Object> input = request(inputIn);
         BusinessOutcome.Operation op = BusinessOutcome.current();
         String recovery = recoveryOrderId();
         Map<String, Object> previous = null;
@@ -135,8 +145,13 @@ public class PosService {
         // from an offline till alike (an offline till is no way around product release).
         orders.requireSellableAtTill(quote.baseLines(), null);
         billing.assertTillCapture(quote.baseLines(), cashSessionId);
-        double effectiveDiscount = pricing.assertAuthority(PosOrdersService.pricingLines(quote.baseLines()), input);
-        belowCost.check(PosBelowCost.cart(quote.baseLines()), quote.prepared(), cashSessionId, input);
+        // ADR-S113: the list as the quote left it; an approval kept with the order this sale replaces still stands
+        PosSaleApprovals.Sale sale = approvals.sale((String) input.get("pricelistId"), (String) input.get("partnerId"),
+                quote.baseLines(), input, Map.of());
+        approvals.attach(input, sale, PosSql.str(input, "replacesOrderId"));
+        double effectiveDiscount = pricing.assertAuthority(PosOrdersService.pricingLines(quote.baseLines()), input,
+                sale);
+        belowCost.check(PosBelowCost.cart(quote.baseLines()), quote.prepared(), PosBelowCost.Bill.of(input), input);
         // Phase I6 (owner decision 1): an offline sale already happened; a total the device saw differently is kept
         // and flagged, never refused. Online checkout still refuses below.
         input.remove("allowPartial");
@@ -158,6 +173,7 @@ public class PosService {
                 : input.get("tableId") != null ? "dine_in" : "takeaway");
         createDto.put("tableId", input.get("tableId"));
         createDto.put("partnerId", input.get("partnerId"));
+        createDto.put("pricelistId", input.get("pricelistId"));
         createDto.put("branchId", input.get("branchId"));
         createDto.put("cashSessionId", input.get("cashSessionId"));
         createDto.put("guestCount", input.get("guestCount"));
@@ -165,7 +181,6 @@ public class PosService {
         createDto.put("lines", toOrderLines(lines));
         Map<String, Object> order = orders.createOrder(createDto);
         String orderId = (String) order.get("id");
-        billing.stampPriceOverride(orderId, input.get(PricingPolicy.PRICE_OVERRIDE_BY));
         Map<String, Object> genDto = invoiceDto(input);
         genDto.put("branchId", input.get("branchId"));
         if (!isCredit) {
@@ -240,6 +255,10 @@ public class PosService {
         }
         if (input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG) != null) {
             ordered.put("creditProblem", input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG));
+        }
+        Map<String, Object> approvalProblem = PosSaleApprovals.problem(genDto);
+        if (approvalProblem != null) {
+            ordered.put("approvalProblem", approvalProblem); // ADR-S113: only of a sale from an offline till
         }
         return ordered;
     }
@@ -320,7 +339,8 @@ public class PosService {
         d.put("paid", billing.paidBy(input));
         for (String k : List.of("cashSessionId", "transactionDiscountPercent", "transactionDiscountType",
                 "transactionDiscountAmount", "discountReason", "overrideById", "overridePin", "belowCostReason",
-                "expectedTotal", "expectedVersion", "occurredAt")) {
+                "expectedTotal", "expectedVersion", "occurredAt", PosSaleApprovals.KEPT, PosSaleApprovals.REPORTED,
+                PosPriceLists.OFFLINE_LIST_FLAG)) {
             if (input.get(k) != null) {
                 d.put(k, input.get(k));
             }
@@ -549,6 +569,11 @@ public class PosService {
         view.put("guestCount", o.get("guestCount"));
         view.put("partnerId", o.get("partnerId"));
         view.put("customer", customer);
+        view.put("pricelistId", o.get("pricelistId")); // ADR-S113: the price list chosen for the sale, null = none
+        view.put("pricelistName", tillLists.name((String) o.get("pricelistId")));
+        if (o.get("pricelistId") != null) {
+            view.put("saleApproval", approvals.view(o, items)); // who approved it as it is saved now, null = nobody
+        }
         view.put("tableId", o.get("tableId"));
         view.put("orderType", o.get("orderType"));
         view.put("waiterId", o.get("waiterId"));
@@ -619,8 +644,9 @@ public class PosService {
             l.put("accompanimentNames", PosSql.strings(it.get("accompanimentNames")));
             l.put("accompanimentPriceImpact", PosSql.js(impact));
             l.put("modifiers", mods);
-            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before
-            if (it.get("originalUnitPrice") != null) {
+            // R-series (V766): what the till captured on the line comes back with it; a recalled sale lost it before.
+            // The reason alone is a typed price that is the list's own one: it stays typed (ADR-S113).
+            if (it.get("originalUnitPrice") != null || it.get("priceOverrideReason") != null) {
                 l.put("overridePrice", PosSql.jsString(orders.typedPrice(it)));
                 l.put("priceOverrideReason", it.get("priceOverrideReason"));
             }
@@ -757,7 +783,7 @@ public class PosService {
     }
 
     private Map<String, Object> settleTabInScope(String tableId, Map<String, Object> inputIn) {
-        Map<String, Object> input = new LinkedHashMap<>(inputIn);
+        Map<String, Object> input = request(inputIn);
         String orgId = org();
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
@@ -781,7 +807,7 @@ public class PosService {
     }
 
     private Map<String, Object> settleOrderInScope(String orderId, Map<String, Object> inputIn) {
-        Map<String, Object> input = new LinkedHashMap<>(inputIn);
+        Map<String, Object> input = request(inputIn);
         String orgId = org();
         OccurredAt.resolveRecorded((String) input.get("occurredAt"), "pos.sale");
         input.put("cashSessionId", requireCashSession(input));
@@ -841,18 +867,31 @@ public class PosService {
                 l.put("discountType", i.get("discountType") == null ? null : i.get("discountType").toString());
                 lines.add(l);
             }
-            pricing.assertAuthority(lines, input);
+            // ADR-S113: prices and approvals are judged for the customer on the bill, who may be named only now. A
+            // checkout that goes on after a break priced its lines itself, and an offline sale is never refused.
+            String customer = PosSql.truthy(input.get("partnerId")) ? (String) input.get("partnerId")
+                    : (String) order.get("partnerId");
+            if (!fireAfterInvoice && !com.inventoryerp.kernel.common.OfflineReplay.active()) {
+                orders.assertPricesStand(order, priced, customer, input.get("cashSessionId"));
+            }
+            PosSaleApprovals.Sale sale = approvals.sale(order, customer, priced, input);
+            approvals.attach(input, sale, orderId, fireAfterInvoice ? PosSql.str(input, "replacesOrderId") : null);
+            pricing.assertAuthority(lines, input, sale);
             billing.preflightBelowCost(order, priced, input);
         }
         pricing.verifyNamedApprover(input);
+        Map<String, Object> bill = invoiceDto(input);
         Object partnerId = input.get("partnerId");
-        if (PosSql.truthy(partnerId) && !partnerId.equals(order.get("partnerId"))) {
+        boolean otherCustomer = PosSql.truthy(partnerId) && !partnerId.equals(order.get("partnerId"));
+        if (otherCustomer) {
             // Post-parity: the customer attached at settle must belong to this organization (Nest wrote any id).
             if (jdbc.sql("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
                     .params(partnerId, orgId).query(Long.class).single() == 0) {
                 throw ApiException.badRequest("Customer not found");
             }
-            db.update(Order.class, Obj.of("partnerId", partnerId), "id = ? AND \"organizationId\" = ?", orderId, orgId);
+            // ADR-S113: the prices stay those of the list the sale was saved with, whatever list this customer has
+            bill.put(PosInvoiceService.PRICED_ON, tillLists.inForce((String) order.get("pricelistId"),
+                    (String) order.get("partnerId")));
             order.put("partnerId", partnerId);
         }
         boolean isCredit = "credit".equals(input.get("settleMode"));
@@ -863,7 +902,13 @@ public class PosService {
         if (order.get("invoiceId") == null) {
             billing.preflightOrderPayment(order, input);
         }
-        Map<String, Object> bill = invoiceDto(input);
+        // Written once the payment is good, on the order whose prices were judged for this customer: one that somebody
+        // saved again in the meantime has lines nobody judged.
+        if (otherCustomer && db.updateMany(Order.class, Obj.of("partnerId", partnerId),
+                "id = ? AND \"organizationId\" = ? AND version = ?", orderId, orgId,
+                PosSql.intOf(order.get("version"))) == 0) {
+            throw ApiException.badRequest("The saved order changed. Review it before paying.");
+        }
         bill.put(PosInvoiceService.NOT_BILLED_YET, order.get("invoiceId") == null);
         Map<String, Object> invoice;
         try {
@@ -913,6 +958,10 @@ public class PosService {
         if (input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG) != null) {
             out.put("creditProblem", input.get(PosInvoiceService.OFFLINE_CREDIT_FLAG));
         }
+        Map<String, Object> approvalProblem = PosSaleApprovals.problem(bill);
+        if (approvalProblem != null) {
+            out.put("approvalProblem", approvalProblem); // ADR-S113: only of a sale from an offline till
+        }
         putReceipt(out, res);
         return out;
     }
@@ -923,6 +972,61 @@ public class PosService {
     @org.springframework.beans.factory.annotation.Autowired
     void setBelowCost(PosBelowCost belowCost) {
         this.belowCost = belowCost;
+    }
+
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: the price list chosen for a sale (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
+    }
+
+    private PosSaleApprovals approvals;
+
+    /** ADR-S113: approvals kept with a sale (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setApprovals(PosSaleApprovals approvals) {
+        this.approvals = approvals;
+    }
+
+    /**
+     * {@code POST /pos/orders/:id/approval} (ADR-S113): a manager approves a saved sale with a chosen price list as it
+     * stands, by their PIN or as the one signed in at the till. Kept with the order: a parked sale is paid later, also
+     * by somebody else, without a second PIN as long as nothing on it changed.
+     */
+    public Map<String, Object> approveSale(String orderId, Map<String, Object> input) {
+        List<String> kinds = PosSql.strings(input.get("kinds")).stream().filter(PosSql::truthy).distinct().sorted()
+                .toList();
+        String reason = input.get("reason") == null || input.get("reason").toString().isBlank() ? null
+                : input.get("reason").toString().trim();
+        if (kinds.isEmpty()) {
+            throw ApiException.badRequest("Say what is approved on this sale");
+        }
+        if (kinds.contains(PosBelowCost.APPROVAL) && reason == null) {
+            throw ApiException.badRequest("A reason for selling below cost or below the smallest margin is required");
+        }
+        String managerId = approvals.approver(input, kinds);
+        return lock.execute(st -> {
+            Map<String, Object> order = orders.lockOrder(orderId);
+            PosOrdersService.assertEditable(order);
+            PosOrdersService.assertVersion(order, input.get("expectedVersion"));
+            List<Map<String, Object>> items = PosOrdersService.maps(orders.getOrder(orderId).get("items"));
+            if (items.isEmpty()) {
+                throw ApiException.badRequest("The order is empty");
+            }
+            return approvals.keep(order, items, managerId, kinds, reason);
+        });
+    }
+
+    /** {@code POST /pos/orders/:id/invoice}: bill a saved order; its payment is taken on the invoice. */
+    public Map<String, Object> billOrder(String orderId, Map<String, Object> input) {
+        Map<String, Object> order = orders.getOrder(orderId);
+        if (order.get("pricelistId") != null && order.get("invoiceId") == null) {
+            orders.assertPricesStand(order, PosOrdersService.maps(order.get("items")), (String) order.get("partnerId"),
+                    input.get("cashSessionId"));
+        }
+        return billing.generatePosInvoice(orderId, input, false);
     }
 
     private PosTipsService tips;

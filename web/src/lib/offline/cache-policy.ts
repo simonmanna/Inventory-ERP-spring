@@ -94,6 +94,8 @@ export const RULES: readonly Rule[] = [
     'products', 'products-lite', 'all-products', 'product-categories', /^menu-/, 'pos-categories', 'pos-products',
     // W4: the till's own catalogue reads (pos:read / cash_session:open)
     'pos-till-products', 'pos-till-categories', 'pos-till-variants', 'pos-till-registers', 'pos-till-staff',
+    // ADR-S113: the price lists a cashier may choose from
+    'pos-till-price-lists',
     // ADR-S106: the currencies a till takes, their rates in force, notes and coins, and each register's drawers
     'pos-till-currencies', 'pos-till-currency-setup', 'pos-till-drawers', 'pos-denominations',
     'pos-variants', 'pos-combos', 'pos-modifier-groups', 'pos-accompaniment-groups', /^pos-menu-item/,
@@ -119,7 +121,7 @@ export const RULES: readonly Rule[] = [
   ]],
   ['cache-permissioned', [
     // people
-    'partners', 'partner', 'measurements', 'field-phones', /^crm-/, 'quote-editor', 'pos-customers', 'customer-deposits', /^procurement-suppliers/, 'supplier-portal',
+    'partners', 'partner', 'measurements', 'field-phones', /^crm-/, 'quote-editor', 'pos-customers', 'pos-customer-price-lists', 'customer-deposits', /^procurement-suppliers/, 'supplier-portal',
     /^hr/,
     // stock
     /^inventory/, 'stock-adjustments', 'replenishment', 'mfg-availability', 'shipments', 'returns', 'return',

@@ -23,8 +23,34 @@ export const cartSignature = (lines: CartLine[]) => JSON.stringify(lines.map(car
 export function draftPricing(state: any) {
   return { transactionDiscountPercent: Number(state.transactionDiscountPercent ?? 0), transactionDiscountType: state.transactionDiscountType ?? 'percentage', transactionDiscountAmount: Number(state.transactionDiscountAmount ?? 0), discountReason: state.transactionDiscountReason ?? state.discountReason };
 }
-/** The saved order's discount and customer. A sale to nobody in particular is stored on the walk-in customer: for the till that is no customer (no credit, no e-mail). */
-export function draftRestore(view: any) { return { ...draftPricing(view ?? {}), transactionDiscountReason: view?.discountReason, customer: view?.customer?.code === 'WALKIN' ? null : view?.customer ?? null }; }
+/**
+ * What a manager approves about a cart: the goods, their prices and discounts, the customer and the price list. A note, a
+ * serial number or a reason added later does not ask again; the server leaves them out as well (`PosSaleApprovals`).
+ */
+export function approvalKey(state: { lines: CartLine[]; customer?: { id: string } | null; pricelistId?: string | null }): string {
+  const lines = state.lines.map((l) => {
+    const { description: _name, note: _note, course: _course, serialNumbers: _serials, lotId: _lot, discountReason: _why,
+      priceOverrideReason: _because, ...sold } = cartLinePayload(l);
+    return sold;
+  });
+  const { discountReason: _why, ...discount } = draftPricing(state);
+  return JSON.stringify([lines, discount, state.customer?.id ?? null, state.pricelistId ?? null]);
+}
+/**
+ * Whether the order that was just opened is this cart for certain. A request that is repeated because its answer was lost
+ * gets the order first made of the sale, whatever the cart is by now.
+ */
+export function orderIsCart(order: any, sent: { lines: CartLine[]; customer?: { id: string } | null; pricelistId?: string | null }): boolean {
+  const { items } = order;
+  return (!Array.isArray(items) || (items.length === sent.lines.length && items.every((it, i) => Number(it.quantity) === Number(sent.lines[i].quantity))))
+    && (order.pricelistId ?? null) === (sent.pricelistId ?? null)
+    && (!sent.customer || order.partnerId === sent.customer.id); // a sale to nobody is saved on the walk-in customer
+}
+/** The price list chosen for the sale (ADR-S113), as a create or a save sends it: only a till with price lists has one. */
+export const chosenPricelist = (state: { pricelistId?: string | null }): { pricelistId?: string | null } =>
+  (state.pricelistId === undefined ? {} : { pricelistId: state.pricelistId });
+/** The saved order's discount, customer and chosen price list. A sale to nobody in particular is stored on the walk-in customer: for the till that is no customer (no credit, no e-mail). */
+export function draftRestore(view: any) { return { ...draftPricing(view ?? {}), transactionDiscountReason: view?.discountReason, customer: view?.customer?.code === 'WALKIN' ? null : view?.customer ?? null, pricelistId: view?.pricelistId ?? undefined }; }
 export function serverLineToCart(l: any): CartLine {
   return { lineId: l.id ?? crypto.randomUUID(), productId: l.productId ?? undefined, menuItemId: l.menuItemId ?? undefined,
     comboId: l.comboId ?? undefined,

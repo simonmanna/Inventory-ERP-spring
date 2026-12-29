@@ -380,6 +380,10 @@ export interface Pricelist {
   validTo: string | null;
   isDefault: boolean;
   isActive: boolean;
+  /** For the orders of one site of a customer only; no till uses it. */
+  customerSiteId?: string | null;
+  /** A cashier may choose it for a sale at a till (ADR-S113). */
+  tillSelectable?: boolean;
   notes: string | null;
   itemCount?: number;
   customerCount?: number;

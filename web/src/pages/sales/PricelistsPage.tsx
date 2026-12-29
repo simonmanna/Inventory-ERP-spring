@@ -12,10 +12,12 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { ListPageHeader } from '@/components/list';
 import { useAuthStore } from '@/stores/auth.store';
 import { apiErrorMessage } from '@/lib/api-error';
-import { money } from '@/lib/format';
+import { localDay } from '@/lib/dates';
+import { money, useOrgCurrency } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { useProductOptions } from '@/features/crm/suite-api';
 import { pricingApi, usePricelists, useSalesMutation, type PricelistType, type ResolvedPrice } from '@/features/sales/api';
+import { tillOffer } from '@/features/sales/till-offer';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
 
@@ -29,6 +31,7 @@ export function PricelistsPage() {
   const { data, isLoading } = usePricelists();
   const navigate = useNavigate();
   const canManage = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.pricingManage));
+  const ownCurrency = useOrgCurrency();
   const [creating, setCreating] = useState(false);
   const [sim, setSim] = useState(false);
   return (
@@ -49,7 +52,7 @@ export function PricelistsPage() {
             {data?.map((p) => (
               <tr key={p.id} className="cursor-pointer border-t hover:bg-muted/30" onClick={() => navigate(`/sales/pricelists/${p.id}`)}>
                 <td className="px-3 py-2 font-medium">{p.code}</td>
-                <td className="px-3 py-2">{p.name}{p.isDefault && <span className="ml-2 rounded bg-primary/10 px-1.5 text-xs text-primary">{tx('Default')}</span>}</td>
+                <td className="px-3 py-2">{p.name}{p.isDefault && <span className="ml-2 rounded bg-primary/10 px-1.5 text-xs text-primary">{tx('Default')}</span>}{p.tillSelectable && tillOffer(p, ownCurrency, localDay()).now && <span className="ml-2 rounded bg-primary/10 px-1.5 text-xs text-primary">{tx('At the till')}</span>}</td>
                 <td className="px-3 py-2">{PRICELIST_TYPE_LABEL[p.type]}</td>
                 <td className="px-3 py-2">{p.currencyCode ?? tx('Any')}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p.itemCount ?? 0}</td>

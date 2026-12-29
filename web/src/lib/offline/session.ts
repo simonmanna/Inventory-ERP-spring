@@ -7,6 +7,8 @@
  * 2. **Idle timeout** (`idleTimeoutMinutes`): an offline session with no activity for that long ends.
  * 3. **PIN throttling** (`pinMaxAttempts` failures → `pinLockoutMinutes` lockout, doubling on each further lockout).
  *
+ * A manager's PIN for an approval (ADR-S113) is checked in the same way, without a session of their own.
+ *
  * The PIN is checked against the bcrypt `pinHash` of the pulled `staff` scope; it is never stored, logged or sent.
  * The permission snapshot is the union of the user's role permissions as of the last sync, stamped with that time.
  * Device token expiry and revocation are server-side (the engine), not here.
@@ -43,6 +45,11 @@ interface Throttle {
   lockedUntil: number;
 }
 
+/** Whose PIN it is; `shared_pin`: more than one person's, so it names nobody. */
+export type ApprovalResult =
+  | { ok: true; userId: string; displayName: string }
+  | { ok: false; reason: 'wrong_pin' | 'shared_pin' | 'locked'; lockedUntil?: number };
+
 export type LoginResult =
   | { ok: true; session: OfflineSession }
   | { ok: false; reason: 'unknown_user' | 'no_pin' | 'inactive' | 'wrong_pin' | 'locked'; lockedUntil?: number;
@@ -69,6 +76,12 @@ export function permissionsOf(staff: StaffRow): string[] {
   return [...set].sort();
 }
 
+const nameOf = (staff: StaffRow): string =>
+  [staff.firstName, staff.lastName].filter(Boolean).join(' ') || staff.email || staff.id;
+
+/** Whose wrong PINs are counted when it is not known whose PIN was meant: no user has this id. */
+const APPROVALS = '#approvals';
+
 export class OfflineSessions {
   private current: OfflineSession | null = null;
 
@@ -78,8 +91,21 @@ export class OfflineSessions {
     return { ...DEFAULT_POLICY, ...(await this.store.getMeta<OfflinePolicy>('offlinePolicy')) };
   }
 
-  private async throttle(userId: string): Promise<Throttle> {
-    return (await this.store.getMeta<Throttle>(`pinThrottle:${userId}`)) ?? { failures: 0, lockouts: 0, lockedUntil: 0 };
+  private async throttle(who: string): Promise<Throttle> {
+    return (await this.store.getMeta<Throttle>(`pinThrottle:${who}`)) ?? { failures: 0, lockouts: 0, lockedUntil: 0 };
+  }
+
+  /** Count a wrong PIN: until when no other one is taken, once there were too many, else how many are left. */
+  private async wrongPin(who: string, t: Throttle, policy: OfflinePolicy, now: number):
+      Promise<{ lockedUntil: number } | { attemptsLeft: number }> {
+    const failures = t.failures + 1;
+    if (failures >= policy.pinMaxAttempts) {
+      const lockedUntil = now + policy.pinLockoutMinutes * 60_000 * 2 ** t.lockouts;
+      await this.store.setMeta({ [`pinThrottle:${who}`]: { failures: 0, lockouts: t.lockouts + 1, lockedUntil } });
+      return { lockedUntil };
+    }
+    await this.store.setMeta({ [`pinThrottle:${who}`]: { ...t, failures, lockedUntil: 0 } });
+    return { attemptsLeft: policy.pinMaxAttempts - failures };
   }
 
   /** Check a PIN offline. Throttling is persisted, so reloading the page does not reset it. */
@@ -94,26 +120,43 @@ export class OfflineSessions {
     if (!staff.pinHash) return { ok: false, reason: 'no_pin' };
     const ok = await bcrypt.compare(pin, staff.pinHash);
     if (!ok) {
-      const failures = t.failures + 1;
-      if (failures >= policy.pinMaxAttempts) {
-        const lockedUntil = now + policy.pinLockoutMinutes * 60_000 * 2 ** t.lockouts;
-        await this.store.setMeta({ [`pinThrottle:${userId}`]: { failures: 0, lockouts: t.lockouts + 1, lockedUntil } });
-        return { ok: false, reason: 'locked', lockedUntil };
-      }
-      await this.store.setMeta({ [`pinThrottle:${userId}`]: { ...t, failures, lockedUntil: 0 } });
-      return { ok: false, reason: 'wrong_pin', attemptsLeft: policy.pinMaxAttempts - failures };
+      const after = await this.wrongPin(userId, t, policy, now);
+      return 'lockedUntil' in after ? { ok: false, reason: 'locked', ...after } : { ok: false, reason: 'wrong_pin', ...after };
     }
     await this.store.setMeta({ [`pinThrottle:${userId}`]: undefined });
-    const name = [staff.firstName, staff.lastName].filter(Boolean).join(' ') || staff.email || userId;
     this.current = {
       userId,
-      displayName: name,
+      displayName: nameOf(staff),
       permissions: permissionsOf(staff),
       permissionsAt: (await this.store.getMeta<number>('lastSyncAt')) ?? null,
       startedAt: now,
       lastActivityAt: now,
     };
     return { ok: true, session: this.current };
+  }
+
+  /**
+   * Whose PIN this is, among the active staff who hold all of `rights`: how a manager approves a sale at a till without a
+   * connection, as `POST /pos/override/verify` does with one. A PIN alone names nobody, so the ones that do not are
+   * counted for all of them together. Whoever is signed in stays signed in.
+   */
+  async approve(pin: string, rights: readonly string[]): Promise<ApprovalResult> {
+    const now = this.clock();
+    const t = await this.throttle(APPROVALS);
+    if (t.lockedUntil > now) return { ok: false, reason: 'locked', lockedUntil: t.lockedUntil };
+    const found: StaffRow[] = [];
+    for (const staff of await this.store.getRows<StaffRow>('staff')) {
+      if (staff.isActive === false || staff.deletedAt || !staff.pinHash) continue;
+      const held = permissionsOf(staff);
+      if (rights.every((r) => held.includes(r)) && await bcrypt.compare(pin, staff.pinHash)) found.push(staff);
+    }
+    if (found.length !== 1) {
+      const after = await this.wrongPin(APPROVALS, t, await this.policy(), now);
+      return 'lockedUntil' in after ? { ok: false, reason: 'locked', ...after }
+        : { ok: false, reason: found.length ? 'shared_pin' : 'wrong_pin' };
+    }
+    await this.store.setMeta({ [`pinThrottle:${APPROVALS}`]: undefined });
+    return { ok: true, userId: found[0].id, displayName: nameOf(found[0]) };
   }
 
   /** The active session, or null once it idled out (concept 2). */

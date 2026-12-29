@@ -195,6 +195,59 @@ class TillProfitIT extends SaleTestBase {
         assertThat(daily.get("orders").asLong()).isEqualTo(report().at("/totals/sales").asLong());
     }
 
+    /** The id of {@code sale}, billed with this price list (null: with none). */
+    String with(String priceList, String sale) {
+        jdbc.sql("UPDATE \"Invoice\" SET \"pricelistId\" = ? WHERE id = ?").params(priceList, sale).update();
+        return sale;
+    }
+
+    /** A figure of the sales with one price list (null: with none); 0 when there are none. */
+    static BigDecimal of(JsonNode report, String priceList, String field) {
+        return report.get("priceLists").valueStream().filter(l -> priceList == null ? l.get("pricelistId").isNull()
+                : priceList.equals(l.get("pricelistId").asString(""))).findFirst().map(l -> n(l, field))
+                .orElse(BigDecimal.ZERO);
+    }
+
+    @Test
+    @DisplayName("the same per price list: a refund belongs to the list of its sale, what has no list is in a row of"
+            + " its own, and the lists add up to the total")
+    void perPriceList() {
+        String product = stocked("PL lists");
+        List<String> lists = new ArrayList<>();
+        for (String name : List.of("Trade ", "Staff ")) {
+            lists.add(ok(201, "POST", "/sales/pricelists", Map.of("code", name.trim() + sfx, "name", name + sfx))
+                    .get("id").asString());
+        }
+        String trade = lists.get(0);
+        String staff = lists.get(1);
+        JsonNode before = report();
+        refund(with(trade, sell(product, 4, 0)), 1, "restock");
+        with(trade, sell(product, 2, 10));
+        with(staff, sell(product, 1, 0));
+        lists.forEach(l -> ok(200, "DELETE", "/sales/pricelists/" + l, null));
+        with(null, sell(product, 3, 0));
+        money("/pos/returns/no-receipt", Map.of("cashSessionId", session, "reason", "No receipt", "lines",
+                List.of(Map.of("productId", product, "quantity", 1, "unitPrice", 100)), "refundTo", "cash",
+                "stockDisposition", "restock", "overrideById", adminId, "overridePin", PIN));
+
+        JsonNode r = report();
+        JsonNode row = r.get("priceLists").valueStream().filter(l -> trade.equals(l.get("pricelistId").asString("")))
+                .findFirst().orElseThrow();
+        assertThat(row.get("name").asString()).as("also of a list that is no more").isEqualTo("Trade " + sfx);
+        figures(row, "grossSales", "600", "discounts", "20", "returns", "100", "netSales", "480", "costOfSales", "300",
+                "grossProfit", "180", "marginPercent", "37.5", "sales", "2");
+        assertThat(of(r, staff, "grossProfit")).isEqualByComparingTo("40");
+        assertThat(of(r, null, "netSales").subtract(of(before, null, "netSales"))).as("3 sold, 1 brought back without a"
+                + " receipt").isEqualByComparingTo("200");
+        assertThat(of(r, null, "costOfSales").subtract(of(before, null, "costOfSales"))).isEqualByComparingTo("120");
+        for (String field : List.of("grossSales", "discounts", "returns", "netSales", "costOfSales", "grossProfit",
+                "sales")) {
+            assertThat(r.get("priceLists").valueStream().map(l -> n(l, field)).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .as(field).isCloseTo(n(r.get("totals"), field), org.assertj.core.data.Offset.offset(
+                            new BigDecimal("0.2")));
+        }
+    }
+
     @Test
     @DisplayName("a sale after midnight belongs to the evening it was made on")
     void tradingDay() {

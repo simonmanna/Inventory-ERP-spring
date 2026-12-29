@@ -128,7 +128,7 @@ const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick
   <div className="pos-menus-grid-pro pos-rgrid">
     {products.map((p) => {
       const isCombo = Boolean(p.isCombo);
-      const price = Number(p.salesPrice || 0);
+      const price = Number(p.listPrice ?? (p.salesPrice || 0));
       const tint = softTint(String(p.id ?? p.name));
       return (
         <button
@@ -138,7 +138,8 @@ const RetailGrid: React.FC<Omit<Props, 'variant'>> = ({ products, locked, onPick
           onClick={() => !locked && onPick(p)}
           title={locked ? tx('Open your shift first') : `${p.name} — ${fmt(price)}`}
         >
-          {isCombo ? <span className="pos-rcard-badge">{tx('Combo')}</span> : null}
+          {isCombo ? <span className="pos-rcard-badge">{tx('Combo')}</span>
+            : p.listPrice != null ? <span className="pos-rcard-badge list">{p.listName}</span> : null}
           <span className="pos-rcard-media" style={p.image ? undefined : { background: tint.bg }}>
             <TilePicture src={p.image}>
               <span className="pos-rcard-mono" style={{ color: tint.fg }}>{monogram(p.name)}</span>

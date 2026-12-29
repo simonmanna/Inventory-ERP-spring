@@ -62,7 +62,9 @@ public class SyncSalesService {
     public static final String CONFIRM_REFUSED = "confirm_refused";
     public static final String OFFLINE_CAP = "offline_cap";
     public static final String PAYMENT_ALLOCATION = "payment_allocation";
-    public static final Set<String> KINDS = Set.of(PRICE_VARIANCE, CONFIRM_REFUSED, OFFLINE_CAP, PAYMENT_ALLOCATION);
+    public static final String TILL_APPROVAL = "till_approval";
+    public static final Set<String> KINDS = Set.of(PRICE_VARIANCE, CONFIRM_REFUSED, OFFLINE_CAP, PAYMENT_ALLOCATION,
+            TILL_APPROVAL);
 
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     /** Order header fields a device may send (anything else is ignored). */
@@ -568,6 +570,18 @@ public class SyncSalesService {
             Map<String, Object> p = PosSql.map(m);
             review(OFFLINE_CAP, c, "pos_invoice", id, number, partnerId, PosSql.dec(p.get("limit")),
                     PosSql.dec(p.get("owed")).add(PosSql.dec(p.get("amount"))), null, str(p.get("reason")), p);
+        }
+    }
+
+    /**
+     * ADR-S113: a sale made at an offline till that lacks an approval it needed ({@code approvalProblem}): none came
+     * for its price list, or the manager the till names may not approve it. The sale stands, the customer has paid.
+     */
+    void reviewApproval(SyncStockService.OpContext c, String partnerId, Map<String, Object> sale) {
+        if (sale.get("approvalProblem") instanceof Map<?, ?> m) {
+            Map<String, Object> p = PosSql.map(m);
+            review(TILL_APPROVAL, c, "pos_invoice", str(sale.get("invoiceId")), str(sale.get("invoiceNumber")),
+                    partnerId, null, dec(sale.get("total")), null, str(p.get("reason")), p);
         }
     }
 

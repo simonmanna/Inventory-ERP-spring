@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { useTillProfit } from './api';
 import { ReportTable, type ReportColumn } from './ReportTable';
 import { fmt, num, ReportCard, ReportChartCard, ReportSkeleton } from './report-ui';
-import type { TillProfitGroup, TillProfitReport } from './types';
+import type { TillProfitGroup, TillProfitList, TillProfitReport } from './types';
 
 type GroupBy = TillProfitReport['groupBy'];
 interface Range { fromDate: string; toDate: string }
@@ -130,6 +130,9 @@ const ProfitLossReport: React.FC<{ report?: TillProfitReport; range: Range; grou
   const file = `${range.fromDate}-${range.toDate}`;
   const title = (label: string) => `${label} — ${range.fromDate} → ${range.toDate}`;
   const by = { day: tx('Day'), week: tx('Week'), month: tx('Month') };
+  const lists = report.priceLists ?? [];
+  // What belongs to no list is in a row of its own, so that they add up to the total.
+  const listName = (l: TillProfitList) => (l.pricelistId ? l.name ?? '—' : tx('Not recorded'));
 
   return (
     <div className="space-y-4">
@@ -209,6 +212,25 @@ const ProfitLossReport: React.FC<{ report?: TillProfitReport; range: Range; grou
           ] as Array<ReportColumn<TillProfitReport['periods'][number]>> : []),
         ]}
       />
+
+      {lists.some((l) => l.pricelistId) ? (
+        <ReportTable<TillProfitList>
+          title={title(tx('Profit by price list'))}
+          note={lists.some((l) => !l.pricelistId)
+            ? tx('"Not recorded" holds sales without a price list, sales from before the list was kept with the sale, and goods brought back without a receipt.')
+            : undefined}
+          rows={lists}
+          exportName={`pos-profit-by-price-list-${file}`}
+          initialSortKey="grossProfit"
+          rowKey={(l) => l.pricelistId ?? 'none'}
+          columns={[
+            { key: 'name', header: tx('Price list'), sort: listName, cell: (l) => <span className="font-semibold">{listName(l)}</span>, text: listName, footer: () => tx('Total') },
+            { key: 'sales', header: tx('Sales'), align: 'right', sort: (l) => l.sales, cell: (l) => <span className="font-mono">{l.sales}</span>, text: (l) => String(l.sales), footer: () => <span className="font-mono">{t.sales}</span> },
+            ...moneyColumns<TillProfitList>(t, true),
+            { key: 'share', header: tx('% of gross profit'), align: 'right', sort: (l) => Number(l.grossProfit), cell: (l) => <span className="font-mono">{share(Number(l.grossProfit), t.grossProfit)}</span>, text: (l) => share(Number(l.grossProfit), t.grossProfit) },
+          ]}
+        />
+      ) : null}
 
       <ReportTable<TillProfitReport['categories'][number]>
         title={title(tx('Profit by category'))}

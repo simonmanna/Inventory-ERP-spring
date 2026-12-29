@@ -940,6 +940,22 @@ public class SyncPushService {
         return out;
     }
 
+    /**
+     * For a sale (ADR-S113): the till and the operation it comes with, as the server knows them (a branch server passes
+     * on the sales of its tills), and what the till says a manager approved there. That is its word: nobody but the
+     * till saw the PIN.
+     */
+    private Map<String, Object> approval(Device device, Op op, Map<String, Object> payload) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        String origin = device.relay() ? originDevice(op) : null;
+        out.put(com.inventoryerp.kernel.common.OfflineReplay.SENT_BY, Map.of("deviceId",
+                origin != null && originOfBranch(device, origin) ? origin : device.id(), "opId", op.opId()));
+        if (payload.get(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL) instanceof Map<?, ?> said) {
+            out.put(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL, said);
+        }
+        return out;
+    }
+
     private Map<String, Object> runOpBody(Device device, Op op, Map<String, String> clientIdMap) {
         Map<String, Object> payload = resolveRefsDurable(device, op.payload() == null ? Map.of() : op.payload(),
                 clientIdMap);
@@ -1014,9 +1030,13 @@ public class SyncPushService {
                     }
                 }
                 checkout.remove(com.inventoryerp.kernel.common.OfflineReplay.CASH_ROUNDING);
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, stated(payload),
+                checkout.remove(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL);
+                Map<String, Object> facts = stated(payload);
+                facts.putAll(approval(device, op, payload));
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(hints, facts,
                         () -> pos.checkout(checkout));
                 stampSale(res, device.id(), str(provisional));
+                salesOps.reviewApproval(stockCtx(device, op), str(payload.get("partnerId")), res);
                 if ("credit".equals(payload.get("settleMode"))) {
                     salesOps.reviewCreditSale(stockCtx(device, op), str(payload.get("partnerId")), res);
                 }
@@ -1031,10 +1051,12 @@ public class SyncPushService {
                 Object provisional = settle.remove("provisionalNumber");
                 Object tableId = settle.remove("tableId");
                 settle.put("occurredAt", occurredAt);
+                settle.remove(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL);
                 // IIP P2-4: the tab was paid offline — keep it, as sale.checkout (OfflineReplay, decision 1 / S4).
-                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(
-                        () -> pos.settleTab(str(tableId), settle));
+                Map<String, Object> res = com.inventoryerp.kernel.common.OfflineReplay.run(Set.of(),
+                        approval(device, op, payload), () -> pos.settleTab(str(tableId), settle));
                 stampSale(res, device.id(), str(provisional));
+                salesOps.reviewApproval(stockCtx(device, op), str(payload.get("partnerId")), res);
                 if ("credit".equals(payload.get("settleMode"))) {
                     salesOps.reviewCreditSale(stockCtx(device, op), str(payload.get("partnerId")), res);
                 }

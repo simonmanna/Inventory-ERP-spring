@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +61,7 @@ public class PosOrdersService {
     private static final Logger log = LoggerFactory.getLogger(PosOrdersService.class);
     /** Tolerance of a void quantity against the line (was {@code 0.000001} on doubles). */
     private static final BigDecimal QTY_EPSILON = new BigDecimal("0.000001");
+    private static final BigDecimal PRICE_EPSILON = new BigDecimal("0.000001");
 
     private final PosDb db;
     private final JdbcClient jdbc;
@@ -128,7 +130,9 @@ public class PosOrdersService {
     public Map<String, Object> quote(Map<String, Object> input) {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
-        List<Resolved> resolved = resolveLines(lines, (String) input.get("partnerId"));
+        String partnerId = (String) input.get("partnerId");
+        String list = tillLists.chosen(input);
+        List<Resolved> resolved = resolveLines(lines, partnerId, list);
         List<DocumentBuilderService.LineInput> inputs =
                 PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
         Totals itemTotals = builder.prepareLines(inputs);
@@ -141,12 +145,8 @@ public class PosOrdersService {
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
         Map<String, Object> rules = authority.toMap();
-        List<PosBelowCost.Line> below = belowCost.find(PosBelowCost.cart(resolved), itemTotals.prepared(),
-                (String) input.get("cashSessionId"));
-        if (!below.isEmpty()) {
-            // additive, and only which lines (from 0): what an item costs is not the till's to know
-            rules.put("belowCostLines", below.stream().map(PosBelowCost.Line::index).toList());
-        }
+        PosBelowCost.mark(rules, belowCost.find(PosBelowCost.cart(resolved), itemTotals.prepared(),
+                PosBelowCost.Bill.of(input)));
         Map<String, Object> out = Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
                 "discountTotal", PosSql.js(totals.discountTotal()), "taxAmount", PosSql.js(totals.taxAmount()),
                 "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", rules);
@@ -154,6 +154,9 @@ public class PosOrdersService {
             out.put("serviceCharge", charge.toMap()); // ADR-S099: additive, only when a charge applies
         }
         out.put("rounding", rounding.quoteView(charged.total()));
+        if (tillLists.active()) {
+            out.put("priceList", tillLists.view(list, partnerId)); // ADR-S113: additive, where tills use price lists
+        }
         return out;
     }
 
@@ -174,7 +177,7 @@ public class PosOrdersService {
     public Quote quoteRaw(Map<String, Object> input) {
         List<Map<String, Object>> lines = maps(input.get("lines"));
         validateLines(lines, false);
-        List<Resolved> resolved = resolveLines(lines, (String) input.get("partnerId"));
+        List<Resolved> resolved = resolveLines(lines, (String) input.get("partnerId"), tillLists.chosen(input));
         List<DocumentBuilderService.LineInput> inputs =
                 PosLines.lineInputs(PricingPolicy.discountedLines(preparedInputs(resolved), input));
         Totals itemTotals = builder.prepareLines(inputs);
@@ -201,7 +204,7 @@ public class PosOrdersService {
 
     private PosBelowCost belowCost;
 
-    /** R-series: lines sold for less than they cost (setter: keeps the constructor unchanged). */
+    /** R-series: lines sold for less than they cost or should earn (setter: keeps the constructor unchanged). */
     @org.springframework.beans.factory.annotation.Autowired
     void setBelowCost(PosBelowCost belowCost) {
         this.belowCost = belowCost;
@@ -222,9 +225,117 @@ public class PosOrdersService {
         this.rounding = rounding;
     }
 
-    private String orderPartner(String orderId) {
-        return jdbc.sql("SELECT \"partnerId\" FROM \"Order\" WHERE id = ? AND \"organizationId\" = ?")
-                .params(orderId, org()).query(String.class).optional().orElse(null);
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: the price list chosen for a sale (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
+    }
+
+    /** What the prices of a saved order go by: its customer and the price list chosen for it, and the till it is at. */
+    private record PriceBasis(String partnerId, String pricelistId, String cashSessionId, String branchId) {}
+
+    private PriceBasis priceBasis(String orderId) {
+        Map<String, Object> o = SqlRows.one(jdbc.sql("SELECT \"partnerId\", \"pricelistId\", \"cashSessionId\","
+                + " \"branchId\" FROM \"Order\" WHERE id = ? AND \"organizationId\" = ?").params(orderId, org()));
+        return o == null ? new PriceBasis(null, null, null, null) : new PriceBasis((String) o.get("partnerId"),
+                (String) o.get("pricelistId"), (String) o.get("cashSessionId"), (String) o.get("branchId"));
+    }
+
+    /**
+     * Lines are priced before their order is locked. Refused when another till changed the customer or the price list
+     * they were priced for in the meantime: they would be saved with prices of the one before.
+     */
+    private static void assertPricedFor(PriceBasis basis, Map<String, Object> locked) {
+        if (!Objects.equals(basis.partnerId(), locked.get("partnerId"))
+                || !Objects.equals(basis.pricelistId(), locked.get("pricelistId"))) {
+            throw ApiException.conflict("Order was modified by someone else. Reload and retry.");
+        }
+    }
+
+    /**
+     * ADR-S113: before a saved order is billed to {@code partnerId}, its prices are checked against today's. With a
+     * chosen price list they must be the same, and the list must still be one for the till it is paid at (the shift
+     * {@code cashSessionId}, where the order names none). Without one, only an order priced for another customer is
+     * checked: nobody gets the prices of somebody else's list. An order that costs this customer no less than it should
+     * is billed as it was saved, as always.
+     */
+    void assertPricesStand(Map<String, Object> order, List<Map<String, Object>> items, String partnerId,
+            Object cashSessionId) {
+        if (!pricesStand(order, items, partnerId, cashSessionId)) {
+            throw ApiException.badRequest(PRICE_CHANGED);
+        }
+    }
+
+    private boolean pricesStand(Map<String, Object> order, List<Map<String, Object>> items, String partnerId,
+            Object cashSessionId) {
+        boolean chosen = order.get("pricelistId") != null;
+        if (!chosen) {
+            if (Objects.equals(partnerId, order.get("partnerId")) || !tillLists.active()
+                    || tillLists.namedCustomer((String) order.get("partnerId")) == null) {
+                return true;
+            }
+        }
+        Object shift = order.get("cashSessionId") != null ? order.get("cashSessionId") : cashSessionId;
+        String list = tillLists.chosen(order.get("pricelistId"), (String) shift, (String) order.get("branchId"));
+        List<Resolved> saved = new ArrayList<>();
+        List<Map<String, Object>> cart = new ArrayList<>();
+        for (Map<String, Object> it : items) {
+            if (Boolean.TRUE.equals(it.get("cancelled"))) {
+                continue;
+            }
+            saved.add(PosLines.itemToResolved(it));
+            Map<String, Object> line = new LinkedHashMap<>(it);
+            // A price somebody typed that is not the list's own: a manager approves it. One that was the list's own
+            // price is no exception, and is judged like the list's.
+            if (it.get("originalUnitPrice") != null) {
+                line.put("overridePrice", typedPrice(it));
+            }
+            cart.add(line);
+        }
+        List<PreparedLine> was = beforeDiscounts(saved);
+        List<PreparedLine> now = beforeDiscounts(resolveLines(cart, partnerId, list));
+        for (int i = 0; i < was.size(); i++) {
+            BigDecimal more = now.get(i).total().subtract(was.get(i).total());
+            if ((chosen ? more.abs() : more).compareTo(PRICE_EPSILON) > 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * ADR-S113: items moved from one open order to another keep the prices they have. Refused when the other order is
+     * priced with another list, or when its customer would pay more for them: nobody gets the prices of somebody else.
+     * {@code items}: the lines of {@code source} that move, whole. An order with a chosen list is checked again when it
+     * is paid, so what moves to it needs no check here.
+     */
+    void assertMayMove(Map<String, Object> source, List<Map<String, Object>> items, Map<String, Object> target) {
+        tillLists.assertSameList(source, target);
+        if (target.get("pricelistId") != null) {
+            return;
+        }
+        Map<String, Object> priced = new LinkedHashMap<>(source);
+        priced.put("pricelistId", null); // the other order has no chosen list: these are its automatic prices
+        if (!pricesStand(priced, items, (String) target.get("partnerId"), null)) {
+            throw ApiException.conflict("These items have prices of another customer. Choose the same customer for both"
+                    + " orders first.");
+        }
+    }
+
+    /** The refusal of a payment for prices that are not today's; the till shows the new ones and asks again. */
+    static final String PRICE_CHANGED = "The price has changed. Review the refreshed quote before taking payment.";
+
+    /** What lines come to with their tax, without their discounts. */
+    private List<PreparedLine> beforeDiscounts(List<Resolved> lines) {
+        List<Map<String, Object>> inputs = preparedInputs(lines);
+        inputs.forEach(l -> {
+            l.put("discountPercent", 0);
+            l.put("discountType", null);
+            l.put("discountAmount", null);
+        });
+        return prepare(inputs).prepared();
     }
 
     static List<Map<String, Object>> pricingLines(List<Resolved> resolved) {
@@ -340,11 +451,16 @@ public class PosOrdersService {
         Map<String, String> waiterNames = new HashMap<>();
         Map<String, String> partnerNames = new HashMap<>();
         Map<String, String> registerNames = new HashMap<>();
+        Map<String, String> listNames = new HashMap<>();
         for (Map<String, Object> o : orders) {
             String tid = (String) o.get("tableId");
             String wid = (String) o.get("waiterId");
             String pid = (String) o.get("partnerId");
             String sid = (String) o.get("cashSessionId");
+            String lid = (String) o.get("pricelistId");
+            if (lid != null && !listNames.containsKey(lid)) {
+                listNames.put(lid, tillLists.name(lid));
+            }
             if (sid != null && !registerNames.containsKey(sid)) {
                 registerNames.put(sid, jdbc.sql("SELECT r.name FROM \"CashSession\" s JOIN \"CashRegister\" r ON r.id ="
                         + " s.\"cashRegisterId\" WHERE s.id = ? AND s.\"organizationId\" = ?").params(sid, orgId)
@@ -373,7 +489,9 @@ public class PosOrdersService {
                     "customerName", pid == null ? null : partnerNames.get(pid), "guestCount", o.get("guestCount"),
                     "totalAmount", PosSql.js(o.get("totalAmount")),
                     // additive: a sale is paid at the till whose shift it was parked in
-                    "cashSessionId", sid, "registerName", sid == null ? null : registerNames.get(sid));
+                    "cashSessionId", sid, "registerName", sid == null ? null : registerNames.get(sid),
+                    // additive (ADR-S113): the price list chosen for the sale; null = none, priced as always
+                    "pricelistId", lid, "pricelistName", lid == null ? null : listNames.get(lid));
             rows.add(r);
         }
         return Obj.of("count", rows.size(), "rows", rows);
@@ -395,7 +513,9 @@ public class PosOrdersService {
         if (!lines.isEmpty()) {
             validateLines(lines, bypassRequired);
         }
-        List<Resolved> resolved = lines.isEmpty() ? List.of() : resolveLines(lines, (String) dto.get("partnerId"));
+        String list = tillLists.chosen(dto);
+        List<Resolved> resolved = lines.isEmpty() ? List.of()
+                : resolveLines(lines, (String) dto.get("partnerId"), list);
         requireSellableAtTill(resolved, null);
         String orderType = dto.get("orderType") == null ? "dine_in" : dto.get("orderType").toString();
         String tableId = (String) dto.get("tableId");
@@ -433,7 +553,8 @@ public class PosOrdersService {
             String orderNumber = nextOrderNumber();
             Map<String, Object> order = db.insert(Order.class, Obj.of("organizationId", orgId, "orderNumber", orderNumber,
                     "clientOperationKey", opKey(), "orderType", orderType, "status", "confirmed", "tableId", table,
-                    "partnerId", partnerId, "waiterId", dto.get("waiterId") != null ? dto.get("waiterId") : user(),
+                    "partnerId", partnerId, "pricelistId", list,
+                    "waiterId", dto.get("waiterId") != null ? dto.get("waiterId") : user(),
                     "branchId", dto.get("branchId"), "cashSessionId", cashSessionId, "guestCount", intOrNull(dto.get("guestCount")),
                     "notes", notes, "createdBy", user()));
             String id = (String) order.get("id");
@@ -455,16 +576,21 @@ public class PosOrdersService {
         return v == null ? null : (int) num(v);
     }
 
-    /** Create an order from already-priced lines (split bills); joins the caller's transaction when there is one. */
+    /**
+     * Create an order from already-priced lines (split bills); joins the caller's transaction when there is one.
+     * {@code pricelistId}: the price list chosen for the order the lines come from, which made their prices.
+     */
     public Map<String, Object> createOrderFromResolved(String orderType, String tableId, String sourceDocumentType,
-            String partnerIdIn, String cashSessionId, String branchId, Integer guestCount, List<Resolved> resolved) {
+            String partnerIdIn, String pricelistId, String cashSessionId, String branchId, Integer guestCount,
+            List<Resolved> resolved) {
         String orgId = org();
         String partnerId = partnerIdIn != null ? partnerIdIn : ensureWalkInCustomer(orgId);
         return tx.execute(st -> {
             String orderNumber = nextOrderNumber();
             Map<String, Object> order = db.insert(Order.class, Obj.of("organizationId", orgId, "orderNumber", orderNumber,
                     "orderType", orderType == null ? "dine_in" : orderType, "status", "confirmed", "tableId", tableId,
-                    "sourceDocumentType", sourceDocumentType, "partnerId", partnerId, "waiterId", user(),
+                    "sourceDocumentType", sourceDocumentType, "partnerId", partnerId, "pricelistId", pricelistId,
+                    "waiterId", user(),
                     "branchId", branchId, "cashSessionId", cashSessionId, "guestCount", guestCount, "createdBy", user()));
             String id = (String) order.get("id");
             if (!resolved.isEmpty()) {
@@ -480,7 +606,8 @@ public class PosOrdersService {
 
     /**
      * Auto-save: replace the order's item set with exactly these lines, priced for the customer this save leaves on the
-     * order. An explicit {@code "partnerId": null} makes it a walk-in sale again (left out = customer unchanged).
+     * order. An explicit {@code "partnerId": null} makes it a walk-in sale again (left out = customer unchanged). The
+     * chosen price list goes the same way (ADR-S113): {@code "pricelistId": null} prices the sale as always again.
      */
     public Map<String, Object> saveItems(String orderId, Map<String, Object> dto) {
         String orgId = org();
@@ -493,17 +620,23 @@ public class PosOrdersService {
         // before, the saved bill differed from the quote on the screen and the payment was refused.
         String newPartner = PosSql.truthy(dto.get("partnerId")) ? (String) dto.get("partnerId")
                 : dto.containsKey("partnerId") && dto.get("partnerId") == null ? ensureWalkInCustomer(orgId) : null;
+        PriceBasis basis = priceBasis(orderId);
+        boolean listNamed = dto.containsKey("pricelistId");
+        Object asked = listNamed ? dto.get("pricelistId") : lines.isEmpty() ? null : basis.pricelistId();
+        String list = tillLists.chosen(asked, basis.cashSessionId(), basis.branchId());
         List<Resolved> resolved = lines.isEmpty() ? List.of()
-                : resolveLines(lines, newPartner != null ? newPartner : orderPartner(orderId));
+                : resolveLines(lines, newPartner != null ? newPartner : basis.partnerId(), list);
         Map<String, Object> saved = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
             assertNoSplitInProgress(orderId);
             assertVersion(order, dto.get("expectedVersion"));
+            assertPricedFor(basis, order);
             requireSellableAtTill(resolved, orderId);
             writeItems(orderId, resolved, true, false, dto);
             Object guestCount = dto.get("guestCount");
-            if (guestCount != null || newPartner != null) {
+            boolean otherList = listNamed && !Objects.equals(list, order.get("pricelistId"));
+            if (guestCount != null || newPartner != null || otherList) {
                 Map<String, Object> data = new LinkedHashMap<>();
                 if (guestCount != null) {
                     data.put("guestCount", intOrNull(guestCount));
@@ -511,7 +644,14 @@ public class PosOrdersService {
                 if (newPartner != null) {
                     data.put("partnerId", newPartner);
                 }
+                if (otherList) {
+                    data.put("pricelistId", list);
+                }
                 db.update(Order.class, data, "id = ? AND \"organizationId\" = ?", orderId, orgId);
+            }
+            if (otherList) {
+                audit.recordInTx(AuditInput.of("Order", orderId, "update", null, Obj.of("kind", "price_list_chosen",
+                        "from", order.get("pricelistId"), "to", list)));
             }
             TableStatus.recompute(jdbc, orgId, (String) order.get("tableId"));
             Map<String, Object> fresh = reload(orderId);
@@ -551,11 +691,14 @@ public class PosOrdersService {
         boolean bypassRequired = PosSql.truthy(dto.get("overrideById")) && assertOverride((String) dto.get("overrideById"));
         List<Map<String, Object>> lines = maps(dto.get("lines"));
         validateLines(lines, bypassRequired);
-        List<Resolved> resolved = resolveLines(lines, orderPartner(orderId));
+        PriceBasis basis = priceBasis(orderId);
+        List<Resolved> resolved = resolveLines(lines, basis.partnerId(),
+                tillLists.chosen(basis.pricelistId(), basis.cashSessionId(), basis.branchId()));
         Map<String, Object> result = tx.execute(st -> {
             Map<String, Object> order = lockOrder(orderId);
             assertEditable(order);
             assertNoSplitInProgress(orderId);
+            assertPricedFor(basis, order);
             requireSellableAtTill(resolved, orderId);
             Map<String, Object> opts = new LinkedHashMap<>();
             if (dto.containsKey("transactionDiscountPercent")) {
@@ -832,11 +975,13 @@ public class PosOrdersService {
             assertEditable(source);
             assertNoSplitInProgress(targetOrderId);
             assertNoSplitInProgress(sourceOrderId);
+            List<Map<String, Object>> moved = itemsWithModifiers(sourceOrderId);
+            assertMayMove(source, moved, target);
             List<Resolved> merged = new ArrayList<>();
             for (Map<String, Object> it : itemsWithModifiers(targetOrderId)) {
                 merged.add(PosLines.itemToResolved(it));
             }
-            for (Map<String, Object> it : itemsWithModifiers(sourceOrderId)) {
+            for (Map<String, Object> it : moved) {
                 merged.add(PosLines.itemToResolved(it));
             }
             writeItems(targetOrderId, merged, true, false, Map.of());
@@ -1108,16 +1253,21 @@ public class PosOrdersService {
         return resolveLines(inputLines, null);
     }
 
+    List<Resolved> resolveLines(List<Map<String, Object>> inputLines, String partnerId) {
+        return resolveLines(inputLines, partnerId, null);
+    }
+
     /**
      * Resolve sale lines against the catalog. R-series (docs/spec/pos-retail.md), for the bill's customer
      * {@code partnerId}: the customer's sales pricelist prices product lines ({@code pricelists} capability), a tax-exempt
      * customer buys without output tax ({@code retail.taxExemptCustomers}), a line may carry a manual price
      * ({@code overridePrice} + reason, {@code priceOverride} capability; approved at settle), the serials scanned and the
-     * lot picked.
+     * lot picked. {@code pricelistId} (ADR-S113): the price list chosen for the sale, in the place of the customer's;
+     * one that {@link PosPriceLists#chosen} accepted, or null.
      */
-    List<Resolved> resolveLines(List<Map<String, Object>> inputLines, String partnerId) {
+    List<Resolved> resolveLines(List<Map<String, Object>> inputLines, String partnerId, String pricelistId) {
         List<Resolved> base = resolveCatalogLines(inputLines);
-        RetailContext rc = retailContext(partnerId);
+        RetailContext rc = retailContext(partnerId, pricelistId);
         List<Resolved> out = new ArrayList<>();
         for (int i = 0; i < base.size(); i++) {
             out.add(applyRetail(base.get(i), inputLines.get(i), rc));
@@ -1125,13 +1275,14 @@ public class PosOrdersService {
         return out;
     }
 
-    /** What the retail rules need about the bill: capabilities, settings and the customer. */
-    private record RetailContext(boolean pricelists, boolean priceOverride, boolean taxExempt, String partnerId) {}
+    /** What the retail rules need about the bill: capabilities, settings, the customer and the chosen price list. */
+    private record RetailContext(boolean pricelists, boolean priceOverride, boolean taxExempt, String partnerId,
+            String pricelistId) {}
 
-    private RetailContext retailContext(String partnerId) {
+    private RetailContext retailContext(String partnerId, String pricelistId) {
         PosSettingsService s = settings.getIfAvailable();
         if (s == null) {
-            return new RetailContext(false, false, false, partnerId);
+            return new RetailContext(false, false, false, partnerId, null);
         }
         Map<String, Boolean> caps = s.capabilities();
         boolean exempt = false;
@@ -1143,9 +1294,10 @@ public class PosOrdersService {
             exempt = p != null && Boolean.TRUE.equals(p.get("taxExempt")) && s.retail().taxExemptCustomers();
         }
         // pricing tiers (promotions, default and branch lists) apply to every bill; the customer's own lists and rules
-        // only to a named customer (a walk-in is priced as nobody in particular)
-        return new RetailContext(Boolean.TRUE.equals(caps.get("pricelists")),
-                Boolean.TRUE.equals(caps.get("priceOverride")), exempt, namedCustomer ? partnerId : null);
+        // only to a named customer (a walk-in is priced as nobody in particular). A list that was accepted for the sale
+        // prices it: an offline till may have sold with it before the company turned price lists off.
+        return new RetailContext(pricelistId != null || Boolean.TRUE.equals(caps.get("pricelists")),
+                Boolean.TRUE.equals(caps.get("priceOverride")), exempt, namedCustomer ? partnerId : null, pricelistId);
     }
 
     private Resolved applyRetail(Resolved r, Map<String, Object> l, RetailContext rc) {
@@ -1158,8 +1310,9 @@ public class PosOrdersService {
             try {
                 com.inventoryerp.core.application.PriceListService.ListPrice lp = priceLists.resolveWithPromotions(
                         new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(), r.productId(),
-                                BigDecimal.valueOf(r.quantity()), null, null, null, BusinessZone.today(),
-                                r.variantId()));
+                                BigDecimal.valueOf(r.quantity()), null, null, null,
+                                rc.pricelistId() == null ? BusinessZone.today() : PosPriceLists.day(),
+                                r.variantId(), rc.pricelistId()));
                 if (lp != null) {
                     // the tier's unit price (or the catalog price) less the tier's discount: a percent promotion
                     // comes back as the list price plus a discount
@@ -1190,9 +1343,11 @@ public class PosOrdersService {
             if (reason == null || reason.toString().isBlank()) {
                 throw ApiException.badRequest("A reason is required to change the price");
             }
+            // The reason stays with the line even when the typed price is the list's own one: it is the mark of a price
+            // somebody typed. Without it a parked sale came back without that price, and took the next list's instead.
+            overrideReason = reason.toString().trim();
             if (Math.abs(price - unitPrice) > 0.000001) {
                 original = unitPrice;
-                overrideReason = reason.toString().trim();
                 unitPrice = price;
             }
         }
@@ -1374,6 +1529,8 @@ public class PosOrdersService {
         if (num(source.get("transactionDiscountPercent")) > 0 || num(source.get("transactionDiscountAmount")) > 0) {
             throw ApiException.conflict("Remove the order discount on the merged table before merging");
         }
+        assertMayMove(source, itemsWithModifiers(sourceOrderId),
+                db.first(Order.class, "id = ? AND \"organizationId\" = ?", targetOrderId, orgId));
         if (jdbc.sql("SELECT count(*) FROM \"SplitBill\" WHERE \"organizationId\" = ? AND \"sourceOrderId\" = ?")
                 .params(orgId, sourceOrderId).query(Long.class).single() > 0) {
             throw ApiException.conflict("This table has split bills in progress — settle or clear them before merging");

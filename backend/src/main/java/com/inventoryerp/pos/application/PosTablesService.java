@@ -132,11 +132,12 @@ public class PosTablesService {
 
     // ─── order helpers ───
 
-    private Map<String, Object> createTabOrder(String tableId, String partnerId, String branchId) {
+    private Map<String, Object> createTabOrder(String tableId, String partnerId, String pricelistId, String branchId) {
         String orgId = org();
         Map<String, Object> order = db.insert(Order.class, Obj.of("organizationId", orgId,
                 "orderNumber", orders.nextOrderNumber(), "orderType", "dine_in", "status", "confirmed", "tableId", tableId,
-                "partnerId", partnerId, "waiterId", user(), "branchId", branchId, "createdBy", user()));
+                "partnerId", partnerId, "pricelistId", pricelistId, "waiterId", user(), "branchId", branchId,
+                "createdBy", user()));
         db.insert(PosTableOrder.class, Obj.of("organizationId", orgId, "tableId", tableId, "orderId", order.get("id")));
         return order;
     }
@@ -175,6 +176,9 @@ public class PosTablesService {
             data.put("taxId", p.taxId());
             data.put("taxInclusive", p.taxInclusive());
             data.put("lineNumber", p.lineNumber());
+            for (String k : TYPED_PRICE) {
+                data.put(k, inputs.get(i).line().get(k));
+            }
             data.put("kitchenStatus", lc == null || lc.get("kitchenStatus") == null ? "pending" : lc.get("kitchenStatus"));
             data.put("kitchenPrintCount", lc == null ? 0 : lc.get("kitchenPrintCount"));
             data.put("kitchenLastPrintedAt", lc == null ? null : lc.get("kitchenLastPrintedAt"));
@@ -717,8 +721,13 @@ public class PosTablesService {
         m.put("taxId", l.get("taxId"));
         m.put("discountPercent", num(l.get("discountPercent")));
         m.put("taxInclusive", l.get("taxInclusive"));
+        TYPED_PRICE.forEach(k -> m.put(k, l.get(k)));
         return m;
     }
+
+    /** The mark of a price somebody typed: the line keeps it on whatever order it goes to. */
+    private static final List<String> TYPED_PRICE = List.of("originalUnitPrice", "priceOverrideReason",
+            "priceOverrideBy");
 
     private static List<Map<String, Object>> modsOf(Map<String, Object> l) {
         List<Map<String, Object>> out = new ArrayList<>();
@@ -778,6 +787,7 @@ public class PosTablesService {
             }
             List<Input> remaining = new ArrayList<>();
             List<Input> moved = new ArrayList<>();
+            List<Map<String, Object>> movedFrom = new ArrayList<>();
             List<Map<String, Object>> movedSummary = new ArrayList<>();
             for (Map<String, Object> l : liveItems((String) sourceOrder.get("id"))) {
                 double moveQty = byLine.getOrDefault((String) l.get("id"), 0.0);
@@ -795,6 +805,7 @@ public class PosTablesService {
                     remaining.add(new Input(toInput(l, keep), modsOf(l)));
                 }
                 moved.add(new Input(toInput(l, moveQty), modsOf(l)));
+                movedFrom.add(l);
                 movedSummary.add(Obj.of("description", l.get("description"), "quantity", PosSql.js(moveQty)));
                 byLine.remove((String) l.get("id"));
             }
@@ -824,6 +835,7 @@ public class PosTablesService {
                     && TableStatus.isHeld(targetExisting.get("status"));
             String targetOrderId;
             if (targetOpen) {
+                orders.assertMayMove(sourceOrder, movedFrom, targetExisting); // ADR-S113: they keep their prices
                 targetOrderId = (String) targetExisting.get("id");
                 List<Input> all = new ArrayList<>();
                 for (Map<String, Object> l : liveItems(targetOrderId)) {
@@ -833,7 +845,7 @@ public class PosTablesService {
                 rebuildOrderItems(targetOrderId, all);
             } else {
                 Map<String, Object> newOrder = createTabOrder(targetId, (String) sourceOrder.get("partnerId"),
-                        (String) target.get("branchId"));
+                        (String) sourceOrder.get("pricelistId"), (String) target.get("branchId"));
                 targetOrderId = (String) newOrder.get("id");
                 rebuildOrderItems(targetOrderId, moved);
             }
@@ -873,6 +885,9 @@ public class PosTablesService {
             }
             orders.assertNoSplitInProgress(sourceOrderId); // IIP P1-A
             List<Map<String, Object>> srcItems = liveItems(sourceOrderId);
+            if (partnerId != null) {
+                orders.assertMayMove(sourceOrder, srcItems, Obj.merge(sourceOrder, Obj.of("partnerId", partnerId)));
+            }
             Map<String, Double> used = new LinkedHashMap<>();
             for (Map<String, Object> split : splits) {
                 for (Object o : PosSql.list(split.get("lines"))) {
@@ -915,6 +930,7 @@ public class PosTablesService {
                 Map<String, Object> child = db.insert(Order.class, Obj.of("organizationId", orgId,
                         "orderNumber", orders.nextOrderNumber(), "orderType", sourceOrder.get("orderType"), "status", "confirmed",
                         "tableId", tableId, "partnerId", partnerId != null ? partnerId : sourceOrder.get("partnerId"),
+                        "pricelistId", sourceOrder.get("pricelistId"), // ADR-S113: the list that made these prices
                         "waiterId", user(), "branchId", sourceOrder.get("branchId"), "createdBy", user()));
                 String childId = (String) child.get("id");
                 db.insert(PosTableOrder.class, Obj.of("organizationId", orgId, "tableId", tableId, "orderId", childId,

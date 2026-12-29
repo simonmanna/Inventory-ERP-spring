@@ -29,6 +29,7 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 | `retail.refundToStoreCredit` | true | — |
 | `retail.noSaleRequiresApproval` | false | true where cash control is weak |
 | `retail.belowCostRequiresApproval` | false | true where a manager answers for prices below cost (PIN and reason; listed under POS Reports → *Sales Below Cost*) |
+| `retail.minimumMarginRequiresApproval` | false | true where a price must also leave a margin: set it under Sales → *Margin Floors* first (same PIN, reason and report) |
 | `retail.autoPrintReceipt` | false | true with a receipt printer on every till |
 | `retail.taxExemptCustomers` | true | — (flag the customers: `Partner.taxExempt`) |
 | `retail.noReceiptReturns` | `store_credit` | `off` where returns are not accepted; `any` to allow cash |
@@ -38,6 +39,19 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
 - **Till roles (W4):** the seeded Cashier role is enough for the web till. Since W4 the till reads its registers,
   products, categories, variants and staff names through routes of its own, so a till role needs no back-office
   permission (`cash_register:read`, `product:read`, `product_category:read`, `user:read`) and sees no cost price.
+- **Price lists (ADR-S113):** nothing shows at a till until a list is ticked.
+  - Installing: after closing, with the API stopped (V887_10 holds the order and invoice tables while it builds an index),
+    the server first and the web files after it.
+  - Before the first tick, look at who approves: a manager needs `pos:price_override` besides `pos:override`, and the
+    built-in Manager role does not have it. Without it the till says "Wrong PIN, or its owner may not approve this", and
+    five wrong tries stop approvals by PIN alone for ten minutes.
+  - Then tick *Offer at the till* under Sales → Pricelists, assign the list to a customer category there, and put the
+    trade customers in that category: they need no PIN, everybody else does.
+  - A tick set or taken away reaches the tills within five minutes. A sale that is on such a list at that moment gets
+    its usual prices back before it is paid, and the till says so.
+  - PINs are also asked without a connection at tills registered under Settings → Offline devices.
+  - Going back to the version before: first pay or cancel the parked sales on a chosen list. That version knows no lists
+    chosen at a till.
 
 ## 1. Scanner and speed drill (web till, ~20 minutes)
 
@@ -76,6 +90,10 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
     sale). An item that is not stock-tracked has no badge.
 14. Card or mobile money not yet in the bank: Money → Settlements lists the balance; settle it to the bank less the
     fee. The clearing or wallet account returns to zero.
+15. Price lists: pick a trade customer, the till goes to their list and nobody is asked. Take the customer off and choose
+    the list by hand: the till says that a PIN will be asked, asks once before the payment, and the sale is under POS
+    Reports → *Sales by Price List* with the manager's name. Change a price by hand, then the list: the typed price stays.
+    Park such a sale after the PIN and let a colleague pay it: no second PIN. Change its quantity first: a new PIN.
 
 ## 3. Voids and offline drill
 
@@ -85,6 +103,9 @@ approves. ITs prove the rules; this drill proves the till on real scanners, prin
    checkout. Reconnect: the sale syncs once; the old order shows cancelled "Sold as <invoice>".
 3. Android till offline: line and order discount ask for a reason; the sale syncs as applied. A discount without
    approval shows "Offline discount without approval" on the invoice and in the audit log, not in the dead letters.
+4. Registered web till without a connection: choose a trade list for a walk-in customer. The till asks for a manager's
+   PIN and refuses a wrong one. After the connection is back, the sale is in *Sales by Price List* as "reported by the
+   till", and nothing is under Sales → Offline sales review.
 
 ## 4. Serial / expiry drill (hardware, phones, pharmacy)
 

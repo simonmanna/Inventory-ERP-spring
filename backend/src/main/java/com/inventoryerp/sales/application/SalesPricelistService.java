@@ -110,7 +110,8 @@ public class SalesPricelistService {
             d.put("basePricelistId", b);
         }
         dates(in, d);
-        for (String k : List.of("isDefault", "isActive")) {
+        // tillSelectable (ADR-S113): a cashier may choose this list for a sale at a till
+        for (String k : List.of("isDefault", "isActive", "tillSelectable")) {
             if (in.containsKey(k)) {
                 d.put(k, Boolean.TRUE.equals(in.get(k)));
             }
@@ -121,6 +122,11 @@ public class SalesPricelistService {
                 : id != null && Boolean.TRUE.equals(require(id).get("isDefault"));
         if (siteScope != null && makesDefault) {
             throw ApiException.badRequest("A site pricelist cannot be a default pricelist");
+        }
+        boolean atTheTill = d.containsKey("tillSelectable") ? Boolean.TRUE.equals(d.get("tillSelectable"))
+                : id != null && Boolean.TRUE.equals(require(id).get("tillSelectable"));
+        if (siteScope != null && atTheTill) {
+            throw ApiException.badRequest("A site pricelist cannot be offered at the till");
         }
         if (Boolean.TRUE.equals(d.get("isDefault"))) {
             Object branch = d.containsKey("branchId") ? d.get("branchId") : id == null ? null : require(id).get("branchId");

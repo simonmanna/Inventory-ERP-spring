@@ -257,12 +257,13 @@ public class SyncController {
 
     /**
      * ADR-S083 O5 (Extension): the offline sales review queue — orders and quotes priced beyond the tolerance, orders
-     * the server could not confirm, the offline order cap exceeded, payments whose allocations could not all apply.
+     * the server could not confirm, the offline order cap exceeded, payments whose allocations could not all apply, and
+     * till sales without an approval they needed (ADR-S113).
      */
     @GetMapping("/sales-reviews")
     @RequirePermissions(Permissions.SALES__ORDER_READ)
     public List<Map<String, Object>> salesReviews(@RequestParam(required = false) @OneOf({"price_variance",
-        "confirm_refused", "offline_cap", "payment_allocation"}) String kind,
+        "confirm_refused", "offline_cap", "payment_allocation", "till_approval"}) String kind,
             @RequestParam(required = false) @OneOf({"open", "resolved"}) String status,
             @RequestParam(required = false) String deviceId, @RequestParam(required = false) String userId) {
         return salesOps.reviews(kind, status, deviceId, userId);

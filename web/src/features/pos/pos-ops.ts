@@ -10,7 +10,8 @@
  *   push batches).
  *
  * Manager approvals (override / manager PINs) cannot be verified offline without storing a PIN on the device, so a
- * write carrying one is refused offline ("needs connection") — the same rule the REST queue already had.
+ * write carrying one is refused offline ("needs connection") — the same rule the REST queue already had. For a sale the
+ * till checks the manager's PIN itself (ADR-S113): the op says who approved it (`tillApproval`), never with what PIN.
  */
 import type { SyncEngine } from '@/lib/offline/engine';
 import { offlineWindow } from '@/lib/offline/session';
@@ -23,6 +24,16 @@ export const SECRET_FIELDS = ['overridePin', 'managerPin', 'incomingPin', 'appro
 
 /** Request fields that only make sense on the REST route. */
 const REST_ONLY = ['occurredAt', 'pendingSyncCount', '_idemKey'];
+
+/**
+ * The body of a write that goes over REST. What a till without a connection approved by itself is no approval there: the
+ * server asks for the manager's PIN as for every sale (and knows no such field).
+ */
+export function withoutTillApproval(body: Record<string, unknown>): Record<string, unknown> {
+  if (!('tillApproval' in body)) return body;
+  const { tillApproval: _said, ...rest } = body;
+  return rest;
+}
 
 export interface PosOp {
   type: string;

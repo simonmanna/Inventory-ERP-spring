@@ -2836,3 +2836,22 @@ See `docs/spec/pos.md`, "Rehearsal on a phone beside the web", and `docs/spec/do
 - [x] The rights of the document engine only for roles that administer roles (V887_9)
 - Tests: `PosRestaurantWorkflowIT`, `SyncLedgerIT`, `SyncDeviceIntegrityIT`, `DocumentsIT`, `KitchenFireTest`, `ScreensTest`,
   `cash-registers-page.test.ts`, `fleet-ui.test.ts`
+
+## Price lists chosen at the till (ADR-S113, V887_10; 2026-12-29; no Nest counterpart)
+
+[ADR](adr/ADR-S113-till-price-lists.md), contract in `docs/spec/pos-retail.md`, "Price lists" and "Selling below the smallest margin",
+and in `docs/spec/sync.md`, "Price lists at the till". Prices are those of before until somebody chooses a list.
+
+- [x] GET /api/v1/pos/catalog/price-lists — PosPriceListsController.priceLists (new, `pos:read`)
+- [x] GET /api/v1/pos/customers/:partnerId/price-list — PosPriceListsController.ofCustomer (new, `pos:read`)
+- [x] POST /api/v1/pos/orders/:id/approval — PosOrdersController.approve (new, `pos:checkout`)
+- [x] GET /api/v1/pos/reports/price-list-sales — PosReportsController.priceListSales (new, `pos:reports`)
+- [x] `pricelistId` on quote, order, saved lines and checkout; approval kind `price_list` wherever a bill is made
+- [x] `Pricelist.tillSelectable`, set under Sales → Pricelists (*Offer at the till*)
+- [x] `retail.minimumMarginRequiresApproval`: the margin floors at the tills, with the approval and the reason of a sale below cost
+- [x] Retail till: the lists as buttons, prices on the tiles, one question for all approvals, an approval stays with a parked sale
+- [x] Without a connection: the chosen list, and a manager's PIN checked by the till; review kind `till_approval`
+- [x] Profit & Loss by price list (`GET /api/v1/pos/reports/profit-loss` → `priceLists`)
+- Tests: `PosPriceListIT`, `PosPriceListApprovalIT`, `PosPriceListOfflineIT`, `PosPriceListReportIT`, `PosPriceListDatabaseIT`,
+  `PosSmallestMarginIT`, `PosSaleApprovalsTest`, `TillProfitIT`, `SyncOfflineTillIT`; web `till-price-lists`, `cart-price-list`,
+  `sale-approval`, `till-approval`, `offline-quote`, `session`, `report-approval`, `till-offer`

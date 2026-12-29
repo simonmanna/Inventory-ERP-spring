@@ -120,6 +120,14 @@
     "tab": "below-cost"
   },
   {
+    "id": "pos.price-lists",
+    "label": "Sales by Price List",
+    "group": "POS Reports",
+    "permission": "pos:reports",
+    "route": "/pos/reports",
+    "tab": "price-lists"
+  },
+  {
     "id": "pos.profit-loss",
     "label": "Profit & Loss",
     "group": "POS Reports",

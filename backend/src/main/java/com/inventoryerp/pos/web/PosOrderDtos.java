@@ -75,7 +75,9 @@ final class PosOrderDtos {
             @NotNull(message = NUM) @DecimalMin(value = "1", message = MIN1) Double guestCount,
             String notes,
             String overrideById,
-            @Valid List<OrderLineRequest> lines) {}
+            @Valid List<OrderLineRequest> lines,
+            // ADR-S113: the price list the cashier chose; none = priced as always (customer's list, else the default)
+            String pricelistId) {}
 
     /** {@code SaveOrderItemsDto}. */
     public record SaveOrderItemsRequest(
@@ -87,7 +89,9 @@ final class PosOrderDtos {
             Double guestCount,
             String partnerId,
             String overrideById,
-            Double transactionDiscountPercent) {}
+            Double transactionDiscountPercent,
+            // ADR-S113: the price list the cashier chose; null = none any more, left out = as it was
+            String pricelistId) {}
 
     /** {@code AddOrderItemsDto}. */
     public record AddOrderItemsRequest(
@@ -136,6 +140,17 @@ final class PosOrderDtos {
             String branchId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
 
+    /**
+     * ADR-S113: a manager approves a saved sale with a chosen price list as it stands. Without {@code managerId} the
+     * user signed in at the till does. {@code expectedVersion}: the sale the manager saw.
+     */
+    public record ApproveSaleRequest(
+            String managerId,
+            String pin,
+            @NotNull(message = ARR) List<@OneOf({"price_list", "price_change", "discount", "below_cost"}) String> kinds,
+            String reason,
+            @NotNull(message = NUM) Double expectedVersion) {}
+
     /** {@code QuoteOrderDto extends GenerateInvoiceDto}. */
     public record QuoteOrderRequest(
             String cashSessionId,
@@ -157,7 +172,9 @@ final class PosOrderDtos {
             @NotNull(message = ARR) @Valid List<OrderLineRequest> lines,
             // ADR-S099 (additive): what the cart will be sold as, so the quote carries any service charge.
             String tableId,
-            @OneOf({"dine_in", "takeaway", "delivery"}) String orderType) {}
+            @OneOf({"dine_in", "takeaway", "delivery"}) String orderType,
+            // ADR-S113: the price list the cashier chose
+            String pricelistId) {}
 
     /** {@code TenderDto}. */
     public record TenderRequest(
