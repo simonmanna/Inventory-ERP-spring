@@ -19,6 +19,7 @@ except where noted. Partial `retail` patches merge into the stored object (like 
   "refundToStoreCredit": true,       // the refund dialog may refund to store credit (exchange flow)
   "noSaleRequiresApproval": false,   // a "no sale" drawer opening needs a manager PIN
   "belowCostRequiresApproval": false, // a line below what it costs needs a manager PIN and a reason
+  "minimumMarginRequiresApproval": false, // and so does a line that earns less than the smallest margin (margin floors)
   "autoPrintReceipt": false,         // print the receipt as soon as a sale settles
   "taxExemptCustomers": true,        // a customer flagged taxExempt buys without output tax
   "noReceiptReturns": "store_credit" // off | store_credit (refund as store credit only) | any (cash or store credit)
@@ -149,7 +150,33 @@ keeps both. Off by default: a company that does not switch it on sells as before
 - **`GET /pos/reports/below-cost-sales`** (`pos:reports`; `fromDate`, `toDate`, `cashierId`, `search`): one row per line.
   `cost` and `loss` are null without `inventory_valuation:read`. On screen: POS Reports → *Sales Below Cost*.
 
-The back office has a rule of its own for quotations and orders (the margin floor); this one is about the tills.
+A line above its cost can still earn too little: see the next section.
+
+## Selling below the smallest margin (ADR-S113; needs `retail.minimumMarginRequiresApproval`)
+The company sets its smallest margin under Sales → *Margin Floors* (`/sales/margin-floors`), where quotations and orders
+of the back office have had it all along. With this switch the tills keep to it too: a line that earns less needs a
+manager's approval and a reason. Off by default, whether the company has margin floors or not.
+
+- **What is judged** is what "Selling below cost" judges, with the same cost and the same allowance for rounding: each
+  line after its quantity price, its discount and its share of the sale's discount, without tax, in the company's own
+  currency. The margin is a percent of that price: goods that cost 9,000 need 10,000 for a margin of 10 %.
+- **Which margin**: the floor of the product, else of its category, else the one for everything; among these the one for
+  the customer's category and for the branch of the till's shift first. A menu item and a combo have only the one for
+  everything. Without a floor a line passes.
+- **The approval is the one for below cost**: kind `below_cost`, `belowCostReason`, one PIN for everything the sale needs.
+  A manager who sells is asked too, because the reason is needed.
+- **A line below its cost is always called that.** With this switch alone it is asked for when a floor covers it.
+- **Refusals**: 403 "Selling below cost or below the smallest margin requires manager approval and PIN: {items}", then
+  400 "A reason for selling below cost or below the smallest margin is required: {items}". They hold the words of the
+  refusal below cost on purpose, so that a page loaded before this version asks the right question.
+- **The quote** names the lines in `authority.belowMarginLines` (numbers from 0, only when there are any); a line is in
+  this list or in `belowCostLines`, never in both. The margin is not in the answer, for it would tell what the goods cost.
+- **The record** has kind `below_margin_sale` when no line of the sale is below its cost; such a line carries
+  `minMarginPercent` and no `loss`.
+- **The report** `GET /pos/reports/below-cost-sales` lists both: `belowMargin` true, `loss` null and `minMarginPercent`
+  for a line that only earned too little (null without `inventory_valuation:read`, like the cost).
+- **Without a connection** the till cannot check it: costs are never sent to a till. The sale is kept, and recorded and
+  listed as not approved.
 
 ## Profit and loss of the tills
 `GET /pos/reports/profit-loss` (`pos:reports` **and** `sales:cost:read`; `fromDate`, `toDate`, at most 366 days,

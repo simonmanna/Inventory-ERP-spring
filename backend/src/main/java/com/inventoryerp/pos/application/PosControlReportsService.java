@@ -52,11 +52,13 @@ public class PosControlReportsService {
      * The lines sold below cost, one row each, newest sale first: the sale, the till and its cashier, what the line
      * brought in without tax, the reason and who approved it ({@code approved} false = a sale an offline till had made
      * without a valid approval; {@code problem} says what was missing). Cost and loss only for who may see costs.
+     * ADR-S113: with them the lines that only earned less than the smallest margin ({@code belowMargin}): no loss, and
+     * the margin for who may see costs.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> belowCostSales(String fromDate, String toDate, String cashierId, String search) {
         Range r = PosReportsService.parseRange(fromDate, toDate);
-        List<Object> params = new ArrayList<>(List.of(PosBelowCost.KIND));
+        List<Object> params = new ArrayList<>(List.of(PosBelowCost.KIND, PosBelowCost.MARGIN_KIND));
         String where = PosReportsService.saleWhere(org(), r, Filters.of(null, null, null, search), params);
         if (cashierId != null) {
             where += " AND a.\"actorId\" = ?";
@@ -66,7 +68,7 @@ public class PosControlReportsService {
                 + " COALESCE(i.\"issueDate\", i.\"createdAt\") AS \"saleDate\", i.\"cashSessionId\", a.\"actorId\","
                 + " a.\"newValues\" AS record, " + REGISTER + " FROM \"Invoice\" i JOIN \"AuditLog\" a ON"
                 + " a.\"organizationId\" = i.\"organizationId\" AND a.entity = 'Invoice' AND a.\"entityId\" = i.id"
-                + " AND a.\"newValues\"->>'kind' = ? LEFT JOIN \"CashSession\" s ON s.id = i.\"cashSessionId\""
+                + " AND a.\"newValues\"->>'kind' IN (?, ?) LEFT JOIN \"CashSession\" s ON s.id = i.\"cashSessionId\""
                 + " LEFT JOIN \"CashRegister\" r ON r.id = s.\"cashRegisterId\" WHERE " + where
                 + " ORDER BY COALESCE(i.\"issueDate\", i.\"createdAt\") DESC, a.\"createdAt\" DESC, a.id").params(params));
         Set<String> people = new LinkedHashSet<>();
@@ -81,12 +83,14 @@ public class PosControlReportsService {
             Map<String, Object> rec = json(s.get("record"));
             for (Object o : PosSql.list(rec.get("lines"))) {
                 Map<String, Object> l = PosSql.map(o);
+                Object margin = l.get("minMarginPercent");
                 out.add(Obj.of("invoiceId", s.get("id"), "invoiceNumber", s.get("invoiceNumber"),
                         "saleDate", iso(s.get("saleDate")), "status", s.get("status"),
                         "registerName", s.get("registerName"), "cashierName", names.get((String) s.get("actorId")),
                         "productId", l.get("productId"), "description", l.get("description"),
                         "quantity", PosSql.js(l.get("quantity")), "net", fx(l.get("net")),
                         "cost", costs ? fx(l.get("cost")) : null, "loss", costs ? fx(l.get("loss")) : null,
+                        "belowMargin", margin != null, "minMarginPercent", costs ? PosSql.js(margin) : null,
                         "reason", rec.get("reason"), "approved", Boolean.TRUE.equals(rec.get("approved")),
                         "approvedByName", names.get(PosSql.str(rec, "approvedById")), "problem", rec.get("problem")));
             }

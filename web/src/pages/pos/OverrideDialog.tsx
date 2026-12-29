@@ -8,11 +8,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useVerifyOverride } from './api';
 import { tx } from '@/lib/i18n/tx';
+import type { LowPrice } from '@/features/pos/sale-approval';
 
 export interface OverrideResult {
   managerId: string;
   pin: string;
-  /** Why, where the approval is kept with a reason (selling below cost). */
+  /** Why, where the approval is kept with a reason (selling below cost or below the smallest margin). */
   reason?: string;
 }
 
@@ -29,6 +30,8 @@ interface Props {
   title?: string;
   /** What exactly is approved, one row each (a changed price: from, to). */
   details?: string[];
+  /** For `below_cost`: 'margin' when the goods cost less than this, but leave too little. */
+  low?: LowPrice;
   /** The reason already given on the sale (of its discount, of a changed price); the manager sees it and may change it. */
   initialReason?: string;
   onClose: () => void;
@@ -37,20 +40,22 @@ interface Props {
 }
 
 /** Said when the dialog is drawn, in the language in use by then. */
-const kindText = (kind: OverrideKind): string => ({
+const kindText = (kind: OverrideKind, low?: LowPrice): string => ({
   discount: tx('A manager must approve this discount.'),
   void: tx('A manager must approve taking this off the sale.'),
   manual_refund: tx('A manager must approve giving this money back.'),
   price_change: tx('A manager must approve the changed price.'),
-  below_cost: tx('This is less than the goods cost. A manager must approve it and say why; both are kept with the sale.'),
+  below_cost: low === 'margin'
+    ? tx('This leaves less than the smallest margin. A manager must approve it and say why; both are kept with the sale.')
+    : tx('This is less than the goods cost. A manager must approve it and say why; both are kept with the sale.'),
   no_sale: tx('A manager must approve opening the drawer without a sale.'),
   cash_out: tx('A manager must approve taking this cash out of the drawer.'),
 }[kind]);
 
-/** The usual reasons for selling below cost, one tap each; anything else is typed. */
+/** The usual reasons for selling that low, one tap each; anything else is typed. */
 const belowCostReasons = () => [tx('Damaged item'), tx('Short date'), tx('Clearance'), tx('Price match'), tx('Staff purchase')];
 
-export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, details, initialReason, onClose, onVerified }) => {
+export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, details, low, initialReason, onClose, onVerified }) => {
   const [email, setEmail] = useState('');
   const [pin, setPin] = useState('');
   const [usePassword, setUsePassword] = useState(false);
@@ -68,7 +73,10 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
 
   const submit = async () => {
     setErr(null);
-    if (wantsReason && !reason.trim()) { setErr(tx('Say why this is sold below cost.')); return; }
+    if (wantsReason && !reason.trim()) {
+      setErr(low === 'margin' ? tx('Say why the price is this low.') : tx('Say why this is sold below cost.'));
+      return;
+    }
     if (usePassword) {
       if (!email) { setErr(tx('Manager email is required for password verification')); return; }
       if (!password) { setErr(tx('Password is required')); return; }
@@ -107,7 +115,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
             {title ?? tx('Manager override required')}
           </DialogTitle>
           <DialogDescription>
-            {kindText(kind)}
+            {kindText(kind, low)}
           </DialogDescription>
         </DialogHeader>
         {details?.length ? (
@@ -118,7 +126,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
 
         {wantsReason ? (
           <div>
-            <Label htmlFor="override-why">{tx('Reason for selling below cost')}</Label>
+            <Label htmlFor="override-why">{low === 'margin' ? tx('Reason for the low price') : tx('Reason for selling below cost')}</Label>
             <div className="my-1.5 flex flex-wrap gap-1.5">
               {belowCostReasons().map((r) => (
                 <button key={r} type="button" aria-pressed={reason === r}

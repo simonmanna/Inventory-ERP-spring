@@ -151,7 +151,7 @@ public class PosService {
         approvals.attach(input, sale, PosSql.str(input, "replacesOrderId"));
         double effectiveDiscount = pricing.assertAuthority(PosOrdersService.pricingLines(quote.baseLines()), input,
                 sale);
-        belowCost.check(PosBelowCost.cart(quote.baseLines()), quote.prepared(), cashSessionId, input);
+        belowCost.check(PosBelowCost.cart(quote.baseLines()), quote.prepared(), PosBelowCost.Bill.of(input), input);
         // Phase I6 (owner decision 1): an offline sale already happened; a total the device saw differently is kept
         // and flagged, never refused. Online checkout still refuses below.
         input.remove("allowPartial");
@@ -989,7 +989,7 @@ public class PosService {
             throw ApiException.badRequest("Say what is approved on this sale");
         }
         if (kinds.contains(PosBelowCost.APPROVAL) && reason == null) {
-            throw ApiException.badRequest("A reason for selling below cost is required");
+            throw ApiException.badRequest("A reason for selling below cost or below the smallest margin is required");
         }
         String managerId = approvals.approver(input, kinds);
         return lock.execute(st -> {

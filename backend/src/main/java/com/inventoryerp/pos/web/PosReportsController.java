@@ -65,8 +65,9 @@ public class PosReportsController {
     }
 
     /**
-     * R-series (Spring-only): the lines sold below cost with their reason and who approved them. Cost and loss are null
-     * for a caller who may not see costs ({@code inventory_valuation:read}).
+     * R-series (Spring-only): the lines sold below cost or below the smallest margin, with their reason and who
+     * approved them. Cost, loss and margin are null for a caller who may not see costs
+     * ({@code inventory_valuation:read}).
      */
     @GetMapping("/below-cost-sales")
     @RequirePermissions(Permissions.POS__REPORTS)

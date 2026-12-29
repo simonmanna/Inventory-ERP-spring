@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,13 +23,7 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
     static final String MOVED = "The price has changed. Review the refreshed quote before taking payment.";
     static final String PIN = "617283";
     static final String DISCOUNTER_PIN = "905416";
-    static final String[] SELLS = {"cash_session:read", "pos:access", "pos:checkout", "pos:read"};
-    static final String[] APPROVES = {"cash_session:read", "pos:access", "pos:checkout", "pos:read", "pos:override",
-            "pos:price_override", "pos:discount", "pos:void"};
 
-    record Who(String id, String token) {}
-
-    boolean sharedBefore;
     Who cashier;
     Who colleague;
     /** Approves prices and discounts. */
@@ -44,8 +37,6 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
 
     @BeforeAll
     void people() {
-        sharedBefore = ok(200, "GET", "/pos/settings", null).path("sharedDrawer").asBoolean(false);
-        ok(200, "PATCH", "/pos/settings", Map.of("sharedDrawer", true)); // all of them sell in the shift of this test
         cashier = user("Peter", null, SELLS);
         colleague = user("Joyce", null, SELLS);
         manager = user("Martha", PIN, APPROVES);
@@ -54,37 +45,7 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         regular = customer("Regular");
     }
 
-    @AfterAll
-    void drawerAsBefore() {
-        ok(200, "PATCH", "/pos/settings", Map.of("sharedDrawer", sharedBefore));
-    }
-
-    Who user(String name, String pin, String... permissions) {
-        String role = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
-                + " VALUES (?, ?, ?, false, ?, now())").params(role, demoOrg, name + "-" + role, permissions).update();
-        String email = name.toLowerCase() + "-" + UUID.randomUUID().toString().substring(0, 8) + "@demo.test";
-        String id = createUser(demoOrg, email, "PriceList@12345", role);
-        jdbc.sql("UPDATE \"User\" SET \"firstName\" = ?, \"lastName\" = ? WHERE id = ?").params(name, sfx, id).update();
-        if (pin != null) {
-            jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ? WHERE id = ?").params(passwords.hash(pin), id).update();
-        }
-        return new Who(id, login("DEMO", email, "PriceList@12345"));
-    }
-
     // ------------------------------------------------------------------------------------------------ helpers
-
-    Res by(Who who, String path, Object body) {
-        return by(who, UUID.randomUUID().toString(), path, body);
-    }
-
-    Res by(Who who, String key, String path, Object body) {
-        return call("POST", path, body, Map.of("Authorization", "Bearer " + who.token(), "Idempotency-Key", key));
-    }
-
-    static List<Map<String, Object>> cash(int amount) {
-        return List.of(Map.of("method", "cash", "amount", amount));
-    }
 
     /** One piece of the good at the counter, paid in cash. */
     Map<String, Object> sale(String list, String customer, int amount) {
@@ -92,23 +53,9 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
                 amount);
     }
 
-    /** The payment of a saved sale. */
-    Map<String, Object> pay(int amount) {
-        return Map.of("cashSessionId", till, "expectedTotal", amount, "tenders", cash(amount));
-    }
-
-    static Map<String, Object> approvedBy(Map<String, Object> body, Who who, String pin) {
-        return with(with(body, "overrideById", who.id()), "overridePin", pin);
-    }
-
-    static Map<String, Object> typed(Map<String, Object> line, int price) {
-        return with(with(line, "overridePrice", price), "priceOverrideReason", "Agreed");
-    }
-
     /** A sale the cashier puts aside. */
     JsonNode parked(String list, String customer, Map<String, Object> line) {
-        return done(by(cashier, "/pos/orders", with(with(cart(list, customer, List.of(line)), "orderType", "takeaway"),
-                "guestCount", 1)));
+        return parked(cashier, list, customer, line);
     }
 
     /** One piece on the Government list for a customer who does not have it, approved with the manager's PIN. */
@@ -118,19 +65,10 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         return order;
     }
 
-    /** The route that keeps an approval with a sale. */
-    static String approvalOf(JsonNode order) {
-        return "/pos/orders/" + order.get("id").asString() + "/approval";
-    }
-
     /** What the till sends once the manager typed their PIN. */
     Map<String, Object> asked(JsonNode order, String... kinds) {
         return new LinkedHashMap<>(Map.of("managerId", manager.id(), "pin", PIN, "kinds", List.of(kinds),
                 "expectedVersion", order.get("version").asInt()));
-    }
-
-    static String settle(JsonNode order) {
-        return "/pos/orders/" + order.get("id").asString() + "/settle";
     }
 
     /** The approval the till shows when the sale is called back, or null. */
@@ -477,24 +415,12 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
     @DisplayName("what a till without a connection writes into a sale about approvals is no approval: the sale is kept,"
             + " and nobody approved it")
     void notesOfATillAreNoApproval() {
-        JsonNode device = ok(201, "POST", "/sync/devices/register", Map.of("name", "List till " + sfx, "platform",
-                "android"));
-        String provisional = "PL-OFF-" + sfx;
-        Map<String, Object> payload = sale(government, regular, 8000);
-        payload.putAll(Map.of("clientId", "sale-" + UUID.randomUUID(), "provisionalNumber", provisional,
-                "amountTendered", 8000, "_priceListBy", manager.id(), "_priceOverrideBy", manager.id(),
+        Map<String, Object> sale = sale(government, regular, 8000);
+        sale.putAll(Map.of("amountTendered", 8000, "_priceListBy", manager.id(), "_priceOverrideBy", manager.id(),
                 "_keptApproval", Map.of("approvedById", manager.id(), "kinds", List.of("price_list"))));
-        Map<String, Object> op = Map.of("opId", payload.get("clientId"), "deviceSeq", 1, "type", "sale.checkout",
-                "actorUserId", cashier.id(), "occurredAt", java.time.Instant.now().minusSeconds(300).toString(),
-                "payload", payload);
-        Res r = call("POST", "/sync/push", Map.of("deviceId", device.get("id").asString(), "ops", List.of(op)),
-                Map.of("X-Device-Token", device.get("deviceToken").asString()));
-        assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
-        assertThat(r.body().get("results").get(0).get("status").asString()).as(r.raw().body()).isEqualTo("applied");
-        Map<String, Object> sold = jdbc.sql("SELECT i.\"pricelistId\", o.id FROM \"Invoice\" i JOIN \"Order\" o ON"
-                + " o.\"invoiceId\" = i.id WHERE i.\"organizationId\" = ? AND i.\"provisionalNumber\" = ?")
-                .params(demoOrg, provisional).query().singleRow();
-        assertThat(sold.get("pricelistId")).isEqualTo(government);
-        assertThat(approvals((String) sold.get("id"))).isEmpty();
+        String invoice = sentLater(device("android"), cashier, sale);
+        assertThat(listOfInvoice(invoice)).isEqualTo(government);
+        assertThat(approvals(jdbc.sql("SELECT id FROM \"Order\" WHERE \"invoiceId\" = ?").param(invoice)
+                .query(String.class).single())).isEmpty();
     }
 }

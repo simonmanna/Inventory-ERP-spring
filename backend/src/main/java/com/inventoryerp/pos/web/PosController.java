@@ -79,6 +79,8 @@ public class PosController {
             Boolean noSaleRequiresApproval,
             // a sale below cost needs a manager's approval and a reason
             Boolean belowCostRequiresApproval,
+            // ADR-S113: and so does one below the smallest margin the company set (its margin floors)
+            Boolean minimumMarginRequiresApproval,
             Boolean autoPrintReceipt,
             Boolean taxExemptCustomers,
             @OneOf({"off", "store_credit", "any"}) String noReceiptReturns) {}

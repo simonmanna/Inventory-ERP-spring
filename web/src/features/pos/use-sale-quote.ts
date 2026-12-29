@@ -21,6 +21,8 @@ export interface QuoteAuthority {
    * approval and a reason for that. Only which lines: the cost itself is not told to a till.
    */
   belowCostLines?: number[];
+  /** The same for the lines above their cost that leave less than the company's smallest margin (ADR-S113). */
+  belowMarginLines?: number[];
 }
 
 export interface SaleQuote {

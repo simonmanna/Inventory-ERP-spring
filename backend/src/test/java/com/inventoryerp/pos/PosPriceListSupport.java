@@ -20,13 +20,20 @@ import tools.jackson.databind.JsonNode;
 abstract class PosPriceListSupport extends ApiTestSupport {
 
     static final String NOT_HERE = "This price list cannot be used at this till. Choose another price list.";
+    static final String[] SELLS = {"cash_session:read", "pos:access", "pos:checkout", "pos:read"};
+    static final String[] APPROVES = {"cash_session:read", "pos:access", "pos:checkout", "pos:read", "pos:override",
+            "pos:price_override", "pos:discount", "pos:void"};
+
+    /** Somebody who works at the till. */
+    record Who(String id, String token) {}
 
     final String sfx = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
     final List<String> registers = new ArrayList<>();
     final List<String> lists = new ArrayList<>();
     String previousMode;
+    boolean previousDrawer;
     String previousDefault;
-    /** The shift the sales are made in. */
+    /** The shift the sales are made in, by everybody of the test. */
     String till;
     /** 10,000 in the catalogue. */
     String good;
@@ -47,8 +54,10 @@ abstract class PosPriceListSupport extends ApiTestSupport {
 
     @BeforeAll
     void fixtures() {
-        previousMode = ok(200, "GET", "/pos/settings", null).path("posMode").asString("cafe");
-        ok(200, "PATCH", "/pos/settings", Map.of("posMode", "retail"));
+        JsonNode settings = ok(200, "GET", "/pos/settings", null);
+        previousMode = settings.path("posMode").asString("cafe");
+        previousDrawer = settings.path("sharedDrawer").asBoolean(false);
+        ok(200, "PATCH", "/pos/settings", Map.of("posMode", "retail", "sharedDrawer", true));
         for (JsonNode l : ok(200, "GET", "/sales/pricelists", null)) {
             if (l.path("isDefault").asBoolean(false) && l.path("branchId").asString("").isEmpty()) {
                 previousDefault = l.get("id").asString();
@@ -78,15 +87,21 @@ abstract class PosPriceListSupport extends ApiTestSupport {
         if (previousDefault != null) {
             ok(200, "PUT", "/sales/pricelists/" + previousDefault, Map.of("isDefault", true));
         }
-        ok(200, "PATCH", "/pos/settings", Map.of("posMode", previousMode, "capabilities", Map.of()));
+        ok(200, "PATCH", "/pos/settings", Map.of("posMode", previousMode, "sharedDrawer", previousDrawer,
+                "capabilities", Map.of()));
         releaseHeldOrders();
         forceCloseSessions(registers);
     }
 
     String product(String name, int price) {
-        return ok(201, "POST", "/products", Map.of("code", "PL-" + UUID.randomUUID().toString().substring(0, 8),
-                "name", name + " " + sfx, "productType", "service", "salesPrice", price, "costPrice", 2000)).get("id")
-                .asString();
+        return product(name, price, "2000", Map.of());
+    }
+
+    String product(String name, int price, String cost, Map<String, Object> more) {
+        Map<String, Object> body = new LinkedHashMap<>(more);
+        body.putAll(Map.of("code", "PL-" + UUID.randomUUID().toString().substring(0, 8), "name", name + " " + sfx,
+                "productType", "service", "salesPrice", price, "costPrice", new BigDecimal(cost)));
+        return ok(201, "POST", "/products", body).get("id").asString();
     }
 
     String customer(String name) {
@@ -177,7 +192,62 @@ abstract class PosPriceListSupport extends ApiTestSupport {
         return m;
     }
 
-    /** An admin call with a key of its own, as every route that takes money or goods wants one. */
+    /** A new person with these rights, and with a PIN when one is given. */
+    Who user(String name, String pin, String... permissions) {
+        String role = UUID.randomUUID().toString();
+        jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
+                + " VALUES (?, ?, ?, false, ?, now())").params(role, demoOrg, name + "-" + role, permissions).update();
+        String email = name.toLowerCase() + "-" + UUID.randomUUID().toString().substring(0, 8) + "@demo.test";
+        String id = createUser(demoOrg, email, "PriceList@12345", role);
+        jdbc.sql("UPDATE \"User\" SET \"firstName\" = ?, \"lastName\" = ? WHERE id = ?").params(name, sfx, id).update();
+        if (pin != null) {
+            jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ? WHERE id = ?").params(passwords.hash(pin), id).update();
+        }
+        return new Who(id, login("DEMO", email, "PriceList@12345"));
+    }
+
+    /** A call of this person with a key of its own, as every route that takes money or goods wants one. */
+    Res by(Who who, String path, Object body) {
+        return by(who, UUID.randomUUID().toString(), path, body);
+    }
+
+    Res by(Who who, String key, String path, Object body) {
+        return call("POST", path, body, Map.of("Authorization", "Bearer " + who.token(), "Idempotency-Key", key));
+    }
+
+    static List<Map<String, Object>> cash(int amount) {
+        return List.of(Map.of("method", "cash", "amount", amount));
+    }
+
+    /** The payment of a saved sale. */
+    Map<String, Object> pay(int amount) {
+        return Map.of("cashSessionId", till, "expectedTotal", amount, "tenders", cash(amount));
+    }
+
+    static Map<String, Object> approvedBy(Map<String, Object> body, Who who, String pin) {
+        return with(with(body, "overrideById", who.id()), "overridePin", pin);
+    }
+
+    static Map<String, Object> typed(Map<String, Object> line, int price) {
+        return with(with(line, "overridePrice", price), "priceOverrideReason", "Agreed");
+    }
+
+    /** A sale this person puts aside. */
+    JsonNode parked(Who who, String list, String customer, Map<String, Object> line) {
+        return done(by(who, "/pos/orders", with(with(cart(list, customer, List.of(line)), "orderType", "takeaway"),
+                "guestCount", 1)));
+    }
+
+    /** The route that keeps an approval with a sale. */
+    static String approvalOf(JsonNode order) {
+        return "/pos/orders/" + order.get("id").asString() + "/approval";
+    }
+
+    static String settle(JsonNode order) {
+        return "/pos/orders/" + order.get("id").asString() + "/settle";
+    }
+
+    /** The same for the admin. */
     Res keyed(String path, Object body) {
         return sendKeyed(UUID.randomUUID().toString(), "POST", path, body);
     }
@@ -197,6 +267,28 @@ abstract class PosPriceListSupport extends ApiTestSupport {
         Map<String, Object> body = with(cart(list, customer, List.of(line)), "tenders",
                 List.of(Map.of("method", "cash", "amount", amount)));
         return done(keyed("/pos/checkout", with(body, "expectedTotal", amount))).get("invoiceId").asString();
+    }
+
+    /** A till that can sell without a connection. */
+    JsonNode device(String platform) {
+        return ok(201, "POST", "/sync/devices/register", Map.of("name", "List till " + UUID.randomUUID(), "platform",
+                platform));
+    }
+
+    /** Sends a sale that this person made at {@code device} while it had no connection; the id of its invoice. */
+    String sentLater(JsonNode device, Who who, Map<String, Object> sale) {
+        String provisional = "PL-" + UUID.randomUUID().toString().substring(0, 12);
+        Map<String, Object> payload = new LinkedHashMap<>(sale);
+        payload.putAll(Map.of("clientId", "sale-" + UUID.randomUUID(), "provisionalNumber", provisional));
+        Map<String, Object> op = Map.of("opId", payload.get("clientId"), "deviceSeq", 1, "type", "sale.checkout",
+                "actorUserId", who.id(), "occurredAt", java.time.Instant.now().minusSeconds(300).toString(), "payload",
+                payload);
+        Res r = call("POST", "/sync/push", Map.of("deviceId", device.get("id").asString(), "ops", List.of(op)),
+                Map.of("X-Device-Token", device.get("deviceToken").asString()));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
+        assertThat(r.body().get("results").get(0).get("status").asString()).as(r.raw().body()).isEqualTo("applied");
+        return jdbc.sql("SELECT id FROM \"Invoice\" WHERE \"organizationId\" = ? AND \"provisionalNumber\" = ?")
+                .params(demoOrg, provisional).query(String.class).single();
     }
 
     String listOfInvoice(String invoiceId) {

@@ -145,12 +145,8 @@ public class PosOrdersService {
         List<Map<String, Object>> base = new ArrayList<>();
         resolved.forEach(r -> base.add(r.toMap()));
         Map<String, Object> rules = authority.toMap();
-        List<PosBelowCost.Line> below = belowCost.find(PosBelowCost.cart(resolved), itemTotals.prepared(),
-                (String) input.get("cashSessionId"));
-        if (!below.isEmpty()) {
-            // additive, and only which lines (from 0): what an item costs is not the till's to know
-            rules.put("belowCostLines", below.stream().map(PosBelowCost.Line::index).toList());
-        }
+        PosBelowCost.mark(rules, belowCost.find(PosBelowCost.cart(resolved), itemTotals.prepared(),
+                PosBelowCost.Bill.of(input)));
         Map<String, Object> out = Obj.of("baseLines", base, "pricingVersion", 1, "subtotal", PosSql.js(totals.subtotal()),
                 "discountTotal", PosSql.js(totals.discountTotal()), "taxAmount", PosSql.js(totals.taxAmount()),
                 "total", PosSql.js(totals.total()), "lines", itemTotals.prepared(), "authority", rules);
@@ -208,7 +204,7 @@ public class PosOrdersService {
 
     private PosBelowCost belowCost;
 
-    /** R-series: lines sold for less than they cost (setter: keeps the constructor unchanged). */
+    /** R-series: lines sold for less than they cost or should earn (setter: keeps the constructor unchanged). */
     @org.springframework.beans.factory.annotation.Autowired
     void setBelowCost(PosBelowCost belowCost) {
         this.belowCost = belowCost;

@@ -488,17 +488,17 @@ public class PosInvoiceService {
     }
 
     /**
-     * R-series: the lines of a saved order that sell below cost, refused without a manager's approval and a reason
-     * before anything of the payment is written ({@link PosBelowCost#check}).
+     * R-series: the lines of a saved order that sell below cost or below the smallest margin, refused without a
+     * manager's approval and a reason before anything of the payment is written ({@link PosBelowCost#check}).
      */
     public void preflightBelowCost(Map<String, Object> order, List<Map<String, Object>> items, Map<String, Object> input) {
         if (!belowCost.active()) {
             return;
         }
         List<Map<String, Object>> live = items.stream().filter(i -> !Boolean.TRUE.equals(i.get("cancelled"))).toList();
+        Object partnerId = PosSql.truthy(input.get("partnerId")) ? input.get("partnerId") : order.get("partnerId");
         belowCost.check(live, serviceCharge.savedOrder(order, live, input).totals().prepared(),
-                input.get("cashSessionId") != null ? (String) input.get("cashSessionId")
-                        : (String) order.get("cashSessionId"), input);
+                PosBelowCost.Bill.of(order, partnerId, input.get("cashSessionId")), input);
     }
 
     /** The total the till showed must be the bill's: {@code due}, or {@code plain} = the same without cash rounding. */
@@ -758,8 +758,7 @@ public class PosInvoiceService {
         // the invoice below.
         PosBelowCost.Finding below = !posSale || !belowCost.active() ? PosBelowCost.Finding.NONE
                 : belowCost.check(items, builder.prepareLines(PosLines.lineInputs(lineInputs)).prepared(),
-                        order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
-                                : (String) dto.get("cashSessionId"), dto);
+                        PosBelowCost.Bill.of(order, order.get("partnerId"), dto.get("cashSessionId")), dto);
         // ADR-S113: for the reports, which list this sale was priced with, chosen by hand or not
         String pricelistId = !posSale ? null : dto.containsKey(PRICED_ON) ? (String) dto.get(PRICED_ON)
                 : tillLists.inForce((String) order.get("pricelistId"), (String) order.get("partnerId"));

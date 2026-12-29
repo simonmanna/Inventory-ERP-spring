@@ -469,7 +469,7 @@ export interface CashierShiftSummaryRow {
   difference: string | null;
 }
 
-/** A line sold below cost, with the reason and who approved it. */
+/** A line sold below cost or below the smallest margin, with the reason and who approved it. */
 export interface BelowCostRow {
   invoiceId: string;
   invoiceNumber: string;
@@ -483,7 +483,11 @@ export interface BelowCostRow {
   net: string;
   /** Null for who may not see what items cost. */
   cost: string | null;
+  /** Also null for a line that only left too little. */
   loss: string | null;
+  /** It sold above its cost, but for less than the smallest margin (percent of the price; null as the cost is). */
+  belowMargin?: boolean;
+  minMarginPercent?: number | null;
   reason: string | null;
   approved: boolean;
   approvedByName: string | null;

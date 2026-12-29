@@ -530,6 +530,19 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         return out;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal smallestMargin(String productId, String partnerId, String branchId, LocalDate on) {
+        LocalDate day = on == null ? BusinessZone.today() : on;
+        Map<String, Object> partner = blank(partnerId) ? null : customer(partnerId);
+        String partnerCat = partner == null ? null : str(partner.get("categoryId"));
+        if (blank(productId)) {
+            return smallestMargin("", null, partnerCat, branchId, day);
+        }
+        return smallestMargin(productId, str(value("SELECT \"categoryId\" FROM \"Product\" WHERE id = ? AND"
+                + " \"organizationId\" = ?", productId, org())), partnerCat, branchId, day);
+    }
+
     private Priced crm(Line l, String taxId, boolean incl, String name, Floor floor) {
         Map<String, Object> rule = crmRule(l);
         if (rule == null) {
@@ -820,8 +833,19 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                         : l.product().get("categoryId"));
     }
 
-    /** Most specific active margin floor (product &gt; category &gt; all; customer category; branch). */
     private Floor floor(Context c, Map<String, Object> product, String partnerCat, BigDecimal cost, LocalDate on) {
+        BigDecimal m = smallestMargin(c.productId(), str(product.get("categoryId")), partnerCat, c.branchId(), on);
+        if (m == null) {
+            return new Floor(null, null);
+        }
+        BigDecimal price = cost == null ? null : cost.divide(BigDecimal.ONE.subtract(m.divide(HUNDRED, 10,
+                RoundingMode.HALF_UP)), 6, RoundingMode.HALF_UP);
+        return new Floor(m, price);
+    }
+
+    /** Most specific active margin floor (product &gt; category &gt; all; customer category; branch), or null. */
+    private BigDecimal smallestMargin(String productId, String categoryId, String partnerCat, String branchId,
+            LocalDate on) {
         Map<String, Object> f = db.row("""
                 SELECT "minMarginPercent" FROM "MarginFloor"
                  WHERE "organizationId" = ? AND "isActive"
@@ -830,16 +854,9 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                    AND ("partnerCategoryId" IS NULL OR "partnerCategoryId" = ?) AND ("branchId" IS NULL OR "branchId" = ?)
                  ORDER BY CASE WHEN "productId" IS NOT NULL THEN 3 WHEN "productCategoryId" IS NOT NULL THEN 2 ELSE 1 END DESC,
                           ("partnerCategoryId" IS NOT NULL) DESC, ("branchId" IS NOT NULL) DESC
-                 LIMIT 1""", org(), on, on, c.productId(), product.get("categoryId") == null ? ""
-                : product.get("categoryId"), partnerCat == null ? "" : partnerCat, c.branchId() == null ? ""
-                        : c.branchId());
-        if (f == null) {
-            return new Floor(null, null);
-        }
-        BigDecimal m = dec(f.get("minMarginPercent"));
-        BigDecimal price = cost == null ? null : cost.divide(BigDecimal.ONE.subtract(m.divide(HUNDRED, 10,
-                RoundingMode.HALF_UP)), 6, RoundingMode.HALF_UP);
-        return new Floor(m, price);
+                 LIMIT 1""", org(), on, on, productId, categoryId == null ? "" : categoryId,
+                partnerCat == null ? "" : partnerCat, branchId == null ? "" : branchId);
+        return f == null ? null : dec(f.get("minMarginPercent"));
     }
 
     private Object value(String sql, Object... params) {

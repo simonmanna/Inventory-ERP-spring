@@ -963,18 +963,28 @@ const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: R
   // What an item costs is not for everybody who may see the sales: without that right the columns are not there.
   const costs = rows.some((r) => r.cost != null);
   const open = rows.filter((r) => !r.approved).length;
-  const sales = new Set(rows.map((r) => r.invoiceId)).size;
+  const salesOf = (list: BelowCostRow[]) => salesCount(new Set(list.map((r) => r.invoiceId)).size);
+  // Sold above their cost, but for less than the smallest margin: these lose nothing.
+  const thin = rows.filter((r) => r.belowMargin);
+  const lost = rows.filter((r) => !r.belowMargin);
+  const { data: settings } = usePosSettings();
+  const withMargin = thin.length > 0 || settings?.retail?.minimumMarginRequiresApproval === true;
+  const what = (r: BelowCostRow) => (!r.belowMargin ? tx('Below cost')
+    : r.minMarginPercent == null ? tx('Below the smallest margin') : tx('Below the smallest margin of {{n}}%', { n: r.minMarginPercent }));
   const columns: Array<ReportColumn<BelowCostRow>> = [
     { key: 'date', header: tx('Date'), sort: (r) => r.saleDate ?? '', cell: (r) => <span className="whitespace-nowrap text-sm">{fmtDateTime(r.saleDate)}</span>, text: (r) => fmtDateTime(r.saleDate), footer: () => totalRows(rows.length) },
     { key: 'sale', header: tx('Sale'), sort: (r) => r.invoiceNumber, cell: (r) => <span className="font-mono text-sm">{r.invoiceNumber}</span>, text: (r) => r.invoiceNumber },
     { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
     { key: 'cashier', header: tx('Cashier'), sort: (r) => r.cashierName ?? '', cell: (r) => <span className="text-sm">{r.cashierName ?? '—'}</span>, text: (r) => r.cashierName ?? '—' },
     { key: 'item', header: tx('Item'), sort: (r) => r.description ?? '', cell: (r) => <span className="text-sm">{r.description ?? '—'}</span>, text: (r) => r.description ?? '—' },
+    ...(thin.length ? [
+      { key: 'what', header: tx('Price'), sort: what, cell: (r) => <span className="text-sm">{what(r)}</span>, text: what },
+    ] satisfies Array<ReportColumn<BelowCostRow>> : []),
     { key: 'qty', header: tx('Qty'), align: 'right', sort: (r) => Number(r.quantity), cell: (r) => <span className="font-mono">{qty(r.quantity)}</span>, text: (r) => qty(r.quantity) },
     { key: 'net', header: tx('Sold for (before tax)'), align: 'right', sort: (r) => Number(r.net), cell: (r) => money(r.net), text: (r) => num(r.net), pdf: (r) => fmt(r.net), footer: totalOf((r: BelowCostRow) => r.net) },
     ...(costs ? [
       { key: 'cost', header: tx('Cost'), align: 'right', sort: (r) => Number(r.cost ?? 0), cell: (r) => money(r.cost), text: (r) => num(r.cost), pdf: (r) => fmt(r.cost), footer: totalOf((r: BelowCostRow) => r.cost) },
-      { key: 'loss', header: tx('Loss'), align: 'right', sort: (r) => Number(r.loss ?? 0), cell: (r) => <span className="font-mono font-bold text-rose-600">{fmt(r.loss)}</span>, text: (r) => num(r.loss), pdf: (r) => fmt(r.loss), footer: totalOf((r: BelowCostRow) => r.loss) },
+      { key: 'loss', header: tx('Loss'), align: 'right', sort: (r) => Number(r.loss ?? 0), cell: (r) => (r.loss == null ? <span>—</span> : <span className="font-mono font-bold text-rose-600">{fmt(r.loss)}</span>), text: (r) => (r.loss == null ? '—' : num(r.loss)), pdf: (r) => (r.loss == null ? '—' : fmt(r.loss)), footer: totalOf((r: BelowCostRow) => r.loss) },
     ] satisfies Array<ReportColumn<BelowCostRow>> : []),
     { key: 'reason', header: tx('Reason'), sort: (r) => r.reason ?? '', cell: (r) => <span className="text-sm">{r.reason ?? '—'}</span>, text: (r) => r.reason ?? '—' },
     {
@@ -987,16 +997,20 @@ const BelowCostView: React.FC<{ rows: BelowCostRow[]; loading: boolean; range: R
   return (
     <div className="space-y-4">
       <div className="pos-report-grid">
-        <ReportCard icon={Package} title={tx('Items sold below cost')} value={String(rows.length)} sub={salesCount(sales)} />
+        <ReportCard icon={Package} title={tx('Items sold below cost')} value={String(lost.length)} sub={salesOf(lost)} />
+        {withMargin ? <ReportCard icon={Package} title={tx('Items sold below the smallest margin')} value={String(thin.length)} sub={salesOf(thin)} /> : null}
         {costs ? <ReportCard icon={Scale} title={tx('Loss')} value={fmt(sumMoney(rows, (r) => r.loss))} sub={tx('cost less what the items brought in, before tax')} /> : null}
         <ReportCard icon={Eye} title={tx('Without approval')} value={String(open)} sub={open ? tx('Sold while the till was offline: check these') : tx('Every one approved by a manager')} />
       </div>
       <ReportTable<BelowCostRow>
         title={heading(tx('Sales Below Cost'), range)}
-        note={tx('One row for each item sold for less than it cost at that moment. A sale refunded later stays in the list.')}
+        note={withMargin
+          ? tx('One row for each item sold for less than it cost, or for less than the smallest margin, at that moment. A sale refunded later stays in the list.')
+          : tx('One row for each item sold for less than it cost at that moment. A sale refunded later stays in the list.')}
         rows={rows} loading={loading}
         exportName={`sales-below-cost-${suffix(range)}`}
-        emptyMessage={tx('Nothing was sold below cost in these days.')}
+        emptyMessage={withMargin ? tx('Nothing was sold below cost or below the smallest margin in these days.')
+          : tx('Nothing was sold below cost in these days.')}
         initialSortKey="date"
         rowKey={(r, i) => `${r.invoiceId}-${i}`}
         columns={columns}

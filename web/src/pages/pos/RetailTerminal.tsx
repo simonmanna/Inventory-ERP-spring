@@ -74,7 +74,10 @@ import { creditProblem } from '@/features/pos/payment-rules';
 import { useOnline } from '@/lib/offline/reachability';
 import { chargedPrices, pricesMoved } from '@/features/pos/priced-cart';
 import { asCopy, finishPrint, isAlreadyPrinted, type PrintAnswer } from '@/features/pos/print-ticket';
-import { approvalAsked, approvalFor, approvalsNeeded, belowCostRow, givenReason, namedIn, reasonMissing, type ApprovalKind, type SaleApproval } from '@/features/pos/sale-approval';
+import {
+  approvalAsked, approvalFor, approvalsNeeded, givenReason, lowLines, lowPrice, lowPriceRow, lowPriceTitle, namedIn, reasonMissing,
+  type ApprovalKind, type LowPrice, type SaleApproval,
+} from '@/features/pos/sale-approval';
 import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
 import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '@/features/pos/retail-sale';
 import { recordLineVoid } from '@/features/pos/line-voids';
@@ -297,7 +300,7 @@ const RetailTerminal: React.FC = () => {
   const [overrideKind, setOverrideKind] = useState<OverrideKind | null>(null);
   const [overrideTitle, setOverrideTitle] = useState<string | undefined>(undefined);
   const [overrideDetails, setOverrideDetails] = useState<string[] | undefined>(undefined);
-  const [overrideMore, setOverrideMore] = useState<{ alsoKinds?: OverrideKind[]; initialReason?: string }>({});
+  const [overrideMore, setOverrideMore] = useState<{ alsoKinds?: OverrideKind[]; low?: LowPrice; initialReason?: string }>({});
   const [overrideResolver, setOverrideResolver] = useState<((result: OverrideResult | null) => void) | null>(null);
 
   /* ============== PIN confirm (item delete) ============== */
@@ -700,7 +703,7 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Manager override helper ============== */
   const requestOverride = useCallback((kind: OverrideKind, title?: string, details?: string[],
-    more: { alsoKinds?: OverrideKind[]; initialReason?: string } = {}): Promise<OverrideResult | null> => {
+    more: { alsoKinds?: OverrideKind[]; low?: LowPrice; initialReason?: string } = {}): Promise<OverrideResult | null> => {
     return new Promise<OverrideResult | null>((resolve) => {
       setOverrideKind(kind);
       setOverrideTitle(title);
@@ -1176,18 +1179,20 @@ const RetailTerminal: React.FC = () => {
   const needed = (cart: readonly CartLine[]) => approvalsNeeded({ lines: cart, authority: quoteRef.current.data?.authority, mayChangePrice });
 
   /**
-   * One question for everything `kinds` names; a changed price is shown as it was and as it is now, a line below cost
-   * with what it brings in (never what it costs). `named`: the items the server named, when the quote did not.
+   * One question for everything `kinds` names; a changed price is shown as it was and as it is now, a line that is too
+   * cheap with what it brings in (never what it costs). `refusal`: what the server said to the payment, which names the
+   * items when the quote did not.
    */
-  const askApproval = async (kinds: ApprovalKind[], named?: string): Promise<boolean> => {
+  const askApproval = async (kinds: ApprovalKind[], refusal = ''): Promise<boolean> => {
     const authority = quoteRef.current.data?.authority;
     const { lines: cart, transactionDiscountReason: saleReason } = useCartStore.getState();
     const given = {
       percent: Math.round(Number(authority?.maxDiscountPercent ?? 0) * 100) / 100, amount: fmt(authority?.discountAmount ?? 0),
     };
-    const belowCost = kinds.includes('below_cost');
-    const below = belowCost ? authority?.belowCostLines ?? [] : [];
-    const title = belowCost ? tx('Manager approval: selling below cost')
+    const tooLow = kinds.includes('below_cost');
+    const below = tooLow ? lowLines(authority) : lowLines();
+    const low = tooLow ? lowPrice(authority, refusal) : undefined;
+    const title = low ? lowPriceTitle(low)
       : !kinds.includes('discount') ? tx('Manager approval: changed price')
       : kinds.includes('price_change') ? tx('Manager approval: changed price and {{percent}}% discount, {{amount}} in all', given)
         : tx('Manager approval: {{percent}}% discount, {{amount}} in all', given);
@@ -1197,13 +1202,14 @@ const RetailTerminal: React.FC = () => {
     const rows = cart.flatMap((l, i) => {
       const before = priced?.length === cart.length ? priced[i].originalUnitPrice : null;
       const changed = l.overridePrice == null ? [] : [`${l.name}: ${before == null ? '' : `${fmt(before)} → `}${fmt(l.overridePrice)}`];
-      return below.includes(i) ? [belowCostRow(l, pricedRef.current, fmt), ...changed] : changed;
+      return below.has(i) ? [lowPriceRow(l, pricedRef.current, fmt, below.get(i)), ...changed] : changed;
     });
-    if (belowCost && kinds.includes('discount')) rows.push(tx('{{percent}}% discount, {{amount}} in all', given));
-    if (belowCost && !below.length && named) rows.unshift(named);
+    if (tooLow && kinds.includes('discount')) rows.push(tx('{{percent}}% discount, {{amount}} in all', given));
+    const named = tooLow && !below.size ? namedIn(refusal) : '';
+    if (named) rows.unshift(named);
     const result = await requestOverride(kinds[0], title, rows, {
-      alsoKinds: kinds.slice(1),
-      initialReason: belowCost ? givenReason(cart, below, saleReason) : undefined,
+      alsoKinds: kinds.slice(1), low,
+      initialReason: tooLow ? givenReason(cart, [...below.keys()], saleReason) : undefined,
     });
     if (!result) return false;
     approval.current = { key, managerId: result.managerId, pin: result.pin, belowCostReason: result.reason };
@@ -1374,7 +1380,7 @@ const RetailTerminal: React.FC = () => {
       if (!kind) return false;
       // A cost that moved after the cart was priced: the answer replaces the one given before, so it covers that too.
       const kinds = kind === 'below_cost' ? [kind, ...needed(useCartStore.getState().lines).filter((k) => k !== kind)] : [kind];
-      if (!(await askApproval(kinds, namedIn(msg)))) return false;
+      if (!(await askApproval(kinds, msg))) return false;
       const given = approval.current!;
       await onSettle({ ...input, overrideById: given.managerId, overridePin: given.pin, belowCostReason: given.belowCostReason });
       return true;

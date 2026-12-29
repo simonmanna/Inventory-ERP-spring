@@ -59,6 +59,16 @@ public interface PricingEngine {
     }
 
     /**
+     * ADR-S113: the smallest margin the company wants when it sells this product to this customer on that day, in
+     * percent of the price without tax: its margin floor for the product, else for the product's category, else for
+     * everything. Null when it set none. {@code productId} null is something that is no product (a menu item, a combo),
+     * {@code partnerId} null a sale to nobody in particular.
+     */
+    default BigDecimal smallestMargin(String productId, String partnerId, String branchId, LocalDate on) {
+        return null;
+    }
+
+    /**
      * {@code unitPrice} is per the requested unit; null (named price lists only) means the catalogue price with
      * {@code discountPercent}. {@code breakdown}: base price, discount, net, tax and final price.
      */

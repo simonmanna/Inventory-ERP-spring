@@ -25,6 +25,7 @@ describe('retail settings form', () => {
     expect(f.taxExemptCustomers).toBe(true);
     expect(f.noSaleRequiresApproval).toBe(false);
     expect(f.belowCostRequiresApproval).toBe(false);
+    expect(f.minimumMarginRequiresApproval).toBe(false);
     expect(f.autoPrintReceipt).toBe(false);
     expect(f.noReceiptReturns).toBe('store_credit');
   });
@@ -33,7 +34,7 @@ describe('retail settings form', () => {
     const f = retailSettingsForm({
       cashRounding: { increment: 50, mode: 'down', appliesTo: 'all' }, serialCapture: 'required',
       scaleBarcode: { enabled: true, prefixes: ['21', '22'], itemDigits: 5, valueDigits: 5, valueType: 'price', valueDecimals: 0 },
-      returnWindowDays: 30, noReceiptReturns: 'store_credit', refundToStoreCredit: false, belowCostRequiresApproval: true,
+      returnWindowDays: 30, noReceiptReturns: 'store_credit', refundToStoreCredit: false, belowCostRequiresApproval: true, minimumMarginRequiresApproval: true,
     });
     const p = retailSettingsPatch(f);
     expect(p.cashRounding).toEqual({ increment: 50, mode: 'down', appliesTo: 'all' });
@@ -43,6 +44,7 @@ describe('retail settings form', () => {
     expect(p.refundToStoreCredit).toBe(false);
     expect(p.serialCapture).toBe('required');
     expect(p.belowCostRequiresApproval).toBe(true);
+    expect(p.minimumMarginRequiresApproval).toBe(true);
   });
 
   it('sends an empty return window as null (no limit)', () => {

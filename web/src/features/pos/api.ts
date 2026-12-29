@@ -336,6 +336,8 @@ export interface RetailSettings {
   noSaleRequiresApproval?: boolean;
   /** A line below what it costs needs a manager's approval and a reason; the sale keeps both. */
   belowCostRequiresApproval?: boolean;
+  /** So does a line that earns less than the smallest margin set for it (Sales → Margin Floors). */
+  minimumMarginRequiresApproval?: boolean;
   autoPrintReceipt?: boolean;
   taxExemptCustomers?: boolean;
   /** Returns without a receipt: off | refunded to store credit only | cash or store credit. */
