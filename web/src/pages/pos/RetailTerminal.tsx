@@ -1554,10 +1554,11 @@ const RetailTerminal: React.FC = () => {
       setShowPayment(false);
     };
     const retryWithApproval = async (msg: string): Promise<boolean> => {
-      const kind = input.overrideById ? null : approvalAsked(msg);
+      const needs = needed(useCartStore.getState().lines);
+      const kind = input.overrideById ? null : approvalAsked(msg, needs);
       if (!kind) return false;
       // The answer replaces the one given before, so it covers all the sale needs (a cost may have moved since it was priced).
-      const given = await askApproval(approvalsAfterRefusal(kind, needed(useCartStore.getState().lines)), msg);
+      const given = await askApproval(approvalsAfterRefusal(kind, needs), msg);
       if (!given) return false;
       await onSettle({
         ...input, overrideById: given.managerId, overridePin: given.pin, belowCostReason: given.belowCostReason, _approvedKind: given.kinds[0],

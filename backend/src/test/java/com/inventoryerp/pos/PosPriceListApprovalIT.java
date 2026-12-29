@@ -40,7 +40,7 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         cashier = user("Peter", null, SELLS);
         colleague = user("Joyce", null, SELLS);
         manager = user("Martha", PIN, APPROVES);
-        discounter = user("Dora", DISCOUNTER_PIN, "pos:access", "pos:read", "pos:override", "pos:discount");
+        discounter = user("Dora", DISCOUNTER_PIN, "pos:read", "pos:override", "pos:discount");
         ministry = customerOn(government, "Ministry");
         regular = customer("Regular");
     }
@@ -326,6 +326,34 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         assertThat(approvals(first)).hasSize(1);
         assertThat(approvals(first).getFirst().get("kinds")).isEqualTo("discount");
         refused(by(cashier, "/pos/checkout", sale), 403, "This discount requires manager approval and PIN");
+    }
+
+    @Test
+    @DisplayName("so does an approval of a changed price: a bill that is refused leaves no order that counts as"
+            + " approved, and the bill that is made says who approved it")
+    void oneApprovalOnePrice() {
+        Map<String, Object> cheap = typed(line(good, 1), 5000);
+        JsonNode order = parked(shelf, null, cheap);
+        String id = order.get("id").asString();
+        String bill = "/pos/orders/" + id + "/invoice";
+        done(by(cashier, approvalOf(order), asked(order, "price_change")));
+        done(by(cashier, "/pos/orders/" + id + "/fire-kitchen", Map.of()));
+        refused(by(cashier, bill, Map.of("cashSessionId", till, "expectedTotal", 4000)), 400, MOVED);
+        assertThat(priceApprovedBy(id)).as("nothing was billed").isNull();
+
+        Map<String, Object> sale = with(with(sale(shelf, null, 5000), "lines", List.of(cheap)), "replacesOrderId", id);
+        String sold = done(by(cashier, "/pos/checkout", sale)).get("orderId").asString();
+        assertThat(priceApprovedBy(sold)).isEqualTo(manager.id());
+        refused(by(cashier, bill, Map.of("cashSessionId", till)), 403,
+                "This price change requires manager approval and PIN");
+        done(by(cashier, bill, approvedBy(Map.of("cashSessionId", till), manager, PIN)));
+        assertThat(priceApprovedBy(id)).isEqualTo(manager.id());
+    }
+
+    /** Who approved the changed price of an order with one line, or null. */
+    String priceApprovedBy(String orderId) {
+        return jdbc.sql("SELECT \"priceOverrideBy\" FROM \"OrderItem\" WHERE \"orderId\" = ?").param(orderId)
+                .query(String.class).optional().orElse(null);
     }
 
     // ------------------------------------------------------------------------------------------------ at the payment

@@ -115,6 +115,11 @@ describe('a refusal of the server', () => {
     expect(approvalAsked('Selling below cost requires manager approval and PIN: Price list holder')).toBe('below_cost');
     expect(approvalAsked('This discount requires manager approval and PIN')).toBe('discount');
     expect(approvalAsked('Insufficient stock for Gin')).toBeNull();
+    // used up by another sale: asked again for all that the sale needs, and for nothing else
+    const used = 'The manager approval of this sale was used for another one. Ask for it again.';
+    expect(approvalsAfterRefusal(approvalAsked(used, ['price_list', 'price_change'])!, ['price_list', 'price_change']))
+      .toEqual(['price_list', 'price_change']);
+    expect(approvalAsked(used)).toBe('price_list');
     expect(approvalAsked('')).toBeNull();
   });
 

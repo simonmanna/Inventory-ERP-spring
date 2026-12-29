@@ -82,7 +82,8 @@ exception to it, so it is judged like the list's: for the customer who pays, and
   PIN. Any change asks again. A note, a serial number or a reason is no change: the approval is about goods, prices and discounts.
 - **One approval pays for one sale.** A checkout may take the place of the parked order and bring its approval along, once: the approval is
   written to the new order as carried over (`carriedFromId`, unique), in the transaction of the bill, and is used up by that. Of several
-  payments at once the first one gets it, and the others ask for a PIN.
+  payments at once the first one gets it, and the others ask for a PIN. Who approved a typed price is written on the lines
+  (`OrderItem.priceOverrideBy`) in that transaction too, so an order whose bill is refused does not count as approved.
 - At the payment the server checks again: the manager is still active and still has the rights, the list is still valid, the prices are
   still today's. A price that changed gives the cashier the new total before anything is taken.
 - The newest approval counts alone, so each question asks for everything the sale needs at that moment.
@@ -136,7 +137,7 @@ These rules go by what an order was priced for, and hold whatever till saved it.
 - **Nobody pays by the prices of somebody else.** An order that was priced for a registered customer is priced again when another one pays it,
   and is not billed below what that one pays today: 400 with the new prices, as for a price that changed.
 - **Moved items keep their prices, so they only move where these are right:** to an order with the same list in force, whose customer would not
-  pay more for them. Else 409. The customer is made the same on both orders first.
+  pay more for them. Else 409. The customer is made the same on both orders first. An order with a chosen list is checked when it is paid.
 - **A typed price stays one** on a split bill and on an order that items are moved to. Its payment asks for the approval of a changed price.
 - **Lines are saved with the prices of the customer and the list the order has at that moment.** When another till changed either in between: 409
   "Order was modified by someone else. Reload and retry."
@@ -171,6 +172,8 @@ These rules go by what an order was priced for, and hold whatever till saved it.
 - Where the company's own order of the price rules leaves out the default list, that list is one to approve like any other.
 - Should the server stop between writing an offline sale and its review item, the item is not made. The approval row and the report still show it.
 - The discount limits of the company come to a till with its settings, not as a synced table of their own.
+- A list of one branch goes by the branch of the shift. An order that is saved and billed without a shift goes by the branch it names.
+- An offline sale that a branch server passed on, and that a supervisor sends again after it was refused, is recorded under the branch server.
 
 ## Not part of this
 

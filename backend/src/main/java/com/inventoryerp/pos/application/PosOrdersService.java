@@ -308,13 +308,17 @@ public class PosOrdersService {
     /**
      * ADR-S113: items moved from one open order to another keep the prices they have. Refused when the other order is
      * priced with another list, or when its customer would pay more for them: nobody gets the prices of somebody else.
-     * {@code items}: the lines of {@code source} that move, whole. A list that was chosen for both is checked again
-     * when the other order is paid.
+     * {@code items}: the lines of {@code source} that move, whole. An order with a chosen list is checked again when it
+     * is paid, so what moves to it needs no check here.
      */
     void assertMayMove(Map<String, Object> source, List<Map<String, Object>> items, Map<String, Object> target) {
         tillLists.assertSameList(source, target);
-        if (source.get("pricelistId") == null
-                && !pricesStand(source, items, (String) target.get("partnerId"), null)) {
+        if (target.get("pricelistId") != null) {
+            return;
+        }
+        Map<String, Object> priced = new LinkedHashMap<>(source);
+        priced.put("pricelistId", null); // the other order has no chosen list: these are its automatic prices
+        if (!pricesStand(priced, items, (String) target.get("partnerId"), null)) {
             throw ApiException.conflict("These items have prices of another customer. Choose the same customer for both"
                     + " orders first.");
         }

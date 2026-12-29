@@ -20,8 +20,8 @@ import tools.jackson.databind.JsonNode;
 abstract class PosPriceListSupport extends ApiTestSupport {
 
     static final String NOT_HERE = "This price list cannot be used at this till. Choose another price list.";
-    static final String[] SELLS = {"cash_session:read", "pos:access", "pos:checkout", "pos:read"};
-    static final String[] APPROVES = {"cash_session:read", "pos:access", "pos:checkout", "pos:read", "pos:override",
+    static final String[] SELLS = {"cash_session:read", "pos:checkout", "pos:read"};
+    static final String[] APPROVES = {"cash_session:read", "pos:checkout", "pos:read", "pos:override",
             "pos:price_override", "pos:discount", "pos:void"};
 
     /** Somebody who works at the till. */

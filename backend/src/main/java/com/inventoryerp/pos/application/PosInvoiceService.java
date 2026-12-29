@@ -752,7 +752,6 @@ public class PosInvoiceService {
         discountInput.put("transactionDiscountPercent", "percentage".equals(txDiscType) ? txDiscValue : 0);
         discountInput.put("discountReason", discountReason);
         pricing.assertAuthority(fullLineInputs, discountInput, sale);
-        stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
         List<Map<String, Object>> lineInputs = PricingPolicy.discountedLines(fullLineInputs, discountInput);
         // R-series: whatever route a till sale takes, a line below cost is approved and reasoned here, and recorded with
         // the invoice below.
@@ -803,6 +802,8 @@ public class PosInvoiceService {
                 throw ApiException.badRequest("This order has a split in progress — settle each split bill instead.");
             }
             approvals.claim(orderId, discountInput);
+            // with the bill, so that an order whose bill is refused does not count as approved
+            stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
             if (order.get("cashSessionId") == null && cashSessionId != null) {
                 db.update(Order.class, Obj.of("cashSessionId", cashSessionId), "id = ?", orderId);
             }
@@ -3111,7 +3112,7 @@ public class PosInvoiceService {
     }
 
     /** R-series: who approved the order's manual price changes (V766 {@code OrderItem.priceOverrideBy}). */
-    void stampPriceOverride(String orderId, Object approverId) {
+    private void stampPriceOverride(String orderId, Object approverId) {
         if (orderId == null || approverId == null) {
             return;
         }

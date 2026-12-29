@@ -263,6 +263,14 @@ class PosPriceListIT extends PosPriceListSupport {
         String same = order(null, friend, line(good, 1)).get("id").asString();
         Map<String, Object> theirItems = Map.of("sourceOrderId", theirs.get("id").asString());
         refused(as("POST", "/pos/orders/" + plain + "/merge", theirItems), 409, "prices of another customer");
+        // nor when the list was chosen for them by hand; an order with a chosen list is checked when it is paid
+        String chosen = order(shelf, friend, line(spare, 1)).get("id").asString();
+        refused(as("POST", "/pos/orders/" + plain + "/merge", Map.of("sourceOrderId", chosen)), 409,
+                "prices of another customer");
+        JsonNode byHand = order(shelf, null, line(good, 1));
+        assertThat(figure(ok(201, "POST", "/pos/orders/" + byHand.get("id").asString() + "/merge",
+                Map.of("sourceOrderId", chosen)), "totalAmount")).isEqualByComparingTo("12900");
+        refused(keyed(settle(byHand), pay(12900)), 400, "The price has changed");
         assertThat(figure(ok(201, "POST", "/pos/orders/" + same + "/merge", theirItems), "totalAmount"))
                 .isEqualByComparingTo("12900");
         assertThat(figure(ok(201, "POST", "/pos/orders/" + same + "/merge", Map.of("sourceOrderId", plain)),

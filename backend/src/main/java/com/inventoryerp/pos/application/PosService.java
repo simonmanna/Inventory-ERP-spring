@@ -181,7 +181,6 @@ public class PosService {
         createDto.put("lines", toOrderLines(lines));
         Map<String, Object> order = orders.createOrder(createDto);
         String orderId = (String) order.get("id");
-        billing.stampPriceOverride(orderId, input.get(PricingPolicy.PRICE_OVERRIDE_BY));
         Map<String, Object> genDto = invoiceDto(input);
         genDto.put("branchId", input.get("branchId"));
         if (!isCredit) {

@@ -149,9 +149,11 @@ export function tillApprovalFor(approval: SaleApproval | null | undefined, key: 
 
 /**
  * What the server's refusal of a payment wants a manager for; null when it is about something else. The till may not
- * have known: a cost moved since the cart was priced, or a split bill is paid without a quote.
+ * have known: a cost moved since the cart was priced, or a split bill is paid without a quote. An approval that another
+ * sale has used up is asked for again as it was: `needed` is what the till knows the sale to need.
  */
-export function approvalAsked(message: string): ApprovalKind | null {
+export function approvalAsked(message: string, needed: readonly ApprovalKind[] = []): ApprovalKind | null {
+  if (/approval of this sale was used/i.test(message)) return needed[0] ?? 'price_list';
   // Without an approval, or with one (for a discount) that came without the reason.
   if (/selling below cost/i.test(message)) return 'below_cost';
   if (!/manager (override|approval)/i.test(message)) return null;
