@@ -86,8 +86,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.poscafe.pos.scan.CameraScanGate
+import com.poscafe.pos.scan.ScanAim
+import com.poscafe.pos.scan.SeenCode
 import java.util.concurrent.Executors
 import androidx.compose.ui.geometry.Size as GeoSize
 
@@ -99,10 +104,11 @@ private object ScannerPrefs {
     var continuous = false
 }
 
-/** Debounce state the analyzer callback reads and writes many times a second (deliberately not Compose state). */
-private class ScanGate {
-    var lastCode = ""
-    var lastAt = 0L
+/** What the analyzer callback reads and writes many times a second (deliberately not Compose state). */
+private class ScanSession {
+    val gate = CameraScanGate()
+
+    /** Single mode: the one code has been handed over, the scanner is closing. */
     var done = false
 }
 
@@ -111,8 +117,12 @@ private class ScanGate {
  * typed-code fallback for a damaged label.
  *
  * Single mode passes the first code to [onBarcodeDetected] and closes. With [allowContinuous] the cashier can switch
- * to continuous mode: the scanner stays open, the same code is ignored for 1.5 s (so one label is not read ten times)
- * and the caller's [feedback] ("Added Cola 500 ml", "No product for 600…") shows at the bottom.
+ * to continuous mode: the scanner stays open and the caller's [feedback] ("Added Cola 500 ml", "No product for 600…")
+ * shows at the bottom, with a second, lower tone when the code was not found.
+ *
+ * A label is read once each time it is shown ([CameraScanGate]): held in view it is not sold again, shown again it is.
+ * When several labels are in the picture the one nearest the window is taken ([ScanAim]). Only the kinds of code a
+ * shop uses are looked for, the same list as the web till's camera.
  */
 @Composable
 fun BarcodeScannerDialog(
@@ -143,34 +153,52 @@ fun BarcodeScannerDialog(
     val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { tone?.release() } }
 
-    val gate = remember { ScanGate() }
+    val session = remember { ScanSession() }
     var scanned by remember { mutableLongStateOf(0L) }
     val latestDetected by rememberUpdatedState(onBarcodeDetected)
     val latestDismiss by rememberUpdatedState(onDismiss)
 
-    fun deliver(code: String, fromCamera: Boolean) {
-        val now = SystemClock.elapsedRealtime()
-        if (gate.done) return
-        if (fromCamera && ((code == gate.lastCode && now - gate.lastAt < 1_500) || now - gate.lastAt < 600)) return
-        gate.lastCode = code
-        gate.lastAt = now
+    // What the caller said about a scan made while this scanner is open; an answer from an earlier visit is not shown.
+    val openedAt = remember { SystemClock.elapsedRealtime() }
+    val answer = feedback?.takeIf { it.at >= openedAt }
+    LaunchedEffect(answer) {
+        if (answer?.ok == false) runCatching { tone?.startTone(ToneGenerator.TONE_PROP_NACK, 250) }
+    }
+
+    fun deliver(code: String) {
+        if (session.done) return
         runCatching { tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         scanned++
         if (continuous) {
             latestDetected(code)
         } else {
-            gate.done = true
+            session.done = true
             latestDetected(code)
             latestDismiss()
         }
+    }
+
+    /** One camera frame with codes in it: the aimed one becomes a scan when it is newly in view. */
+    fun onFrame(codes: List<SeenCode>, width: Int, height: Int) {
+        if (session.done) return
+        val aimed = ScanAim.pick(codes, width, height)
+        val code = session.gate.frame(codes.map { it.value }, aimed?.value, SystemClock.elapsedRealtime())
+        if (code != null) deliver(code)
+    }
+
+    /** A code typed by hand always counts; the camera then leaves its label alone while it stays in view. */
+    fun onTyped(code: String) {
+        if (session.done) return
+        session.gate.note(code, SystemClock.elapsedRealtime())
+        deliver(code)
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             if (hasCameraPermission) {
                 CameraPreview(
-                    onCode = { deliver(it, fromCamera = true) },
+                    onCodes = { codes, width, height -> onFrame(codes, width, height) },
                     torch = torch,
                     onTorchAvailable = { torchAvailable = it },
                     modifier = Modifier.fillMaxSize(),
@@ -220,19 +248,19 @@ fun BarcodeScannerDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (continuous && feedback != null) {
+                if (continuous && answer != null) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (feedback.ok) Color(0xFF0F7B3F) else Color(0xFF9A5B00),
+                        color = if (answer.ok) Color(0xFF0F7B3F) else Color(0xFF9A5B00),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                if (feedback.ok) Icons.Filled.CheckCircle else Icons.Outlined.WarningAmber, null,
+                                if (answer.ok) Icons.Filled.CheckCircle else Icons.Outlined.WarningAmber, null,
                                 tint = Color.White, modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(feedback.message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                            Text(answer.message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 } else {
@@ -249,13 +277,13 @@ fun BarcodeScannerDialog(
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(onDone = {
                                     if (typed.isNotEmpty()) {
-                                        deliver(typed, fromCamera = false)
+                                        onTyped(typed)
                                         typed = ""
                                     }
                                 }),
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(enabled = typed.isNotEmpty(), onClick = { deliver(typed, fromCamera = false); typed = "" }) { Text("Use") }
+                            TextButton(enabled = typed.isNotEmpty(), onClick = { onTyped(typed); typed = "" }) { Text("Use") }
                         }
                     }
                 }
@@ -291,6 +319,15 @@ fun BarcodeScannerDialog(
         }
     }
 }
+
+/** The kinds of code a shop's labels carry: the web till's camera asks for the same list (`RETAIL_BARCODE_FORMATS`). */
+private val RETAIL_CODES: BarcodeScannerOptions = BarcodeScannerOptions.Builder()
+    .setBarcodeFormats(
+        Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_UPC_E,
+        Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_CODE_93, Barcode.FORMAT_ITF,
+        Barcode.FORMAT_CODABAR, Barcode.FORMAT_QR_CODE, Barcode.FORMAT_DATA_MATRIX,
+    )
+    .build()
 
 @Composable
 private fun RoundIcon(onClick: () -> Unit, content: @Composable () -> Unit) {
@@ -332,20 +369,20 @@ private fun Viewfinder(modifier: Modifier) {
 
 @Composable
 private fun CameraPreview(
-    onCode: (String) -> Unit,
+    onCodes: (codes: List<SeenCode>, width: Int, height: Int) -> Unit,
     torch: Boolean,
     onTorchAvailable: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val latestOnCode by rememberUpdatedState(onCode)
+    val latestOnCodes by rememberUpdatedState(onCodes)
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     var camera by remember { mutableStateOf<Camera?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
-        val scanner = BarcodeScanning.getClient()
+        val scanner = BarcodeScanning.getClient(RETAIL_CODES)
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
         var disposed = false
@@ -365,8 +402,20 @@ private fun CameraPreview(
                     proxy.close()
                     return@setAnalyzer
                 }
-                scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
-                    .addOnSuccessListener { codes -> codes.firstNotNullOfOrNull { it.rawValue }?.let { latestOnCode(it) } }
+                val rotation = proxy.imageInfo.rotationDegrees
+                // The reader measures its boxes in the upright picture: a sensor on its side swaps width and height.
+                val sideways = rotation % 180 != 0
+                val width = if (sideways) proxy.height else proxy.width
+                val height = if (sideways) proxy.width else proxy.height
+                scanner.process(InputImage.fromMediaImage(media, rotation))
+                    .addOnSuccessListener { found ->
+                        val codes = found.mapNotNull { code ->
+                            val value = code.rawValue ?: return@mapNotNull null
+                            val box = code.boundingBox
+                            SeenCode(value, box?.exactCenterX(), box?.exactCenterY())
+                        }
+                        if (codes.isNotEmpty()) latestOnCodes(codes, width, height)
+                    }
                     .addOnCompleteListener { proxy.close() }
             }
             try {

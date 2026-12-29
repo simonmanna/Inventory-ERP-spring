@@ -44,8 +44,12 @@ setup ──► login ──► dashboard (app grid) ──► Point of Sale: PI
 
 ### Barcode scanning and quick add
 
-- Camera scanner: viewfinder, torch, beep + haptic, *Continuous* mode (stays open, same code ignored for 1.5 s,
-  shows "Added …" / "No product for …"), and *Type code* for damaged labels.
+- Camera scanner: viewfinder, torch, beep + haptic, *Continuous* mode (stays open, shows "Added …" /
+  "No product for …", with a second, lower tone for a code that was not found), and *Type code* for damaged labels.
+- A label is read once each time it is shown (`CameraScanGate`): held in view it is not sold again; for a second
+  piece of the same item take the phone away for a moment and show the label again, or change the quantity on the
+  sale. With several labels in the picture the one nearest the window is taken (`ScanAim`). The camera looks for
+  the kinds of code a shop uses (EAN, UPC, Code 128/39/93, ITF, Codabar, QR, Data Matrix), as the web till does.
 - A code resolves offline as product barcode/SKU → variant barcode/SKU → multipack barcode (`BarcodeLookup`).
 - An unknown code at the till offers **Add product** with the barcode pre-filled. The **New item** chip in the POS
   header opens the same quick-add form (needs `product:create` or `product:update`): retail creates a product
