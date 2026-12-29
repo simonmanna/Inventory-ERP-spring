@@ -120,7 +120,7 @@ public class PosController {
             @NotNull(message = STR) String operationKey,
             @NotNull(message = STR) String endpoint,
             @NotNull(message = OBJ) Map<String, Object> payload,
-            @OneOf({"discount", "price_change", "below_cost", "void", "manual_refund", "write_off"})
+            @OneOf({"discount", "price_change", "below_cost", "price_list", "void", "manual_refund", "write_off"})
             String overrideKind) {}
 
     private final PosSettingsService settings;

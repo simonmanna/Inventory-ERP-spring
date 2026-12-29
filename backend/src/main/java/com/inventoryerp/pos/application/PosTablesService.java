@@ -184,6 +184,9 @@ public class PosTablesService {
             data.put("taxId", p.taxId());
             data.put("taxInclusive", p.taxInclusive());
             data.put("lineNumber", p.lineNumber());
+            for (String k : TYPED_PRICE) {
+                data.put(k, inputs.get(i).line().get(k));
+            }
             data.put("kitchenStatus", lc == null || lc.get("kitchenStatus") == null ? "pending" : lc.get("kitchenStatus"));
             data.put("kitchenPrintCount", lc == null ? 0 : lc.get("kitchenPrintCount"));
             data.put("kitchenLastPrintedAt", lc == null ? null : lc.get("kitchenLastPrintedAt"));
@@ -726,8 +729,13 @@ public class PosTablesService {
         m.put("taxId", l.get("taxId"));
         m.put("discountPercent", num(l.get("discountPercent")));
         m.put("taxInclusive", l.get("taxInclusive"));
+        TYPED_PRICE.forEach(k -> m.put(k, l.get(k)));
         return m;
     }
+
+    /** The mark of a price somebody typed: the line keeps it on whatever order it goes to. */
+    private static final List<String> TYPED_PRICE = List.of("originalUnitPrice", "priceOverrideReason",
+            "priceOverrideBy");
 
     private static List<Map<String, Object>> modsOf(Map<String, Object> l) {
         List<Map<String, Object>> out = new ArrayList<>();

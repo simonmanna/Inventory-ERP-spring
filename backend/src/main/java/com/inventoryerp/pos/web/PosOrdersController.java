@@ -4,10 +4,12 @@ import com.inventoryerp.kernel.idempotency.Idempotent;
 import com.inventoryerp.kernel.idempotency.IdempotencyService;
 import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
-import com.inventoryerp.pos.application.PosInvoiceService;
+import com.inventoryerp.kernel.security.Throttle;
 import com.inventoryerp.pos.application.PosOrdersService;
+import com.inventoryerp.pos.application.PosService;
 import com.inventoryerp.pos.application.PosSql;
 import com.inventoryerp.pos.web.PosOrderDtos.AddOrderItemsRequest;
+import com.inventoryerp.pos.web.PosOrderDtos.ApproveSaleRequest;
 import com.inventoryerp.pos.web.PosOrderDtos.CancelOrderRequest;
 import com.inventoryerp.pos.web.PosOrderDtos.CreateOrderRequest;
 import com.inventoryerp.pos.web.PosOrderDtos.FireKitchenRequest;
@@ -40,15 +42,15 @@ import tools.jackson.databind.json.JsonMapper;
 public class PosOrdersController {
 
     private final PosOrdersService orders;
-    private final PosInvoiceService billing;
+    private final PosService sales;
     private final IdempotencyService idempotency;
     private final JsonMapper mapper;
 
-    public PosOrdersController(PosOrdersService orders, PosInvoiceService billing, IdempotencyService idempotency,
+    public PosOrdersController(PosOrdersService orders, PosService sales, IdempotencyService idempotency,
             JsonMapper mapper) {
         this.mapper = mapper;
         this.orders = orders;
-        this.billing = billing;
+        this.sales = sales;
         this.idempotency = idempotency;
     }
 
@@ -181,6 +183,15 @@ public class PosOrdersController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> generateInvoice(@PathVariable String id, @Valid @RequestBody GenerateInvoiceRequest dto) {
-        return billing.generatePosInvoice(id, PosDtos.data(dto), false);
+        return sales.billOrder(id, PosDtos.data(dto));
+    }
+
+    /** ADR-S113: a manager approves a sale with a chosen price list; the approval stays with the parked sale. */
+    @PostMapping("/{id}/approval")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Throttle(limit = 10, ttlMs = 60_000)
+    @RequirePermissions(Permissions.POS__CHECKOUT)
+    public Map<String, Object> approve(@PathVariable String id, @Valid @RequestBody ApproveSaleRequest dto) {
+        return sales.approveSale(id, PosDtos.data(dto));
     }
 }

@@ -495,7 +495,9 @@ public class PosSplitService {
                 (String) l.get("note"), (Boolean) l.get("taxInclusive"), mods, (String) l.get("variantId"),
                 (String) l.get("variantName"), PosSql.strings(l.get("accompanimentNames")),
                 PosSql.strings(l.get("accompanimentOptionIds")), l.get("course") == null ? null : num(l.get("course")), false,
-                true);
+                true, new PosLines.Extras(null, null, l.get("originalUnitPrice") == null ? null
+                        : num(l.get("originalUnitPrice")), (String) l.get("priceOverrideReason"),
+                        (String) l.get("priceOverrideBy"))); // a price somebody typed stays one on the split bill
     }
 
     private List<Map<String, Object>> resolvedBillLines(Map<String, Object> bill, List<Map<String, Object>> items,

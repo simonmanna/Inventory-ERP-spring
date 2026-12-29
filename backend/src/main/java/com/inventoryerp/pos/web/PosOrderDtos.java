@@ -140,6 +140,17 @@ final class PosOrderDtos {
             String branchId,
             @Pattern(regexp = ISO_DATE, message = DATE_MSG) String occurredAt) {}
 
+    /**
+     * ADR-S113: a manager approves a saved sale with a chosen price list as it stands. Without {@code managerId} the
+     * user signed in at the till does. {@code expectedVersion}: the sale the manager saw.
+     */
+    public record ApproveSaleRequest(
+            String managerId,
+            String pin,
+            @NotNull(message = ARR) List<@OneOf({"price_list", "price_change", "discount", "below_cost"}) String> kinds,
+            String reason,
+            @NotNull(message = NUM) Double expectedVersion) {}
+
     /** {@code QuoteOrderDto extends GenerateInvoiceDto}. */
     public record QuoteOrderRequest(
             String cashSessionId,

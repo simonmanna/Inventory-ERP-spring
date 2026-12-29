@@ -150,6 +150,83 @@ public class PricingPolicy {
                 hasDiscount);
     }
 
+    private PosPriceLists tillLists;
+
+    /** ADR-S113: which price lists a customer has anyway (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTillLists(PosPriceLists tillLists) {
+        this.tillLists = tillLists;
+    }
+
+    /** {@link #assertAuthority(List, Map)} for a sale that is about to be billed: also the price list chosen for it. */
+    public double assertAuthority(List<Map<String, Object>> lines, Map<String, Object> input,
+            PosSaleApprovals.Sale sale) {
+        assertPriceList(sale, input);
+        return assertAuthority(lines, input);
+    }
+
+    /** Input key: the user who approved the price list chosen for the sale (set by {@link #assertPriceList}). */
+    public static final String PRICE_LIST_BY = "_priceListBy";
+
+    /**
+     * ADR-S113: a price list chosen by hand that the bill's customer does not have anyway needs the
+     * {@code pos:price_override} right, else a manager's approval for {@code price_list}: the one named with the
+     * payment, or the one kept with the order for exactly this sale. An offline replay is never refused: the sale is
+     * kept, and flagged ({@link PosPriceLists#OFFLINE_LIST_FLAG}) when the server checked no approval of it.
+     */
+    void assertPriceList(PosSaleApprovals.Sale sale, Map<String, Object> input) {
+        input.remove(PRICE_LIST_BY);
+        if (sale.pricelistId() == null || !tillLists.needsApproval(sale.pricelistId(), sale.partnerId())) {
+            return;
+        }
+        String approver = approver(input, PosSaleApprovals.PRICE_LIST);
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            try {
+                if (approver == null) {
+                    input.putIfAbsent(PosPriceLists.OFFLINE_LIST_FLAG, "price list without manager approval");
+                    return;
+                }
+                verifySaleApproval(input, PosSaleApprovals.PRICE_LIST);
+            } catch (RuntimeException e) {
+                input.putIfAbsent(PosPriceLists.OFFLINE_LIST_FLAG, "price list approval not verified");
+                return;
+            }
+        } else if (!kept(input, approver, PosSaleApprovals.PRICE_LIST)) {
+            // One approved before the payment stays approved by that manager, whoever takes the money.
+            if (TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__PRICE_OVERRIDE)) {
+                approver = TenantContext.userId();
+            } else if (approver == null) {
+                throw ApiException.forbidden("This price list requires manager approval and PIN");
+            } else {
+                verifySaleApproval(input, PosSaleApprovals.PRICE_LIST);
+            }
+        }
+        input.put(PRICE_LIST_BY, approver);
+    }
+
+    /**
+     * Who approves {@code kind} on this sale: the manager the request names, else the one whose approval is kept with
+     * the order and covers it ({@link PosSaleApprovals}); null when nobody does.
+     */
+    static String approver(Map<String, Object> input, String kind) {
+        String named = PosSql.str(input, "overrideById");
+        PosSaleApprovals.Kept kept = PosSaleApprovals.kept(input);
+        return PosSql.truthy(named) ? named : kept != null && kept.covers(kind) ? kept.approvedById() : null;
+    }
+
+    /** Verifies the approval of {@code kind} by its {@link #approver}, unless it is one kept with the order. */
+    void verifySaleApproval(Map<String, Object> input, String kind) {
+        String managerId = approver(input, kind);
+        if (!kept(input, managerId, kind)) { // a kept one was checked when this payment read it
+            verifySaleApproval(managerId, PosSql.str(input, "overridePin"), kind);
+        }
+    }
+
+    private static boolean kept(Map<String, Object> input, String managerId, String kind) {
+        PosSaleApprovals.Kept kept = PosSaleApprovals.kept(input);
+        return kept != null && kept.approvedById().equals(managerId) && kept.covers(kind);
+    }
+
     /** Input key set when an offline replay kept a discount it could not authorise (value: why). */
     public static final String OFFLINE_DISCOUNT_FLAG = "_offlineDiscountUnapproved";
 
@@ -165,12 +242,11 @@ public class PricingPolicy {
             // without a reason or a verifiable manager approval is kept and flagged for review, never dead-lettered.
             String problem = v.requiresReason() ? "no reason" : null;
             if (problem == null && v.requiresApproval()) {
-                String overrideById = PosSql.str(input, "overrideById");
-                if (overrideById == null || overrideById.isEmpty()) {
+                if (approver(input, "discount") == null) {
                     problem = "no manager approval";
                 } else {
                     try {
-                        verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
+                        verifySaleApproval(input, "discount");
                     } catch (RuntimeException e) {
                         problem = "manager approval not verified";
                     }
@@ -190,11 +266,10 @@ public class PricingPolicy {
             throw ApiException.badRequest("A discount reason is required");
         }
         if (v.requiresApproval()) {
-            String overrideById = PosSql.str(input, "overrideById");
-            if (overrideById == null || overrideById.isEmpty()) {
+            if (approver(input, "discount") == null) {
                 throw ApiException.forbidden("This discount requires manager approval and PIN");
             }
-            verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "discount");
+            verifySaleApproval(input, "discount");
         }
         return v.maxDiscountPercent();
     }
@@ -264,14 +339,14 @@ public class PricingPolicy {
             }
             return;
         }
-        String overrideById = PosSql.str(input, "overrideById");
+        String approver = approver(input, "price_change");
         if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
             String problem = null;
-            if (overrideById == null || overrideById.isEmpty()) {
+            if (approver == null) {
                 problem = "price change without manager approval";
             } else {
                 try {
-                    verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "price_change");
+                    verifySaleApproval(input, "price_change");
                 } catch (RuntimeException e) {
                     problem = "price change approval not verified";
                 }
@@ -285,23 +360,23 @@ public class PricingPolicy {
                     }
                     input.put(OFFLINE_DISCOUNT_FLAG, problem);
                 } else {
-                    input.put(PRICE_OVERRIDE_BY, overrideById);
+                    input.put(PRICE_OVERRIDE_BY, approver);
                 }
             }
             return;
         }
-        if (overrideById == null || overrideById.isEmpty()) {
+        if (approver == null) {
             throw ApiException.forbidden("This price change requires manager approval and PIN");
         }
-        verifySaleApproval(overrideById, PosSql.str(input, "overridePin"), "price_change");
+        verifySaleApproval(input, "price_change");
         if (input != null) {
-            input.put(PRICE_OVERRIDE_BY, overrideById);
+            input.put(PRICE_OVERRIDE_BY, approver);
         }
     }
 
-    /** What a manager can approve on one sale: a discount, a changed price, selling below cost. */
+    /** What a manager can approve on one sale: a discount, a changed price, selling below cost, a chosen price list. */
     private static final java.util.Set<String> SALE_KINDS = java.util.Set.of("discount", "price_change",
-            PosBelowCost.APPROVAL);
+            PosBelowCost.APPROVAL, PosSaleApprovals.PRICE_LIST);
 
     /**
      * Verifies a manager's approval of {@code kind} on a sale. A sale carries one transaction-bound approval for all
@@ -322,7 +397,8 @@ public class PricingPolicy {
     /** A sale that names an approver must carry a real approval of it, whatever it was given for. */
     void verifyNamedApprover(Map<String, Object> input) {
         String managerId = PosSql.str(input, "overrideById");
-        if (!PosSql.truthy(managerId)) {
+        PosSaleApprovals.Kept kept = PosSaleApprovals.kept(input);
+        if (!PosSql.truthy(managerId) || kept != null && kept.approvedById().equals(managerId)) {
             return;
         }
         com.inventoryerp.kernel.idempotency.BusinessOutcome.Operation op =

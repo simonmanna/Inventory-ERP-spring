@@ -123,15 +123,27 @@ public class PosPriceLists {
         }
     }
 
+    /**
+     * Whether a manager has to approve {@code chosen} for this customer: every list but those their sales have anyway
+     * (their own, the one of their category, the default one), whatever it is called.
+     */
+    boolean needsApproval(String chosen, String partnerId) {
+        return chosen != null && !automaticLists(partnerId).contains(chosen);
+    }
+
     /** The list that prices a sale to this customer when nobody chooses one, or null. */
     private String automatic(String partnerId) {
-        PricingEngine e = engine.getIfAvailable();
-        List<String> lists = e == null ? List.of() : e.automaticLists(namedCustomer(partnerId), BusinessZone.today());
+        List<String> lists = automaticLists(partnerId);
         return lists.isEmpty() ? null : lists.getFirst();
     }
 
+    private List<String> automaticLists(String partnerId) {
+        PricingEngine e = engine.getIfAvailable();
+        return e == null ? List.of() : e.automaticLists(namedCustomer(partnerId), BusinessZone.today());
+    }
+
     /** The customer whose own lists count: not the walk-in customer, who is nobody in particular, nor a deleted one. */
-    private String namedCustomer(String partnerId) {
+    String namedCustomer(String partnerId) {
         return partnerId == null ? null : jdbc.sql("SELECT id FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ?"
                 + " AND \"deletedAt\" IS NULL AND code IS DISTINCT FROM 'WALKIN'").params(partnerId, org())
                 .query(String.class).optional().orElse(null);
@@ -140,13 +152,16 @@ public class PosPriceLists {
     // ------------------------------------------------------------------ what a till shows
 
     /**
-     * For the quote of a cart: the list it is priced with, whether that one was chosen, and the one the sale would have
-     * without a choice. A till sends no list when the cashier picks that last one.
+     * For the quote of a cart: the list it is priced with, whether that one was chosen and needs a manager for this
+     * customer, and the one the sale would have without a choice. A till sends no list when the cashier picks that last
+     * one.
      */
     Map<String, Object> view(String chosen, String partnerId) {
-        String automatic = automatic(partnerId);
+        List<String> own = automaticLists(partnerId);
+        String automatic = own.isEmpty() ? null : own.getFirst();
         String id = chosen != null ? chosen : automatic;
-        return Obj.of("id", id, "name", name(id), "chosen", chosen != null, "automaticId", automatic);
+        return Obj.of("id", id, "name", name(id), "chosen", chosen != null, "needsApproval",
+                chosen != null && !own.contains(chosen), "automaticId", automatic);
     }
 
     /** {@code GET /pos/customers/:partnerId/price-list}: the list of this customer's sales when nobody chooses one. */

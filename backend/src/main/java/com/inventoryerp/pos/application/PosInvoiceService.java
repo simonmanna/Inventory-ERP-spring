@@ -231,6 +231,14 @@ public class PosInvoiceService {
         this.tillLists = tillLists;
     }
 
+    private PosSaleApprovals approvals;
+
+    /** ADR-S113: who approved a chosen price list (setter, as above). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setApprovals(PosSaleApprovals approvals) {
+        this.approvals = approvals;
+    }
+
     private com.inventoryerp.kernel.approvals.SegregationOfDutiesService sod;
 
     /** Accounting Wave D6 (setter, as above): the {@code pos_write_off} pair. */
@@ -501,7 +509,7 @@ public class PosInvoiceService {
         BigDecimal expected = dec(expectedTotal);
         BigDecimal eps = new BigDecimal("0.000001");
         if (due.subtract(expected).abs().compareTo(eps) > 0 && plain.subtract(expected).abs().compareTo(eps) > 0) {
-            throw ApiException.badRequest("The price has changed. Review the refreshed quote before taking payment.");
+            throw ApiException.badRequest(PosOrdersService.PRICE_CHANGED);
         }
     }
 
@@ -644,6 +652,9 @@ public class PosInvoiceService {
         return generateInvoice(orderId, dto, external, true);
     }
 
+    /** In the request of a settle for another customer than the sale was saved for: the list that made its prices. */
+    static final String PRICED_ON = "_pricedOn";
+
     /** In the request of a settle that read the order as not billed yet: it means to write the bill itself. */
     static final String NOT_BILLED_YET = "notBilledYet";
 
@@ -659,7 +670,7 @@ public class PosInvoiceService {
 
     private Map<String, Object> generateInvoice(String orderId, Map<String, Object> dtoIn, boolean external,
             boolean posSale) {
-        Map<String, Object> dto = dtoIn == null ? Map.of() : dtoIn;
+        Map<String, Object> dto = new LinkedHashMap<>(dtoIn == null ? Map.of() : dtoIn);
         String orgId = org();
         Map<String, Object> order = db.first(Order.class, "id = ? AND \"organizationId\" = ?", orderId, orgId);
         if (order == null) {
@@ -731,12 +742,16 @@ public class PosInvoiceService {
             }
             fullLineInputs.add(l);
         }
+        // ADR-S113: whatever route bills it, a sale with a chosen price list needs its approval
+        PosSaleApprovals.Sale sale = approvals.sale(order, (String) order.get("partnerId"), items, dto);
+        approvals.attach(dto, sale, orderId);
+        String discountApprover = PricingPolicy.approver(dto, "discount");
         Map<String, Object> discountInput = new LinkedHashMap<>(dto);
         discountInput.put("transactionDiscountType", txDiscType);
         discountInput.put("transactionDiscountAmount", "fixed_amount".equals(txDiscType) ? txDiscValue : 0);
         discountInput.put("transactionDiscountPercent", "percentage".equals(txDiscType) ? txDiscValue : 0);
         discountInput.put("discountReason", discountReason);
-        pricing.assertAuthority(fullLineInputs, discountInput);
+        pricing.assertAuthority(fullLineInputs, discountInput, sale);
         stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
         List<Map<String, Object>> lineInputs = PricingPolicy.discountedLines(fullLineInputs, discountInput);
         // R-series: whatever route a till sale takes, a line below cost is approved and reasoned here, and recorded with
@@ -746,8 +761,8 @@ public class PosInvoiceService {
                         order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
                                 : (String) dto.get("cashSessionId"), dto);
         // ADR-S113: for the reports, which list this sale was priced with, chosen by hand or not
-        String pricelistId = posSale ? tillLists.inForce((String) order.get("pricelistId"),
-                (String) order.get("partnerId")) : null;
+        String pricelistId = !posSale ? null : dto.containsKey(PRICED_ON) ? (String) dto.get(PRICED_ON)
+                : tillLists.inForce((String) order.get("pricelistId"), (String) order.get("partnerId"));
         // R-series (audit P2-21): the number's year is the organisation's local year (Kampala: 1 Jan 00:00–03:00 was
         // numbered with the previous year in UTC).
         int year = localYear(orgId);
@@ -827,8 +842,8 @@ public class PosInvoiceService {
                     "issueDate", issueDate, "businessDate", businessDate.atOffset(ZoneOffset.UTC).toLocalDate(),
                     "subtotal", totals.subtotal(), "discountTotal", totals.discountTotal(), "discountType", txDiscType,
                     "discountValue", PosSql.decOf(txDiscValue), "discountSource", "manual", "discountReason", discountReason,
-                    "discountAppliedBy", user(), "discountApprovedBy", dto.get("overrideById"),
-                    "discountApprovedAt", dto.get("overrideById") != null ? PosDb.raw(NOW) : null,
+                    "discountAppliedBy", user(), "discountApprovedBy", discountApprover,
+                    "discountApprovedAt", discountApprover != null ? PosDb.raw(NOW) : null,
                     "taxAmount", totals.taxAmount(), "totalAmount", totals.total(), "amountResidual", totals.total(),
                     "status", "draft", "settlementStatus", "unsettled", "paymentMode", dto.get("paymentMode"),
                     "paymentTermId", dto.get("paymentTermId") != null ? dto.get("paymentTermId") : order.get("paymentTermId"),
@@ -838,6 +853,7 @@ public class PosInvoiceService {
                 flagClosedPeriod("pos.invoice", inv, occurredAt, issueDate);
             }
             belowCost.record(below, invId, invoiceNumber, orderId, cashSessionId);
+            approvals.record(sale, orderId, discountInput);
             for (int i = 0; i < totals.prepared().size(); i++) {
                 PreparedLine p = totals.prepared().get(i);
                 boolean roundingLine = rounded.hasLine() && i == totals.prepared().size() - 1;

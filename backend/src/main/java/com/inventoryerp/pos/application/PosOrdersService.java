@@ -61,6 +61,7 @@ public class PosOrdersService {
     private static final Logger log = LoggerFactory.getLogger(PosOrdersService.class);
     /** Tolerance of a void quantity against the line (was {@code 0.000001} on doubles). */
     private static final BigDecimal QTY_EPSILON = new BigDecimal("0.000001");
+    private static final BigDecimal PRICE_EPSILON = new BigDecimal("0.000001");
 
     private final PosDb db;
     private final JdbcClient jdbc;
@@ -255,6 +256,59 @@ public class PosOrdersService {
                 || !Objects.equals(basis.pricelistId(), locked.get("pricelistId"))) {
             throw ApiException.conflict("Order was modified by someone else. Reload and retry.");
         }
+    }
+
+    /**
+     * ADR-S113: before a saved order is billed to {@code partnerId}, its prices are checked against today's. With a
+     * chosen price list they must be the same, and the list must still be one for this till. Without one, only an order
+     * priced for another customer is checked: nobody gets the prices of somebody else's list. An order that costs this
+     * customer no less than it should is billed as it was saved, as always.
+     */
+    void assertPricesStand(Map<String, Object> order, List<Map<String, Object>> items, String partnerId) {
+        boolean chosen = order.get("pricelistId") != null;
+        if (!chosen) {
+            if (Objects.equals(partnerId, order.get("partnerId")) || !tillLists.active()
+                    || tillLists.namedCustomer((String) order.get("partnerId")) == null) {
+                return;
+            }
+        }
+        String list = tillLists.chosen(order.get("pricelistId"), (String) order.get("cashSessionId"),
+                (String) order.get("branchId"));
+        List<Resolved> saved = new ArrayList<>();
+        List<Map<String, Object>> cart = new ArrayList<>();
+        for (Map<String, Object> it : items) {
+            if (Boolean.TRUE.equals(it.get("cancelled"))) {
+                continue;
+            }
+            saved.add(PosLines.itemToResolved(it));
+            Map<String, Object> line = new LinkedHashMap<>(it);
+            if (it.get("originalUnitPrice") != null || it.get("priceOverrideReason") != null) {
+                line.put("overridePrice", typedPrice(it));
+            }
+            cart.add(line);
+        }
+        List<PreparedLine> was = beforeDiscounts(saved);
+        List<PreparedLine> now = beforeDiscounts(resolveLines(cart, partnerId, list));
+        for (int i = 0; i < was.size(); i++) {
+            BigDecimal more = now.get(i).total().subtract(was.get(i).total());
+            if ((chosen ? more.abs() : more).compareTo(PRICE_EPSILON) > 0) {
+                throw ApiException.badRequest(PRICE_CHANGED);
+            }
+        }
+    }
+
+    /** The refusal of a payment for prices that are not today's; the till shows the new ones and asks again. */
+    static final String PRICE_CHANGED = "The price has changed. Review the refreshed quote before taking payment.";
+
+    /** What lines come to with their tax, without their discounts. */
+    private List<PreparedLine> beforeDiscounts(List<Resolved> lines) {
+        List<Map<String, Object>> inputs = preparedInputs(lines);
+        inputs.forEach(l -> {
+            l.put("discountPercent", 0);
+            l.put("discountType", null);
+            l.put("discountAmount", null);
+        });
+        return prepare(inputs).prepared();
     }
 
     static List<Map<String, Object>> pricingLines(List<Resolved> resolved) {
