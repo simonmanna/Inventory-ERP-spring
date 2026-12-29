@@ -147,10 +147,10 @@ class PosSmallestMarginIT extends PosPriceListSupport {
                     .isEqualTo(percent == 2 ? "" : "[0]");
         }
 
+        // prices with the tax in them
         String vat = ok(201, "POST", "/taxes", Map.of("name", "Margin VAT " + sfx, "code", "PLM" + sfx, "rate", 18,
-                "type", "vat", "vatCategory", "standard")).get("id").asString();
+                "type", "vat", "vatCategory", "standard", "isInclusive", true)).get("id").asString();
         String gin = product("Gin", 9440, "7000.25", Map.of("taxId", vat));
-        jdbc.sql("UPDATE \"Product\" SET \"taxInclusive\" = true WHERE id = ?").param(gin).update();
         margin(Map.of("productId", gin, "minMarginPercent", 10));
         assertThat(under(null, line(gin, 1))).as("8,000 without its tax").isEmpty();
         assertThat(under(null, typed(line(gin, 1), 9100))).as("7,712 without its tax").isEqualTo("[0]");
@@ -200,7 +200,6 @@ class PosSmallestMarginIT extends PosPriceListSupport {
         ask(false, true);
         String branch = jdbc.sql("SELECT id FROM \"Branch\" WHERE \"organizationId\" = ? ORDER BY code LIMIT 1")
                 .param(demoOrg).query(String.class).single();
-        jdbc.sql("UPDATE \"CashSession\" SET \"branchId\" = NULL WHERE id = ?").param(till).update();
         margin(Map.of("productId", beer, "minMarginPercent", 90, "validTo", "2020-12-31"));
         margin(Map.of("productId", beer, "minMarginPercent", 90, "branchId", branch));
         assertThat(under(null, line(beer, 1))).isEmpty();
@@ -211,10 +210,9 @@ class PosSmallestMarginIT extends PosPriceListSupport {
         assertThat(under(builder, line(beer, 1))).isEqualTo("[0]");
         assertThat(under(null, line(beer, 1))).as("somebody else").isEmpty();
         assertThat(under(builder, typed(line(wine, 1), 7800))).as("the product's own 10 %").isEmpty();
-        // the till is in that branch
-        jdbc.sql("UPDATE \"CashSession\" SET \"branchId\" = ? WHERE id = ?").params(branch, till).update();
-        assertThat(under(null, line(beer, 1))).isEqualTo("[0]");
-        jdbc.sql("UPDATE \"CashSession\" SET \"branchId\" = NULL WHERE id = ?").param(till).update();
+        JsonNode there = ok(201, "POST", "/pos/orders/quote", with(cart(null, null, List.of(line(beer, 1))),
+                "cashSessionId", shiftIn(branch)));
+        assertThat(named(there, "belowMarginLines")).as("at a till of that branch").isEqualTo("[0]");
     }
 
     @Test

@@ -54,13 +54,8 @@ class PosPriceListIT extends PosPriceListSupport {
         assertThat(price(government, null, line(made, 1))).as("cost 2,000 and half of it").isEqualByComparingTo("3000");
 
         // a till of that branch may use the branch's list
-        String register = ok(201, "POST", "/cash-registers", Map.of("code", "PLB-" + sfx, "name", "Branch till",
-                "branchId", branch)).get("id").asString();
-        registers.add(register);
-        String shift = done(keyed("/cash-sessions/open", Map.of("cashRegisterId", register, "openingFloat", 0)))
-                .get("id").asString();
         List<String> there = new ArrayList<>();
-        ok(200, "GET", "/pos/catalog/price-lists?cashSessionId=" + shift, null)
+        ok(200, "GET", "/pos/catalog/price-lists?cashSessionId=" + shiftIn(branch), null)
                 .forEach(l -> there.add(l.get("id").asString()));
         assertThat(there).contains(elsewhere, shelf, government).doesNotContain(foreign, expired);
         refused(as("POST", "/pos/orders/quote", cart(elsewhere, null, List.of(line(good, 1)))), 400, NOT_HERE);

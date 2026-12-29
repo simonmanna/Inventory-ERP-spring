@@ -318,9 +318,11 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         done(by(cashier, settle(plain), pay(10000)));
     }
 
+    /** Another price for this product, which has one rule on the list. */
     void setPrice(String product, int price) {
-        assertThat(jdbc.sql("UPDATE \"PricelistItem\" SET value = ? WHERE \"pricelistId\" = ? AND \"productId\" = ?")
-                .params(price, government, product).update()).isEqualTo(1);
+        String rule = jdbc.sql("SELECT id FROM \"PricelistItem\" WHERE \"pricelistId\" = ? AND \"productId\" = ?")
+                .params(government, product).query(String.class).single();
+        ok(200, "PUT", "/sales/pricelists/" + government + "/items/" + rule, Map.of("value", price));
     }
 
     @Test
@@ -363,7 +365,7 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
 
     @Test
     @DisplayName("each split bill of a table on a chosen list needs the approval; a price somebody typed stays one on"
-            + " the split bills and on a divided table, and needs its own")
+            + " the split bills and on the table it is moved to, and needs its own")
     void splitBills() {
         JsonNode onTheList = tab(government, line(good, 2));
         String bill = firstBill(onTheList);
@@ -377,16 +379,17 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         refused(by(cashier, typed, pay), 403, "This price change requires manager approval and PIN");
         done(by(cashier, typed, approvedBy(pay, manager, PIN)));
 
-        JsonNode divided = tab(null, typed(line(good, 2), 7000));
-        String item = divided.get("items").get(0).get("id").asString();
-        String table = divided.get("tableId").asString();
-        ok(201, "POST", "/pos/tables/" + table + "/split-bill", Map.of("sourceOrderId", divided.get("id").asString(),
-                "splits", List.of(Map.of("label", "A", "lines", List.of(Map.of("sourceItemId", item, "quantity", 1))),
-                        Map.of("label", "B", "lines", List.of(Map.of("sourceItemId", item, "quantity", 1))))));
-        assertThat(jdbc.sql("SELECT count(*) FROM \"OrderItem\" l JOIN \"Order\" o ON o.id = l.\"orderId\" WHERE"
-                + " o.\"tableId\" = ? AND o.id <> ? AND l.\"originalUnitPrice\" = 9900 AND l.\"unitPrice\" = 7000"
-                + " AND l.\"priceOverrideReason\" = 'Agreed'").params(table, divided.get("id").asString())
-                .query(Long.class).single()).isEqualTo(2);
+        JsonNode shared = tab(null, typed(line(good, 2), 7000));
+        String from = shared.get("tableId").asString();
+        String to = table();
+        ok(201, "POST", "/pos/tables/" + from + "/transfer-items/" + to, Map.of("items",
+                List.of(Map.of("lineId", shared.get("items").get(0).get("id").asString(), "quantity", 1))));
+        for (String table : List.of(from, to)) {
+            assertThat(jdbc.sql("SELECT count(*) FROM \"OrderItem\" l JOIN \"Order\" o ON o.id = l.\"orderId\" WHERE"
+                    + " o.\"tableId\" = ? AND l.quantity = 1 AND l.\"originalUnitPrice\" = 9900"
+                    + " AND l.\"unitPrice\" = 7000 AND l.\"priceOverrideReason\" = 'Agreed'").param(table)
+                    .query(Long.class).single()).isEqualTo(1);
+        }
     }
 
     /** Divides the table of an order in two; the route that takes the payment of the first half. */

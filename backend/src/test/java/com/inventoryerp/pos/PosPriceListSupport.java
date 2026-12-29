@@ -244,11 +244,15 @@ abstract class PosPriceListSupport extends ApiTestSupport {
                 "guestCount", 1)));
     }
 
+    /** A free table. */
+    String table() {
+        int n = 800_000 + (int) (Math.random() * 90_000);
+        return ok(201, "POST", "/pos/tables", Map.of("name", "List " + n, "number", n)).get("id").asString();
+    }
+
     /** An open table with this line, on a list when one is named; the order as it is saved. */
     JsonNode tab(String list, Map<String, Object> line) {
-        int n = 800_000 + (int) (Math.random() * 90_000);
-        String table = ok(201, "POST", "/pos/tables", Map.of("name", "List " + n, "number", n)).get("id").asString();
-        JsonNode tab = ok(201, "POST", "/pos/tabs/" + table + "/save", Map.of("cashSessionId", till, "lines",
+        JsonNode tab = ok(201, "POST", "/pos/tabs/" + table() + "/save", Map.of("cashSessionId", till, "lines",
                 List.of(line(good, 2)), "newRound", true));
         return done(save(tab, line, listNamed(list)));
     }
@@ -282,6 +286,15 @@ abstract class PosPriceListSupport extends ApiTestSupport {
         Map<String, Object> body = with(cart(list, customer, List.of(line)), "tenders",
                 List.of(Map.of("method", "cash", "amount", amount)));
         return done(keyed("/pos/checkout", with(body, "expectedTotal", amount))).get("invoiceId").asString();
+    }
+
+    /** The shift of one more till, one that belongs to this branch. */
+    String shiftIn(String branch) {
+        String register = ok(201, "POST", "/cash-registers", Map.of("code", "PLB-" + UUID.randomUUID().toString()
+                .substring(0, 8), "name", "Branch till", "branchId", branch)).get("id").asString();
+        registers.add(register);
+        return done(keyed("/cash-sessions/open", Map.of("cashRegisterId", register, "openingFloat", 0))).get("id")
+                .asString();
     }
 
     /** A till that can sell without a connection. */
