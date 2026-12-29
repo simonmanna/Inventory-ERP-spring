@@ -1,4 +1,4 @@
-import { usePaymentAccounts, usePosPaymentMethods, accountsForMethod, offersBank } from '@/features/pos/payment-accounts';
+import { usePaymentAccounts, usePosPaymentMethods, accountsForMethod, offersKind } from '@/features/pos/payment-accounts';
 import {
   earlierPaymentWaits, pendingEntityOperationKey, recoverEntitySaleOperation, unansweredEntityOperation,
 } from '@/features/pos/offline-queue';
@@ -86,10 +86,10 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
   /** The amount as the cashier typed it; null: the box shows what closes the bill. */
   const [typed, setTyped] = useState<string | null>(null);
   const [method, setMethod] = useState<Method>('cash');
-  // At the till of a shop that keeps no bank, "Bank" is not a way to pay; the office may have one all the same.
-  const { data: paymentMethods = [] } = usePosPaymentMethods();
+  // At the till only what the shop takes there; the office may receive money in other ways all the same.
+  const { data: paymentMethods } = usePosPaymentMethods();
   const banking = useTillBanking();
-  const ways = METHODS.filter((m) => m.value !== 'bank' || backOffice || offersBank(banking, paymentMethods));
+  const ways = METHODS.filter((m) => backOffice || offersKind(m.value, paymentMethods, banking));
   /** The currency of the cash; '' is the company's own. */
   const [cashCcy, setCashCcy] = useState('');
   const [reference, setReference] = useState('');
@@ -307,7 +307,7 @@ function CreditPaymentWindow({ target, onClose, onPaid, backOffice }: Props & { 
 
           <div className="space-y-2">
             <Label>{tx('Method')}</Label>
-            <div className={`grid gap-2 ${ways.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`}>
+            <div className={`grid gap-2 ${['grid-cols-1', 'grid-cols-2', 'grid-cols-3', 'grid-cols-4'][ways.length - 1]}`}>
               {ways.map((m) => (
                 <button
                   key={m.value}

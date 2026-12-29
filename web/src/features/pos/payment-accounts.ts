@@ -63,11 +63,14 @@ export const TENDER_KIND_COLOR: Record<string, string> = {
 };
 
 /**
- * Whether a till offers "Bank" as a way of paying: always, so that the window looks the same everywhere, except where the
- * tills keep no bank (POS Settings, `useTillBanking`) and no bank method was set up after all.
+ * Whether a till offers a way of paying: cash always, any other only with an active payment method behind it, because
+ * without one it cannot take money. While the methods are not known (still being read, or no answer) every way is
+ * offered and the window explains what is missing; "Bank" not even then where the tills keep no bank (`useTillBanking`).
  */
-export function offersBank(banking: boolean | undefined, methods: Array<Pick<PosPaymentMethod, 'kind' | 'isActive'>>): boolean {
-  return banking !== false || methods.some((m) => m.isActive && m.kind === 'bank');
+export function offersKind(kind: string, methods: Array<Pick<PosPaymentMethod, 'kind' | 'isActive'>> | undefined, banking?: boolean): boolean {
+  if (kind === 'cash') return true;
+  if (!methods) return kind !== 'bank' || banking !== false;
+  return methods.some((m) => m.isActive && m.kind === kind);
 }
 
 /** Group active methods by kind, preserving the server's ordering within a kind. */
