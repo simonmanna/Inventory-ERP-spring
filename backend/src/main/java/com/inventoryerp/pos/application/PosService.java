@@ -873,7 +873,7 @@ public class PosService {
             String customer = PosSql.truthy(input.get("partnerId")) ? (String) input.get("partnerId")
                     : (String) order.get("partnerId");
             if (!fireAfterInvoice && !com.inventoryerp.kernel.common.OfflineReplay.active()) {
-                orders.assertPricesStand(order, priced, customer);
+                orders.assertPricesStand(order, priced, customer, input.get("cashSessionId"));
             }
             PosSaleApprovals.Sale sale = approvals.sale(order, customer, priced, input);
             approvals.attach(input, sale, orderId, fireAfterInvoice ? PosSql.str(input, "replacesOrderId") : null);
@@ -883,7 +883,8 @@ public class PosService {
         pricing.verifyNamedApprover(input);
         Map<String, Object> bill = invoiceDto(input);
         Object partnerId = input.get("partnerId");
-        if (PosSql.truthy(partnerId) && !partnerId.equals(order.get("partnerId"))) {
+        boolean otherCustomer = PosSql.truthy(partnerId) && !partnerId.equals(order.get("partnerId"));
+        if (otherCustomer) {
             // Post-parity: the customer attached at settle must belong to this organization (Nest wrote any id).
             if (jdbc.sql("SELECT count(*) FROM \"Partner\" WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")
                     .params(partnerId, orgId).query(Long.class).single() == 0) {
@@ -892,7 +893,6 @@ public class PosService {
             // ADR-S113: the prices stay those of the list the sale was saved with, whatever list this customer has
             bill.put(PosInvoiceService.PRICED_ON, tillLists.inForce((String) order.get("pricelistId"),
                     (String) order.get("partnerId")));
-            db.update(Order.class, Obj.of("partnerId", partnerId), "id = ? AND \"organizationId\" = ?", orderId, orgId);
             order.put("partnerId", partnerId);
         }
         boolean isCredit = "credit".equals(input.get("settleMode"));
@@ -902,6 +902,13 @@ public class PosService {
         }
         if (order.get("invoiceId") == null) {
             billing.preflightOrderPayment(order, input);
+        }
+        // Written once the payment is good, on the order whose prices were judged for this customer: one that somebody
+        // saved again in the meantime has lines nobody judged.
+        if (otherCustomer && db.updateMany(Order.class, Obj.of("partnerId", partnerId),
+                "id = ? AND \"organizationId\" = ? AND version = ?", orderId, orgId,
+                PosSql.intOf(order.get("version"))) == 0) {
+            throw ApiException.badRequest("The saved order changed. Review it before paying.");
         }
         bill.put(PosInvoiceService.NOT_BILLED_YET, order.get("invoiceId") == null);
         Map<String, Object> invoice;
@@ -1017,7 +1024,8 @@ public class PosService {
     public Map<String, Object> billOrder(String orderId, Map<String, Object> input) {
         Map<String, Object> order = orders.getOrder(orderId);
         if (order.get("pricelistId") != null && order.get("invoiceId") == null) {
-            orders.assertPricesStand(order, PosOrdersService.maps(order.get("items")), (String) order.get("partnerId"));
+            orders.assertPricesStand(order, PosOrdersService.maps(order.get("items")), (String) order.get("partnerId"),
+                    input.get("cashSessionId"));
         }
         return billing.generatePosInvoice(orderId, input, false);
     }

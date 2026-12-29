@@ -1,7 +1,7 @@
 import { PendingSaleRecovery } from './PendingSaleRecovery';
 import DeviceSyncBadge from './DeviceSyncBadge';
 import { useSaleQuote, type QuotePriceList, type SaleQuote } from '@/features/pos/use-sale-quote';
-import { cartLinePayload, cartSignature, draftPricing, draftRestore, serverLineToCart } from '@/features/pos/cart-payload';
+import { approvalKey, cartLinePayload, cartSignature, draftPricing, draftRestore, orderIsCart, serverLineToCart } from '@/features/pos/cart-payload';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useNavigate } from 'react-router';
@@ -83,7 +83,7 @@ import {
   lowPriceTitle, namedIn, reasonMissing, tillApprovalFor, type ApprovalKind, type SaleApproval,
 } from '@/features/pos/sale-approval';
 import {
-  canPriceOn, chosenList, listChoices, listForNextCustomer, listInForce, listNeedsManager, listPricer, listRefused, listsOfAnybody,
+  canPriceOn, chosenList, listChoices, listForNextCustomer, listInForce, listNeedsManager, listPricer, listRefused, listsOfSale,
   type TillPriceList,
 } from '@/features/pos/till-price-lists';
 import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
@@ -442,11 +442,15 @@ const RetailTerminal: React.FC = () => {
 
   /* ============== Price list of the sale (ADR-S113) ============== */
   const setPricelist = useCartStore((s) => s.setPricelist);
-  const { data: offeredLists, refetch: refetchLists } = useTillPriceLists(session?.id, caps.pricelists, session?.cashRegister?.branchId);
+  const { data: offeredLists, refetch: refetchLists } = useTillPriceLists(session?.id, caps.pricelists,
+    { registerId: session?.cashRegisterId, branchId: session?.cashRegister?.branchId });
   const tillLists = (caps.pricelists && offeredLists) || NO_LISTS;
   const { data: customerLists } = useCustomerPriceLists(customer?.id, tillLists.length > 0);
-  /** The lists the sale has without a choice. A customer just picked counts as nobody until the server has said theirs. */
-  const automatic = useMemo(() => (customer?.id ? customerLists : undefined) ?? listsOfAnybody(tillLists), [customer?.id, customerLists, tillLists]);
+  /** What the server's price of this very cart says about its list. */
+  const quotedList = saleQuote.data?.priceList;
+  /** The lists the sale has without a choice. */
+  const automatic = useMemo(() => listsOfSale(tillLists, customer?.id ? customerLists : undefined, quotedList),
+    [customer?.id, customerLists, tillLists, quotedList]);
   const listButtons = useMemo(() => listChoices(tillLists, automatic, chosenListId), [tillLists, automatic, chosenListId]);
   /**
    * What the sale is judged by on the way to payment: what the server says about this very cart, else what the till makes
@@ -455,7 +459,7 @@ const RetailTerminal: React.FC = () => {
   const judged = useRef<Pick<SaleQuote, 'authority' | 'baseLines'> & { priceList?: Pick<QuotePriceList, 'name' | 'needsApproval'> }>({});
   judged.current = {
     authority: cartQuote?.authority, baseLines: cartQuote?.baseLines,
-    priceList: saleQuote.data?.priceList ?? {
+    priceList: quotedList ?? {
       name: listButtons.find((l) => l.current)?.name ?? null, needsApproval: listNeedsManager(automatic, chosenListId),
     },
   };
@@ -480,20 +484,23 @@ const RetailTerminal: React.FC = () => {
   };
 
   // A list was chosen, and then a customer was picked who has it anyway: nothing is chosen any more.
-  const listsKnown = !customer?.id || !!customerLists;
+  const listsKnown = !customer?.id || !!customerLists || !!quotedList;
   useEffect(() => {
     if (listsKnown && chosenListId != null && chosenListId === automatic.id && !useCartStore.getState().operationPending) setPricelist(null);
   }, [listsKnown, chosenListId, automatic, setPricelist]);
 
-  // The office took the list back since (also while this sale was parked): the sale goes on at the normal prices.
+  /** The office took the list back since (also while this sale was parked): the sale goes on at the normal prices. */
+  const giveUpList = useCallback(() => {
+    setPricelist(null);
+    void refetchLists();
+    toast.warning(tx('The price list of this sale is not offered at this till any more. The sale has its normal prices again: check the total.'), { duration: 8000 });
+  }, [setPricelist, refetchLists]);
   const quoteError: any = saleQuote.error;
   useEffect(() => {
     if (!quoteError || chosenListId == null || useCartStore.getState().operationPending
       || !listRefused(quoteError.response?.status, apiErrorMessage(quoteError, ''))) return;
-    setPricelist(null);
-    void refetchLists();
-    toast.warning(tx('The price list of this sale is not offered at this till any more. The sale has its normal prices again: check the total.'), { duration: 8000 });
-  }, [quoteError, chosenListId, setPricelist, refetchLists]);
+    giveUpList();
+  }, [quoteError, chosenListId, giveUpList]);
 
   /** What a product costs on the list of the sale; null on the default list, whose prices the tiles show as ever. */
   const listId = listInForce(automatic, chosenListId);
@@ -572,28 +579,31 @@ const RetailTerminal: React.FC = () => {
   // settle via checkout, so a sale is never blocked.
   /** Cart signature the server refused to open an order for: not resent until the cart changes (no retry loop). */
   const refusedCreate = useRef<string | null>(null);
+  /** The first cart sent for the sale (`key`): when that answer was lost, the next request gets the order made of it. */
+  const firstCreate = useRef({ key: '', signature: '' });
   useEffect(() => {
     // Offline: no order is opened — the cart sells through the offline-capable checkout instead.
     if (locked || lines.length === 0 || orderId || pendingOrderCreate.current || serverUnreachable()) return;
-    const creatingSignature = orderSig(useCartStore.getState().lines);
+    const sent = useCartStore.getState();
+    const creatingSignature = orderSig(sent.lines);
     if (refusedCreate.current === creatingSignature) return;
+    if (firstCreate.current.key !== sent.idempotencyKey) firstCreate.current = { key: sent.idempotencyKey, signature: creatingSignature };
     pendingOrderCreate.current = true;
     createInFlight.current = createOrderMut.mutateAsync({
       orderType: 'takeaway',
       partnerId: customer?.id,
       cashSessionId: session?.id,
       guestCount: 1,
-      lines: toOrderLines(useCartStore.getState().lines),
-    }).then((order) => {
+      lines: toOrderLines(sent.lines),
+    }).then((order: any) => {
       const st = useCartStore.getState();
-      if (!st.orderId && st.lines.length > 0) {
-        st.setOrderId((order as any).id);
-        st.setTabVersion((order as any).version);
-        // #113 review: a replayed create holds the lines first saved; baseline on them so the auto-save adds the rest.
-        const serverItems = (order as any)?.items;
-        orderSaveSig.current = Array.isArray(serverItems) && serverItems.length !== st.lines.length
-          ? orderSig(serverItems.map(serverLineToCart)) : creatingSignature;
-      }
+      // Another sale is on the screen by now (somebody else signed in): the order is not for its cart, and stays in Orders.
+      if (st.orderId || st.lines.length === 0 || st.idempotencyKey !== sent.idempotencyKey) return;
+      st.setOrderId(order.id);
+      st.setTabVersion(order.version);
+      // #113 review: a repeated request is answered with the order first made. Unless that is this cart for certain, the
+      // cart counts as not saved, and the auto-save writes it all: its lines, its customer and its price list.
+      orderSaveSig.current = firstCreate.current.signature === creatingSignature && orderIsCart(order, sent) ? creatingSignature : '';
     }).catch((e: any) => {
       // No answer = offline: the local cart still sells via checkout. A server refusal (e.g. a product that can't be
       // sold here) is said once and not retried until the cart changes.
@@ -729,7 +739,7 @@ const RetailTerminal: React.FC = () => {
   const approveParked = useCallback(() => {
     const st = useCartStore.getState();
     if (!st.orderId || st.tabVersion == null || !quoteRef.current.data?.priceList?.needsApproval
-      || !tillUserCan('pos:price_override') || st.approval?.key === orderSig(st.lines)) return;
+      || !tillUserCan('pos:price_override') || st.approval?.key === approvalKey(st)) return;
     const kinds: ApprovalKind[] = st.lines.some((l) => l.overridePrice != null) ? ['price_list', 'price_change'] : ['price_list'];
     void approveSale.mutateAsync({ orderId: st.orderId, expectedVersion: st.tabVersion, kinds }).catch(() => undefined);
   }, [approveSale]);
@@ -762,7 +772,7 @@ const RetailTerminal: React.FC = () => {
       setOrderId(id);
       setTabVersion(view.version);
       orderSaveSig.current = orderSig(cartLines);
-      useCartStore.setState({ approval: keptApproval(view.saleApproval, orderSaveSig.current) });
+      useCartStore.setState({ approval: keptApproval(view.saleApproval, approvalKey(useCartStore.getState())) });
       parkedPrices.current = Object.fromEntries(cartLines.map((l: CartLine) => [l.lineId, Number(l.unitPrice)]));
       setShowOrders(false);
       setPhonePane('sale');
@@ -1300,7 +1310,7 @@ const RetailTerminal: React.FC = () => {
     try {
       await flushCurrentOrder();
       const st = useCartStore.getState();
-      if (!st.orderId || st.tabVersion == null || st.approval !== given || orderSig(st.lines) !== given.key) return;
+      if (!st.orderId || st.tabVersion == null || st.approval !== given || approvalKey(st) !== given.key) return;
       await approveSale.mutateAsync({
         orderId: st.orderId, expectedVersion: st.tabVersion, kinds: given.kinds, reason: given.belowCostReason, managerId: given.managerId, pin: given.pin,
       });
@@ -1327,7 +1337,7 @@ const RetailTerminal: React.FC = () => {
       : !kinds.includes('discount') ? tx('Manager approval: changed price')
       : kinds.includes('price_change') ? tx('Manager approval: changed price and {{percent}}% discount, {{amount}} in all', given)
         : tx('Manager approval: {{percent}}% discount, {{amount}} in all', given);
-    const key = orderSig(cart);
+    const key = approvalKey(useCartStore.getState());
     // A changed line holds the new price only; the one before it comes with the quote.
     const rows = cart.flatMap((l, i) => {
       const before = priced?.length === cart.length ? priced[i].originalUnitPrice : null;
@@ -1356,6 +1366,25 @@ const RetailTerminal: React.FC = () => {
     return answer;
   };
 
+  /**
+   * Whether the sale may go to payment on its price list, with what a manager has to approve; asks for that. Null when it
+   * may, else what to say. Asked again when a till without a connection keeps the sale: nobody can be asked after that,
+   * and the customer may have been picked in the payment window.
+   */
+  const notPayable = async (): Promise<{ text: string; noList?: boolean } | null> => {
+    const st = useCartStore.getState();
+    const online = !serverUnreachable(), { till } = offlineRef.current;
+    const kinds = needed(st.lines), ask = kinds.length > 0 && !approved(st.approval, approvalKey(st), kinds, online);
+    // Without a connection the till prices the chosen list and checks the manager's PIN by itself, once it has synced
+    // both. A browser that is not registered as a till has neither: there a changed price or a discount passes as ever.
+    const priceable = !!quoteRef.current.data || canPriceOn({ priceLists: till?.priceLists ?? [], currency: orgCur(), today: localDay() }, st.pricelistId);
+    if (!online && st.pricelistId && (!priceable || (!till && ask && kinds.includes('price_list')))) {
+      return { text: tx('Without a connection this till cannot sell on the chosen price list. Choose the usual one, or wait for the connection.'), noList: true };
+    }
+    if (ask && (online || till) && !(await askApproval(kinds))) return { text: tx('This sale needs a manager\'s approval before payment.') };
+    return null;
+  };
+
   const charging = useRef(false);
   const onCharge = async () => {
     if (charging.current || locked) return;
@@ -1378,17 +1407,10 @@ const RetailTerminal: React.FC = () => {
         lines: cart, reason: st.transactionDiscountReason,
         orderDiscount: st.transactionDiscountType === 'fixed_amount' ? st.transactionDiscountAmount : st.transactionDiscountPercent,
       })) { payAfterReason.current = true; setShowDiscountReason(true); return; }
-      const online = !serverUnreachable(), { till } = offlineRef.current;
-      const kinds = needed(cart), ask = kinds.length > 0 && !approved(st.approval, orderSig(cart), kinds, online);
-      // Without a connection the till prices the chosen list and checks the manager's PIN by itself, once it has synced
-      // both. A browser that is not registered as a till has neither: there a changed price or a discount passes as ever.
-      const priceable = !!quoteRef.current.data || canPriceOn({ priceLists: till?.priceLists ?? [], currency: orgCur(), today: localDay() }, st.pricelistId);
-      if (!online && st.pricelistId && (!priceable || (!till && ask && kinds.includes('price_list')))) {
-        toast.error(tx('Without a connection this till cannot sell on the chosen price list. Choose the usual one, or wait for the connection.'), { duration: 8000 });
-        return;
-      }
-      if (ask && (online || till) && !(await askApproval(kinds))) {
-        toast.info(tx('This sale needs a manager\'s approval before payment.'));
+      const no = await notPayable();
+      if (no) {
+        if (no.noList) toast.error(no.text, { duration: 8000 });
+        else toast.info(no.text);
         return;
       }
       setShowPayment(true);
@@ -1441,7 +1463,7 @@ const RetailTerminal: React.FC = () => {
       setOrderId(id);
       setTabVersion(view.version);
       orderSaveSig.current = priceMoved ? '' : orderSig(cartLines);
-      useCartStore.setState({ approval: priceMoved ? undefined : keptApproval(view.saleApproval, orderSig(cartLines)) });
+      useCartStore.setState({ approval: priceMoved ? undefined : keptApproval(view.saleApproval, approvalKey(useCartStore.getState())) });
       void saleQuote.refetch();
       toast.warning(tx('This order changed on another terminal or its price moved. It was reloaded — check the total and charge again.'));
     } catch {
@@ -1449,7 +1471,15 @@ const RetailTerminal: React.FC = () => {
     }
   };
 
-  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; settleMode?: SettleMode }) => {
+  /** The payment was refused because the chosen list is gone: the sale has its normal prices again, and is paid at the new total. */
+  const listGone = (e: any): boolean => {
+    if (useCartStore.getState().pricelistId == null || !listRefused(e?.response?.status, apiErrorMessage(e, ''))) return false;
+    setShowPayment(false);
+    giveUpList();
+    return true;
+  };
+
+  const onSettle = async (input: { tenders: PaymentTender[]; transactionDiscountPercent: number; amountTendered?: number; change?: ChangeLegInput[]; changeValue?: number; changeGiven?: number; overrideById?: string; overridePin?: string; belowCostReason?: string; _approvedKind?: ApprovalKind; settleMode?: SettleMode }) => {
     if (useCartStore.getState().operationPending) throw stillConfirming(); // never paid twice
     if (!(await cartPriced())) throw new Error(tx('The server has not answered with a price yet. Try again.'));
     // The connection may have gone while the payment window was open: the total agreed with the customer stands or is said to have moved.
@@ -1458,13 +1488,14 @@ const RetailTerminal: React.FC = () => {
     }
     // The order this cart is being opened as: the sale settles it, never a second one next to it.
     if (createInFlight.current) await createInFlight.current;
-    const manager = input.overrideById
-      ? { overrideById: input.overrideById, overridePin: input.overridePin, belowCostReason: input.belowCostReason }
-      : approvalFor(useCartStore.getState().approval, orderSig(useCartStore.getState().lines));
+    /** The manager who approved this very cart, with their PIN. */
+    const manager = () => (input.overrideById
+      ? { overrideById: input.overrideById, overridePin: input.overridePin, belowCostReason: input.belowCostReason, _approvedKind: input._approvedKind }
+      : approvalFor(useCartStore.getState().approval, approvalKey(useCartStore.getState())));
     /** The approval as this payment carries it. A sale the till keeps for later says who gave it, and never the PIN (ADR-S113). */
     const approvedBy = () => (serverUnreachable() && offlineRef.current.till
-      ? { tillApproval: tillApprovalFor(useCartStore.getState().approval, orderSig(useCartStore.getState().lines)) }
-      : { overrideById: manager?.overrideById, overridePin: manager?.overridePin, belowCostReason: manager?.belowCostReason });
+      ? { tillApproval: tillApprovalFor(useCartStore.getState().approval, approvalKey(useCartStore.getState())) }
+      : { ...manager() });
     const isCredit = input.settleMode === 'credit';
     /** The amount this bill is invoiced at: its cash total once cash is among the tenders. */
     const billed = isCredit ? total : dueFor(input.tenders, total, cashTotal, cashRule);
@@ -1528,7 +1559,9 @@ const RetailTerminal: React.FC = () => {
       // The answer replaces the one given before, so it covers all the sale needs (a cost may have moved since it was priced).
       const given = await askApproval(approvalsAfterRefusal(kind, needed(useCartStore.getState().lines)), msg);
       if (!given) return false;
-      await onSettle({ ...input, overrideById: given.managerId, overridePin: given.pin, belowCostReason: given.belowCostReason });
+      await onSettle({
+        ...input, overrideById: given.managerId, overridePin: given.pin, belowCostReason: given.belowCostReason, _approvedKind: given.kinds[0],
+      });
       return true;
     };
 
@@ -1552,9 +1585,7 @@ const RetailTerminal: React.FC = () => {
           transactionDiscountType: transactionDiscountType !== 'percentage' ? transactionDiscountType : undefined,
           transactionDiscountAmount: transactionDiscountType === 'fixed_amount' ? transactionDiscountAmount : undefined,
           discountReason: transactionDiscountReason,
-          overrideById: manager?.overrideById,
-          overridePin: manager?.overridePin,
-          belowCostReason: manager?.belowCostReason,
+          ...manager(),
           cashSessionId: session?.id,
           settleMode: input.settleMode,
           partnerId: customer?.id,
@@ -1571,6 +1602,7 @@ const RetailTerminal: React.FC = () => {
           await releaseAfterRefusal(e);
           if (useCartStore.getState().operationPending) throw stillConfirming();
           if (isClosedOrderError(e) && await recoverClosedOrder(activeOrderId)) { setShowPayment(false); return; }
+          if (listGone(e)) return;
           const msg = e?.response?.data?.message || e?.message || tx('Settle failed');
           if (await retryWithApproval(msg)) return;
           toast.error(msg);
@@ -1580,6 +1612,8 @@ const RetailTerminal: React.FC = () => {
       }
     }
 
+    const no = serverUnreachable() ? await notPayable() : null;
+    if (no) throw new Error(no.text);
     const payload = {
       lines: lines.map(checkoutLine),
       expectedTotal: billed,
@@ -1605,6 +1639,7 @@ const RetailTerminal: React.FC = () => {
       if (keptOnDevice(e)) { finishOfflineSale(e); return; }
       await releaseAfterRefusal(e);
       if (useCartStore.getState().operationPending) throw stillConfirming();
+      if (listGone(e)) return;
       const msg = e?.response?.data?.message || e?.message || tx('Checkout failed');
       if (await retryWithApproval(msg)) return;
       toast.error(msg);
@@ -1900,7 +1935,7 @@ const RetailTerminal: React.FC = () => {
             moreActions={tillActions}
             priceLists={listButtons.length ? <PriceListSwitch tone="head" choices={listButtons} onChoose={choosePriceList} /> : undefined}
             priceListNote={listForManager
-              ? <PriceListNote approved={approved(approval, orderSig(lines), ['price_list'], connected)} managerName={approval?.managerName} /> : undefined}
+              ? <PriceListNote approved={approved(approval, approvalKey(useCartStore.getState()), ['price_list'], connected)} managerName={approval?.managerName} /> : undefined}
           />
         )}
       </div>

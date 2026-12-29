@@ -668,6 +668,8 @@ export interface CheckoutBody {
   /** Client-only: the cart's stable Idempotency-Key. Stripped before POST so it
    *  never reaches the (forbidNonWhitelisted) DTO; sent as the header instead. */
   _idemKey?: string;
+  /** Client-only: what the manager approved, for the question that goes out with their PIN (`submitSaleOperation`). */
+  _approvedKind?: ApprovalKind;
 }
 
 export function useCheckout() {
@@ -883,6 +885,7 @@ export function useSettleOrder() {
       /** Customer picked at charge time; moved onto the order before billing. */
       partnerId?: string;
       _idemKey?: string;
+      _approvedKind?: ApprovalKind;
     }) => submitSaleOperation(`/pos/orders/${orderId}/settle`, body, _idemKey ?? uuid()),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos-orders', 'open'] });
@@ -1821,9 +1824,10 @@ export function useSettleSplitBill() {
       overridePin?: string;
       belowCostReason?: string;
       _idemKey?: string;
+      _approvedKind?: ApprovalKind;
     }) => {
       const body = {
-        overrideById: vars.overrideById, overridePin: vars.overridePin, belowCostReason: vars.belowCostReason,
+        overrideById: vars.overrideById, overridePin: vars.overridePin, belowCostReason: vars.belowCostReason, _approvedKind: vars._approvedKind,
         tenders: vars.tenders,
         paymentMethod: vars.paymentMethod,
         amountTendered: vars.amountTendered,

@@ -161,6 +161,18 @@ class SyncOfflineTillIT extends ApiTestSupport {
             assertThat(quote.body().get("baseLines").get(0).get("unitPrice").decimalValue()).as(c.get("name").asString())
                     .isEqualByComparingTo(c.get("price").decimalValue());
         }
+
+        // a till cannot tell where the goods go, so it never hears of a price for one zone
+        Res pull = call("GET", "/sync/pull?scopes=priceLists", null, Map.of("X-Device-Token", token));
+        assertThat(pull.status()).as(pull.raw().body()).isEqualTo(200);
+        List<BigDecimal> wholesale = new ArrayList<>();
+        for (JsonNode l : pull.body().get("data").get("priceLists")) {
+            if (ids.get("list:wholesale").equals(l.get("id").asString())) {
+                l.get("items").forEach(i -> wholesale.add(i.get("value").decimalValue()));
+            }
+        }
+        assertThat(wholesale).anyMatch(v -> v.compareTo(new BigDecimal("850")) == 0)
+                .noneMatch(v -> v.compareTo(new BigDecimal("4")) == 0);
     }
 
     void variants(String product, JsonNode sizes, Map<String, String> ids) {
@@ -193,6 +205,9 @@ class SyncOfflineTillIT extends ApiTestSupport {
         }
         if (i.has("customer")) {
             r.put("partnerId", ids.get("customer:" + i.get("customer").asString()));
+        }
+        if (i.has("zone")) {
+            r.put("siteZone", i.get("zone").asString());
         }
         for (String k : List.of("minQuantity", "priority")) {
             if (i.has(k)) {

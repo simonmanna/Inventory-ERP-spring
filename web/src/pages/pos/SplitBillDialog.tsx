@@ -159,13 +159,13 @@ export const SplitBillDialog: React.FC<Props> = ({ open, tableId, tableLabel, ca
 
   const onPaySettle = async (input: { tenders: PaymentTender[]; amountTendered?: number; change?: ChangeLegInput[]; tip?: TipInput }) => {
     if (!payingBill) return;
-    const pay = (given: OverrideResult | null) => settleBill.mutateAsync({
+    const pay = (given: OverrideResult | null, asked: ApprovalKind[]) => settleBill.mutateAsync({
       billId: payingBill.id, tableId, tenders: input.tenders, cashSessionId, amountTendered: input.amountTendered, change: input.change, expectedTotal: payingBill.totalAmount,
-      tip: input.tip, overrideById: given?.managerId, overridePin: given?.pin, belowCostReason: given?.reason,
+      tip: input.tip, overrideById: given?.managerId, overridePin: given?.pin, belowCostReason: given?.reason, _approvedKind: asked[0],
     });
     // A refusal that wants a manager booked nothing: ask, and pay again. One answer covers everything asked so far.
     const settle = async (given: OverrideResult | null, asked: ApprovalKind[], lowBefore?: LowPrice): ReturnType<typeof pay> => {
-      try { return await pay(given); } catch (e) {
+      try { return await pay(given, asked); } catch (e) {
         const msg = apiErrorMessage(e, ''), kind = approvalAsked(msg);
         if (!kind || asked.includes(kind)) throw e;
         const kinds: ApprovalKind[] = kind === 'below_cost' ? [kind, ...asked] : [...asked, kind];

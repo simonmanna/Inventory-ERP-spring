@@ -290,6 +290,44 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         refused(by(cashier, "/pos/checkout", sale), 403, NEEDS_PIN);
     }
 
+    @Test
+    @DisplayName("one approval pays for one sale, also when the order it was given for stays open because its items"
+            + " went to the kitchen: the same sale again needs another one, and so does that order")
+    void oneApprovalOneSale() {
+        JsonNode order = approved(regular);
+        String id = order.get("id").asString();
+        done(by(cashier, "/pos/orders/" + id + "/fire-kitchen", Map.of()));
+        Map<String, Object> sale = with(sale(government, regular, 8000), "replacesOrderId", id);
+        done(by(cashier, "/pos/checkout", sale));
+        JsonNode open = ok(200, "GET", "/pos/orders/" + id, null);
+        assertThat(open.get("status").asString()).isNotIn("cancelled", "closed");
+        assertThat(shown(order)).as("used up").isNull();
+        refused(by(cashier, "/pos/checkout", sale), 403, NEEDS_PIN);
+        refused(by(cashier, settle(order), pay(8000)), 403, NEEDS_PIN);
+
+        done(by(cashier, approvalOf(order), asked(open, "price_list")));
+        assertThat(shown(order)).as("one more, for one more sale").isNotNull();
+        done(by(cashier, settle(order), pay(8000)));
+        refused(by(cashier, "/pos/checkout", sale), 400, "already billed");
+    }
+
+    @Test
+    @DisplayName("so does an approval of a discount on the default list, which needs no approval itself")
+    void oneApprovalOneDiscount() {
+        Map<String, Object> half = Map.of("transactionDiscountPercent", 50, "discountReason", "Damaged");
+        JsonNode order = done(save(parked(shelf, null, line(good, 2)), line(good, 2), half));
+        String id = order.get("id").asString();
+        done(by(cashier, approvalOf(order), asked(order, "discount")));
+        done(by(cashier, "/pos/orders/" + id + "/fire-kitchen", Map.of()));
+        Map<String, Object> sale = with(with(sale(shelf, null, 9900), "lines", List.of(line(good, 2))),
+                "replacesOrderId", id);
+        sale.putAll(half);
+        String first = done(by(cashier, "/pos/checkout", sale)).get("orderId").asString();
+        assertThat(approvals(first)).hasSize(1);
+        assertThat(approvals(first).getFirst().get("kinds")).isEqualTo("discount");
+        refused(by(cashier, "/pos/checkout", sale), 403, "This discount requires manager approval and PIN");
+    }
+
     // ------------------------------------------------------------------------------------------------ at the payment
 
     @Test
@@ -340,6 +378,16 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         refused(by(cashier, settle(chosen), with(pay(8000), "partnerId", regular)), 403, NEEDS_PIN);
         done(by(cashier, settle(chosen), pay(8000)));
 
+        // somebody typed the very price of the list: no way around it, nor around a list whose price went up since
+        JsonNode same = parked(null, ministry, typed(line(good, 1), 8000));
+        refused(by(cashier, settle(same), with(pay(8000), "partnerId", regular)), 400, MOVED);
+        done(by(cashier, settle(same), pay(8000)));
+        String rising = product("Rising", 10000);
+        rule(government, Map.of("productId", rising, "value", 8000));
+        JsonNode before = parked(government, ministry, typed(line(rising, 1), 8000));
+        setPrice(rising, 8200);
+        refused(by(cashier, settle(before), pay(8000)), 400, MOVED);
+
         // somebody who gives their name when they pay: as saved, which is no less than their own price
         JsonNode plain = parked(null, null, line(good, 1));
         JsonNode paid = done(by(cashier, settle(plain), with(pay(9900), "partnerId", ministry)));
@@ -359,8 +407,13 @@ class PosPriceListApprovalIT extends PosPriceListSupport {
         String second = parked(government, null, line(good, 1)).get("id").asString();
         Who clerk = user("Clara", null, "orders:read", "orders:update", "orders:invoice");
         refused(by(clerk, "/orders/" + second + "/invoice", Map.of()), 403, NEEDS_PIN);
-        assertThat(jdbc.sql("SELECT \"invoiceId\" FROM \"Order\" WHERE id = ?").param(second).query(String.class)
-                .optional()).isEmpty();
+        String billOf = "SELECT \"invoiceId\" FROM \"Order\" WHERE id = ?";
+        assertThat(jdbc.sql(billOf).param(second).query(String.class).optional()).isEmpty();
+        // approved at the till, billed in the back office: the reports find it on its list
+        JsonNode third = approved(regular);
+        done(by(clerk, "/orders/" + third.get("id").asString() + "/invoice", Map.of()));
+        String billed = jdbc.sql(billOf).param(third.get("id").asString()).query(String.class).single();
+        assertThat(listOfInvoice(billed)).isEqualTo(government);
     }
 
     @Test

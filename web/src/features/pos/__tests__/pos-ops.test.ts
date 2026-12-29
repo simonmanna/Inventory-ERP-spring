@@ -8,7 +8,7 @@ import {
   attentionOps, NeedsConnectionError, openOfflineShifts, opFor, provisionalNumber, recordOffline, refusal, resolveForRest, withoutTillApproval,
 } from '../pos-ops';
 import { menuFromRows, variantsFromRows } from '../offline-shapes';
-import { variantsFromScopes } from '../offline-reads';
+import { tillListsFromScopes, variantsFromScopes } from '../offline-reads';
 import { DEFAULT_POLICY } from '@/lib/offline/types';
 
 let n = 0;
@@ -147,5 +147,21 @@ describe('POS writes as sync ops (ADR-S083 O2)', () => {
     expect(variantsFromRows(rows, 'p3')).toBeUndefined();
     const { engine } = await device();
     expect(await variantsFromScopes(engine, 'p1')).toBeUndefined();
+  });
+
+  it('offers the price lists of the till\'s branch, also in a shift that was opened without a connection', async () => {
+    const lists = [{ id: 'shelf', isDefault: true }, { id: 'fair', tillSelectable: true }, { id: 'north', tillSelectable: true, branchId: 'b-north' }];
+    const scopes: Record<string, object[]> = {
+      priceLists: lists.map((l) => ({ name: l.id, tillSelectable: false, items: [], ...l })), cashRegisters: [{ id: 'till-1', branchId: 'b-north' }],
+    };
+    const engine = { store: {
+      getRows: async (scope: string) => scopes[scope] ?? [],
+      getRow: async (scope: string, id: string) => scopes[scope]?.find((r) => (r as { id: string }).id === id),
+    } } as unknown as SyncEngine;
+    const offered = async (place: { registerId?: string; branchId?: string | null }) => (await tillListsFromScopes(engine, place))?.map((l) => l.id);
+    expect(await offered({ registerId: 'till-1' })).toEqual(['shelf', 'fair', 'north']); // the shift names the register only
+    expect(await offered({ registerId: 'till-1', branchId: 'b-north' })).toEqual(['shelf', 'fair', 'north']);
+    expect(await offered({ registerId: 'till-1', branchId: null })).toEqual(['shelf', 'fair']); // the server said: of no branch
+    expect(await offered({ registerId: 'till-2' })).toEqual(['shelf', 'fair']);
   });
 });

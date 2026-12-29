@@ -35,7 +35,11 @@ export interface CustomerCredit {
   creditHold?: boolean; limit?: number; exposure?: number | null; headroom?: number | null; overdue?: number; asOf?: string;
 }
 
-export interface Estimate { unitPrice: number; discountPercent: number; source: 'price_list' | 'list' }
+export interface Estimate {
+  unitPrice: number; discountPercent: number; source: 'price_list' | 'list';
+  /** Only the server knows the price: it follows from what the goods cost, or a rule for some category of customers fits. */
+  guess?: true;
+}
 
 const day = (s?: string | null) => (s ? s.slice(0, 10) : null);
 /** Whether a list or a rule is valid on this day. */
@@ -71,41 +75,42 @@ export function estimatePrice(input: EstimateInput): Estimate {
   const partner = input.customer?.id;
 
   type Hit = { rule: PriceItem; list: PriceList };
-  const best = (lists: PriceList[], customerOnly: boolean): Hit | undefined => {
-    const hits: Hit[] = lists.filter((l) => !l.customerSiteId && validOn(l, today)).flatMap((l) => l.items
-      .filter((i) => validOn(i, today)
-        && ((i.scope === 'product' && i.productId === product.id)
-          || (i.scope === 'category' && !!i.productCategoryId && i.productCategoryId === product.categoryId)
-          || i.scope === 'all')
-        && (!i.variantId || i.variantId === input.variantId)
-        && (i.uomId ? i.uomId === unit && num(i.minQuantity) <= input.quantity : num(i.minQuantity) <= input.quantity * factor)
-        && (!i.branchId || i.branchId === input.branchId)
-        && (customerOnly ? !!partner && i.partnerId === partner
-          : (!i.partnerId && !i.partnerCategoryId) || (!!partner && i.partnerId === partner)))
-      .map((rule) => ({ rule, list: l })));
-    return hits.sort(({ rule: a }, { rule: b }) => num(b.priority) - num(a.priority)
+  /** Every rule that fits the line, whoever it is for: the goods, the day, the size, the unit and quantity, the branch. */
+  const fitting: Hit[] = priceLists.filter((l) => !l.customerSiteId && validOn(l, today)).flatMap((l) => l.items
+    .filter((i) => validOn(i, today)
+      && ((i.scope === 'product' && i.productId === product.id)
+        || (i.scope === 'category' && !!i.productCategoryId && i.productCategoryId === product.categoryId)
+        || i.scope === 'all')
+      && (!i.variantId || i.variantId === input.variantId)
+      && (i.uomId ? i.uomId === unit && num(i.minQuantity) <= input.quantity : num(i.minQuantity) <= input.quantity * factor)
+      && (!i.branchId || i.branchId === input.branchId))
+    .map((rule) => ({ rule, list: l })));
+  const own = ({ rule }: Hit) => !!partner && rule.partnerId === partner;
+  const best = (of: (h: Hit) => boolean): Hit | undefined => fitting.filter(of)
+    .sort(({ rule: a }, { rule: b }) => num(b.priority) - num(a.priority)
       || Number(!!b.variantId) - Number(!!a.variantId) || scopeRank(b.scope) - scopeRank(a.scope)
       || Number(!!b.partnerId) - Number(!!a.partnerId) || num(b.minQuantity) - num(a.minQuantity))[0];
-  };
+  const only = (l?: PriceList) => (l ? best((h) => h.list === l && (own(h) || (!h.rule.partnerId && !h.rule.partnerCategoryId))) : undefined);
   const price = (h: Hit, depth: number): Estimate => {
     const v = num(h.rule.value);
-    const under = h.list.basePricelistId && depth < 3 ? priceLists.find((l) => l.id === h.list.basePricelistId) : undefined;
-    const baseHit = under && best([under], false);
+    if (h.rule.compute === 'fixed') return { unitPrice: v * (h.rule.uomId ? 1 : factor), discountPercent: 0, source: 'price_list' };
+    const baseHit = h.list.basePricelistId && depth < 3 ? only(priceLists.find((l) => l.id === h.list.basePricelistId)) : undefined;
     const b = baseHit && price(baseHit, depth + 1);
     const base = b ? b.unitPrice * (1 - b.discountPercent / 100) : list;
-    if (h.rule.compute === 'fixed') return { unitPrice: v * (h.rule.uomId ? 1 : factor), discountPercent: 0, source: 'price_list' };
-    if (h.rule.compute === 'discount') return { unitPrice: base, discountPercent: v, source: 'price_list' };
-    if (h.rule.compute === 'surcharge') return { unitPrice: base * (1 + v / 100), discountPercent: 0, source: 'price_list' };
-    return { unitPrice: list, discountPercent: 0, source: 'list' }; // cost-plus: the server knows the cost
+    const unsure = b?.guess ? { guess: true as const } : {};
+    if (h.rule.compute === 'discount') return { unitPrice: base, discountPercent: v, source: 'price_list', ...unsure };
+    if (h.rule.compute === 'surcharge') return { unitPrice: base * (1 + v / 100), discountPercent: 0, source: 'price_list', ...unsure };
+    return { unitPrice: list, discountPercent: 0, source: 'list', guess: true }; // cost-plus: the server knows the cost
   };
-  const only = (l?: PriceList) => (l ? best([l], false) : undefined);
   const listed = (id?: string | null) => (id ? only(priceLists.find((l) => l.id === id)) : undefined);
-  const hit = best(priceLists, true)
+  const hit = best(own)
     ?? (input.chosenListId ? listed(input.chosenListId)
       : listed(input.customer?.pricelistId) ?? listed(input.customer?.categoryPricelistId))
     ?? (input.branchId ? only(priceLists.find((l) => l.isDefault && l.branchId === input.branchId)) : undefined)
     ?? only(priceLists.find((l) => l.isDefault && !l.branchId && !l.customerSiteId));
-  return hit ? price(hit, 0) : { unitPrice: list, discountPercent: 0, source: 'list' };
+  const estimate: Estimate = hit ? price(hit, 0) : { unitPrice: list, discountPercent: 0, source: 'list' };
+  const forSomeCategory = !!partner && fitting.some((h) => !!h.rule.partnerCategoryId && !own(h));
+  return forSomeCategory ? { ...estimate, guess: true } : estimate;
 }
 
 export interface OrderLine {

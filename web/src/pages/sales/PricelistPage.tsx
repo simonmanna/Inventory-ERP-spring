@@ -16,6 +16,7 @@ import { useAsk } from '@/components/ask-dialog';
 import { useCategoryOptions, useProductOptions } from '@/features/crm/suite-api';
 import { pricingApi, usePricelist, useSalesMutation, type PriceCompute, type PricelistItem, type PricelistType } from '@/features/sales/api';
 import { tillOffer } from '@/features/sales/till-offer';
+import { localDay } from '@/lib/dates';
 import { useOrgCurrency } from '@/lib/format';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
@@ -59,7 +60,7 @@ export function PricelistPage() {
 
   useEffect(() => { if (p) { setName(p.name); setType(p.type); setCurrency(p.currencyCode ?? ''); setIsDefault(p.isDefault); setIsActive(p.isActive); setAtTill(!!p.tillSelectable); } }, [p]);
   if (isLoading || !p) return <Skeleton className="h-96 w-full" />;
-  const offer = tillOffer({ customerSiteId: p.customerSiteId, branchId: p.branchId, currencyCode: currency, isDefault }, ownCurrency);
+  const offer = tillOffer({ ...p, currencyCode: currency, isDefault, isActive }, ownCurrency, localDay());
   const err = (e: unknown) => toast.error(apiErrorMessage(e, tx('Could not save')));
 
   return (

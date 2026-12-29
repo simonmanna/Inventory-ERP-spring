@@ -78,6 +78,9 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
   const connected = useOnline();
   const atTill = !!tillChecks && !connected;
   const wantsReason = kind === 'below_cost';
+  /** Which question is asked. An answer that comes after the window was closed belongs to none, also not to the next one. */
+  const question = useRef(0);
+  useEffect(() => { question.current += 1; }, [open]);
 
   useEffect(() => {
     if (open) setReason(initialReason ?? '');
@@ -91,13 +94,15 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
 
   /** Without a connection: the till checks the PIN against the staff it has synced. */
   const askTill = async (kinds: ApprovalKind[]) => {
+    const asked = question.current;
     setChecking(true);
     try {
       const res = await approveAtTill(pin, kinds);
+      if (question.current !== asked) return;
       if (res.ok) done(res.managerId, res.managerName, '');
       else setErr(res.message ?? tx('This needs a connection: a manager PIN cannot be checked offline.'));
     } catch {
-      setErr(tx('This needs a connection: a manager PIN cannot be checked offline.'));
+      if (question.current === asked) setErr(tx('This needs a connection: a manager PIN cannot be checked offline.'));
     } finally {
       setChecking(false);
     }
@@ -118,6 +123,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
       return;
     }
     if (tillChecks && atTill) { await askTill(tillChecks); return; }
+    const asked = question.current;
     try {
       let managerId: string | null = null, managerName: string | undefined;
       for (const k of [kind, ...(alsoKinds ?? [])]) {
@@ -127,6 +133,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
           password: usePassword ? password : undefined,
           overrideKind: k,
         });
+        if (question.current !== asked) return;
         // One person approves the sale: a PIN two managers share could answer for one of them here and the other there.
         if (managerId && res.managerId !== managerId) { setErr(tx('Use the manager\'s email and password: this PIN belongs to more than one person.')); return; }
         managerId = res.managerId;
@@ -134,12 +141,15 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
       }
       done(managerId!, managerName, usePassword ? `password:${password}` : pin);
     } catch (e: any) {
+      if (question.current !== asked) return;
       if (tillChecks && !e?.response) { // the connection broke while the server was asked
         if (usePassword) setErr(tx('Without a connection only a PIN can be checked.'));
         else await askTill(tillChecks);
         return;
       }
-      setErr(e?.response?.data?.message || tx('Invalid credentials'));
+      const refusal = e?.response?.data?.message || tx('Invalid credentials');
+      // The server looks for a manager with this PIN who may approve it: it does not say which of the two is missing.
+      setErr(/invalid override pin/i.test(refusal) ? tx('Wrong PIN, or its owner may not approve this.') : refusal);
     }
   };
 

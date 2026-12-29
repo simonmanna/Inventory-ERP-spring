@@ -107,6 +107,12 @@ describe('scan target', () => {
     expect(scanTargetBlocked(el('BUTTON', true), search)).toBe(true);
     expect(scanTargetBlocked(el('BUTTON'), search)).toBe(false);
   });
+
+  it('takes a scan from a drop-down that was closed without a choice and still has the keyboard, where it says so', () => {
+    const marked = (value: string | null) => Object.assign(el('SELECT'), { getAttribute: (name: string) => (name === 'data-scan' ? value : null) });
+    expect(scanTargetBlocked(marked('through'), el('INPUT'))).toBe(false);
+    expect(scanTargetBlocked(marked(null), el('INPUT'))).toBe(true);
+  });
 });
 
 describe('lookup row choice', () => {

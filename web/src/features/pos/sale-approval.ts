@@ -99,20 +99,29 @@ export function approved(approval: SaleApproval | null | undefined, key: string,
 
 /** The approval the server keeps with a sale that was called back, for the cart it is now (`key`). */
 export function keptApproval(
-  kept: { managerId: string; managerName: string; kinds: ApprovalKind[]; reason?: string | null } | null | undefined, key: string,
+  kept: { managerId: string; managerName: string; kinds: ApprovalKind[]; reason?: string | null; approvedAt?: string } | null | undefined, key: string,
 ): SaleApproval | undefined {
   return kept ? {
     key, managerId: kept.managerId, managerName: kept.managerName, kinds: kept.kinds, kept: true,
+    ...(kept.approvedAt ? { approvedAt: kept.approvedAt } : {}),
     ...(kept.reason ? { belowCostReason: kept.reason } : {}),
   } : undefined;
 }
 
+/** A manager's approval as a payment carries it to the server. */
+export interface PaymentApproval {
+  overrideById: string;
+  overridePin: string;
+  belowCostReason?: string;
+  /** For this device only (`submitSaleOperation`): what the manager is asked about with the PIN. */
+  _approvedKind: ApprovalKind;
+}
+
 /** The approval to send with the payment: only the one given for this very cart, by a PIN. */
-export function approvalFor(approval: SaleApproval | null | undefined, key: string):
-  { overrideById: string; overridePin: string; belowCostReason?: string } | undefined {
+export function approvalFor(approval: SaleApproval | null | undefined, key: string): PaymentApproval | undefined {
   if (!approval?.pin || approval.key !== key) return undefined;
   return {
-    overrideById: approval.managerId, overridePin: approval.pin,
+    overrideById: approval.managerId, overridePin: approval.pin, _approvedKind: approval.kinds[0],
     ...(approval.belowCostReason ? { belowCostReason: approval.belowCostReason } : {}),
   };
 }
@@ -126,11 +135,12 @@ export interface TillApproval {
 }
 
 /**
- * The approval that goes with a sale the till keeps for later: the one given for this very cart. Nothing for one the
- * server keeps with the parked sale: it finds that itself, and has checked it.
+ * The approval that goes with a sale the till keeps for later: the one given for this very cart, also when the server
+ * keeps it with the parked sale. There the server goes by its own, which it has checked, unless a price changed since:
+ * then this is all it has.
  */
 export function tillApprovalFor(approval: SaleApproval | null | undefined, key: string): TillApproval | undefined {
-  if (!approval || approval.kept || approval.key !== key) return undefined;
+  if (!approval || approval.key !== key) return undefined;
   return {
     approvedById: approval.managerId, kinds: approval.kinds, approvedAt: approval.approvedAt,
     ...(approval.belowCostReason ? { reason: approval.belowCostReason } : {}),

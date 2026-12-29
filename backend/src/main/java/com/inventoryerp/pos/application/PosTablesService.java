@@ -132,14 +132,6 @@ public class PosTablesService {
 
     // ─── order helpers ───
 
-    private PosPriceLists tillLists;
-
-    /** ADR-S113: the price lists of the orders items are moved between (setter: keeps the constructor unchanged). */
-    @org.springframework.beans.factory.annotation.Autowired
-    void setTillLists(PosPriceLists tillLists) {
-        this.tillLists = tillLists;
-    }
-
     private Map<String, Object> createTabOrder(String tableId, String partnerId, String pricelistId, String branchId) {
         String orgId = org();
         Map<String, Object> order = db.insert(Order.class, Obj.of("organizationId", orgId,
@@ -795,6 +787,7 @@ public class PosTablesService {
             }
             List<Input> remaining = new ArrayList<>();
             List<Input> moved = new ArrayList<>();
+            List<Map<String, Object>> movedFrom = new ArrayList<>();
             List<Map<String, Object>> movedSummary = new ArrayList<>();
             for (Map<String, Object> l : liveItems((String) sourceOrder.get("id"))) {
                 double moveQty = byLine.getOrDefault((String) l.get("id"), 0.0);
@@ -812,6 +805,7 @@ public class PosTablesService {
                     remaining.add(new Input(toInput(l, keep), modsOf(l)));
                 }
                 moved.add(new Input(toInput(l, moveQty), modsOf(l)));
+                movedFrom.add(l);
                 movedSummary.add(Obj.of("description", l.get("description"), "quantity", PosSql.js(moveQty)));
                 byLine.remove((String) l.get("id"));
             }
@@ -841,7 +835,7 @@ public class PosTablesService {
                     && TableStatus.isHeld(targetExisting.get("status"));
             String targetOrderId;
             if (targetOpen) {
-                tillLists.assertSameList(sourceOrder, targetExisting);
+                orders.assertMayMove(sourceOrder, movedFrom, targetExisting); // ADR-S113: they keep their prices
                 targetOrderId = (String) targetExisting.get("id");
                 List<Input> all = new ArrayList<>();
                 for (Map<String, Object> l : liveItems(targetOrderId)) {
@@ -890,10 +884,10 @@ public class PosTablesService {
                 throw ApiException.badRequest("Only an open (un-billed) bill can be split — a billed sale cannot be re-split");
             }
             orders.assertNoSplitInProgress(sourceOrderId); // IIP P1-A
-            if (partnerId != null) {
-                tillLists.assertSameList(sourceOrder, Obj.merge(sourceOrder, Obj.of("partnerId", partnerId)));
-            }
             List<Map<String, Object>> srcItems = liveItems(sourceOrderId);
+            if (partnerId != null) {
+                orders.assertMayMove(sourceOrder, srcItems, Obj.merge(sourceOrder, Obj.of("partnerId", partnerId)));
+            }
             Map<String, Double> used = new LinkedHashMap<>();
             for (Map<String, Object> split : splits) {
                 for (Object o : PosSql.list(split.get("lines"))) {

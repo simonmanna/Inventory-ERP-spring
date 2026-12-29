@@ -61,13 +61,16 @@ public class PosPriceLists {
      * a cashier may choose at this till today is refused before a price is made with it.
      *
      * <p>A sale replayed from an offline till is never refused for its list, because the customer has paid. A list that
-     * is only no longer offered still prices the sale; one that was not valid on the day of the sale is left out, and
-     * the sale is priced without a choice. The request is told which it was ({@link #OFFLINE_LIST_FLAG}) and is left
-     * with the list that is used.
+     * is no longer offered, or was switched off or deleted since, still prices the sale; one that could not price a
+     * sale on that day is left out, and the sale is priced without a choice. The request is told which it was
+     * ({@link #OFFLINE_LIST_FLAG}) and is left with the list that is used.
      */
     String chosen(Map<String, Object> request) {
         Object id = request.get("pricelistId");
         if (!PosSql.truthy(id)) {
+            if (id != null) {
+                request.put("pricelistId", null); // an empty one is none
+            }
             return null;
         }
         String cashSessionId = (String) request.get("cashSessionId");
@@ -75,13 +78,15 @@ public class PosPriceLists {
         if (!OfflineReplay.active()) {
             return chosen(id, cashSessionId, branchId);
         }
-        TillList list = active() ? find(id, lists(branchOf(cashSessionId, branchId))) : null;
+        PricingEngine e = engine.getIfAvailable();
+        TillList list = e == null || !(id instanceof String listId) ? null
+                : e.soldWith(listId, branchOf(cashSessionId, branchId), day());
         if (list == null) {
             flag(request, "The price list is not valid any more, the sale was priced without it");
             request.put("pricelistId", null);
             return null;
         }
-        if (!list.offered()) {
+        if (!list.offered() || !active()) {
             flag(request, "The price list is no longer offered at the tills");
         }
         return list.id();
@@ -123,13 +128,15 @@ public class PosPriceLists {
 
     /**
      * The list a sale to this customer is priced with: the {@code chosen} one, else the first that applies by itself.
-     * Null when no list applies, and at a till that uses none.
+     * Null when no list applies, and at a till that uses none. A sale from an offline till for which nobody chose a
+     * list is priced on the day it gets here, as always, so that day also says which list it was.
      */
     public String inForce(String chosen, String partnerId) {
-        if (!active()) {
-            return null;
+        if (chosen != null) {
+            return chosen;
         }
-        return chosen != null ? chosen : automatic(partnerId);
+        List<String> lists = active() ? automaticLists(partnerId, BusinessZone.today()) : List.of();
+        return lists.isEmpty() ? null : lists.getFirst();
     }
 
     /**
@@ -149,18 +156,13 @@ public class PosPriceLists {
      * (their own, the one of their category, the default one), whatever it is called.
      */
     boolean needsApproval(String chosen, String partnerId) {
-        return chosen != null && !automaticLists(partnerId).contains(chosen);
+        return chosen != null && !automaticLists(partnerId, day()).contains(chosen);
     }
 
-    /** The list that prices a sale to this customer when nobody chooses one, or null. */
-    private String automatic(String partnerId) {
-        List<String> lists = automaticLists(partnerId);
-        return lists.isEmpty() ? null : lists.getFirst();
-    }
-
-    private List<String> automaticLists(String partnerId) {
+    /** The lists that price a sale to this customer on that day when nobody chooses one, the first one first. */
+    private List<String> automaticLists(String partnerId, LocalDate on) {
         PricingEngine e = engine.getIfAvailable();
-        return e == null ? List.of() : e.automaticLists(namedCustomer(partnerId), day());
+        return e == null ? List.of() : e.automaticLists(namedCustomer(partnerId), on);
     }
 
     /** The customer whose own lists count: not the walk-in customer, who is nobody in particular, nor a deleted one. */
@@ -178,7 +180,7 @@ public class PosPriceLists {
      * one.
      */
     Map<String, Object> view(String chosen, String partnerId) {
-        List<String> own = automaticLists(partnerId);
+        List<String> own = automaticLists(partnerId, day());
         String automatic = own.isEmpty() ? null : own.getFirst();
         String id = chosen != null ? chosen : automatic;
         return Obj.of("id", id, "name", name(id), "chosen", chosen != null, "needsApproval",
@@ -190,7 +192,7 @@ public class PosPriceLists {
      * all those a cashier may choose for them without a manager ({@code ids}, that one first).
      */
     public Map<String, Object> ofCustomer(String partnerId) {
-        List<String> own = active() ? automaticLists(partnerId) : List.of();
+        List<String> own = active() ? automaticLists(partnerId, day()) : List.of();
         String id = own.isEmpty() ? null : own.getFirst();
         return Obj.of("id", id, "name", name(id), "ids", own);
     }
@@ -251,11 +253,13 @@ public class PosPriceLists {
                 branchId, day);
     }
 
-    /** The branch a sale is made at: the one of the till's shift, else the one the request names. */
+    /**
+     * The branch a sale is made at: the one of the till's shift (null for a till of no branch), else, where no shift is
+     * known yet, the one the request names.
+     */
     private String branchOf(String cashSessionId, String branchId) {
-        String till = cashSessionId == null ? null : jdbc.sql("SELECT \"branchId\" FROM \"CashSession\" WHERE id = ?"
-                + " AND \"organizationId\" = ?").params(cashSessionId, org()).query(String.class).optional()
-                .orElse(null);
-        return till != null ? till : branchId;
+        List<String> till = cashSessionId == null ? List.of() : jdbc.sql("SELECT \"branchId\" FROM \"CashSession\""
+                + " WHERE id = ? AND \"organizationId\" = ?").params(cashSessionId, org()).query(String.class).list();
+        return till.isEmpty() ? branchId : till.getFirst();
     }
 }

@@ -256,20 +256,29 @@ public class PosOrdersService {
 
     /**
      * ADR-S113: before a saved order is billed to {@code partnerId}, its prices are checked against today's. With a
-     * chosen price list they must be the same, and the list must still be one for this till. Without one, only an order
-     * priced for another customer is checked: nobody gets the prices of somebody else's list. An order that costs this
-     * customer no less than it should is billed as it was saved, as always.
+     * chosen price list they must be the same, and the list must still be one for the till it is paid at (the shift
+     * {@code cashSessionId}, where the order names none). Without one, only an order priced for another customer is
+     * checked: nobody gets the prices of somebody else's list. An order that costs this customer no less than it should
+     * is billed as it was saved, as always.
      */
-    void assertPricesStand(Map<String, Object> order, List<Map<String, Object>> items, String partnerId) {
+    void assertPricesStand(Map<String, Object> order, List<Map<String, Object>> items, String partnerId,
+            Object cashSessionId) {
+        if (!pricesStand(order, items, partnerId, cashSessionId)) {
+            throw ApiException.badRequest(PRICE_CHANGED);
+        }
+    }
+
+    private boolean pricesStand(Map<String, Object> order, List<Map<String, Object>> items, String partnerId,
+            Object cashSessionId) {
         boolean chosen = order.get("pricelistId") != null;
         if (!chosen) {
             if (Objects.equals(partnerId, order.get("partnerId")) || !tillLists.active()
                     || tillLists.namedCustomer((String) order.get("partnerId")) == null) {
-                return;
+                return true;
             }
         }
-        String list = tillLists.chosen(order.get("pricelistId"), (String) order.get("cashSessionId"),
-                (String) order.get("branchId"));
+        Object shift = order.get("cashSessionId") != null ? order.get("cashSessionId") : cashSessionId;
+        String list = tillLists.chosen(order.get("pricelistId"), (String) shift, (String) order.get("branchId"));
         List<Resolved> saved = new ArrayList<>();
         List<Map<String, Object>> cart = new ArrayList<>();
         for (Map<String, Object> it : items) {
@@ -278,7 +287,9 @@ public class PosOrdersService {
             }
             saved.add(PosLines.itemToResolved(it));
             Map<String, Object> line = new LinkedHashMap<>(it);
-            if (it.get("originalUnitPrice") != null || it.get("priceOverrideReason") != null) {
+            // A price somebody typed that is not the list's own: a manager approves it. One that was the list's own
+            // price is no exception, and is judged like the list's.
+            if (it.get("originalUnitPrice") != null) {
                 line.put("overridePrice", typedPrice(it));
             }
             cart.add(line);
@@ -288,8 +299,24 @@ public class PosOrdersService {
         for (int i = 0; i < was.size(); i++) {
             BigDecimal more = now.get(i).total().subtract(was.get(i).total());
             if ((chosen ? more.abs() : more).compareTo(PRICE_EPSILON) > 0) {
-                throw ApiException.badRequest(PRICE_CHANGED);
+                return false;
             }
+        }
+        return true;
+    }
+
+    /**
+     * ADR-S113: items moved from one open order to another keep the prices they have. Refused when the other order is
+     * priced with another list, or when its customer would pay more for them: nobody gets the prices of somebody else.
+     * {@code items}: the lines of {@code source} that move, whole. A list that was chosen for both is checked again
+     * when the other order is paid.
+     */
+    void assertMayMove(Map<String, Object> source, List<Map<String, Object>> items, Map<String, Object> target) {
+        tillLists.assertSameList(source, target);
+        if (source.get("pricelistId") == null
+                && !pricesStand(source, items, (String) target.get("partnerId"), null)) {
+            throw ApiException.conflict("These items have prices of another customer. Choose the same customer for both"
+                    + " orders first.");
         }
     }
 
@@ -944,12 +971,13 @@ public class PosOrdersService {
             assertEditable(source);
             assertNoSplitInProgress(targetOrderId);
             assertNoSplitInProgress(sourceOrderId);
-            tillLists.assertSameList(source, target);
+            List<Map<String, Object>> moved = itemsWithModifiers(sourceOrderId);
+            assertMayMove(source, moved, target);
             List<Resolved> merged = new ArrayList<>();
             for (Map<String, Object> it : itemsWithModifiers(targetOrderId)) {
                 merged.add(PosLines.itemToResolved(it));
             }
-            for (Map<String, Object> it : itemsWithModifiers(sourceOrderId)) {
+            for (Map<String, Object> it : moved) {
                 merged.add(PosLines.itemToResolved(it));
             }
             writeItems(targetOrderId, merged, true, false, Map.of());
@@ -1262,8 +1290,9 @@ public class PosOrdersService {
             exempt = p != null && Boolean.TRUE.equals(p.get("taxExempt")) && s.retail().taxExemptCustomers();
         }
         // pricing tiers (promotions, default and branch lists) apply to every bill; the customer's own lists and rules
-        // only to a named customer (a walk-in is priced as nobody in particular)
-        return new RetailContext(Boolean.TRUE.equals(caps.get("pricelists")),
+        // only to a named customer (a walk-in is priced as nobody in particular). A list that was accepted for the sale
+        // prices it: an offline till may have sold with it before the company turned price lists off.
+        return new RetailContext(pricelistId != null || Boolean.TRUE.equals(caps.get("pricelists")),
                 Boolean.TRUE.equals(caps.get("priceOverride")), exempt, namedCustomer ? partnerId : null, pricelistId);
     }
 
@@ -1496,7 +1525,7 @@ public class PosOrdersService {
         if (num(source.get("transactionDiscountPercent")) > 0 || num(source.get("transactionDiscountAmount")) > 0) {
             throw ApiException.conflict("Remove the order discount on the merged table before merging");
         }
-        tillLists.assertSameList(source,
+        assertMayMove(source, itemsWithModifiers(sourceOrderId),
                 db.first(Order.class, "id = ? AND \"organizationId\" = ?", targetOrderId, orgId));
         if (jdbc.sql("SELECT count(*) FROM \"SplitBill\" WHERE \"organizationId\" = ? AND \"sourceOrderId\" = ?")
                 .params(orgId, sourceOrderId).query(Long.class).single() > 0) {

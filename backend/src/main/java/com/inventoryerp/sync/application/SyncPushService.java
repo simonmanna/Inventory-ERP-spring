@@ -941,13 +941,15 @@ public class SyncPushService {
     }
 
     /**
-     * For a sale (ADR-S113): the device and the operation it comes with, as the server knows them, and what the device
-     * says a manager approved there. That is its word: nobody but the till saw the PIN.
+     * For a sale (ADR-S113): the till and the operation it comes with, as the server knows them (a branch server passes
+     * on the sales of its tills), and what the till says a manager approved there. That is its word: nobody but the
+     * till saw the PIN.
      */
-    private static Map<String, Object> approval(Device device, Op op, Map<String, Object> payload) {
+    private Map<String, Object> approval(Device device, Op op, Map<String, Object> payload) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put(com.inventoryerp.kernel.common.OfflineReplay.SENT_BY,
-                Map.of("deviceId", device.id(), "opId", op.opId()));
+        String origin = device.relay() ? originDevice(op) : null;
+        out.put(com.inventoryerp.kernel.common.OfflineReplay.SENT_BY, Map.of("deviceId",
+                origin != null && originOfBranch(device, origin) ? origin : device.id(), "opId", op.opId()));
         if (payload.get(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL) instanceof Map<?, ?> said) {
             out.put(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL, said);
         }

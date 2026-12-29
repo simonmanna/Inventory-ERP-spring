@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomerCredit, PriceItem, PriceList } from '@/features/sales-field/offline-sales';
 import {
-  canPriceOn, chosenList, listChoices, listForNextCustomer, listInForce, listNeedsManager, listPricer, listRefused, listsOfAnybody,
+  canPriceOn, chosenList, listChoices, listForNextCustomer, listInForce, listNeedsManager, listPricer, listRefused, listsOfAnybody, listsOfSale,
   syncedCustomerLists, syncedTillLists, type AutomaticLists, type SyncedLists, type TillPriceList,
 } from '../till-price-lists';
 
@@ -44,6 +44,26 @@ describe('the price lists a cashier may choose from', () => {
     expect(shown([], builder)).toEqual([]);
     expect(shown([shelf], nobody)).toEqual([]);
     expect(shown([contract], listsOfAnybody([contract]))).toEqual([]);
+  });
+});
+
+describe('the lists a sale has without a choice', () => {
+  const quote = (automaticId: string | null, id = automaticId) => ({ id, name: id && `${id} prices`, chosen: id !== automaticId, needsApproval: false, automaticId });
+
+  it('are what the server says about the customer; until it has, they count as nobody', () => {
+    expect(listsOfSale(lists, builder)).toBe(builder);
+    expect(listsOfSale(lists, undefined)).toEqual(nobody);
+    expect(listsOfSale(lists, builder, quote('contract'))).toBe(builder);
+    expect(listsOfSale(lists, undefined, null)).toEqual(nobody);
+  });
+
+  it('are those of the quote where the two differ: it made the prices on the screen', () => {
+    expect(listsOfSale(lists, undefined, quote('contract'))).toEqual(builder); // the customer's lists were not told
+    expect(listsOfSale(lists, undefined, quote('contract', 'government'))).toEqual(builder);
+    expect(listsOfSale([shelf, government], undefined, quote('contract'))).toEqual(builder); // one the tills do not offer
+    expect(listsOfSale([shelf, government], undefined, quote('contract', 'government')).name).toBeNull(); // shown as "Own prices"
+    expect(listsOfSale(lists, nobody, quote(null))).toEqual({ id: null, name: null, ids: ['shelf'] });
+    expect(shown([shelf, government], listsOfSale([shelf, government], undefined, quote('contract')))).toEqual(['contract prices *', 'shelf prices', 'government prices']);
   });
 });
 
@@ -148,6 +168,19 @@ describe('the prices on the tiles', () => {
     expect(on('government')!({ ...gin, id: 'wine' })).toBeNull();
     const costPlus = list('cost', { items: [rule({ compute: 'cost_plus', value: null as never })] });
     expect(listPricer({ lists: [shelf, costPlus], inForce: 'cost', today: '2026-12-29' })!(gin)).toBeNull();
+    const taken = (compute: 'discount' | 'surcharge' | 'fixed') => listPricer({
+      lists: [shelf, costPlus, list('taken', { basePricelistId: 'cost', items: [rule({ compute, value: 5 })] })], inForce: 'taken', today: '2026-12-29',
+    })!(gin);
+    expect([taken('discount'), taken('surcharge'), taken('fixed')]).toEqual([null, null, 5]); // 5 % of a price nobody here knows
+  });
+
+  it('are left alone for a customer when a rule of the list is for one category of customers: the till does not know theirs', () => {
+    const forBuilders = list('government', { items: [rule(), rule({ value: 820, partnerCategoryId: 'builders' })] });
+    const price = (customerId?: string, productId = 'gin') =>
+      listPricer({ lists: [shelf, forBuilders], inForce: 'government', customerId, today: '2026-12-29' })!({ ...gin, id: productId });
+    expect(price('ministry')).toBeNull();
+    expect(price()).toBe(850); // nobody in particular is in no category
+    expect(price('ministry', 'wine')).toBeNull(); // not on the list at all
   });
 
   it('are for the unit the product is sold in, or not shown when the till cannot convert it', () => {

@@ -272,12 +272,12 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         String partnerCat = partner == null ? null : str(partner.get("categoryId"));
         String zone = blank(c.siteId()) ? null : str(value("SELECT zone FROM \"FleetCustomerSite\" WHERE id = ? AND"
                 + " \"organizationId\" = ?", c.siteId(), org()));
-        Line line = new Line(c, product, factor, list, cost, partnerCat, zone, on);
+        String chosen = named == null || blank(named.pricelistId()) ? null : named.pricelistId();
+        Line line = new Line(c, product, factor, list, cost, partnerCat, zone, on, chosen);
         String taxId = str(product.get("taxId"));
         boolean incl = Boolean.TRUE.equals(product.get("taxInclusive"));
         String name = str(product.get("name"));
         Floor floor = floor(c, product, partnerCat, cost, on);
-        String chosen = named == null || blank(named.pricelistId()) ? null : named.pricelistId();
         List<String> order = effectivePrecedence();
         for (String tier : chosen == null ? order : withChosenList(order)) {
             Priced p = switch (tier) {
@@ -462,29 +462,46 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         return out;
     }
 
-    /** SQL: a pricelist that prices till sales on a day (the two parameters), whoever they are for. */
-    private static final String VALID_LIST = " AND \"isActive\" AND \"deletedAt\" IS NULL AND \"customerSiteId\" IS"
-            + " NULL AND (\"validFrom\" IS NULL OR \"validFrom\" <= ?) AND (\"validTo\" IS NULL OR \"validTo\" >= ?)"
+    /** SQL: a pricelist that can price till sales on a day (the two parameters), in use or not. */
+    private static final String FOR_TILL_SALES = " AND \"customerSiteId\" IS NULL"
+            + " AND (\"validFrom\" IS NULL OR \"validFrom\" <= ?) AND (\"validTo\" IS NULL OR \"validTo\" >= ?)"
             // a till bill is in the company's currency, and so are the lists that may price it
             + " AND (\"currencyCode\" IS NULL OR upper(\"currencyCode\") = (SELECT upper(o.\"currencyCode\")"
             + " FROM \"Organization\" o WHERE o.id = \"Pricelist\".\"organizationId\"))";
+
+    /** SQL: a pricelist that prices till sales on a day (the two parameters), whoever they are for. */
+    private static final String VALID_LIST = " AND \"isActive\" AND \"deletedAt\" IS NULL" + FOR_TILL_SALES;
+
+    /** SQL: what {@link #tillList} reads of a pricelist. */
+    private static final String TILL_LIST = "SELECT id, code, name, (\"tillSelectable\" AND \"isActive\""
+            + " AND \"deletedAt\" IS NULL) AS offered, \"basePricelistId\", \"validFrom\", \"validTo\""
+            + " FROM \"Pricelist\" WHERE \"organizationId\" = ?";
+
+    /** A pricelist as the tills see it; {@code standard}: the id of the company's default one. */
+    private static TillList tillList(Map<String, Object> p, String standard) {
+        boolean byDefault = str(p.get("id")).equals(standard);
+        return new TillList(str(p.get("id")), str(p.get("code")), str(p.get("name")), byDefault,
+                byDefault || Boolean.TRUE.equals(p.get("offered")), str(p.get("basePricelistId")),
+                (LocalDate) p.get("validFrom"), (LocalDate) p.get("validTo"));
+    }
 
     @Override
     @Transactional(readOnly = true)
     public List<TillList> tillLists(String branchId, LocalDate on) {
         LocalDate day = on == null ? BusinessZone.today() : on;
         String standard = defaultListId(null);
-        List<TillList> out = new ArrayList<>();
-        for (Map<String, Object> p : db.rows("SELECT id, code, name, \"tillSelectable\", \"basePricelistId\","
-                + " \"validFrom\", \"validTo\" FROM \"Pricelist\" WHERE \"organizationId\" = ?" + VALID_LIST
-                + " AND (\"branchId\" IS NULL OR \"branchId\" = ?) ORDER BY (id = ?) DESC, name, id", org(), day, day,
-                branchId == null ? "" : branchId, standard == null ? "" : standard)) {
-            boolean byDefault = str(p.get("id")).equals(standard);
-            out.add(new TillList(str(p.get("id")), str(p.get("code")), str(p.get("name")), byDefault,
-                    byDefault || Boolean.TRUE.equals(p.get("tillSelectable")), str(p.get("basePricelistId")),
-                    (LocalDate) p.get("validFrom"), (LocalDate) p.get("validTo")));
-        }
-        return out;
+        return db.rows(TILL_LIST + VALID_LIST + " AND (\"branchId\" IS NULL OR \"branchId\" = ?)"
+                + " ORDER BY (id = ?) DESC, name, id", org(), day, day, branchId == null ? "" : branchId,
+                standard == null ? "" : standard).stream().map(p -> tillList(p, standard)).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TillList soldWith(String pricelistId, String branchId, LocalDate on) {
+        LocalDate day = on == null ? BusinessZone.today() : on;
+        Map<String, Object> p = db.row(TILL_LIST + FOR_TILL_SALES + " AND (\"branchId\" IS NULL OR \"branchId\" = ?)"
+                + " AND id = ?", org(), day, day, branchId == null ? "" : branchId, pricelistId);
+        return p == null ? null : tillList(p, defaultListId(null));
     }
 
     @Override
@@ -724,8 +741,9 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         return out;
     }
 
+    /** {@code chosen}: the pricelist chosen for the sale of this line (ADR-S113), or null. */
     private record Line(Context c, Map<String, Object> product, BigDecimal factor, BigDecimal list, BigDecimal cost,
-            String partnerCat, String zone, LocalDate on) {}
+            String partnerCat, String zone, LocalDate on, String chosen) {}
 
     private record Floor(BigDecimal min, BigDecimal price) {}
 
@@ -736,11 +754,13 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     private Map<String, Object> bestItem(Line l, String pricelistId, boolean customerOnly) {
         Context c = l.c();
         BigDecimal baseQty = c.quantity().multiply(l.factor());
-        List<Object> params = new ArrayList<>(List.of(org(), l.on(), l.on(), l.on(), l.on()));
+        // The chosen list was checked where it was chosen: it is in use, or an offline till sold with it while it was.
+        List<Object> params = new ArrayList<>(List.of(org(), l.chosen() == null ? "" : l.chosen(), l.on(), l.on(),
+                l.on(), l.on()));
         StringBuilder sql = new StringBuilder("""
                 SELECT i.*, p.name AS "pricelistName", p."basePricelistId"
                   FROM "PricelistItem" i JOIN "Pricelist" p ON p.id = i."pricelistId"
-                 WHERE i."organizationId" = ? AND p."isActive" AND p."deletedAt" IS NULL
+                 WHERE i."organizationId" = ? AND (p.id = ? OR p."isActive" AND p."deletedAt" IS NULL)
                    AND (p."validFrom" IS NULL OR p."validFrom" <= ?) AND (p."validTo" IS NULL OR p."validTo" >= ?)
                    AND (i."validFrom" IS NULL OR i."validFrom" <= ?) AND (i."validTo" IS NULL OR i."validTo" >= ?)
                 """);

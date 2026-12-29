@@ -1,4 +1,6 @@
 {
+  "The list is not active, so no till shows it.": "القائمة غير نشطة، لذلك لا يعرضها أي صندوق.",
+  "The list is not valid today, so no till shows it now.": "القائمة ليست سارية اليوم، لذلك لا يعرضها أي صندوق الآن.",
   "Offer at the till": "إتاحتها عند الصندوق",
   "At the till": "عند الصندوق",
   "It is for one site of a customer, so the tills cannot use it.": "هذه القائمة لموقع واحد من مواقع أحد العملاء، لذلك لا تستطيع الصناديق استخدامها.",

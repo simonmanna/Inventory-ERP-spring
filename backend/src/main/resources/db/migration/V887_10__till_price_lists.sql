@@ -34,6 +34,8 @@ CREATE TABLE "PosSaleApproval" (
     "rightsHeld"     BOOLEAN      NOT NULL,
     "deviceId"       TEXT,
     "opId"           TEXT,
+    -- The approval of the saved sale this one took the place of: it was used up by it
+    "carriedFromId"  TEXT,
     "approvedAt"     TIMESTAMP(3) NOT NULL,
     "createdAt"      TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- An approval the server checked names its manager and what was approved; one from a till names the till.
@@ -43,6 +45,9 @@ CREATE TABLE "PosSaleApproval" (
 CREATE INDEX "PosSaleApproval_org_order_idx" ON "PosSaleApproval" ("organizationId", "orderId", "createdAt");
 -- A sale sent twice by a till leaves one row.
 CREATE UNIQUE INDEX "PosSaleApproval_org_op_key" ON "PosSaleApproval" ("organizationId", "opId") WHERE "opId" IS NOT NULL;
+-- One approval pays for one sale, however many payments ask for it at once.
+CREATE UNIQUE INDEX "PosSaleApproval_org_carried_key" ON "PosSaleApproval" ("organizationId", "carriedFromId")
+    WHERE "carriedFromId" IS NOT NULL;
 
 ALTER TABLE "PosSaleApproval" ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON "PosSaleApproval"

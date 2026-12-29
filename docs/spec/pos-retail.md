@@ -181,7 +181,8 @@ manager's approval and a reason. Off by default, whether the company has margin 
 ## Price lists (ADR-S113; needs the capability `pricelists`)
 The cashier chooses the price list of a sale on the retail till. How the rules came about is in
 [ADR-S113](../adr/ADR-S113-till-price-lists.md). Answers only gain keys, and prices are those of before until somebody
-chooses a list: a client that sends none (the Android till, the café till, an old page) sells as it always did.
+chooses a list. A client that sends none (the Android till, the café till, an old page) goes on working; what holds for
+it as well is under "Without a chosen list".
 
 - **Which lists a till offers**: the default list and every one ticked *Offer at the till* under Sales → Pricelists
   (`Pricelist.tillSelectable`, `sales:pricing:manage`). It must be active, valid that day, in the company's currency,
@@ -218,41 +219,60 @@ chosen list. Body `{managerId?, pin?, kinds, reason?, expectedVersion}`; without
 approves, who then holds every right it takes. `kinds`: `price_list`, `price_change`, `discount`, `below_cost`. The
 answer is the `saleApproval` of above. It stands for exactly this list, customer, lines, prices and discounts, so an
 unchanged order is paid later, also by a colleague, without a second PIN; any change ends it, and so does a manager who
-leaves or loses the right. Errors: 400 "Only a sale with a chosen price list keeps its approval", "Say what is approved
-on this sale", "The manager's PIN is required", "The order is empty", "A reason for selling below cost or below the
-smallest margin is required"; 403 "This sale requires manager approval and PIN"; 409 "Order was modified by someone
-else. Reload and retry."
+leaves or loses the right. A note, a serial number or a reason is not a change. Errors: 400 "Only a sale with a chosen
+price list keeps its approval", "Say what is approved on this sale", "The manager's PIN is required", "The order is
+empty", "A reason for selling below cost or below the smallest margin is required"; 403 "This sale requires manager
+approval and PIN"; 409 "Order was modified by someone else. Reload and retry."
+
+**One approval pays for one sale.** A checkout that takes the place of the order (`replacesOrderId`) brings the approval
+along, once. After that a payment asks for a PIN again; one that is made at the same moment gets 403 "The manager
+approval of this sale was used for another one. Ask for it again."
 
 **At the payment** of an order with a chosen list the lines are priced again: 400 "The price has changed. Review the
-refreshed quote before taking payment." The same happens when the payment names another customer than the order.
-Quantities that were split off or moved are priced again too, and each split bill needs its own approval. Items move
-only between orders priced with the same list: 409 "These two orders are priced with different price lists. Choose the
-same price list for both first."
+refreshed quote before taking payment." So are the orders a table was split into (`POST /pos/tables/{id}/split-bill`)
+and the one that items were moved to. A split bill (`/pos/split-bills`) keeps the prices of the order it is taken from,
+and needs an approval of its own. A list that is not offered at the till any more is refused like any other, 400 or 403
+as above; the till then goes back to the usual prices and shows the new total.
+
+**Without a chosen list** these hold too, the first two where the capability `pricelists` is on:
+- An order priced for a registered customer that somebody else pays (the payment names another `partnerId`) is priced
+  again for the one who pays. It is billed as saved when that is no less than they pay today, else 400 as above.
+- Items move only to an order they are priced right for. 409 "These two orders are priced with different price lists.
+  Choose the same price list for both first." when the lists in force differ; 409 "These items have prices of another
+  customer. Choose the same customer for both orders first." when the customer of the other order would pay more for
+  them. This goes for merging tables and orders, moving items, and splitting a table for another customer.
+- A price typed by hand stays one on a split bill and on a moved line: its payment asks for `price_change`.
+- Lines are saved with the prices of the customer and the list the order has at that moment. When another till changed
+  either in between: 409 "Order was modified by someone else. Reload and retry."
 
 **On the till** the lists are buttons at the head of the sale, a drop-down when there are more than three, and stand
 above the products on a phone. Picking a customer brings their list along; after the sale the till is back on the usual
-one. Tiles and sizes show the prices of the list. That a PIN will be asked is said as soon as the list is chosen, and it
-is asked once, on the way to the payment, for everything the sale needs. A parked sale whose list is not offered any
-more goes back to the usual prices, with a message.
+one. Tiles and sizes show the prices of the list; where only the server can work a price out (from the cost, or by a
+rule for a category of customers), a tile shows the shelf price. That a PIN will be asked is said as soon as the list is
+chosen, and it is asked once, on the way to the payment, for everything the sale needs. The till reads the lists again
+every five minutes. A sale whose list is not offered any more, parked or not, goes back to the usual prices, with a
+message.
 
 **Without a connection** a registered till prices the list itself and checks the PIN against the staff it holds. The PIN
 is neither kept nor sent. The sale carries what was approved (`tillApproval`, [sync.md](sync.md), "Price lists at the
 till"), and the server keeps that as the till's word (`till_reported`), never as an approval it checked. Changed prices
 and discounts above the limit are asked for in the same way. A browser that is not registered cannot sell on a list that
-needs a manager. Prices worked out from the cost, promotions and rules for one customer category stay the server's.
+needs a manager. Prices worked out from the cost, promotions and rules for one customer category stay the server's. When
+the connection goes while the payment window is open, the same questions are asked before the till keeps the sale.
 
 **What stays with the sale**: `Invoice.pricelistId`, the list in force; `Order.pricelistId`, the one chosen by hand; the
-approvals (`PosSaleApproval`, rows are only added); and, for a bill whose list needed a manager, an audit row of the
-invoice, `kind: price_list_approval` with `approved`, `approvedById`, `source` and `problem`. Whether one was needed
-cannot be found out later, because customers get and lose their lists.
+price snapshot of its lines, made with that list; the approvals (`PosSaleApproval`, rows are only added; `carriedFromId`
+is the approval of the parked order this sale took the place of); and, for a bill whose list needed a manager, an audit
+row of the invoice, `kind: price_list_approval` with `approved`, `approvedById`, `source` and `problem`. Whether one was
+needed cannot be found out later, because customers get and lose their lists.
 
 **`GET /pos/reports/price-list-sales`** (`pos:reports`; `fromDate`, `toDate`, `cashierId`, `registerId`, `search`):
 `{lists, rows}`. `rows`: every sale with a list, newest first, with till, cashier, customer, `chosen`, `amount`,
 `refunded`, `net` (as in the Sales Report, with tax) and `approval` (null: nobody had to approve it) `{approved,
 approvedByName, source, problem}`. `source` is `server_checked` or `till_reported`; `problem` is why an approval does
 not count, which only happens to a sale made without a connection. `lists` adds the same sales up by list, with the
-number of sales that lack an approval. On screen: POS Reports → *Sales* → *Sales by Price List*, where the tills use
-price lists.
+number of sales that lack an approval. Money given back counts with its sale here, and on the day it was given back in
+Profit & Loss. On screen: POS Reports → *Sales* → *Sales by Price List*, where the tills use price lists.
 
 ## Profit and loss of the tills
 `GET /pos/reports/profit-loss` (`pos:reports` **and** `sales:cost:read`; `fromDate`, `toDate`, at most 366 days,

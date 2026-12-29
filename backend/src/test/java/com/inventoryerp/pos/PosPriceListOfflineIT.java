@@ -71,8 +71,12 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
 
     /** Sends it now; the id of the invoice. */
     String sent(Map<String, Object> op) {
-        Res r = call("POST", "/sync/push", Map.of("deviceId", device.get("id").asString(), "ops", List.of(op)),
-                Map.of("X-Device-Token", device.get("deviceToken").asString()));
+        return sent(device, op);
+    }
+
+    String sent(JsonNode from, Map<String, Object> op) {
+        Res r = call("POST", "/sync/push", Map.of("deviceId", from.get("id").asString(), "ops", List.of(op)),
+                Map.of("X-Device-Token", from.get("deviceToken").asString()));
         assertThat(r.status()).as(r.raw().body()).isEqualTo(201);
         JsonNode result = r.body().get("results").get(0);
         assertThat(result.get("status").asString()).as(r.raw().body()).isIn("applied", "replayed");
@@ -300,6 +304,24 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
     // ------------------------------------------------------------------------------------------------ other ways
 
     @Test
+    @DisplayName("a sale that the server of a branch passes on names the till it was made at, not that server")
+    void passedOnByABranch() {
+        String branch = ok(201, "POST", "/branches", Map.of("code", "PLO-" + sfx, "name", "Branch " + sfx)).get("id")
+                .asString();
+        JsonNode server = ok(201, "POST", "/sync/devices/register", Map.of("name", "List branch " + sfx, "platform",
+                "branch", "branchId", branch));
+        JsonNode there = ok(201, "POST", "/sync/devices/register", Map.of("name", "List till there " + sfx, "platform",
+                "web", "branchId", branch));
+        Map<String, Object> op = with(op("sale.checkout", cashier, Instant.now().minusSeconds(300), with(sale(
+                government, null, 8000), "tillApproval", said(manager.id(), null, null, "price_list"))), "originChain",
+                List.of("device:" + there.get("id").asString()));
+        List<Map<String, Object>> kept = approvals(sent(server, op));
+        assertThat(kept).hasSize(1);
+        assertThat(kept.getFirst().get("deviceId")).isEqualTo(there.get("id").asString());
+        assertThat(kept.getFirst().get("opId")).isEqualTo(op.get("opId"));
+    }
+
+    @Test
     @DisplayName("a parked sale that was approved with a connection and is paid without one brings along what the"
             + " server checked, with its time; another cart does not")
     void parkedSale() {
@@ -319,6 +341,34 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
         invoice = sold(cashier, with(two, "replacesOrderId", approvedOrder().get("id").asString()));
         assertThat(approvals(invoice)).isEmpty();
         assertThat(toReview(invoice)).containsExactly(NONE_CAME);
+    }
+
+    @Test
+    @DisplayName("the till names the approval of a parked sale again: it counts once while the sale is the one that was"
+            + " approved, and as the till's word when its price changed before it got here")
+    void parkedSaleNamedAgain() {
+        Map<String, Object> said = said(manager.id(), null, null, "price_list");
+        Map<String, Object> sale = with(sale(government, regular, 8000), "tillApproval", said);
+        String invoice = sold(cashier, with(sale, "replacesOrderId", approvedOrder().get("id").asString()));
+        assertThat(approvals(invoice)).hasSize(1);
+        assertThat(approvals(invoice).getFirst().get("source")).isEqualTo("server_checked");
+        assertThat(toReview(invoice)).isEmpty();
+
+        String moving = product("Moving", 10000);
+        String fair = list("Fair", Map.of("tillSelectable", true));
+        rule(fair, Map.of("productId", moving, "value", 8000));
+        JsonNode order = parked(cashier, fair, regular, line(moving, 1));
+        done(by(cashier, approvalOf(order), Map.of("managerId", manager.id(), "pin", PIN, "kinds",
+                List.of("price_list"), "expectedVersion", order.get("version").asInt())));
+        String rule = jdbc.sql("SELECT id FROM \"PricelistItem\" WHERE \"pricelistId\" = ?").param(fair)
+                .query(String.class).single();
+        ok(200, "PUT", "/sales/pricelists/" + fair + "/items/" + rule, Map.of("value", 8200));
+        sale = with(with(sale(fair, regular, 8000), "lines", List.of(line(moving, 1))), "tillApproval", said);
+        invoice = sold(cashier, with(sale, "replacesOrderId", order.get("id").asString()));
+        assertThat(approvals(invoice)).hasSize(1);
+        assertThat(approvals(invoice).getFirst().get("source")).isEqualTo("till_reported");
+        assertThat(approvals(invoice).getFirst().get("approvedById")).isEqualTo(manager.id());
+        assertThat(toReview(invoice)).isEmpty();
     }
 
     /** One piece on the Government list for somebody who does not have it, put aside with the manager's approval. */
@@ -422,6 +472,62 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
         assertThat(listOfInvoice(invoice)).isEqualTo(fair);
         assertThat(toReview(invoice)).containsExactly(NOT_OFFERED);
         assertThat(toReview(sold(cashier, sale(fair, null, 8600)))).containsExactly(NOT_OFFERED + ". " + NONE_CAME);
+    }
+
+    @Test
+    @DisplayName("a list switched off or deleted before the sale got here, and price lists turned off altogether: the"
+            + " customer has paid by that list, so it still prices the sale, nothing stays open, and somebody has to"
+            + " look at it")
+    void listGoneBeforeTheSaleGotHere() {
+        for (boolean deleted : List.of(false, true)) {
+            String fair = list("Fair", Map.of("tillSelectable", true));
+            rule(fair, Map.of("productId", good, "value", 8600));
+            if (deleted) {
+                ok(200, "DELETE", "/sales/pricelists/" + fair, null);
+            } else {
+                ok(200, "PUT", "/sales/pricelists/" + fair, Map.of("isActive", false));
+            }
+            assertPaidAsSold(fair, 8600);
+            refused(as("POST", "/pos/orders/quote", cart(fair, null, List.of(line(good, 1)))), 400, NOT_HERE);
+        }
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("pricelists", false)));
+        try {
+            assertPaidAsSold(government, 8000);
+        } finally {
+            ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of()));
+        }
+    }
+
+    void assertPaidAsSold(String list, int price) {
+        String invoice = sold(manager, sale(list, null, price));
+        assertThat(listOfInvoice(invoice)).isEqualTo(list);
+        assertThat(amount(bill(invoice), "totalAmount")).isEqualByComparingTo(BigDecimal.valueOf(price));
+        assertThat(amount(bill(invoice), "amountResidual")).isEqualByComparingTo("0");
+        assertThat(toReview(invoice)).containsExactly(NOT_OFFERED);
+    }
+
+    @Test
+    @DisplayName("a sale without a chosen list says which list priced it: the one of the day it gets here, whose prices"
+            + " it has")
+    void listOfAnAutomaticPrice() {
+        String own = list("Own", Map.of("validFrom", demoToday().toString()));
+        rule(own, Map.of("productId", good, "value", 7700));
+        String customer = customerOn(own, "Baker");
+        String invoice = sent(op("sale.checkout", cashier, Instant.now().minus(1, ChronoUnit.DAYS), sale(null, customer,
+                7700)));
+        assertThat(amount(bill(invoice), "totalAmount")).isEqualByComparingTo("7700");
+        assertThat(listOfInvoice(invoice)).isEqualTo(own);
+        assertThat(toReview(invoice)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("something that is no list at all is none")
+    void noList() {
+        for (Object none : List.of("", false, 0)) {
+            String invoice = sold(cashier, with(sale(null, null, 9900), "pricelistId", none));
+            assertThat(listOfInvoice(invoice)).as(String.valueOf(none)).isEqualTo(shelf);
+            assertThat(toReview(invoice)).as(String.valueOf(none)).isEmpty();
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ what a till has

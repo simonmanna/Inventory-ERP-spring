@@ -1,5 +1,5 @@
 {
-  "about": "Prices of a till line, given by the server (SyncOfflineTillIT, POST /pos/orders/quote) and by a till without a connection (web offline-quote.test.ts). Dates are days from today. offered: a cashier may choose the list for a sale; chosen: they did (ADR-S113). customers: the list of their own; categories: the list of their category.",
+  "about": "Prices of a till line, given by the server (SyncOfflineTillIT, POST /pos/orders/quote) and by a till without a connection (web offline-quote.test.ts). Dates are days from today. offered: a cashier may choose the list for a sale; chosen: they did (ADR-S113). zone: only for deliveries there, so a till never gets the rule. customers: the list of their own; categories: the list of their category.",
   "products": {
     "gin": { "salesPrice": 1000, "variants": { "gin350": 900, "gin1l": 2500 } },
     "wine": { "salesPrice": 3333 },
@@ -17,6 +17,7 @@
       { "product": "beer", "compute": "fixed", "value": 1, "validTo": -1 },
       { "product": "beer", "compute": "fixed", "value": 2, "validFrom": 1 },
       { "product": "beer", "compute": "fixed", "value": 3, "customer": "other" },
+      { "product": "gin", "compute": "fixed", "value": 4, "zone": "airport", "priority": 9 },
       { "product": "beer", "compute": "discount", "value": 5, "minQuantity": 6 },
       { "product": "beer", "compute": "discount", "value": 50, "minQuantity": 6, "priority": -1 }
     ] },

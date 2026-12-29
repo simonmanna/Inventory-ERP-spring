@@ -31,6 +31,17 @@ describe('field sales offline (ADR-S083 O5)', () => {
       { id: 's1', scope: 'all', compute: 'surcharge', value: 10 }] }], today }).unitPrice).toBeCloseTo(110);
   });
 
+  it('says when only the server knows the price: one that follows from the cost, or a rule for a category of customers', () => {
+    const of = (items: PriceList['items'], customer?: { id: string }) =>
+      estimatePrice({ product, quantity: 1, customer, today, priceLists: [{ id: 'd', name: 'D', isDefault: true, items }] });
+    const fixed = { id: 'f', scope: 'product', productId: 'p1', compute: 'fixed', value: 90 };
+    const forBuilders = { ...fixed, id: 'b', value: 80, partnerCategoryId: 'builders' };
+    expect(of([{ ...fixed, compute: 'cost_plus', value: 20 }])).toEqual({ unitPrice: 100, discountPercent: 0, source: 'list', guess: true });
+    expect(of([fixed, forBuilders], { id: 'c1' })).toEqual({ unitPrice: 90, discountPercent: 0, source: 'price_list', guess: true });
+    expect(of([fixed, forBuilders])).toEqual({ unitPrice: 90, discountPercent: 0, source: 'price_list' }); // a walk-in is in no category
+    expect(of([fixed, { ...forBuilders, productId: 'p2' }], { id: 'c1' }).guess).toBeUndefined(); // about other goods
+  });
+
   it('totals lines as the server does: discount, then exclusive tax; a manual discount replaces the rule', () => {
     const l = lineFor(product, 2, { unitPrice: 100, discountPercent: 10, source: 'price_list' });
     expect(lineTotal(l)).toBeCloseTo(212.4); // 2 × 100 × 0.9 × 1.18

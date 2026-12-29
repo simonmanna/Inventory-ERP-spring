@@ -240,6 +240,40 @@ class PosPriceListIT extends PosPriceListSupport {
         String second = order(government, null, line(good, 1)).get("id").asString();
         assertThat(figure(ok(201, "POST", "/pos/orders/" + special + "/merge", Map.of("sourceOrderId", second)),
                 "totalAmount")).isEqualByComparingTo("16000");
+
+        // also when the tills do not use price lists any more
+        ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of("pricelists", false)));
+        try {
+            refused(as("POST", "/pos/orders/" + plain + "/merge", Map.of("sourceOrderId", special)), 409,
+                    "priced with different price lists");
+        } finally {
+            ok(200, "PATCH", "/pos/settings", Map.of("capabilities", Map.of()));
+        }
+    }
+
+    @Test
+    @DisplayName("items with a price made for one customer do not move to another one, on the same list either; to the"
+            + " same customer, or at the price of everybody, they do")
+    void pricesOfOneCustomerStayWithThem() {
+        String friend = customer("Friend");
+        rule(shelf, Map.of("productId", spare, "value", 3000, "partnerId", friend));
+        JsonNode theirs = order(null, friend, line(spare, 1));
+        assertThat(figure(theirs, "totalAmount")).as("made for them").isEqualByComparingTo("3000");
+        String plain = order(null, null, line(good, 1)).get("id").asString();
+        String same = order(null, friend, line(good, 1)).get("id").asString();
+        Map<String, Object> theirItems = Map.of("sourceOrderId", theirs.get("id").asString());
+        refused(as("POST", "/pos/orders/" + plain + "/merge", theirItems), 409, "prices of another customer");
+        assertThat(figure(ok(201, "POST", "/pos/orders/" + same + "/merge", theirItems), "totalAmount"))
+                .isEqualByComparingTo("12900");
+        assertThat(figure(ok(201, "POST", "/pos/orders/" + same + "/merge", Map.of("sourceOrderId", plain)),
+                "totalAmount")).isEqualByComparingTo("22800");
+
+        // from table to table
+        JsonNode from = done(save(tab(null, line(spare, 2)), line(spare, 2), Map.of("partnerId", friend)));
+        String to = tab(null, line(good, 2)).get("tableId").asString();
+        refused(as("POST", "/pos/tables/" + from.get("tableId").asString() + "/transfer-items/" + to, Map.of("items",
+                List.of(Map.of("lineId", from.get("items").get(0).get("id").asString(), "quantity", 1)))), 409,
+                "prices of another customer");
     }
 
     // ------------------------------------------------------------------------------------------------ the invoice
@@ -255,5 +289,16 @@ class PosPriceListIT extends PosPriceListSupport {
         JsonNode paid = done(keyed("/pos/orders/" + order.get("id").asString() + "/settle", Map.of("cashSessionId",
                 till, "expectedTotal", 8000, "tenders", List.of(Map.of("method", "cash", "amount", 8000)))));
         assertThat(listOfInvoice(paid.get("invoiceId").asString())).isEqualTo(government);
+    }
+
+    @Test
+    @DisplayName("what is kept of the prices of a sale says that a chosen list made them, not somebody who typed them")
+    void pricesOfTheListAreKept() {
+        String kept = "SELECT s.\"manualPrice\" FROM \"PriceSnapshot\" s JOIN \"Order\" o ON o.id = s.\"documentId\""
+                + " WHERE s.\"documentType\" = 'order' AND o.\"invoiceId\" = ?";
+        assertThat(jdbc.sql(kept).param(sell(government, builder, line(good, 1), 8000)).query(Boolean.class).single())
+                .isFalse();
+        assertThat(jdbc.sql(kept).param(sell(government, builder, typed(line(good, 1), 7900), 7900))
+                .query(Boolean.class).single()).isTrue();
     }
 }

@@ -99,9 +99,10 @@ public class SyncSalesScopes {
         for (Map<String, Object> i : SqlRows.list(jdbc.sql("SELECT id, \"pricelistId\", scope, \"productId\","
                 + " \"productCategoryId\", \"partnerId\", \"partnerCategoryId\", \"variantId\", \"uomId\", \"minQuantity\","
                 + " \"branchId\", \"validFrom\", \"validTo\", compute, value, priority, \"createdAt\" FROM \"PricelistItem\""
-                + " WHERE \"organizationId\" = ? AND \"pricelistId\" = ANY(?::text[]) AND (\"validTo\" IS NULL OR"
-                + " \"validTo\" >= company_today())").params(org(), lists.stream().map(l -> String.valueOf(l.get("id")))
-                        .toArray(String[]::new)))) {
+                // a rule for the deliveries to one zone is no price of a sale that names no place
+                + " WHERE \"organizationId\" = ? AND \"pricelistId\" = ANY(?::text[]) AND \"siteZone\" IS NULL"
+                + " AND (\"validTo\" IS NULL OR \"validTo\" >= company_today()) ORDER BY \"createdAt\", id")
+                .params(org(), lists.stream().map(l -> String.valueOf(l.get("id"))).toArray(String[]::new)))) {
             items.computeIfAbsent(i.remove("pricelistId"), k -> new ArrayList<>()).add(numbers(i));
         }
         lists.forEach(l -> l.put("items", items.getOrDefault(l.get("id"), List.of())));

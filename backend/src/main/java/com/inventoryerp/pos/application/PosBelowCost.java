@@ -178,7 +178,8 @@ public class PosBelowCost {
             }
             boolean belowCost = under(cost, p.subtotal(), unit);
             BigDecimal margin = margins == null || belowCost && rules.belowCostRequiresApproval() ? null
-                    : margins.of((String) it.get("productId"));
+                    : margins.of(it.get("menuItemId") != null || it.get("comboId") != null ? null
+                            : (String) it.get("productId"));
             boolean belowMargin = margin != null && under(priceFor(cost, margin), p.subtotal(), unit);
             if (belowMargin || belowCost && rules.belowCostRequiresApproval()) {
                 out.add(new Line(i, (String) it.get("productId"), (String) it.get("menuItemId"),

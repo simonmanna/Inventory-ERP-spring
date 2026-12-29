@@ -43,16 +43,18 @@ class PosPriceListDatabaseIT extends ApiTestSupport {
         row.put("fingerprint", CHECKED.equals(source) ? "f".repeat(64) : null);
         row.put("device", REPORTED.equals(source) ? "device-1" : null);
         row.put("op", null);
+        row.put("carried", null);
         row.putAll(change);
         return row;
     }
 
     int add(Map<String, Object> r) {
         return jdbc.sql("INSERT INTO \"PosSaleApproval\" (id, \"organizationId\", \"orderId\", kinds, source,"
-                + " \"rightsHeld\", \"approvedById\", fingerprint, \"deviceId\", \"opId\", \"approvedAt\")"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())")
+                + " \"rightsHeld\", \"approvedById\", fingerprint, \"deviceId\", \"opId\", \"carriedFromId\","
+                + " \"approvedAt\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())")
                 .params(r.get("id"), r.get("org"), r.get("order"), r.get("kinds"), r.get("source"), r.get("rights"),
-                        r.get("approver"), r.get("fingerprint"), r.get("device"), r.get("op")).update();
+                        r.get("approver"), r.get("fingerprint"), r.get("device"), r.get("op"), r.get("carried"))
+                .update();
     }
 
     static Map<String, Object> with(String key, Object value) {
@@ -113,6 +115,18 @@ class PosPriceListDatabaseIT extends ApiTestSupport {
         Map<String, Object> other = approval(REPORTED, with("op", op));
         other.put("org", otherOrg);
         assertThat(add(other)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("the approval of a saved sale goes to one sale that takes its place, never to a second one")
+    void oneSalePerApproval() {
+        Map<String, Object> row = approval(CHECKED, Map.of());
+        assertThat(add(row)).isEqualTo(1);
+        assertThat(add(approval(CHECKED, with("carried", row.get("id"))))).isEqualTo(1);
+        assertThatThrownBy(() -> add(approval(CHECKED, with("carried", row.get("id"))))).rootCause()
+                .hasMessageContaining("PosSaleApproval_org_carried_key");
+        assertThat(add(approval(CHECKED, Map.of()))).as("others take nobody's place").isEqualTo(1);
+        assertThat(add(approval(CHECKED, Map.of()))).isEqualTo(1);
     }
 
     @Test

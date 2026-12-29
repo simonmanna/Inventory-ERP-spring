@@ -136,6 +136,9 @@ const newLineId = () =>
     ? (crypto as any).randomUUID()
     : Math.random().toString(36).slice(2);
 
+/** The lines that are left. An empty cart is the end of its sale: the same goods rung up again are another one, to approve anew. */
+const left = (lines: CartLine[]): Partial<CartState> => (lines.length ? { lines } : { lines, approval: undefined });
+
 export const useCartStore = create<CartState>()(
   persist(
     (persistedSet, get) => {
@@ -226,7 +229,7 @@ export const useCartStore = create<CartState>()(
           const lines = state.lines.map((l) =>
             l.lineId === lineId ? { ...l, quantity: Math.max(0, qty) } : l,
           );
-          return { lines: opts?.allowZero ? lines : lines.filter((l) => l.quantity > 0) };
+          return left(opts?.allowZero ? lines : lines.filter((l) => l.quantity > 0));
         }),
       stampPunchedBy: (byLineId) =>
         set((state) => ({
@@ -276,7 +279,7 @@ export const useCartStore = create<CartState>()(
           lines: state.lines.map((l) => (l.lineId === lineId ? { ...l, note } : l)),
         })),
       removeLine: (lineId) =>
-        set((state) => ({ lines: state.lines.filter((l) => l.lineId !== lineId) })),
+        set((state) => left(state.lines.filter((l) => l.lineId !== lineId))),
       setTransactionDiscount: (amount, type) =>
         set((state) => ({
           transactionDiscountPercent: type === 'fixed_amount' ? 0 : Math.max(0, Math.min(100, amount)),
@@ -290,8 +293,9 @@ export const useCartStore = create<CartState>()(
       setTabVersion: (v) => set({ tabVersion: v }),
       // #113 review: detaching the cart from its order (closed elsewhere, emptied and cancelled) makes the next create a
       // new sale, so it gets a new key — the old one would replay the old order. Never while a payment is in flight.
+      // A manager's approval was for that sale as well, and is not carried over to the next one.
       setOrderId: (id) => set((s) => (id === undefined && s.orderId !== undefined && !s.operationPending
-        ? { orderId: id, idempotencyKey: newLineId() } : { orderId: id })),
+        ? { orderId: id, idempotencyKey: newLineId(), approval: undefined } : { orderId: id })),
       setOrderType: (type) => set({ orderType: type }),
       setTable: (id, number, name) => set({ tableId: id, tableNumber: number, tableName: name }),
       markSentToKitchen: (v) => set({ sentToKitchen: v }),

@@ -5,8 +5,9 @@
  * The cashier may choose another one of the lists offered at the till. No list is known by its name here: which ones are
  * offered, which is the default and which a customer has comes from the server, and the server prices the sale.
  */
-import { estimatePrice, validOn, type CustomerCredit, type PriceList } from '@/features/sales-field/offline-sales';
+import { estimatePrice, validOn, type CustomerCredit, type PriceItem, type PriceList } from '@/features/sales-field/offline-sales';
 import { tx } from '@/lib/i18n/tx';
+import type { QuotePriceList } from './use-sale-quote';
 
 /** A list as `GET /pos/catalog/price-lists` sends it; one that is not `offered` is only there because another is taken from it. */
 export interface TillPriceList extends PriceList {
@@ -33,6 +34,19 @@ export interface ListChoice {
 export function listsOfAnybody(lists: readonly TillPriceList[]): AutomaticLists {
   const standard = lists.find((l) => l.isDefault);
   return standard ? { id: standard.id, name: standard.name, ids: [standard.id] } : { id: null, name: null, ids: [] };
+}
+
+/**
+ * The lists the sale has without a choice, as far as the till knows. `known`: what the server said about the customer, once
+ * it has; until then they count as nobody. The quote of the cart is surer, because its list made the prices on the screen.
+ */
+export function listsOfSale(lists: readonly TillPriceList[], known: AutomaticLists | undefined, quoted?: QuotePriceList | null): AutomaticLists {
+  const told = known ?? listsOfAnybody(lists);
+  if (!quoted || quoted.automaticId === undefined || quoted.automaticId === told.id) return told;
+  const id = quoted.automaticId;
+  if (id == null) return { ...told, id, name: null };
+  const name = lists.find((l) => l.id === id)?.name ?? (quoted.id === id ? quoted.name : null);
+  return { id, name, ids: [...new Set([id, ...told.ids])] };
 }
 
 /** The list a sale is priced with: the chosen one, else the one the customer has anyway. */
@@ -126,18 +140,28 @@ type Row = Record<string, unknown>;
 
 /**
  * What one of a product costs on the list of the sale, for the tiles and the sizes. The answer is null for a product that
- * is not on that list and for a price only the server can work out; the pricer itself is null on the default list and for
- * a list whose rules the till does not have. All of these show the shelf price as ever.
+ * is not on that list and for a price only the server can work out (`Estimate.guess`); the pricer itself is null on the
+ * default list and for a list whose rules the till does not have. All of these show the shelf price as ever.
  */
 export function listPricer(input: { lists: readonly TillPriceList[]; inForce: string | null; customerId?: string; today: string }):
   ((product: Row, variant?: { id: string; price: number }) => number | null) | null {
   const { inForce, today } = input;
   const list = input.lists.find((l) => l.id === inForce);
   if (!list || list.isDefault) return null;
-  // Without the default list to fall back on: only a price of this list counts.
-  const priceLists = input.lists.map((l) => ({ ...l, isDefault: false }));
+  // Without the default list to fall back on: only a price of this list counts. The rules of a product are looked up, not
+  // searched for: every tile asks, and a list may have thousands.
+  const byProduct = input.lists.map(({ items, ...l }) => {
+    const own = new Map<unknown, PriceItem[]>();
+    for (const i of items) {
+      const rules = i.scope === 'product' ? own.get(i.productId) : undefined;
+      if (rules) rules.push(i);
+      else if (i.scope === 'product') own.set(i.productId, [i]);
+    }
+    return { list: { ...l, isDefault: false }, own, others: items.filter((i) => i.scope !== 'product') };
+  });
   const customer = { id: input.customerId ?? '', pricelistId: list.id };
   return (product, variant) => {
+    const priceLists = byProduct.map(({ list: l, own, others }) => ({ ...l, items: [...(own.get(product.id) ?? []), ...others] }));
     const units = Array.isArray(product.units) ? (product.units as Row[]) : [];
     const factor = Number(units.find((u) => u.uomId === product.salesUomId)?.factor);
     // Sold in a unit the till cannot convert: a price for the base unit would be a wrong one.
@@ -145,6 +169,6 @@ export function listPricer(input: { lists: readonly TillPriceList[]; inForce: st
     const e = estimatePrice({
       product, quantity: 1, today, variantId: variant?.id, variantPrice: variant?.price, priceLists, customer, salesUnitFactor: factor,
     });
-    return e.source === 'price_list' ? Math.round((e.unitPrice * (1 - e.discountPercent / 100) + Number.EPSILON) * 100) / 100 : null;
+    return e.source === 'price_list' && !e.guess ? Math.round((e.unitPrice * (1 - e.discountPercent / 100) + Number.EPSILON) * 100) / 100 : null;
   };
 }

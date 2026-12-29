@@ -216,6 +216,21 @@ class PosSmallestMarginIT extends PosPriceListSupport {
     }
 
     @Test
+    @DisplayName("a dish made of a product is not that product: only a margin for everything somebody buys counts")
+    void dish() {
+        ask(false, true);
+        String glass = ok(201, "POST", "/pos/menu/items", Map.of("name", "Glass " + sfx, "basePrice", 7500,
+                "isInventoryTracked", true, "ingredients", List.of(Map.of("productId", wine, "quantity", 1))))
+                .get("id").asString();
+        Map<String, Object> dish = with(line(wine, 1), "menuItemId", glass);
+        assertThat(under(null, dish)).as("7,500 leaves 6 %, and the wine has to leave 10 %").isEmpty();
+        String cook = customerOn(contract, "Cook");
+        margin(Map.of("partnerCategoryId", jdbc.sql("SELECT \"categoryId\" FROM \"Partner\" WHERE id = ?").param(cook)
+                .query(String.class).single(), "minMarginPercent", 8));
+        assertThat(under(cook, dish)).isEqualTo("[0]");
+    }
+
+    @Test
     @DisplayName("a parked sale on a chosen list: refused when it is paid, unless the manager approved the list and the"
             + " margin together with a reason, which is kept with it")
     void parkedSale() {

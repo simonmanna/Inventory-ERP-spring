@@ -305,9 +305,12 @@ export function expiryVerdict(expiry: ScanHit['expiry'], qty: number, mode: stri
   return 'ok';
 }
 
-/** Is this element one the global scanner must leave alone (a field other than the search box, or a dialog)? */
+/**
+ * Is this element one the global scanner must leave alone (a field other than the search box, or a dialog)? Not a field
+ * that is marked to let a scan through: nobody types there.
+ */
 export function scanTargetBlocked(el: Element | null, searchBox: Element | null): boolean {
-  if (!el || el === searchBox) return false;
+  if (!el || el === searchBox || el.getAttribute?.('data-scan') === 'through') return false;
   if (el.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return true;
   const tag = el.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;

@@ -759,8 +759,10 @@ public class PosInvoiceService {
         PosBelowCost.Finding below = !posSale || !belowCost.active() ? PosBelowCost.Finding.NONE
                 : belowCost.check(items, builder.prepareLines(PosLines.lineInputs(lineInputs)).prepared(),
                         PosBelowCost.Bill.of(order, order.get("partnerId"), dto.get("cashSessionId")), dto);
-        // ADR-S113: for the reports, which list this sale was priced with, chosen by hand or not
-        String pricelistId = !posSale ? null : dto.containsKey(PRICED_ON) ? (String) dto.get(PRICED_ON)
+        // ADR-S113: for the reports, which list this sale was priced with, chosen by hand or not. The back office can
+        // bill a parked till sale as well: then only a list that was chosen is known.
+        String pricelistId = !posSale ? (String) order.get("pricelistId")
+                : dto.containsKey(PRICED_ON) ? (String) dto.get(PRICED_ON)
                 : tillLists.inForce((String) order.get("pricelistId"), (String) order.get("partnerId"));
         // R-series (audit P2-21): the number's year is the organisation's local year (Kampala: 1 Jan 00:00–03:00 was
         // numbered with the previous year in UTC).
@@ -800,6 +802,7 @@ public class PosInvoiceService {
                     + " AND status::text <> 'void'").params(orderId, orgId).query(Long.class).single() > 0) {
                 throw ApiException.badRequest("This order has a split in progress — settle each split bill instead.");
             }
+            approvals.claim(orderId, discountInput);
             if (order.get("cashSessionId") == null && cashSessionId != null) {
                 db.update(Order.class, Obj.of("cashSessionId", cashSessionId), "id = ?", orderId);
             }

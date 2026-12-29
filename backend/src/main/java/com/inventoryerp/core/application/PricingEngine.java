@@ -42,6 +42,15 @@ public interface PricingEngine {
     }
 
     /**
+     * ADR-S113: the pricelist a till of {@code branchId} sold with on that day while it had no connection, or null when
+     * the company has none that could price a till sale then. The customer has paid by it, so it counts although it was
+     * switched off or deleted since; it is then not {@link TillList#offered} any more.
+     */
+    default TillList soldWith(String pricelistId, String branchId, LocalDate on) {
+        return null;
+    }
+
+    /**
      * ADR-S113: the pricelists that price a sale to this customer on that day when nobody chooses one, in the order
      * they are tried: the customer's own, the one of the customer's category, the company's default. {@code partnerId}
      * null is a sale to nobody in particular.

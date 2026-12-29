@@ -1,4 +1,6 @@
 {
+  "The list is not active, so no till shows it.": "ዝርዝሩ ንቁ ስላልሆነ በየትኛውም ካሳ ላይ አይታይም።",
+  "The list is not valid today, so no till shows it now.": "ዝርዝሩ ዛሬ ስለማይሠራ አሁን በየትኛውም ካሳ ላይ አይታይም።",
   "Offer at the till": "በካሳ ላይ ለምርጫ አቅርብ",
   "At the till": "በካሳ ላይ",
   "It is for one site of a customer, so the tills cannot use it.": "ለአንድ ደንበኛ አንድ ቦታ ብቻ የተዘጋጀ ስለሆነ ካሳዎች ሊጠቀሙበት አይችሉም።",

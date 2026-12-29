@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { LockKeyhole, ShieldCheck } from 'lucide-react';
 import type { ListChoice } from '@/features/pos/till-price-lists';
 import { tx } from '@/lib/i18n/tx';
@@ -14,16 +14,30 @@ interface Props {
 /** Up to this many lists are buttons; more of them are a drop-down. */
 const BUTTONS = 3;
 
-/** ADR-S113: with which price list the sale is made. One tap changes it, and with it every price of the sale. */
+/**
+ * ADR-S113: with which price list the sale is made. One tap changes it, and with it every price of the sale.
+ *
+ * A drop-down keeps the keyboard when it is closed without a change. A scanner types: its first key hands the keyboard
+ * back, so that the scan reaches the sale (`data-scan`, see `scanTargetBlocked`) and picks no list by its first letter.
+ */
 export const PriceListSwitch: React.FC<Props> = ({ choices, onChoose, tone }) => {
+  /** Changed with the arrow keys, which stay where they are for the next press. */
+  const byKeys = useRef(false);
   if (choices.length < 2) return null;
   if (choices.length > BUTTONS) {
     return (
-      <select className={'pos-pricelists-pick ' + tone} aria-label={tx('Price list')} title={tx('Price list')}
+      <select className={'pos-pricelists-pick ' + tone} aria-label={tx('Price list')} title={tx('Price list')} data-scan="through"
         value={choices.find((c) => c.current)?.id ?? ''}
+        onPointerDown={() => { byKeys.current = false; }}
+        onKeyDown={(e) => {
+          byKeys.current = true;
+          if (e.key.length !== 1 || e.key === ' ' || e.ctrlKey || e.metaKey || e.altKey) return;
+          e.preventDefault();
+          e.currentTarget.blur();
+        }}
         onChange={(e) => {
           onChoose(e.target.value || null);
-          e.target.blur(); // the next scan belongs to the search box
+          if (!byKeys.current) e.target.blur(); // the next scan belongs to the search box
         }}>
         {choices.map((c) => <option key={c.id ?? ''} value={c.id ?? ''}>{c.name}</option>)}
       </select>

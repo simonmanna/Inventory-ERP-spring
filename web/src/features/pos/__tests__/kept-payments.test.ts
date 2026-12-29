@@ -136,6 +136,8 @@ describe('payments the till had no answer to', () => {
       expect(await submitEntitySaleOperation(bill('b2'), part(20_000), tried)).toEqual({ paymentIds: ['part-1'] }); // tried again
       await unansweredEntityOperation(bill('b2')); // another window on the bill opened meanwhile
       expect(await submitEntitySaleOperation(bill('b2'), part(20_000), tried)).toEqual({ paymentIds: ['part-1'] }); // never twice
+      // What a manager was asked about is for the question only: it makes no other payment of it.
+      expect(await submitEntitySaleOperation(bill('b2'), { ...part(20_000), _approvedKind: 'discount' }, tried)).toEqual({ paymentIds: ['part-1'] });
       const other = await firstPart(bill('b3'));
       post.mockResolvedValueOnce(answered('part-1'));
       await replayAll();

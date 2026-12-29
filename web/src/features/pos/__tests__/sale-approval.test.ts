@@ -47,12 +47,12 @@ describe('approval of a sale', () => {
 
   it('goes with the payment together with the reason', () => {
     const given: SaleApproval = { key: 'cart-1', managerId: 'm', pin: '1234', kinds: ['below_cost'], belowCostReason: 'Short date' };
-    expect(approvalFor(given, 'cart-1')).toEqual({ overrideById: 'm', overridePin: '1234', belowCostReason: 'Short date' });
+    expect(approvalFor(given, 'cart-1')).toEqual({ overrideById: 'm', overridePin: '1234', belowCostReason: 'Short date', _approvedKind: 'below_cost' });
   });
 
   it('holds for the cart it was given for only', () => {
     const given: SaleApproval = { key: 'cart-1', managerId: 'm', pin: '1234', kinds: ['discount'] };
-    expect(approvalFor(given, 'cart-1')).toEqual({ overrideById: 'm', overridePin: '1234' });
+    expect(approvalFor(given, 'cart-1')).toEqual({ overrideById: 'm', overridePin: '1234', _approvedKind: 'discount' });
     expect(approvalFor(given, 'cart-2')).toBeUndefined();
     expect(approvalFor(null, 'cart-1')).toBeUndefined();
     expect(approved(given, 'cart-1', ['discount'])).toBe(true);
@@ -69,8 +69,9 @@ describe('approval of a sale', () => {
   });
 
   it('that the server keeps with a parked sale counts as given, and sends no PIN', () => {
-    const kept = keptApproval({ managerId: 'm', managerName: 'Sara', kinds: ['price_list'], reason: null }, 'cart-1');
-    expect(kept).toEqual({ key: 'cart-1', managerId: 'm', managerName: 'Sara', kinds: ['price_list'], kept: true });
+    const approvedAt = '2026-12-29T10:00:00.000Z';
+    const kept = keptApproval({ managerId: 'm', managerName: 'Sara', kinds: ['price_list'], reason: null, approvedAt }, 'cart-1');
+    expect(kept).toEqual({ key: 'cart-1', managerId: 'm', managerName: 'Sara', kinds: ['price_list'], kept: true, approvedAt });
     expect(approved(kept, 'cart-1', ['price_list'])).toBe(true);
     expect(approvalFor(kept, 'cart-1')).toBeUndefined();
     expect(keptApproval({ managerId: 'm', managerName: 'Sara', kinds: ['below_cost'], reason: 'Short date' }, 'k')?.belowCostReason).toBe('Short date');
@@ -99,7 +100,8 @@ describe('approval of a sale', () => {
     });
     expect(tillApprovalFor(given, 'cart-2')).toBeUndefined();
     expect(tillApprovalFor(null, 'cart-1')).toBeUndefined();
-    expect(tillApprovalFor({ ...given, kept: true }, 'cart-1')).toBeUndefined(); // the server has it with the parked sale
+    // Also one the server keeps with the parked sale: should a price have changed since, this is all that is known of it.
+    expect(tillApprovalFor({ ...given, pin: undefined, kept: true }, 'cart-1')).toEqual(tillApprovalFor(given, 'cart-1'));
   });
 });
 

@@ -22,7 +22,8 @@ function synced(): OfflineTillData {
   }
   const priceLists = Object.entries<any>(examples.lists).map(([id, l]): PriceList => ({
     id, name: id, isDefault: !!l.isDefault, basePricelistId: l.base ?? null, validTo: dayFrom(l.validTo), tillSelectable: !!l.offered,
-    items: l.items.map((i: any, n: number): PriceItem => ({
+    // the server keeps a rule for one delivery zone to itself
+    items: l.items.filter((i: any) => !i.zone).map((i: any, n: number): PriceItem => ({
       id: `${id}${n}`, scope: i.product ? 'product' : 'all', productId: i.product ?? null, variantId: i.variant ?? null, uomId: i.unit ?? null,
       partnerId: i.customer ?? null, minQuantity: i.minQuantity ?? 0, priority: i.priority ?? 0, compute: i.compute, value: i.value,
       validFrom: dayFrom(i.validFrom), validTo: dayFrom(i.validTo),

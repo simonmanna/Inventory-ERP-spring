@@ -42,9 +42,17 @@ export async function variantsFromScopes<T>(engine: SyncEngine, productId: strin
 const syncedLists = async (engine: SyncEngine): Promise<SyncedLists> =>
   ({ priceLists: await engine.store.getRows<PriceList>('priceLists'), currency: orgCur(), today: localDay() });
 
-/** ADR-S113: the price lists a till of this branch offers, as far as it has synced them. */
-export async function tillListsFromScopes(engine: SyncEngine, branchId?: string | null): Promise<TillPriceList[] | undefined> {
-  return syncedTillLists(await syncedLists(engine), branchId);
+/** A till: its register, and the branch where the shift says so. One opened without a connection names the register only. */
+export interface TillPlace {
+  registerId?: string;
+  branchId?: string | null;
+}
+
+/** ADR-S113: the price lists the till offers at its branch, as far as it has synced them. */
+export async function tillListsFromScopes(engine: SyncEngine, { registerId, branchId }: TillPlace): Promise<TillPriceList[] | undefined> {
+  const register = branchId === undefined && registerId
+    ? await engine.store.getRow<{ branchId?: string | null }>('cashRegisters', registerId) : undefined;
+  return syncedTillLists(await syncedLists(engine), branchId ?? register?.branchId);
 }
 
 /** ADR-S113: the price lists a customer has without anybody choosing one, as far as the till has synced them. */

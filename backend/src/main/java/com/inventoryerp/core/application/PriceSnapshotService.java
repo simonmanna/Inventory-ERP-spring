@@ -48,9 +48,10 @@ public class PriceSnapshotService {
                             + " WHERE id = ? AND \"organizationId\" = ?",
                     "SELECT id, \"productId\", \"variantId\", quantity, \"uomId\", \"unitPrice\", \"discountPercent\", \"taxId\" FROM"
                             + " \"DocumentLine\" WHERE \"documentId\" = ? AND \"organizationId\" = ? ORDER BY \"lineNumber\", id"),
+            // pricelistId: the list a cashier chose for the sale (ADR-S113)
             "order", new Source(
-                    "SELECT \"partnerId\", \"branchId\", NULL AS \"siteId\", NULL::date AS \"on\" FROM \"Order\" WHERE id = ?"
-                            + " AND \"organizationId\" = ?",
+                    "SELECT \"partnerId\", \"branchId\", NULL AS \"siteId\", NULL::date AS \"on\", \"pricelistId\" FROM"
+                            + " \"Order\" WHERE id = ? AND \"organizationId\" = ?",
                     "SELECT id, \"productId\", NULL AS \"variantId\", quantity, NULL AS \"uomId\", \"unitPrice\", \"discountPercent\", \"taxId\""
                             + " FROM \"OrderItem\" WHERE \"orderId\" = ? AND \"organizationId\" = ? AND NOT cancelled ORDER BY"
                             + " \"lineNumber\", id"),
@@ -103,7 +104,8 @@ public class PriceSnapshotService {
             if (priceable) {
                 try {
                     q = e.quote(new PriceQuery(partnerId, productId, qty, (String) l.get("uomId"),
-                            (String) h.get("branchId"), (String) h.get("siteId"), on, (String) l.get("variantId")));
+                            (String) h.get("branchId"), (String) h.get("siteId"), on, (String) l.get("variantId"),
+                            (String) h.get("pricelistId")));
                 } catch (ApiException unpriceable) {
                     q = null; // e.g. a unit with no conversion: the agreed price stands alone
                 }

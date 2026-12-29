@@ -32,8 +32,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>A manager approves a sale as it stands: its price list, customer, lines, prices and discounts, together its
  * fingerprint. The approval is kept with the order, so a parked sale can be paid later and by somebody else without a
- * second PIN. It stands for nothing else: a sale that changed has another fingerprint and needs a new approval. What a
- * manager approved holds only while they are active and still have the right.
+ * second PIN. It stands for nothing else: a sale that changed has another fingerprint and needs a new approval, and one
+ * approval pays for one sale ({@link #claim}). What a manager approved holds only while they are active and still have
+ * the right.
  *
  * <p>A till without a connection checks the PIN by itself, and the server learns of it with the sale. That is the
  * till's word, not proof ({@link Reported}): it is kept as {@code till_reported}, with the till and the operation it
@@ -68,8 +69,8 @@ public class PosSaleApprovals {
     }
 
     /** An approval the server checked and keeps with an order: who, for what, why, for which sale and when. */
-    public record Kept(String orderId, String approvedById, List<String> kinds, String reason, String fingerprint,
-            Instant approvedAt) {
+    public record Kept(String id, String orderId, String approvedById, List<String> kinds, String reason,
+            String fingerprint, Instant approvedAt) {
 
         boolean covers(String kind) {
             return kinds.contains(kind);
@@ -233,7 +234,7 @@ public class PosSaleApprovals {
         Kept before = find(orderId, sale);
         if (before == null || !before.approvedById().equals(managerId) || !before.kinds().containsAll(kinds)
                 || reason != null && !reason.equals(before.reason())) {
-            insert(sale, orderId, kinds, managerId, reason, Instant.now(), null);
+            insert(sale, orderId, kinds, managerId, reason, Instant.now(), null, null);
             audit.recordInTx(AuditInput.of("Order", orderId, "approve", null, Obj.of("kind", "till_sale_approved",
                     "kinds", kinds, "pricelistId", sale.pricelistId(), "approvedById", managerId, "reason", reason)));
         }
@@ -259,7 +260,8 @@ public class PosSaleApprovals {
      * Give the request of a payment the approval that stands for {@code sale}, when there is one and its manager is
      * still active and allowed to ({@link #KEPT}; {@link PricingPolicy} asks for it): one it carries already, else one
      * kept with one of these orders (the one that is paid; the parked one a checkout replaces). A sale from an offline
-     * till is also given what the till says was approved ({@link #REPORTED}).
+     * till is also given what the till says was approved ({@link #REPORTED}), unless that is the approval kept here:
+     * the till names it again, so that it still counts as its word when the prices changed before the sale got here.
      */
     void attach(Map<String, Object> request, Sale sale, String... orderIds) {
         if (reported(request) == null) {
@@ -285,6 +287,10 @@ public class PosSaleApprovals {
         }
         if (kept != null) {
             request.put(KEPT, kept);
+            Reported said = reported(request);
+            if (said != null && kept.kinds().containsAll(said.kinds())) {
+                request.remove(REPORTED);
+            }
         }
     }
 
@@ -344,34 +350,60 @@ public class PosSaleApprovals {
     }
 
     /**
+     * One approval pays for one sale. In the transaction of the bill, before anything is written, with the order of the
+     * bill locked: the approval this payment brings along is still free. It is not when the order it was given for is
+     * paid or cancelled by now, or when another sale took that order's place with it; that order can stay open, because
+     * one whose items went to the kitchen is not cancelled by itself. Of several payments at once the first gets it.
+     *
+     * <p>A sale from an offline till is not refused, the customer has paid.
+     */
+    void claim(String orderId, Map<String, Object> request) {
+        Kept kept = kept(request);
+        if (kept == null || OfflineReplay.active()) {
+            return;
+        }
+        if (!kept.orderId().equals(orderId)) {
+            jdbc.sql("SELECT id FROM \"Order\" WHERE id = ? AND \"organizationId\" = ? FOR UPDATE")
+                    .params(kept.orderId(), org()).query().listOfRows();
+        }
+        boolean free = jdbc.sql("SELECT count(*) FROM \"PosSaleApproval\" a JOIN \"Order\" o ON o.id = a.\"orderId\""
+                + " AND o.\"organizationId\" = a.\"organizationId\" WHERE a.id = ? AND a.\"organizationId\" = ? AND "
+                + UNPAID + " AND NOT " + USED_UP).params(kept.id(), org()).query(Long.class).single() > 0;
+        if (!free) {
+            throw ApiException.forbidden("The manager approval of this sale was used for another one."
+                    + " Ask for it again.");
+        }
+    }
+
+    /**
      * Who approved the sale, written with its bill: they stand or fall together. For a chosen list nothing is written
      * when the approval is on the order already; one of the order a checkout replaces is written to the new order with
-     * the time it was given. What an offline till says was approved is written for any sale, as the till's word. The
-     * bill itself says who approved its price list ({@link #noteOnBill}).
+     * the time it was given, also when this sale needs none any more, and is used up by that ({@link #claim}). What an
+     * offline till says was approved is written for any sale, as the till's word. The bill itself says who approved its
+     * price list ({@link #noteOnBill}).
      */
     void record(Sale sale, String orderId, Map<String, Object> invoice, Map<String, Object> request) {
         noteOnBill(sale, orderId, invoice, request);
         Reported said = reported(request);
         if (said != null) {
             insert(sale, orderId, said.kinds(), said.approvedById(), said.reason(), said.approvedAt(),
-                    new Till(said.deviceId(), said.opId(), said.denied().isEmpty()));
-        }
-        By by = request.get(PricingPolicy.PRICE_LIST_BY) instanceof By b ? b : null;
-        if (by == null) {
-            return;
+                    new Till(said.deviceId(), said.opId(), said.denied().isEmpty()), null);
         }
         Kept kept = kept(request);
-        if (kept != null && kept.approvedById().equals(by.userId()) && kept.covers(PRICE_LIST)) {
-            if (!kept.orderId().equals(orderId)) {
-                insert(sale, orderId, kept.kinds(), by.userId(), kept.reason(), kept.approvedAt(), null);
-            }
-        } else if (by.checked()) {
-            insert(sale, orderId, List.of(PRICE_LIST), by.userId(), null, Instant.now(), null);
+        if (kept != null && !kept.orderId().equals(orderId)) {
+            insert(sale, orderId, kept.kinds(), kept.approvedById(), kept.reason(), kept.approvedAt(), null, kept.id());
+        }
+        By by = request.get(PricingPolicy.PRICE_LIST_BY) instanceof By b ? b : null;
+        if (by == null || kept != null && kept.approvedById().equals(by.userId()) && kept.covers(PRICE_LIST)) {
+            return;
+        }
+        if (by.checked()) {
+            insert(sale, orderId, List.of(PRICE_LIST), by.userId(), null, Instant.now(), null, null);
         } else {
             Till till = till();
             if (till != null) { // the number of the operation stands on one row: on what the till says, if it does
                 insert(sale, orderId, List.of(PRICE_LIST), by.userId(), null, given(null),
-                        said == null ? till : new Till(till.deviceId(), null, true));
+                        said == null ? till : new Till(till.deviceId(), null, true), null);
             }
         }
     }
@@ -440,37 +472,46 @@ public class PosSaleApprovals {
         return manager;
     }
 
-    /** The latest approval of exactly this sale on an order that is still open: once billed or cancelled, none. */
+    /** SQL: the order {@code o} can still be paid. */
+    private static final String UNPAID = "o.\"invoiceId\" IS NULL AND o.status::text NOT IN ('cancelled', 'closed')";
+    /** SQL: another sale took the place of the one that the approval {@code a} was given for. */
+    private static final String USED_UP = "EXISTS (SELECT 1 FROM \"PosSaleApproval\" c WHERE c.\"carriedFromId\" = a.id"
+            + " AND c.\"organizationId\" = a.\"organizationId\")";
+
+    /**
+     * The latest approval of exactly this sale on an order that is still open: once billed or cancelled, none, and none
+     * when another sale took its place with that approval.
+     */
     private Kept find(String orderId, Sale sale) {
         if (orderId == null || sale.pricelistId() == null) {
             return null;
         }
-        Map<String, Object> a = SqlRows.one(jdbc.sql("SELECT a.\"approvedById\", a.kinds, a.reason, a.\"approvedAt\""
-                + " FROM \"PosSaleApproval\" a JOIN \"Order\" o ON o.id = a.\"orderId\""
-                + " AND o.\"organizationId\" = a.\"organizationId\""
-                + " WHERE a.\"organizationId\" = ? AND a.\"orderId\" = ?"
-                + " AND a.source = 'server_checked' AND a.fingerprint = ? AND o.\"invoiceId\" IS NULL"
-                + " AND o.status::text NOT IN ('cancelled', 'closed') ORDER BY a.\"createdAt\" DESC, a.id LIMIT 1")
+        Map<String, Object> a = SqlRows.one(jdbc.sql("SELECT a.id, a.\"approvedById\", a.kinds, a.reason,"
+                + " a.\"approvedAt\", " + USED_UP + " AS used FROM \"PosSaleApproval\" a JOIN \"Order\" o"
+                + " ON o.id = a.\"orderId\" AND o.\"organizationId\" = a.\"organizationId\""
+                + " WHERE a.\"organizationId\" = ? AND a.\"orderId\" = ? AND a.source = 'server_checked'"
+                + " AND a.fingerprint = ? AND " + UNPAID + " ORDER BY a.\"createdAt\" DESC, a.id LIMIT 1")
                 .params(org(), orderId, sale.fingerprint()));
-        return a == null ? null : new Kept(orderId, (String) a.get("approvedById"), PosSql.strings(a.get("kinds")),
-                (String) a.get("reason"), sale.fingerprint(), (Instant) a.get("approvedAt"));
+        return a == null || Boolean.TRUE.equals(a.get("used")) ? null : new Kept((String) a.get("id"), orderId,
+                (String) a.get("approvedById"), PosSql.strings(a.get("kinds")), (String) a.get("reason"),
+                sale.fingerprint(), (Instant) a.get("approvedAt"));
     }
 
     /**
      * Write an approval: one the server checked, or with {@code till} what that till says. Only a checked one says what
      * exactly it was given for (the fingerprint), so the till's word never stands for another payment. A sale that a
-     * till sends twice leaves one row.
+     * till sends twice leaves one row. {@code carriedFrom}: the approval of the order this sale took the place of.
      */
     private void insert(Sale sale, String orderId, List<String> kinds, String approvedById, String reason,
-            Instant approvedAt, Till till) {
+            Instant approvedAt, Till till, String carriedFrom) {
         jdbc.sql("INSERT INTO \"PosSaleApproval\" (id, \"organizationId\", \"orderId\", \"pricelistId\", \"partnerId\","
                 + " kinds, \"approvedById\", \"cashierId\", reason, fingerprint, source, \"rightsHeld\","
-                + " \"deviceId\", \"opId\", \"approvedAt\", \"createdAt\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                + " ?, ?, ?, " + NOW + ") ON CONFLICT DO NOTHING")
+                + " \"deviceId\", \"opId\", \"carriedFromId\", \"approvedAt\", \"createdAt\") VALUES (?, ?, ?, ?, ?, ?,"
+                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " + NOW + ") ON CONFLICT DO NOTHING")
                 .params(UUID.randomUUID().toString(), org(), orderId, sale.pricelistId(), sale.partnerId(),
                         PosSql.arr(kinds), approvedById, user(), reason, till == null ? sale.fingerprint() : null,
                         till == null ? BY_SERVER : BY_TILL, till == null || till.rightsHeld(),
-                        till == null ? null : till.deviceId(), till == null ? null : till.opId(),
+                        till == null ? null : till.deviceId(), till == null ? null : till.opId(), carriedFrom,
                         SqlRows.ts(approvedAt))
                 .update();
     }
