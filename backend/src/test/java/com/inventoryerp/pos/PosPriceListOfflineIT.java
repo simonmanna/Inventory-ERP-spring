@@ -534,7 +534,7 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
 
     @Test
     @DisplayName("a till is told which lists a cashier may choose and which one a customer gets from their category;"
-            + " one in another currency is not for choosing")
+            + " it does not hear of one in another currency")
     void whatATillIsTold() {
         String euros = list("Euros", Map.of("tillSelectable", true, "currencyCode", "EUR"));
         Res r = call("GET", "/sync/pull?scopes=priceLists,customerCredit", null, Map.of("X-Device-Token",
@@ -544,8 +544,7 @@ class PosPriceListOfflineIT extends PosPriceListSupport {
         assertThat(row(lists, government).get("tillSelectable").asBoolean()).isTrue();
         assertThat(row(lists, shelf).get("tillSelectable").asBoolean()).as("offered as the default").isFalse();
         assertThat(row(lists, contract).get("tillSelectable").asBoolean()).isFalse();
-        JsonNode foreign = row(lists, euros);
-        assertThat(foreign == null || !foreign.get("tillSelectable").asBoolean()).isTrue();
+        assertThat(row(lists, euros)).isNull();
 
         JsonNode customers = r.body().get("data").get("customerCredit");
         assertThat(row(customers, ministry).get("categoryPricelistId").asString()).isEqualTo(government);

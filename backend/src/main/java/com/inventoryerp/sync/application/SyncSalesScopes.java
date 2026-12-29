@@ -89,11 +89,8 @@ public class SyncSalesScopes {
         }
         List<Map<String, Object>> lists = SqlRows.list(jdbc.sql("SELECT id, code, name, type::text AS type, \"currencyCode\","
                 + " \"branchId\", \"basePricelistId\", \"validFrom\", \"validTo\", \"isDefault\", \"customerSiteId\","
-                // a till bill is in the company's currency, and so are the lists that may price it
-                + " (\"tillSelectable\" AND (\"currencyCode\" IS NULL OR upper(\"currencyCode\") = (SELECT"
-                + " upper(o.\"currencyCode\") FROM \"Organization\" o WHERE o.id = \"Pricelist\".\"organizationId\")))"
-                + " AS \"tillSelectable\","
-                + " \"updatedAt\" FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"isActive\" AND \"deletedAt\" IS NULL"
+                + " \"tillSelectable\", \"updatedAt\" FROM \"Pricelist\" WHERE \"organizationId\" = ? AND \"isActive\""
+                + " AND \"deletedAt\" IS NULL"
                 + " AND (\"validTo\" IS NULL OR \"validTo\" >= company_today()) AND (\"currencyCode\" IS NULL"
                 + " OR upper(\"currencyCode\") = (SELECT upper(o.\"currencyCode\") FROM \"Organization\" o"
                 + " WHERE o.id = ?))" + b
