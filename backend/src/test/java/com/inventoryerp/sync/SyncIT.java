@@ -209,10 +209,10 @@ class SyncIT extends ApiTestSupport {
         String cursor = device("GET", "/sync/pull?scopes=staff", null).body().get("cursor").asString();
         assertThat(staffSince(cursor)).doesNotContainKeys(manager, other);
 
-        ok(200, "PATCH", "/roles/" + role, Map.of("permissions", List.of("pos:access")));
+        ok(200, "PATCH", "/roles/" + role, Map.of("permissions", List.of("pos:read")));
         Map<String, JsonNode> sent = staffSince(cursor);
         assertThat(sent).containsKey(manager).doesNotContainKey(other);
-        assertThat(sent.get(manager).get("roles").get(0).get("permissions").toString()).isEqualTo("[\"pos:access\"]");
+        assertThat(sent.get(manager).get("roles").get(0).get("permissions").toString()).isEqualTo("[\"pos:read\"]");
     }
 
     /** The staff a till hears of when it asks for what is new. */
