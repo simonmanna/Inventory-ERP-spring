@@ -1,7 +1,7 @@
 import { changeDue, tenderLeg } from './tender-math';
 import { dueFor, leftFor, quickCashAmounts, type CashRule } from '@/features/pos/retail-money';
 import {
-  methodsByKind, offersBank, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
+  methodsByKind, offersKind, usePosPaymentMethods, TENDER_KIND_COLOR, TENDER_KIND_LABEL, TENDER_KIND_ORDER,
   type PosPaymentMethod as PosMethod,
 } from '@/features/pos/payment-accounts';
 import { orgCur } from '@/features/pos/currency';
@@ -136,7 +136,7 @@ export const PaymentDialog: React.FC<Props> = ({
   giftCardsEnabled = false, offline = false, overrideThresholdPercent, cashRegisterId, cashSessionId,
 }) => {
   const cashDue = cashTotal ?? total;
-  const { data: paymentMethods = [] } = usePosPaymentMethods();
+  const { data: paymentMethods } = usePosPaymentMethods();
   // ADR-S106: the other currencies this till takes. Without any (the switch is off, no currency has a rate, an older
   // server) `till` is null and the dialog is the one it always was.
   // Other currencies are taken by a till with an open shift; a payment recorded elsewhere stays in the company's.
@@ -206,14 +206,12 @@ export const PaymentDialog: React.FC<Props> = ({
   // Credit-settlement ("Credit") is ALWAYS offered: hiding it until a customer
   // was picked made the whole feature look missing. With no customer the tile
   // still shows and its panel explains what to do.
-  const byKind = useMemo(() => methodsByKind(paymentMethods), [paymentMethods]);
+  const byKind = useMemo(() => methodsByKind(paymentMethods ?? []), [paymentMethods]);
 
-  // One tile per tender kind, always shown so the layout is stable — a kind with
-  // nothing configured renders disabled with instructions rather than vanishing.
-  // A shop that keeps no bank is the exception: "Bank" is not something to set up there.
-  const bank = offersBank(useTillBanking(), paymentMethods);
+  // One tile per tender kind the shop can really take: a kind without a payment method has no tile (`offersKind`).
+  const banking = useTillBanking();
   const methods = useMemo(() => {
-    const base: MethodTile[] = TENDER_KIND_ORDER.filter((kind) => bank || kind !== 'bank').map((kind) => ({
+    const base: MethodTile[] = TENDER_KIND_ORDER.filter((kind) => offersKind(kind, paymentMethods, banking)).map((kind) => ({
       key: kind as SettleMode,
       label: TENDER_KIND_LABEL[kind],
       icon: KIND_ICON[kind],
@@ -230,7 +228,7 @@ export const PaymentDialog: React.FC<Props> = ({
       base.push({ key: 'credit_settlement', label: tx('Credit'), icon: <Wallet className="h-4 w-4" />, color: '#0284c7', methods: [] });
     }
     return base;
-  }, [byKind, bank, storeCreditBalance, onCreditSale, giftCardsEnabled]);
+  }, [byKind, paymentMethods, banking, storeCreditBalance, onCreditSale, giftCardsEnabled]);
 
   const activeTile = methods.find((m) => m.key === activeKind);
   const kindMethods = activeTile?.methods ?? [];

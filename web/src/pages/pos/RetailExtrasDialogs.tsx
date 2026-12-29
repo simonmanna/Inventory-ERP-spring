@@ -12,7 +12,7 @@ import { localDayOf } from '@/lib/dates';
 import { tx } from '@/lib/i18n/tx';
 import { useAuthStore } from '@/stores/auth.store';
 import { useTillProducts } from '@/features/pos/api';
-import { methodsByKind, usePosPaymentMethods } from '@/features/pos/payment-accounts';
+import { methodsByKind, offersKind, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { lookupRowToHit, pickLookupRow } from '@/features/pos/retail-scan';
 import {
   addNoReceiptLine, giftCardCodeValid, noReceiptBlocker, noReceiptLinesPayload, noReceiptRefundOptions, noReceiptTotal,
@@ -62,8 +62,8 @@ export const GiftCardButton: React.FC<{
   const [sold, setSold] = useState<GiftCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const sell = useSellGiftCard();
-  const { data: paymentMethods = [] } = usePosPaymentMethods();
-  const accounts = useMemo(() => (method === 'cash' ? [] : methodsByKind(paymentMethods).get(method) ?? []), [paymentMethods, method]);
+  const { data: paymentMethods } = usePosPaymentMethods();
+  const accounts = useMemo(() => (method === 'cash' ? [] : methodsByKind(paymentMethods ?? []).get(method) ?? []), [paymentMethods, method]);
   const offline = serverUnreachable();
 
   useEffect(() => { setAccountId(accounts.length === 1 ? accounts[0].accountId ?? '' : ''); }, [accounts]);
@@ -138,8 +138,8 @@ export const GiftCardButton: React.FC<{
                   <Label>{tx('Paid by')}</Label>
                   <select className={sel} value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
                     <option value="cash">{tx('Cash')}</option>
-                    <option value="card">{tx('Card')}</option>
-                    <option value="mobile_money">{tx('Mobile Money')}</option>
+                    {offersKind('card', paymentMethods) ? <option value="card">{tx('Card')}</option> : null}
+                    {offersKind('mobile_money', paymentMethods) ? <option value="mobile_money">{tx('Mobile Money')}</option> : null}
                   </select>
                 </div>
                 <div>

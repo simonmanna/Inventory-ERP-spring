@@ -21,7 +21,7 @@ vi.mock('@/lib/i18n/tx', () => ({
 }));
 
 import { useTillBanking } from '@/features/pos/api';
-import { offersBank } from '@/features/pos/payment-accounts';
+import { offersKind } from '@/features/pos/payment-accounts';
 import { useTillCashActions } from '../cash/TillCashDialogs';
 import { FinancialAccountCounts } from '../FinancialAccountCounts';
 
@@ -49,14 +49,22 @@ describe('a company whose tills keep no bank', () => {
     expect(shown(createElement(Actions), { tillBanking: true })).toContain('Safe drop, Bank deposit<');
   });
 
-  it('is not asked for a bank payment, unless it set up a bank method after all', () => {
+  it('offers cash always, and any other way of paying only with an active method behind it', () => {
+    const ways = (methods: Parameters<typeof offersKind>[1], banking?: boolean) =>
+      ['cash', 'mobile_money', 'card', 'bank'].filter((kind) => offersKind(kind, methods, banking)).join(' ');
+    const cash = { kind: 'cash' as const, isActive: true };
     const card = { kind: 'card' as const, isActive: true };
-    expect(offersBank(false, [card])).toBe(false);
-    expect(offersBank(false, [card, { kind: 'bank', isActive: false }])).toBe(false);
-    expect(offersBank(false, [card, { kind: 'bank', isActive: true }])).toBe(true);
-    // every other company sees the button as before, also while the settings are still being read
-    expect(offersBank(true, [])).toBe(true);
-    expect(offersBank(undefined, [])).toBe(true);
+    const bank = { kind: 'bank' as const, isActive: true };
+    expect(ways([cash], true)).toBe('cash');
+    expect(ways([], true)).toBe('cash');
+    expect(ways([cash, card, { kind: 'mobile_money', isActive: false }], true)).toBe('cash card');
+    expect(ways([cash, card, bank, { kind: 'mobile_money', isActive: true }], true)).toBe('cash mobile_money card bank');
+    // a shop whose tills keep no bank, but which set up a bank method after all
+    expect(ways([card], false)).toBe('cash card');
+    expect(ways([card, bank], false)).toBe('cash card bank');
+    // methods not known yet: every way as before, so nothing is hidden because of a missing answer
+    expect(ways(undefined)).toBe('cash mobile_money card bank');
+    expect(ways(undefined, false)).toBe('cash mobile_money card');
   });
 
   it('counts mobile money and card, not bank balances', () => {
