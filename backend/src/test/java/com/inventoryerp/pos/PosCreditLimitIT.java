@@ -212,6 +212,40 @@ class PosCreditLimitIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("goods brought back leave the customer's page: the balance under the movements is what is still owed")
+    void returnedGoodsLeaveTheStatement() {
+        String c = customer(1000);
+        Res sold = onAccount(c, 5, adminToken);
+        assertThat(sold.status()).as(sold.raw().body()).isEqualTo(200);
+        String invoice = sold.body().get("invoiceId").asString();
+        String line = jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE \"invoiceId\" = ?").param(invoice)
+                .query(String.class).single();
+        String admin = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
+        jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ?, \"pinHashRounds\" = 10 WHERE id = ?")
+                .params(passwords.hash("4826"), admin).update();
+        Res back = keyed("/pos/invoices/" + invoice + "/refund", Map.of("reason", "Brought back", "overrideById", admin,
+                "overridePin", "4826", "stockDisposition", "no_return", "cashSessionId", session, "lines",
+                List.of(Map.of("lineId", line, "quantity", 2))), adminToken);
+        assertThat(back.status()).as(back.raw().body()).isEqualTo(200);
+
+        JsonNode page = ok(200, "GET", "/pos/customers/" + c + "/statement", null);
+        List<String> types = new ArrayList<>();
+        page.get("entries").forEach(e -> types.add(e.get("type").asString()));
+        assertThat(types).containsExactly("credit_issue", "return");
+        assertThat(page.get("entries").get(1).get("amount").decimalValue()).isEqualByComparingTo("-200");
+        assertThat(page.get("entries").get(1).get("runningBalance").decimalValue()).isEqualByComparingTo("300");
+        assertThat(page.get("outstanding").decimalValue()).isEqualByComparingTo("300");
+
+        Res gone = keyed("/pos/invoices/" + invoice + "/write-off", Map.of("reason", "Left town"), adminToken);
+        assertThat(gone.status()).as(gone.raw().body()).isEqualTo(200);
+        JsonNode after = ok(200, "GET", "/pos/customers/" + c + "/statement", null).get("entries");
+        JsonNode last = after.get(after.size() - 1);
+        assertThat(last.get("type").asString()).isEqualTo("write_off");
+        assertThat(last.get("amount").decimalValue()).as("only what was still owed").isEqualByComparingTo("-300");
+        assertThat(last.get("runningBalance").decimalValue()).isEqualByComparingTo("0");
+    }
+
+    @Test
     @DisplayName("a customer whose credit risk is blocked cannot buy on account at the till either")
     void blockedRisk() {
         String c = customer(1000);

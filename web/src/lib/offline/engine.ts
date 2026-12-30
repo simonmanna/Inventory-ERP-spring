@@ -14,6 +14,7 @@
  * exported for a supervisor, local data wiped; unknown token → unregistered, local data kept.
  */
 import { sha256Hex } from './checksum';
+import { holdDeviceToken } from './device-token';
 import { type ChannelLike, defaultLocks, type LockLike, openChannel } from './lock';
 import { applyResult, applyTransientFailure, dueOps, NO_ANSWER_WAIT_MS } from './retry';
 import { runSnapshot } from './snapshot';
@@ -98,6 +99,7 @@ export class SyncEngine {
   /** Adopt a registration (`POST /sync/devices/register`, done online by an admin). The token goes to the vault. */
   async adopt(device: Omit<DeviceInfo, 'registeredAt'>, deviceToken: string): Promise<void> {
     await this.vault.put(TOKEN, deviceToken);
+    holdDeviceToken(deviceToken);
     await this.store.setMeta({ device: { ...device, registeredAt: this.clock() } satisfies DeviceInfo });
     markRegistered(this.store.name, device.id);
     await this.refreshStatus('idle');
@@ -105,6 +107,11 @@ export class SyncEngine {
 
   async device(): Promise<DeviceInfo | undefined> {
     return this.store.getMeta<DeviceInfo>('device');
+  }
+
+  /** Puts this till's token where its requests can show it (`device-token.ts`). */
+  async showToken(): Promise<void> {
+    holdDeviceToken(await this.vault.get(TOKEN));
   }
 
   // ── outbox ────────────────────────────────────────────────────────────────
@@ -123,6 +130,7 @@ export class SyncEngine {
    * Run one push + pull pass. Returns `null` when another tab holds the sync lock (that tab broadcasts the result).
    */
   async sync(): Promise<SyncStatus | null> {
+    await this.showToken(); // also in a tab that leaves the pass to another one
     return this.locks.request(`erp-sync:${this.store.name}`, { ifAvailable: true }, async (lock) => {
       if (!lock) return null;
       return this.pass();
@@ -243,7 +251,10 @@ export class SyncEngine {
   }
 
   private async applyPull(res: PullResponse, deviceId: string): Promise<void> {
-    if (res.deviceToken) await this.vault.put(TOKEN, res.deviceToken);
+    if (res.deviceToken) {
+      await this.vault.put(TOKEN, res.deviceToken);
+      holdDeviceToken(res.deviceToken);
+    }
     const meta: Record<string, unknown> = { cursor: res.cursor, lastSyncAt: this.clock() };
     if (res.offlinePolicy) meta.offlinePolicy = res.offlinePolicy satisfies OfflinePolicy;
     if (res.deviceTokenExpiresAt !== undefined) meta.deviceTokenExpiresAt = res.deviceTokenExpiresAt;

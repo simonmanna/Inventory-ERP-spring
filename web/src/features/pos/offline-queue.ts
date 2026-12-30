@@ -4,6 +4,7 @@ import { releaseSavedCart, useCartStore } from './cart.store';
 import { RecordedOfflineError } from './pos-ops';
 import { offlineOp, routePosWrite } from './pos-sync';
 import { keptOnDevice, nothingBooked, refusedHere } from './refusal';
+import { waitingAmount, waitingLabel } from './waiting-sale';
 import { tx } from '@/lib/i18n/tx';
 /**
  * POS P11 — Offline mode + retry queue.
@@ -577,8 +578,26 @@ export async function retryFailed(idempotencyKey: string): Promise<QueuedSale | 
   return moved;
 }
 
-/** Permanently discard a rejected sale. Caller must confirm with the user —
- *  this is the only path where a recorded sale is intentionally dropped. */
+/**
+ * Gives up a refused sale for good: a manager approves it, and the server records who, why and what the sale was, before
+ * this device deletes its copy. Without a connection there is no record, and the sale stays.
+ */
+export async function giveUpFailed(sale: FailedSale, by: { managerId: string; pin: string }, reason: string): Promise<void> {
+  await api.post('/pos/override/discard-refused-sale', {
+    operationKey: sale.idempotencyKey, reason, managerId: by.managerId, pin: by.pin,
+    endpoint: sale.endpoint ?? '/pos/checkout', label: waitingLabel(sale), amount: waitingAmount(sale) ?? undefined,
+    recordedAt: new Date(sale.createdAt).toISOString(), refusal: sale.lastError, sale: givenUpSale(sale.payload),
+  });
+  await discardFailed(sale.idempotencyKey);
+}
+
+/** What the record keeps of the sale; no PIN and no approval leaves the device with it. */
+export function givenUpSale(payload: any): Record<string, unknown> {
+  const { lines, tenders, change, partnerId, cashSessionId, expectedTotal, settleMode, notes } = payload ?? {};
+  return { lines, tenders, change, partnerId, cashSessionId, expectedTotal, settleMode, notes };
+}
+
+/** Deletes this device's copy of a refused sale: one that was given up (`giveUpFailed`), or that the cart has back. */
 export async function discardFailed(idempotencyKey: string): Promise<void> {
   try { await idbDel(idempotencyKey, FAILED_STORE); } catch { /* noop */ }
 }
@@ -889,7 +908,7 @@ export function useOfflineQueue(
 export function useFailedSales(): {
   failed: FailedSale[];
   retry: (sale: FailedSale) => Promise<ReplayOutcome>;
-  discard: (idempotencyKey: string) => Promise<void>;
+  discard: (sale: FailedSale, by: { managerId: string; pin: string }, reason: string) => Promise<void>;
   refresh: () => Promise<void>;
 } {
   const [failed, setFailed] = useState<FailedSale[]>([]);
@@ -910,8 +929,8 @@ export function useFailedSales(): {
   const retry = async (sale: FailedSale) => {
     try { return await retryAndSyncFailed(sale); } finally { await refresh(); }
   };
-  const discard = async (key: string) => {
-    await discardFailed(key);
+  const discard = async (sale: FailedSale, by: { managerId: string; pin: string }, reason: string) => {
+    await giveUpFailed(sale, by, reason);
     await refresh();
   };
 

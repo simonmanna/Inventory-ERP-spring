@@ -307,7 +307,7 @@ export function useCloseShift() {
       /** ADR-S106: the count of each drawer of another currency. */
       closingCurrencies?: Array<{ currency: string; counted: number; denomination?: Record<string, number> }>;
       sessionId?: string;
-      /** Supervisor's reason for closing while this till still holds unconfirmed payments (pos:override). */
+      /** Supervisor's reason for closing over payments that are unconfirmed or refused (pos:override, or their PIN). */
       syncOverrideReason?: string;
     }) => {
       // Best-effort: try to clear this session's unsynced device payments
@@ -1427,6 +1427,8 @@ export function useSaveOrderItems() {
     mutationFn: async ({ orderId, ...body }: {
       orderId: string; lines: OrderLineBody[]; expectedVersion?: number;
       guestCount?: number; transactionDiscountPercent?: number;
+      /** The manager who agreed that items leave the sale, where the company asks for one. */
+      removalApprovedById?: string; removalPin?: string;
     }) => (await api.put<Order>(
       `/pos/orders/${orderId}/items`,
       // null, not left out: a customer taken off the cart must come off the saved order too (name and prices)

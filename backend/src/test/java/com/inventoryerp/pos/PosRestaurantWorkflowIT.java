@@ -198,7 +198,7 @@ class PosRestaurantWorkflowIT extends ApiTestSupport {
                 List.of(Map.of("productId", water, "quantity", 1))));
         String adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class)
                 .single();
-        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4321"));
+        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4826"));
         for (boolean voided : List.of(true, false)) {
             String dish = voided ? uncounted : untracked;
             JsonNode sale = money("/pos/checkout", Map.of("cashSessionId", sessionId, "lines",
@@ -207,7 +207,7 @@ class PosRestaurantWorkflowIT extends ApiTestSupport {
             assertThat(tickets(orderId)).isEqualTo(1);
             String invoiceId = sale.get("invoiceId").asString();
             money(voided ? "/pos/sales/" + invoiceId + "/void" : "/pos/invoices/" + invoiceId + "/refund",
-                    Map.of("reason", "Wrong dish", "overrideById", adminId, "overridePin", "4321", "stockDisposition",
+                    Map.of("reason", "Wrong dish", "overrideById", adminId, "overridePin", "4826", "stockDisposition",
                             "restock", "cashSessionId", sessionId));
             assertThat(jdbc.sql("SELECT status::text FROM \"Invoice\" WHERE id = ?").param(invoiceId)
                     .query(String.class).single()).isEqualTo("refunded");

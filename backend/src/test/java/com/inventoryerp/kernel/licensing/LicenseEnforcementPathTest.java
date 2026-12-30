@@ -51,10 +51,17 @@ class LicenseEnforcementPathTest {
 
     @Test
     void aShopCanFinishWhatItHadAlreadyStarted() {
-        assertThat(allowed("/pos/shifts/018f-abc/close")).isTrue();
-        assertThat(allowed("/pos/sessions/018f-abc/reconcile")).isTrue();
-        assertThat(allowed("/pos/orders/018f-abc/pay")).isTrue();
-        assertThat(allowed("/pos/orders/018f-abc/void")).isTrue();
+        assertThat(allowed("/cash-sessions/close")).isTrue();
+        assertThat(allowed("/cash-sessions/018f-abc/force-close")).isTrue();
+        assertThat(allowed("/cash-sessions/018f-abc/variance")).isTrue();
+        assertThat(allowed("/cash-sessions/018f-abc/reconcile")).isTrue();
+        assertThat(allowed("/cash-sessions/018f-abc/banking")).isTrue();
+        assertThat(allowed("/pos/orders/018f-abc/settle")).isTrue();
+        assertThat(allowed("/pos/orders/018f-abc/cancel")).isTrue();
+        assertThat(allowed("/pos/tabs/018f-abc/settle")).isTrue();
+        assertThat(allowed("/pos/invoices/018f-abc/payments")).isTrue();
+        assertThat(allowed("/pos/sales/018f-abc/void")).isTrue();
+        assertThat(allowed("/pos/override/verify")).isTrue();
     }
 
     @Test
@@ -71,6 +78,12 @@ class LicenseEnforcementPathTest {
         // This is the line: finish the open order, do not start another.
         assertThat(allowed("/pos/orders")).isFalse();
         assertThat(allowed("/pos/sales")).isFalse();
+        assertThat(allowed("/pos/checkout")).isFalse();
+        assertThat(allowed("/pos/holds")).isFalse();
+        assertThat(allowed("/pos/orders/018f-abc/items")).isFalse();
+        assertThat(allowed("/pos/tabs/018f-abc/items")).isFalse();
+        assertThat(allowed("/cash-sessions/open")).isFalse();
+        assertThat(allowed("/cash-sessions/movement")).isFalse();
         assertThat(allowed("/invoicing/invoices")).isFalse();
         assertThat(allowed("/inventory/items")).isFalse();
         assertThat(allowed("/staff/users")).isFalse();
@@ -79,9 +92,9 @@ class LicenseEnforcementPathTest {
     @Test
     void theOpenWorkPatternsMatchOneSegmentOnly() {
         // '*' is an id, not a wildcard subtree: nothing deeper may slip through on its coat-tails.
-        assertThat(allowed("/pos/orders/018f/pay/extra")).isFalse();
-        assertThat(allowed("/pos/orders/pay")).isFalse();
-        assertThat(allowed("/pos/shifts/close")).isFalse();
+        assertThat(allowed("/pos/orders/018f/settle/extra")).isFalse();
+        assertThat(allowed("/pos/orders/settle")).isFalse();
+        assertThat(allowed("/cash-sessions/force-close")).isFalse();
     }
 
     @Test
@@ -100,7 +113,7 @@ class LicenseEnforcementPathTest {
         assertThat(LicenseEnforcementInterceptor.isReplayOfEarlierWork(
                 "/pos/checkout", "2026-06-01T10:00:00Z", readOnly)).isTrue();
         assertThat(LicenseEnforcementInterceptor.isReplayOfEarlierWork(
-                "/pos/cash-operations", "2026-06-01T10:00:00Z", readOnly)).isTrue();
+                "/pos/tabs/018f-abc/items", "2026-06-01T10:00:00Z", readOnly)).isTrue();
     }
 
     @Test

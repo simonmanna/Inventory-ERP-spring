@@ -11,7 +11,7 @@ import { useCashAccounts } from '@/features/accounting/api';
 import { useUploadRecordAttachments } from '@/features/dms/api';
 import { dueDay, useCreatePayment, useOpenCustomerInvoices, type Invoice } from '@/features/invoicing/api';
 import { fillInOrder, summariseReceipt, tickAmount, type AllocationInputs } from '@/features/invoicing/receipt-allocation';
-import { PICKABLE_TENDER_CATEGORIES, tenderAccountsFor } from '@/features/invoicing/tender-accounts';
+import { foreignTenderAccountsFor, tenderAccountsFor } from '@/features/invoicing/tender-accounts';
 import { usePartner } from '@/features/partners/api';
 import { useBaseCurrency } from '@/features/sales/deposits';
 import { apiErrorMessage } from '@/lib/api-error';
@@ -102,8 +102,7 @@ function ReceiptForm({ partnerId }: { partnerId: string }) {
 
   const accountChoices = !canPickAccount ? []
     : foreign
-      ? accounts.filter((a) => a.currencyState === 'designated' && a.currencyCode === currency
-        && (PICKABLE_TENDER_CATEGORIES[method] ?? []).includes(a.accountType))
+      ? foreignTenderAccountsFor(method, accounts, currency)
       : tenderAccountsFor(method, accounts, base);
 
   const reset = () => { setAmount(''); setAmountTyped(false); setInputs({}); setManual(false); setKeepOnAccount(false); };

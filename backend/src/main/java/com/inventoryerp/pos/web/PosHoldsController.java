@@ -49,6 +49,9 @@ public class PosHoldsController {
             String notes,
             @NotNull(message = ARR) @ArrayMinSize(1) @Valid List<PosHoldLineRequest> lines) {}
 
+    /** The manager who agreed, where the company asks for one. */
+    public record CancelPosHoldRequest(String overrideById, String overridePin) {}
+
     private final PosHoldsService svc;
 
     public PosHoldsController(PosHoldsService svc) {
@@ -84,8 +87,9 @@ public class PosHoldsController {
 
     @DeleteMapping("/{id}")
     @RequirePermissions(Permissions.POS__HOLD)
-    public Map<String, Object> cancel(@PathVariable String id) {
-        return svc.cancel(id);
+    public Map<String, Object> cancel(@PathVariable String id,
+            @Valid @RequestBody(required = false) CancelPosHoldRequest dto) {
+        return svc.cancel(id, dto == null ? null : dto.overrideById(), dto == null ? null : dto.overridePin());
     }
 
     /** Untyped Nest body {@code { notes: string }}. */

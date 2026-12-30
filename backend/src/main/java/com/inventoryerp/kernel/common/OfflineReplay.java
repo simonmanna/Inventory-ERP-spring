@@ -41,6 +41,11 @@ public final class OfflineReplay {
      * itself, never what the device wrote into the work.
      */
     public static final String SENT_BY = "sentBy";
+    /**
+     * The open shift a supervisor chose for a sale whose own shift was closed before the sale arrived. Set by the server
+     * for that one run, never read from what the device wrote.
+     */
+    public static final String SUPERVISED_SHIFT = "supervisedShift";
 
     private OfflineReplay() {}
 

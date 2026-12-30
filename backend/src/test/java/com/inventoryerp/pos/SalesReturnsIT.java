@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 /** Sales returns register ({@code /returns}): prepare, record via the refund engine, list, inspect, isolate. */
 class SalesReturnsIT extends ApiTestSupport {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     String productId;
     String sessionId;

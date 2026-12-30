@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
  */
 class TillProfitIT extends SaleTestBase {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     final LocalDate to = demoToday();
     final LocalDate from = demoSalesFrom().minusDays(1);

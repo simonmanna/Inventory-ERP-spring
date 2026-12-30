@@ -31,6 +31,10 @@ export interface RetailSettingsForm {
   autoPrintReceipt: boolean;
   taxExemptCustomers: boolean;
   noReceiptReturns: 'off' | 'store_credit' | 'any';
+  removalsRequireApproval: boolean;
+  /** '' = never. */
+  idleLockMinutes: string;
+  registeredTillsOnly: boolean;
 }
 
 const DEFAULT_PREFIXES = ['20', '21', '22', '23', '24', '25', '26', '27', '28', '29'];
@@ -73,6 +77,9 @@ export function retailSettingsForm(raw?: RetailSettings | null): RetailSettingsF
     autoPrintReceipt: r.autoPrintReceipt === true,
     taxExemptCustomers: r.taxExemptCustomers !== false,
     noReceiptReturns: pick(r.noReceiptReturns, ['off', 'store_credit', 'any'] as const, 'store_credit'),
+    removalsRequireApproval: r.removalsRequireApproval === true,
+    idleLockMinutes: r.idleLockMinutes == null ? '' : String(r.idleLockMinutes),
+    registeredTillsOnly: r.registeredTillsOnly === true,
   };
 }
 
@@ -92,6 +99,10 @@ export function retailSettingsError(f: RetailSettingsForm): string | null {
   if (f.returnWindowDays.trim() !== '') {
     const d = Number(f.returnWindowDays);
     if (!Number.isInteger(d) || d < 0) return tx('The return window must be a whole number of days');
+  }
+  if (f.idleLockMinutes.trim() !== '') {
+    const m = Number(f.idleLockMinutes);
+    if (!Number.isInteger(m) || m < 1 || m > 240) return tx('The till can lock after 1 to 240 minutes');
   }
   if (f.scaleBarcode.enabled) {
     if (parsePrefixes(f.scaleBarcode.prefixes).length === 0) return tx('Enter at least one scale barcode prefix');
@@ -124,6 +135,9 @@ export function retailSettingsPatch(f: RetailSettingsForm): Required<Omit<Retail
       valueDecimals: Number(f.scaleBarcode.valueDecimals),
     },
     returnWindowDays: days === '' ? null : Number(days),
+    removalsRequireApproval: f.removalsRequireApproval,
+    idleLockMinutes: f.idleLockMinutes.trim() === '' ? null : Number(f.idleLockMinutes),
+    registeredTillsOnly: f.registeredTillsOnly,
     refundToStoreCredit: f.refundToStoreCredit,
     noSaleRequiresApproval: f.noSaleRequiresApproval,
     belowCostRequiresApproval: f.belowCostRequiresApproval,

@@ -140,7 +140,7 @@ class HrIT extends ApiTestSupport {
                 .isEqualTo("That account is already linked to employee " + emp.get("employeeCode").asString() + ".");
         assertThat(ok(201, "POST", "/hr/employees/" + id + "/link-user", Map.of("userId", userId)).get("linked")
                 .asBoolean()).isTrue();
-        assertThat(ok(201, "POST", "/hr/employees/" + id + "/access/pin", Map.of("pin", "4321")).get("user")
+        assertThat(ok(201, "POST", "/hr/employees/" + id + "/access/pin", Map.of("pin", "4826")).get("user")
                 .get("hasPin").asBoolean()).isTrue();
         assertThat(ok(200, "DELETE", "/hr/employees/" + id + "/access/pin", null).get("user").get("hasPin").asBoolean())
                 .isFalse();

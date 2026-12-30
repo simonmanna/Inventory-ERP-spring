@@ -94,7 +94,7 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
                 counterpart));
         if (managerId != null) {
             body.put("approvedById", managerId);
-            body.put("managerPin", "5678");
+            body.put("managerPin", "5937");
         }
         ok(moneyAs(t.b(), "POST", "/cash-sessions/movement", body));
     }
@@ -133,7 +133,7 @@ class PosCurrencyTakingsIT extends PosTillCurrencyFixtures {
         Till t = till();
         allowAllRefundPolicies(t);
         String org = t.b().org();
-        String manager = manager(t.b(), "5678").id();
+        String manager = manager(t.b(), "5937").id();
         assertThat(takings(t).get("rows")).as("nothing moved yet").isEmpty();
         // 10 USD + 20,000 UGX + 40,000 for 100,000; then 100 USD for 100,000 with 76 USD + 400 back, returned in USD
         checkout(t, List.of(tender(t, t.usd(), 45000, 10), tender(t, t.ugx(), 24000, 20000),

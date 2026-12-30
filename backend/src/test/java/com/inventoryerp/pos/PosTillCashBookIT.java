@@ -130,7 +130,7 @@ class PosTillCashBookIT extends PosTillCurrencyRoundingFixtures {
         Till t = till();
         allowAllRefundPolicies(t);
         String wallet = namedWallet(t);
-        Manager m = manager(t.b(), "5678");
+        Manager m = manager(t.b(), "5937");
 
         baseSale(t); // the exact amount
         String note = handed(t, List.of(tender("cash", 100000)), 150000).get("invoiceId").asString();

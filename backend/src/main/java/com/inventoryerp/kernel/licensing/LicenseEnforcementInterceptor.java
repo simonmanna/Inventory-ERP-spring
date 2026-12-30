@@ -67,13 +67,30 @@ public class LicenseEnforcementInterceptor implements HandlerInterceptor {
             // whoever wants no more messages must be able to say so, with or without a licence (ADR-S109)
             "/public/crm/marketing/");
 
-    /** Exact paths that let a shop finish what it had already started. */
-    private static final List<String> FINISH_OPEN_WORK = List.of(
-            "/pos/shifts/*/close",
-            "/pos/sessions/*/reconcile",
-            "/pos/orders/*/pay",
-            "/pos/orders/*/void",
-            "/pos/orders/*/close");
+    /**
+     * Exact paths that let a shop finish what it had already started: count and close the shift, bank its money, settle
+     * or cancel what is open, and let the manager approve that. Each one is a real route
+     * ({@code LicenseFinishWorkRoutesIT} checks it), so a renamed route cannot leave a shop with a shift it cannot close.
+     */
+    static final List<String> FINISH_OPEN_WORK = List.of(
+            "/cash-sessions/close",
+            "/cash-sessions/*/force-close",
+            "/cash-sessions/*/variance",
+            "/cash-sessions/*/reconcile",
+            "/cash-sessions/*/banking",
+            "/cash-sessions/reconcile/daily",
+            "/pos/shift/handover",
+            "/pos/orders/*/settle",
+            "/pos/orders/*/cancel",
+            "/pos/orders/*/items/*",
+            "/pos/tabs/*/settle",
+            "/pos/split-bills/*/settle",
+            "/pos/invoices/*/payments",
+            "/pos/sales/*/void",
+            "/pos/holds/*",
+            "/pos/operation-approval",
+            "/pos/override/verify",
+            "/pos/override/verify-pin");
 
     /**
      * Header the web POS offline queue sets when replaying a sale it took while the server was
@@ -85,8 +102,7 @@ public class LicenseEnforcementInterceptor implements HandlerInterceptor {
     private static final List<String> REPLAYABLE = List.of(
             "/pos/checkout",
             "/pos/operation-approval",
-            "/pos/cash-operations",
-            "/pos/sessions");
+            "/pos/tabs");
 
     private final LicenseService licenses;
 

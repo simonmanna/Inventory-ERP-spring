@@ -96,3 +96,33 @@ export class QtyDropTracker {
 export function serialsNeeded(line: Pick<CartLine, 'quantity' | 'serialNumbers'>): number {
   return Math.max(0, Math.ceil(Number(line.quantity) || 0) - (line.serialNumbers?.length ?? 0));
 }
+
+/** The server wants a manager's PIN for what this save, or this cancelling, takes off the sale. */
+export function removalRefused(e: any): boolean {
+  return e?.response?.status === 403 && /manager approval/i.test(String(e?.response?.data?.message ?? ''));
+}
+
+const sameItem = (a: CartLine, b: CartLine): boolean =>
+  (a.productId ?? null) === (b.productId ?? null) && (a.variantId ?? null) === (b.variantId ?? null)
+  && (a.menuItemId ?? null) === (b.menuItemId ?? null) && (a.comboId ?? null) === (b.comboId ?? null)
+  && (a.productId || a.menuItemId || a.comboId ? true : a.name === b.name);
+
+const count = (lines: readonly CartLine[]): number => lines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
+
+/**
+ * The cart with everything back that the saved sale holds and the cart does not: the manager said no to taking it off.
+ * What was added since stays.
+ */
+export function putBack(cart: readonly CartLine[], saved: readonly CartLine[]): CartLine[] {
+  const out = cart.map((l) => ({ ...l }));
+  for (const line of saved) {
+    const first = saved.findIndex((l) => sameItem(l, line));
+    if (saved[first] !== line) continue; // counted with the first line of the same item
+    const missing = Math.round((count(saved.filter((l) => sameItem(l, line))) - count(out.filter((l) => sameItem(l, line)))) * 1e6) / 1e6;
+    if (missing <= 0) continue;
+    const here = out.find((l) => sameItem(l, line));
+    if (here) here.quantity = Math.round(((Number(here.quantity) || 0) + missing) * 1e6) / 1e6;
+    else out.push({ ...line, quantity: missing });
+  }
+  return out;
+}

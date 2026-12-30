@@ -127,14 +127,26 @@ public class PosHoldsService {
         });
     }
 
-    public Map<String, Object> cancel(String id) {
+    private RemovalApproval removals;
+
+    /** Setter: keeps the constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRemovals(RemovalApproval removals) {
+        this.removals = removals;
+    }
+
+    /** Give up a held sale; with a manager's approval when the company asks one for removals. */
+    public Map<String, Object> cancel(String id, String overrideById, String overridePin) {
         String orgId = org();
         return tx.execute(st -> {
             openHold(id);
+            if (removals.needed()) {
+                removals.require(overrideById, overridePin, "give up this sale");
+            }
             Map<String, Object> updated = db.update(PosHold.class, Obj.of("status", "cancelled", "cancelledById", user(),
                     "cancelledAt", PosDb.raw(NOW)), "id = ? AND \"organizationId\" = ?", id, orgId);
             audit.recordInTx(AuditInput.of("PosHold", id, "update", Obj.of("status", "open"),
-                    Obj.of("status", "cancelled", "cancelledById", user())));
+                    Obj.of("status", "cancelled", "cancelledById", user(), "approvedById", overrideById)));
             events.publishOnCommit(DomainEvents.POS_HOLD_DELETED, Obj.of("organizationId", orgId, "holdId", id));
             return updated;
         });

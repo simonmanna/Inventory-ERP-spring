@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiErrorMessage } from '@/lib/api-error';
+import { removalRefused } from '@/features/pos/retail-sale';
+import { OverrideDialog, type OverrideResult } from './OverrideDialog';
 import { currencyDecimals } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { companyClock, localDay } from '@/lib/dates';
@@ -67,13 +69,15 @@ const DeleteOrderDialog: React.FC<{ row: OpenOrderRow | null; retail?: boolean; 
   const [err, setErr] = useState<string | null>(null);
   const cancel = useCancelOrder();
   useEffect(() => { if (row) { setReason(''); setErr(null); } }, [row]);
-  const submit = async () => {
+  const [asking, setAsking] = useState(false);
+  const submit = async (by?: OverrideResult) => {
     if (!row || !reason.trim() || cancel.isPending) return;
     setErr(null);
     try {
-      await cancel.mutateAsync({ orderId: row.id, reason: reason.trim() });
+      await cancel.mutateAsync({ orderId: row.id, reason: reason.trim(), overrideById: by?.managerId, overridePin: by?.pin });
       onDeleted(row);
     } catch (e) {
+      if (!by && removalRefused(e)) { setAsking(true); return; }
       setErr(apiErrorMessage(e, tx('Could not delete order')));
     }
   };
@@ -107,6 +111,9 @@ const DeleteOrderDialog: React.FC<{ row: OpenOrderRow | null; retail?: boolean; 
           </Button>
         </DialogFooter>
       </DialogContent>
+      <OverrideDialog open={asking} kind="void" details={row ? [`${row.orderNumber} · ${fmt(row.totalAmount)}`] : undefined}
+        onClose={() => setAsking(false)}
+        onVerified={(by) => { setAsking(false); if (by) void submit(by); }} />
     </Dialog>
   );
 };

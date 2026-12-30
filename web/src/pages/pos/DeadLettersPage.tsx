@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
+import { useOpenTills } from './api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
@@ -16,6 +17,13 @@ import { dateTime } from '@/lib/format';
 const REDATABLE = ['sale.checkout', 'tab.settle'];
 const periodClosed = (dl: { opType: string; error: string }) =>
   REDATABLE.includes(dl.opType) && /' is (closed; reopen or post to a different period|locked; cannot post on)/.test(dl.error);
+
+/** The refusals another open shift can solve (`SyncDeadLetterService.SHIFT_REFUSALS`), beside a closed period. */
+const SHIFT_REFUSALS = ['The original register session is not open', 'This register is no longer active',
+  'This register is open under another cashier'];
+export const canBookIntoShift = (dl: Pick<DeadLetter, 'opType' | 'error' | 'failureCode'>): boolean =>
+  REDATABLE.includes(dl.opType)
+  && (dl.failureCode === 'DEPENDENCY_FAILED' || periodClosed(dl) || SHIFT_REFUSALS.some((t) => dl.error.includes(t)));
 
 interface DeadLetter {
   id: string;
@@ -27,6 +35,8 @@ interface DeadLetter {
   error: string;
   httpStatus: number | null;
   failureCode?: string | null;
+  /** The server may run it again under its original operation id. */
+  retryable?: boolean | null;
   status: string;
   payload: Record<string, unknown>;
   resolutionNote: string | null;
@@ -50,9 +60,13 @@ const LIFECYCLE_BLOCKED = 'LIFECYCLE_BLOCKED';
  * Rejected offline operations (sync P5).
  *
  * These were rung up on a device, very likely printed and handed to a
- * customer, then refused by the server on sync. There is no "retry" — they
+ * customer, then refused by the server on sync. Most have no "retry" — they
  * failed a business rule, and blind replay is how you double-post. A manager
  * says what happened and it gets audited.
+ *
+ * A sale whose shift was closed before it arrived is booked into an open
+ * shift that the supervisor chooses; that also runs once, under its original
+ * operation id.
  *
  * One exception (owner decision 2026-11-25, ADR-S086 §6): a sale refused
  * because a product was not released for sale (LIFECYCLE_BLOCKED) committed
@@ -63,8 +77,10 @@ const LIFECYCLE_BLOCKED = 'LIFECYCLE_BLOCKED';
 export function DeadLettersPage() {
   const qc = useQueryClient();
   const [status, setStatus] = useState<'open' | 'all'>('open');
-  const [resolving, setResolving] = useState<{ dl: DeadLetter; action: 'resolved' | 'discarded' | 'retry' | 'redate' } | null>(null);
+  const [resolving, setResolving] = useState<{ dl: DeadLetter; action: 'resolved' | 'discarded' | 'retry' | 'redate' | 'book' } | null>(null);
   const [note, setNote] = useState('');
+  const [shiftId, setShiftId] = useState('');
+  const { data: openTills = [], isLoading: tillsLoading } = useOpenTills(resolving?.action === 'book');
 
   const q = useQuery({
     queryKey: ['sync-dead-letters', status] as const,
@@ -81,13 +97,19 @@ export function DeadLettersPage() {
       if (resolving.action === 'redate') {
         return (await api.post(`/sync/dead-letters/${resolving.dl.id}/redate`, { note: note.trim() })).data;
       }
+      if (resolving.action === 'book') {
+        return (await api.post(`/sync/dead-letters/${resolving.dl.id}/book-into-shift`, { note: note.trim(), cashSessionId: shiftId })).data;
+      }
       return (await api.post(`/sync/dead-letters/${resolving.dl.id}/resolve`, {
         status: resolving.action,
         note: note.trim(),
       })).data;
     },
-    onSuccess: () => {
-      notify.success(tx('Recorded'));
+    onSuccess: (answer: any) => {
+      // The server runs the sale again and answers with how that went: it can be refused once more.
+      if (answer?.result?.status === 'failed') {
+        notify.error(tx('The server refused it again: {{reason}}', { reason: answer.result.error ?? '' }));
+      } else notify.success(tx('Recorded'));
       setResolving(null);
       setNote('');
       qc.invalidateQueries({ queryKey: ['sync-dead-letters'] });
@@ -164,7 +186,12 @@ export function DeadLettersPage() {
                   </details>
                   {dl.status === 'open' ? (
                     <div className="flex justify-end gap-2">
-                      {dl.failureCode === LIFECYCLE_BLOCKED && (
+                      {canBookIntoShift(dl) && (
+                        <Button size="sm" onClick={() => { setResolving({ dl, action: 'book' }); setNote(''); setShiftId(''); }}>
+                          <RotateCcw className="h-3.5 w-3.5" /> {tx('Book into an open shift')}
+                        </Button>
+                      )}
+                      {(dl.failureCode === LIFECYCLE_BLOCKED || dl.retryable) && (
                         <Button size="sm" onClick={() => { setResolving({ dl, action: 'retry' }); setNote(''); }}>
                           <RotateCcw className="h-3.5 w-3.5" /> {tx('Retry sale')}
                         </Button>
@@ -199,7 +226,9 @@ export function DeadLettersPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {resolving?.action === 'redate'
+              {resolving?.action === 'book'
+                ? tx('Book into an open shift')
+                : resolving?.action === 'redate'
                 ? tx('Post this dated today')
                 : resolving?.action === 'retry'
                 ? tx('Retry this sale')
@@ -207,7 +236,11 @@ export function DeadLettersPage() {
             </DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            {resolving?.action === 'redate'
+            {resolving?.action === 'book'
+              ? tx('The sale is booked once, in the shift you choose. Its cash counts in that drawer: put the money there, or that drawer will be short.')
+              : resolving?.action === 'retry' && resolving.dl.failureCode !== LIFECYCLE_BLOCKED
+              ? tx('Use this once what the server complained about is solved. The operation runs once under its original number.')
+              : resolving?.action === 'redate'
               ? tx('Its day is in a closed accounting period. It runs once under its original operation, dated now, so it lands in the open period; the original time stays on record. Every other rule is checked again.')
               : resolving?.action === 'retry'
               ? tx('Use this once the product has been released for sale or a point-of-sale exception was granted. The sale runs once under its original operation; if the product still cannot be sold it is refused again.')
@@ -215,13 +248,30 @@ export function DeadLettersPage() {
               ? tx('Use this once the sale has been re-entered manually, or you confirmed it was already recorded.')
               : tx('Use this only if the operation must never post — a duplicate, a test, or a cancelled sale.')}
           </p>
+          {resolving?.action === 'book' ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="dl-shift">{tx('Open shift')}</Label>
+              <select id="dl-shift" className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={shiftId}
+                onChange={(e) => setShiftId(e.target.value)}>
+                <option value="">{tx('Select…')}</option>
+                {openTills.map((t) => (
+                  <option key={t.id} value={t.id}>{[t.cashRegister?.name ?? t.cashRegister?.code, t.cashierName].filter(Boolean).join(' · ')}</option>
+                ))}
+              </select>
+              {!tillsLoading && openTills.length === 0 ? (
+                <p className="text-sm text-rose-500">{tx('No shift is open now. Open one at a till first.')}</p>
+              ) : null}
+            </div>
+          ) : null}
           <div className="grid gap-1.5">
             <Label htmlFor="dl-note">{tx('What happened? (recorded in the audit log)')}</Label>
             <Input
               id="dl-note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder={resolving?.action === 'redate'
+              placeholder={resolving?.action === 'book'
+                ? tx('The shift was closed before the till was online again')
+                : resolving?.action === 'redate'
                 ? tx('March was closed before the tablet synced')
                 : resolving?.action === 'retry'
                 ? tx('Released in ECO-00012')
@@ -232,7 +282,7 @@ export function DeadLettersPage() {
             <Button variant="outline" onClick={() => setResolving(null)}>{tx('Cancel')}</Button>
             <Button
               variant={resolving?.action === 'discarded' ? 'destructive' : 'default'}
-              disabled={!note.trim() || resolve.isPending}
+              disabled={!note.trim() || (resolving?.action === 'book' && !shiftId) || resolve.isPending}
               onClick={() => resolve.mutate()}
             >
               {resolve.isPending && <Loader2 className="h-4 w-4 animate-spin" />}

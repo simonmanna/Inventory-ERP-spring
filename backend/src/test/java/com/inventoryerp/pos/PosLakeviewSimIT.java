@@ -130,7 +130,7 @@ class PosLakeviewSimIT extends ApiTestSupport {
 
     void boot() {
         tag = UUID.randomUUID().toString().substring(0, 5).toUpperCase();
-        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4321"));
+        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4826"));
         warehouseId = pinPosWarehouse();
         for (Map.Entry<String, Integer> s : STOCK.entrySet()) {
             String id = ok(201, "POST", "/products", Map.of("code", "LV-" + s.getKey() + "-" + tag, "name", s.getKey(),
@@ -267,7 +267,7 @@ class PosLakeviewSimIT extends ApiTestSupport {
                     // A refund pays back over the original tenders, from the shift the sale was rung on.
                     money("POST", "/pos/invoices/" + s.invoiceId() + "/refund", Map.of("reason", "Wrong order",
                             "overrideById", jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'")
-                                    .query(String.class).single(), "overridePin", "4321",
+                                    .query(String.class).single(), "overridePin", "4826",
                             "stockDisposition", "no_return", "cashSessionId", session.get(s.till())));
                     cash.merge(s.till(), -cashPart(s.tender(), s.gross()), Long::sum);
                     sales.merge(s.till(), -s.gross(), Long::sum);

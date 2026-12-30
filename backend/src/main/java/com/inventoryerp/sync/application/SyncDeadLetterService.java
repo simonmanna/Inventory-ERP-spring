@@ -213,6 +213,51 @@ public class SyncDeadLetterService {
         return Obj.of("id", id, "status", after == null ? null : after.get("status"), "result", result);
     }
 
+    /** The refusals of {@code PosService} that another open shift can solve. */
+    private static final List<String> SHIFT_REFUSALS = List.of("The original register session is not open",
+            "This register is no longer active", "This register is open under another cashier");
+
+    /**
+     * Book an offline sale whose own shift was closed before the sale arrived into the open shift a supervisor chose.
+     * Nothing of it committed, so it runs once under its original opId, and every other rule is checked again. The sale
+     * keeps its time, except when its fiscal period is closed: then it is dated now, as {@link #redate} does. The money
+     * counts in the chosen shift, which the audit log names beside the shift the till had written.
+     */
+    public Map<String, Object> bookIntoShift(String id, String cashSessionId, String noteIn) {
+        String note = requireNote(noteIn);
+        Map<String, Object> row = active(id);
+        if (!REDATABLE_OP_TYPES.contains((String) row.get("opType"))) {
+            throw ApiException.badRequest("Only an offline sale (checkout or tab settlement) can be booked into another"
+                    + " shift");
+        }
+        String error = String.valueOf(row.get("error"));
+        boolean periodClosed = error.contains("' is closed; reopen or post to a different period")
+                || error.contains("' is locked; cannot post on");
+        if (!periodClosed && !"DEPENDENCY_FAILED".equals(row.get("failureCode"))
+                && SHIFT_REFUSALS.stream().noneMatch(error::contains)) {
+            throw ApiException.badRequest("This sale was not refused because of its shift; correct and resubmit it from"
+                    + " the device");
+        }
+        Long open = db.jdbc().sql("SELECT count(*) FROM \"CashSession\" WHERE id = ? AND \"organizationId\" = ?"
+                + " AND status::text = 'open'").params(cashSessionId, TenantContext.organizationId()).query(Long.class)
+                .single();
+        if (open == 0) {
+            throw ApiException.badRequest("Choose a shift that is open now");
+        }
+        Map<String, Object> device = deviceOf(row);
+        SyncPushService.Op stored = storedOp(row);
+        SyncPushService.Op op = periodClosed ? new SyncPushService.Op(stored.opId(), stored.deviceSeq(), stored.type(),
+                stored.actorUserId(), com.inventoryerp.kernel.web.JsonConfig.toJsIso(java.time.Instant.now()),
+                stored.payload()) : stored;
+        audit.record(AuditInput.of("SyncOpDeadLetter", id, "update", null, Obj.of("action", "book_into_shift", "note", note,
+                "opType", row.get("opType"), "opId", row.get("opId"), "originalCashSessionId",
+                stored.payload().get("cashSessionId"), "cashSessionId", cashSessionId, "originalOccurredAt",
+                stored.occurredAt(), "occurredAt", op.occurredAt())));
+        Map<String, Object> result = push.retryInShift(pushDevice(row, device), op, cashSessionId);
+        Map<String, Object> after = db.first(SyncOpDeadLetter.class, "id = ?", id);
+        return Obj.of("id", id, "status", after == null ? null : after.get("status"), "result", result);
+    }
+
     private Map<String, Object> deviceOf(Map<String, Object> row) {
         return db.first(PosDevice.class, "id = ? AND \"organizationId\" = ?", row.get("deviceId"),
                 TenantContext.organizationId());

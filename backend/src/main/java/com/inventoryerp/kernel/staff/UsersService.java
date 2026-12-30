@@ -249,6 +249,7 @@ public class UsersService {
         if (pin == null || !pin.matches("^\\d{4,8}$")) {
             throw ApiException.badRequest("PIN must be 4–8 digits");
         }
+        com.inventoryerp.kernel.auth.PinRules.refuseWeak(pin);
         String orgId = TenantContext.organizationId();
         String existingPin = pinHash(id);
         String hash = password.hash(pin);

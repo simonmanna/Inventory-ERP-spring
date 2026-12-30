@@ -26,7 +26,7 @@ import tools.jackson.databind.JsonNode;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TaxPosReturnsReportIT extends ApiTestSupport {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     String sfx;
     String vatAccount;

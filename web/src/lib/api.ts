@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { refusalFromResponse, useLicenseStore } from '@/features/license/license.store';
+import { heldDeviceToken, showsDevice } from '@/lib/offline/device-token';
 import { installReachability, isOfflineCapablePath, isReachable, markReachable, markUnreachable } from '@/lib/offline/reachability';
 
 function getApiBaseUrl(): string {
@@ -131,6 +132,12 @@ api.interceptors.request.use((config) => {
   const method = (config.method || '').toLowerCase();
   if (['post', 'put', 'patch', 'delete'].includes(method) && serverUnreachable() && !guardExempt(config)) {
     return Promise.reject(needsConnectionError(config));
+  }
+  // Which registered till this is: a company can let only those take payments.
+  const device = showsDevice(method, config.url ?? '') ? heldDeviceToken() : null;
+  if (device) {
+    config.headers = config.headers ?? {};
+    config.headers['X-Device-Token'] = device;
   }
   if (['post', 'put', 'patch', 'delete'].includes(method)) {
     config.headers = config.headers ?? {};

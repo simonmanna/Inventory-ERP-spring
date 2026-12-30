@@ -25,7 +25,7 @@ import tools.jackson.databind.JsonNode;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PosMoneyIT extends ApiTestSupport {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     String productId;
     String customerId;
@@ -297,19 +297,19 @@ class PosMoneyIT extends ApiTestSupport {
         String email = "next-" + UUID.randomUUID().toString().substring(0, 8) + "@demo.test";
         String nextId = createUser(demoOrg, email, "Next@12345", role);
         String nextToken = login("DEMO", email, "Next@12345");
-        assertThat(call("POST", "/pos/override/pin", Map.of("pin", "8765"), nextToken).status()).isEqualTo(201);
+        assertThat(call("POST", "/pos/override/pin", Map.of("pin", "8264"), nextToken).status()).isEqualTo(201);
         String mgrEmail = "mgr-" + UUID.randomUUID().toString().substring(0, 8) + "@demo.test";
         String managerId = createUser(demoOrg, mgrEmail, "Mgr@12345", role);
-        assertThat(call("POST", "/pos/override/pin", Map.of("pin", "5678"), login("DEMO", mgrEmail, "Mgr@12345"))
+        assertThat(call("POST", "/pos/override/pin", Map.of("pin", "5937"), login("DEMO", mgrEmail, "Mgr@12345"))
                 .status()).isEqualTo(201);
         JsonNode x = ok(200, "GET", "/pos/reports/x-report?cashSessionId=" + sessionId, null);
         BigDecimal expected = new BigDecimal(x.get("totals").get("expectedCash").asString());
         Map<String, Object> body = Map.of("cashRegisterId", registerId, "closingCounted", expected, "incomingUserId",
-                nextId, "incomingPin", "0000", "approvedById", managerId, "managerPin", "5678");
+                nextId, "incomingPin", "0000", "approvedById", managerId, "managerPin", "5937");
         Res badPin = keyed("POST", "/pos/shift/handover", body);
         assertThat(badPin.status()).isIn(400, 401, 403);
         Map<String, Object> good = new LinkedHashMap<>(body);
-        good.put("incomingPin", "8765");
+        good.put("incomingPin", "8264");
         good.put("uncountedAccounts", uncountedTenders());
         assertThat(call("POST", "/pos/shift/handover", good, adminToken).status()).isEqualTo(400);
         JsonNode res = money(200, "POST", "/pos/shift/handover", good);

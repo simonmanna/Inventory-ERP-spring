@@ -22,9 +22,14 @@ except where noted. Partial `retail` patches merge into the stored object (like 
   "minimumMarginRequiresApproval": false, // and so does a line that earns less than the smallest margin (margin floors)
   "autoPrintReceipt": false,         // print the receipt as soon as a sale settles
   "taxExemptCustomers": true,        // a customer flagged taxExempt buys without output tax
-  "noReceiptReturns": "store_credit" // off | store_credit (refund as store credit only) | any (cash or store credit)
+  "noReceiptReturns": "store_credit", // off | store_credit (refund as store credit only) | any (cash or store credit)
+  "removalsRequireApproval": false,  // items leave a saved sale, and a parked sale is given up, only with a manager PIN
+  "idleLockMinutes": null,           // 1-240: the till asks for the PIN again after that long without a touch; null = never
+  "registeredTillsOnly": false       // only a device registered under Point of Sale > Devices takes payments
 }
 ```
+See "Controls at the till" for the last three.
+
 New capability keys (ADR-S098 profile, org-overridable): `priceOverride` (retail on), `pricelists` (retail on).
 Retail profile: `blindClose` now on by default (recommended for a counter shop).
 
@@ -87,6 +92,28 @@ With `retail.noSaleRequiresApproval`, `POST /pos/cash-drawer/openings` with `rea
 403 "Opening the drawer without a sale requires manager approval and PIN". The approver is stored in
 `CashDrawerOpening.approvedById` (V766). The sync op `cash_drawer.open` takes `approvedById` + `managerPin`; an offline
 replay is never refused (note "Offline no-sale without approval").
+
+## Controls at the till (2026-12-30; every switch is off until the company turns it on)
+- **Removed items** (`removalsRequireApproval`, counter shop and retail only). `PUT /pos/orders/{id}/items` that leaves
+  items out needs `removalApprovedById` + `removalPin`; `DELETE /pos/orders/{id}/items/{itemId}`,
+  `POST /pos/orders/{id}/cancel` and `DELETE /pos/holds/{id}` need `overrideById` + `overridePin`. Approval kind `void`:
+  the manager holds `pos:override` and `pos:void`. Without one: 403 "A manager approval and PIN are required to …".
+  Audit kind `items_removed`. What a till recorded without a connection is not asked about again. The till asks at once
+  for a removed line, and with the next save for a lowered quantity; when the manager says no, the items come back.
+- **Refused sales given up.** `POST /pos/override/discard-refused-sale` (`pos:checkout`; `operationKey`, `reason`,
+  `managerId`, `pin`, and what the sale was) checks the manager (kind `discard_sale`, right `pos:override`) and writes the
+  audit entry. The till deletes its copy only after that answer, so it needs a connection.
+- **Registered tills only** (`registeredTillsOnly`). The writes of the till carry `X-Device-Token`. A payment from a
+  device that is not registered: 403 "This device is not a registered till, so it cannot take payments. …". The switch
+  cannot be turned on while no device is registered (400).
+- **Idle lock** (`idleLockMinutes`). The till goes back to the PIN window; the cart stays with its cashier. It does not
+  lock while a payment, an approval, a hand-over or the end of the shift is open.
+- **PINs.** A new PIN that is one digit repeated or digits in a row (1234, 4321) is refused (400 "This PIN is too easy
+  to guess. …"). PINs in use stay valid.
+- **Own refund.** The separation-of-duties pair `pos_refund_approval` ("Refund at the till", off by default): the person
+  who gives the refund cannot approve it (403).
+- **An unpaid bill.** When the order in the cart was billed on another till and something is still owed, the till names
+  the bill and the amount.
 
 ## Cash rounding (owner decision 2026-12-23: only cash, and seen in the books)
 With `retail.cashRounding.increment` (100 for UGX) and `appliesTo: cash`:

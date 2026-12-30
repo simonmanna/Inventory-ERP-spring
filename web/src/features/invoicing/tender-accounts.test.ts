@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tenderAccountsFor, type TenderAccountCandidate } from './tender-accounts';
+import { foreignTenderAccountsFor, tenderAccountsFor, type TenderAccountCandidate } from './tender-accounts';
 
 const acct = (id: string, accountType: string, extra: Partial<TenderAccountCandidate> = {}): TenderAccountCandidate => ({
   id, accountType, currencyCode: 'UGX', currencyState: 'functional', restrictions: [], ...extra,
@@ -35,5 +35,24 @@ describe('tenderAccountsFor', () => {
     expect(ids('cash')).not.toContain('drawer');
     expect(ids('bank')).not.toContain('usd-bank');
     expect(ids('bank')).not.toContain('legacy');
+  });
+});
+
+describe('foreignTenderAccountsFor', () => {
+  const dollars = [
+    acct('safe-usd', 'cash', { currencyCode: 'USD', currencyState: 'designated' }),
+    acct('drawer-usd', 'cash', { currencyCode: 'USD', currencyState: 'designated', restrictions: ['drawer'] }),
+    acct('safe-eur', 'cash', { currencyCode: 'EUR', currencyState: 'designated' }),
+    ...accounts,
+  ];
+  const of = (method: string) => foreignTenderAccountsFor(method, dollars, 'USD').map((a) => a.id);
+
+  it('offers the accounts held in that currency for the method', () => {
+    expect(of('bank')).toEqual(['usd-bank']);
+    expect(of('card')).toEqual([]);
+  });
+
+  it("never offers a till's drawer", () => {
+    expect(of('cash')).toEqual(['safe-usd']);
   });
 });

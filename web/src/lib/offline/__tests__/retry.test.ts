@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyResult, applyTransientFailure, backoffMs, BUSY_WAIT_MS, dueOps, isRetryable, MAX_BACKOFF_MS,
+import { applyResult, applyTransientFailure, backoffMs, BUSY_WAIT_MS, dueOps, isRetryable, MAX_BACKOFF_MS, MAX_REFUSALS,
   NO_ANSWER_WAIT_MS } from '../retry';
 import type { SyncOp } from '../types';
 
@@ -41,6 +41,25 @@ describe('S1 retry rules', () => {
     const r = applyResult(op(1, { attempts: 9 }), { opId: 'o1', status: 'failed', httpStatus: 409, error: 'r',
       code: 'OPERATION_PENDING', retryable: true }, 5, () => 1);
     expect(r).toMatchObject({ opId: 'o1', status: 'queued', attempts: 10, nextAttemptAt: 5 + BUSY_WAIT_MS });
+  });
+
+  it('stops asking after so many refusals, and the ops behind it go on', () => {
+    const refused = { opId: 'o1', status: 'failed' as const, httpStatus: 424, error: 'r', code: 'DEPENDENCY_FAILED', retryable: true };
+    let o = op(1);
+    for (let i = 1; i < MAX_REFUSALS; i++) o = applyResult(o, refused, 5);
+    expect(o).toMatchObject({ status: 'queued', refusals: MAX_REFUSALS - 1 });
+    o = applyResult(o, refused, 5);
+    expect(o).toMatchObject({ opId: 'o1', status: 'rejected', lastError: 'r' });
+    expect(dueOps([o, op(2)], 50, 10).map((x) => x.deviceSeq)).toEqual([2]);
+  });
+
+  it('no answer, and a server still working on it, never count as a refusal', () => {
+    let o = op(1);
+    for (let i = 0; i < 30; i++) {
+      o = applyTransientFailure(o, 'HTTP 503', 5);
+      o = applyResult(o, { opId: 'o1', status: 'failed', httpStatus: 409, error: 'r', code: 'OPERATION_PENDING', retryable: true }, 5);
+    }
+    expect(o).toMatchObject({ status: 'queued', refusals: 0 });
   });
 
   it('waits longer and longer for a server in trouble, but not after no answer at all', () => {

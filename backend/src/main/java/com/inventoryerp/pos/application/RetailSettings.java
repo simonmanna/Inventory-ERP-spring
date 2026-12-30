@@ -18,7 +18,7 @@ public record RetailSettings(CashRounding cashRounding, List<CashRounding> earli
         String lotCapture, String expiredStock, ScaleBarcode scaleBarcode, Integer returnWindowDays,
         boolean refundToStoreCredit, boolean noSaleRequiresApproval, boolean belowCostRequiresApproval,
         boolean minimumMarginRequiresApproval, boolean autoPrintReceipt, boolean taxExemptCustomers,
-        String noReceiptReturns) {
+        String noReceiptReturns, boolean removalsRequireApproval, Integer idleLockMinutes, boolean registeredTillsOnly) {
 
     /**
      * The stored key of the rounding rules a save replaced, the latest first. A till that sends a sale later rounded its
@@ -130,7 +130,10 @@ public record RetailSettings(CashRounding cashRounding, List<CashRounding> earli
                 Boolean.TRUE.equals(m.get("minimumMarginRequiresApproval")),
                 Boolean.TRUE.equals(m.get("autoPrintReceipt")),
                 !Boolean.FALSE.equals(m.get("taxExemptCustomers")),
-                pick(m.get("noReceiptReturns"), NO_RECEIPT_RETURNS, "store_credit"));
+                pick(m.get("noReceiptReturns"), NO_RECEIPT_RETURNS, "store_credit"),
+                Boolean.TRUE.equals(m.get("removalsRequireApproval")),
+                m.get("idleLockMinutes") instanceof Number idle && idle.intValue() > 0 ? idle.intValue() : null,
+                Boolean.TRUE.equals(m.get("registeredTillsOnly")));
     }
 
     /** Whether the company rounds, or has rounded, its cash by {@code rule}. */
@@ -165,6 +168,9 @@ public record RetailSettings(CashRounding cashRounding, List<CashRounding> earli
         out.put("autoPrintReceipt", autoPrintReceipt);
         out.put("taxExemptCustomers", taxExemptCustomers);
         out.put("noReceiptReturns", noReceiptReturns);
+        out.put("removalsRequireApproval", removalsRequireApproval);
+        out.put("idleLockMinutes", idleLockMinutes);
+        out.put("registeredTillsOnly", registeredTillsOnly);
         return out;
     }
 

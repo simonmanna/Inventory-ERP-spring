@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
 import { posEngine } from '@/features/pos/pos-sync';
 import type { CashSession } from './types';
-import { useCloseShift } from './api';
+import { tillUserCan, useCloseShift } from './api';
 import { tx } from '@/lib/i18n/tx';
 import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
 import { closingCounts, drawersOffline, EMPTY_DRAWER_COUNTS, type DrawerCountState } from '@/features/pos/currency-drawers';
@@ -43,11 +43,16 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
   const currencyDrawers = useMemo(() => drawersOffline(tillData), [tillData]);
   const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
   const drawerCounts = useMemo(() => closingCounts(currencyDrawers, ccyCounts), [currencyDrawers, ccyCounts]);
+  /** Sales of this device the server refused: the close is refused too, unless a supervisor says why it may go on. */
+  const [refused, setRefused] = useState(0);
+  const [overrideReason, setOverrideReason] = useState('');
   const currenciesValid = drawerCounts.missing.length === 0 && drawerCounts.invalid.length === 0;
 
   useEffect(() => {
     if (!open) return;
     setCcyCounts(EMPTY_DRAWER_COUNTS);
+    setRefused(0);
+    setOverrideReason('');
     void (async () => {
       const engine = await posEngine();
       setRegistered(!!engine);
@@ -61,8 +66,11 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
         }
       }
       setTracked([...seen.values()]);
+      const since = session?.openedAt ? Date.parse(session.openedAt) : 0;
+      setRefused((await engine.store.listOps()).filter((o) => (o.status === 'rejected' || o.status === 'held')
+        && o.type !== 'cash_session.close' && Date.parse(o.occurredAt) >= since).length);
     })();
-  }, [open]);
+  }, [open, session?.openedAt]);
 
   const countedValid = counted.trim() !== '' && Number.isFinite(Number(counted)) && Number(counted) >= 0;
   const accountsValid = tracked.every((t) => accounts[t.accountId]?.trim() && Number.isFinite(Number(accounts[t.accountId])));
@@ -78,6 +86,7 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
         closingCurrencies: drawerCounts.counts.length > 0 ? drawerCounts.counts : undefined,
         notes: notes.trim() || undefined,
         varianceReason: varianceReason.trim() || undefined,
+        syncOverrideReason: refused > 0 ? overrideReason.trim() || undefined : undefined,
       });
       toast.warning(tx('Shift close recorded offline. The server works out expected cash and the variance when it syncs.'));
       onClosed();
@@ -120,9 +129,26 @@ export function OfflineShiftCloseDialog({ open, session, onClose, onClosed }: Pr
               <Label htmlFor="offline-notes">{tx('Notes')}</Label>
               <Textarea id="offline-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
+            {refused > 0 ? (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
+                <p className="text-sm text-amber-900">
+                  {tx('The server refused {{count}} sales of this device. They are not in the books, so the drawer will not match.', { count: refused })}
+                </p>
+                {tillUserCan('pos:override') ? (
+                  <>
+                    <Label htmlFor="offline-override">{tx('Supervisor: reason for closing with refused sales left open')}</Label>
+                    <Textarea id="offline-override" rows={2} value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} />
+                  </>
+                ) : (
+                  <p className="mt-1 text-sm font-medium text-amber-900">
+                    {tx('A manager must sign in at this till to close now. Or close the shift when the connection is back.')}
+                  </p>
+                )}
+              </div>
+            ) : null}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
-              <Button onClick={submit} disabled={!session || !countedValid || !accountsValid || !currenciesValid || closeShift.isPending}>
+              <Button onClick={submit} disabled={!session || (refused > 0 && !overrideReason.trim()) || !countedValid || !accountsValid || !currenciesValid || closeShift.isPending}>
                 {tx('Record close')}
               </Button>
             </div>

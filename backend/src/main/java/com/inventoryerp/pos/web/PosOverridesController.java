@@ -8,11 +8,13 @@ import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.security.RequirePermissions;
 import com.inventoryerp.kernel.security.Throttle;
 import com.inventoryerp.pos.application.PosOverridesService;
+import com.inventoryerp.pos.application.RefusedSaleDiscards;
 import com.inventoryerp.shared.validation.OneOf;
 import com.inventoryerp.shared.web.ApiException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotNull;
+import java.math.BigDecimal;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,15 +39,39 @@ public class PosOverridesController {
             @NotNull(message = "must be one of the following values: discount, void, manual_refund")
             // R-series (docs/spec/pos-retail.md): price_change, the retail till's manual price approval; no_sale and
             // cash_out, opening the drawer without a sale and taking cash out of it; below_cost, selling for less than
-            // cost; price_list, a price list chosen at the till (ADR-S113)
+            // cost; price_list, a price list chosen at the till (ADR-S113); discard_sale, giving up a refused sale
             @OneOf({"discount", "price_change", "below_cost", "price_list", "void", "manual_refund", "no_sale",
-                    "cash_out"})
+                    "cash_out", "discard_sale"})
             String overrideKind) {}
 
-    private final PosOverridesService svc;
+    /** A refused sale the till gives up, as the till holds it, with the manager who approves that. */
+    public record DiscardRefusedSaleRequest(
+            @NotNull(message = STR) String operationKey,
+            @NotNull(message = STR) String reason,
+            @NotNull(message = STR) String managerId,
+            @NotNull(message = STR) String pin,
+            String endpoint,
+            String label,
+            BigDecimal amount,
+            String recordedAt,
+            String refusal,
+            Map<String, Object> sale) {}
 
-    public PosOverridesController(PosOverridesService svc) {
+    private final PosOverridesService svc;
+    private final RefusedSaleDiscards discards;
+
+    public PosOverridesController(PosOverridesService svc, RefusedSaleDiscards discards) {
         this.svc = svc;
+        this.discards = discards;
+    }
+
+    /** Recorded before the till deletes its copy of a sale the server refused. */
+    @PostMapping("/discard-refused-sale")
+    @Throttle(limit = 30, ttlMs = 60_000)
+    @RequirePermissions(Permissions.POS__CHECKOUT)
+    public Map<String, Object> discardRefusedSale(@Valid @RequestBody DiscardRefusedSaleRequest dto) {
+        return discards.record(new RefusedSaleDiscards.Input(dto.operationKey(), dto.endpoint(), dto.label(), dto.amount(),
+                dto.recordedAt(), dto.refusal(), dto.reason(), dto.sale(), dto.managerId(), dto.pin()));
     }
 
     @PostMapping("/pin")
