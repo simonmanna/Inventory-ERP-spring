@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -629,6 +630,68 @@ public class ProductVariantService {
             throw ApiException.badRequest(key + " must be greater than 0");
         }
         return d;
+    }
+
+    /**
+     * The normal price of a variant: of one default sales unit ({@code uomId} null), or of a pack of the product (ADR-S115).
+     * {@code price} null takes it away. {@code was}: the price the user saw, null when there was none.
+     */
+    public record VariantPrice(String variantId, String uomId, BigDecimal price, BigDecimal was) {}
+
+    /** Saves them in the caller's transaction; 409 for a price that somebody else changed meanwhile. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void savePrices(String productId, List<VariantPrice> prices) {
+        for (VariantPrice p : prices) {
+            Map<String, Object> v = SqlRows.one(jdbc.sql("SELECT name, \"salesPrice\" FROM \"ProductVariant\" WHERE id = ? AND"
+                    + " \"productId\" = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL FOR UPDATE")
+                    .params(p.variantId(), productId, org()));
+            if (v == null) {
+                throw ApiException.notFound("Variant not found");
+            }
+            Object stored = blank(p.uomId()) ? v.get("salesPrice") : jdbc.sql("SELECT \"salePrice\" FROM"
+                    + " \"ProductVariantUomPrice\" WHERE \"variantId\" = ? AND \"uomId\" = ? AND \"organizationId\" = ?")
+                    .params(p.variantId(), p.uomId(), org()).query(BigDecimal.class).optional().orElse(null);
+            if (!samePrice((BigDecimal) stored, p.was())) {
+                throw ApiException.conflict("The price of " + v.get("name") + " was changed by somebody else meanwhile."
+                        + " Load the product again.");
+            }
+            if (samePrice((BigDecimal) stored, p.price())) {
+                continue;
+            }
+            if (blank(p.uomId())) {
+                Map<String, Object> change = new LinkedHashMap<>();
+                change.put("salesPrice", p.price());
+                updateVariant(productId, p.variantId(), change);
+            } else {
+                savePackPrice(productId, p, str(v.get("name")));
+            }
+        }
+    }
+
+    /** Two prices are the same; null is no price, which is not zero. */
+    public static boolean samePrice(BigDecimal a, BigDecimal b) {
+        return a == null || b == null ? a == b : a.compareTo(b) == 0;
+    }
+
+    private void savePackPrice(String productId, VariantPrice p, String name) {
+        if (p.price() == null) {
+            jdbc.sql("DELETE FROM \"ProductVariantUomPrice\" WHERE \"variantId\" = ? AND \"uomId\" = ? AND \"organizationId\" = ?")
+                    .params(p.variantId(), p.uomId(), org()).update();
+        } else {
+            if (p.price().signum() < 0) {
+                throw ApiException.badRequest("Prices must not be negative");
+            }
+            if (jdbc.sql("SELECT count(*) FROM \"ProductUom\" WHERE \"productId\" = ? AND \"uomId\" = ? AND \"organizationId\" = ?")
+                    .params(productId, p.uomId(), org()).query(Long.class).single() == 0) {
+                throw ApiException.badRequest("The price of " + name + " is for a unit that is no pack of this product");
+            }
+            jdbc.sql("INSERT INTO \"ProductVariantUomPrice\" (\"organizationId\", \"variantId\", \"uomId\", \"salePrice\")"
+                    + " VALUES (?, ?, ?, ?) ON CONFLICT (\"variantId\", \"uomId\") DO UPDATE SET \"salePrice\" ="
+                    + " EXCLUDED.\"salePrice\", \"updatedAt\" = " + NOW).params(org(), p.variantId(), p.uomId(), p.price())
+                    .update();
+        }
+        audit.recordInTx(AuditInput.of("ProductVariant", p.variantId(), "update", Obj.of("uomId", p.uomId(), "salePrice",
+                p.was()), Obj.of("uomId", p.uomId(), "salePrice", p.price())));
     }
 
     // ─────────────────────────────────────────────────────────── cross-module

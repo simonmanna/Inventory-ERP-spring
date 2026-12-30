@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import { Trash2 } from 'lucide-react';
@@ -7,30 +7,19 @@ import { PERMISSIONS } from '@erp/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuthStore } from '@/stores/auth.store';
 import { apiErrorMessage } from '@/lib/api-error';
 import { tx } from '@/lib/i18n/tx';
 import { useAsk } from '@/components/ask-dialog';
-import { useCategoryOptions, useProductOptions } from '@/features/crm/suite-api';
-import { pricingApi, usePricelist, useSalesMutation, type PriceCompute, type PricelistItem, type PricelistType } from '@/features/sales/api';
+import { useCategoryOptions } from '@/features/crm/suite-api';
+import { pricingApi, usePricelist, useSalesMutation, type PricelistItem, type PricelistType } from '@/features/sales/api';
 import { tillOffer } from '@/features/sales/till-offer';
 import { localDay } from '@/lib/dates';
 import { useOrgCurrency } from '@/lib/format';
 import { Field } from '@/pages/crm/crm-ui';
 import { PartnerPicker } from '@/pages/crm/crm-dialogs';
-import { RuleVariantSelect } from '@/features/products/variant-select';
+import { COMPUTE_LABEL, PriceRuleDialog, blankRule } from '@/features/sales/price-rule-dialog';
 import { PRICELIST_TYPE_LABEL } from './PricelistsPage';
-
-const COMPUTE_LABEL: Record<PriceCompute, string> = {
-  fixed: tx('Fixed price'), discount: tx('% discount on base'), surcharge: tx('% surcharge on base'), cost_plus: tx('Cost + %'),
-};
-
-const blankItem = (): PricelistItem => ({
-  scope: 'product', productId: null, variantId: null, productCategoryId: null, partnerId: null, partnerCategoryId: null, uomId: null, minQuantity: 0,
-  siteZone: null, branchId: null, validFrom: null, validTo: null, compute: 'fixed', value: 0, priority: 0,
-});
 
 /** Pricelist editor: header, price rules, assigned customers / categories. */
 export function PricelistPage() {
@@ -38,10 +27,8 @@ export function PricelistPage() {
   const navigate = useNavigate();
   const { data: p, isLoading } = usePricelist(id);
   const canManage = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.pricingManage));
-  const products = useProductOptions();
   const productCats = useCategoryOptions('product');
   const partnerCats = useCategoryOptions('partner');
-  const productOpts = useMemo(() => (products.data ?? []).map((x) => ({ value: x.id, label: x.name })), [products.data]);
   const [name, setName] = useState('');
   const [type, setType] = useState<PricelistType>('wholesale');
   const [currency, setCurrency] = useState('');
@@ -52,7 +39,6 @@ export function PricelistPage() {
   const [edit, setEdit] = useState<PricelistItem | null>(null);
   const [assignCat, setAssignCat] = useState('');
   const save = useSalesMutation(pricingApi.savePricelist);
-  const saveItem = useSalesMutation(pricingApi.saveItem);
   const delItem = useSalesMutation(pricingApi.deleteItem);
   const assign = useSalesMutation(pricingApi.assign);
   const del = useSalesMutation(pricingApi.deletePricelist);
@@ -89,7 +75,7 @@ export function PricelistPage() {
 
       <div className="rounded-xl border bg-card p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between"><h2 className="font-semibold">{tx('Price rules')}</h2>
-          {canManage && <Button size="sm" onClick={() => setEdit(blankItem())}><AddIcon className="mr-1 h-4 w-4" />{tx('Add rule')}</Button>}</div>
+          {canManage && <Button size="sm" onClick={() => setEdit(blankRule())}><AddIcon className="mr-1 h-4 w-4" />{tx('Add rule')}</Button>}</div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] text-sm">
             <thead className="text-left text-xs font-semibold uppercase text-muted-foreground"><tr>
@@ -102,7 +88,7 @@ export function PricelistPage() {
                   <td>{it.partnerName ?? (it.partnerCategoryId ? partnerCats.data?.find((c) => c.id === it.partnerCategoryId)?.name : '—')}</td>
                   <td className="text-right tabular-nums">{Number(it.minQuantity)}</td>
                   <td>{it.siteZone ?? '—'}</td>
-                  <td>{COMPUTE_LABEL[it.compute]} {Number(it.value)}</td>
+                  <td>{COMPUTE_LABEL[it.compute]} {Number(it.value)}{it.uomCode ? ` / ${it.uomCode}` : ''}</td>
                   <td className="text-xs">{it.validFrom ?? '…'} → {it.validTo ?? '…'}</td>
                   <td className="text-right">{it.priority}</td>
                   <td>{canManage && <button className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={(e) => { e.stopPropagation(); delItem.mutate({ pricelistId: p.id, id: it.id! }, { onError: err }); }}><Trash2 className="h-4 w-4" /></button>}</td>
@@ -132,50 +118,7 @@ export function PricelistPage() {
         </div>
       </div>
 
-      {edit && (
-        <Dialog open onOpenChange={(v) => !v && setEdit(null)}>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader><DialogTitle>{edit.id ? tx('Edit rule') : tx('New rule')}</DialogTitle></DialogHeader>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={tx('Applies to')}>
-                <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.scope} onChange={(e) => setEdit({ ...edit, scope: e.target.value as PricelistItem['scope'], variantId: e.target.value === 'product' ? edit.variantId : null })}>
-                  <option value="product">{tx('One product')}</option><option value="category">{tx('Product category')}</option><option value="all">{tx('All products')}</option>
-                </select>
-              </Field>
-              {edit.scope === 'product' && <Field label={tx('Product')}><SearchableSelect value={edit.productId ?? ''} onValueChange={(v) => setEdit({ ...edit, productId: v || null, variantId: v === edit.productId ? edit.variantId : null, variantName: v === edit.productId ? edit.variantName : null })} options={productOpts} /></Field>}
-              {edit.scope === 'product' && edit.productId && <RuleVariantSelectField productId={edit.productId} value={edit.variantId} label={edit.variantName} onChange={(variantId, v) => setEdit({ ...edit, variantId, variantName: v?.name ?? null })} />}
-              {edit.scope === 'category' && <Field label={tx('Product category')}>
-                <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.productCategoryId ?? ''} onChange={(e) => setEdit({ ...edit, productCategoryId: e.target.value || null })}>
-                  <option value="" />{(productCats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select></Field>}
-              <Field label={tx('Only for customer')} hint={tx('Optional — customer-specific price')}><PartnerPicker value={edit.partnerId ?? ''} label={edit.partnerName} onPick={(pid, nm) => setEdit({ ...edit, partnerId: pid || null, partnerName: nm })} /></Field>
-              <Field label={tx('Only for customer category')}>
-                <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.partnerCategoryId ?? ''} onChange={(e) => setEdit({ ...edit, partnerCategoryId: e.target.value || null })}>
-                  <option value="" />{(partnerCats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select></Field>
-              <Field label={tx('Price method')}>
-                <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={edit.compute} onChange={(e) => setEdit({ ...edit, compute: e.target.value as PriceCompute })}>
-                  {Object.entries(COMPUTE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select></Field>
-              <Field label={edit.compute === 'fixed' ? tx('Price per unit') : tx('Percent')}><Input type="number" value={edit.value} onChange={(e) => setEdit({ ...edit, value: Number(e.target.value) })} /></Field>
-              <Field label={tx('Minimum quantity')}><Input type="number" value={edit.minQuantity} onChange={(e) => setEdit({ ...edit, minQuantity: Number(e.target.value) })} /></Field>
-              <Field label={tx('Delivery zone')} hint={tx('Customer site zone, optional')}><Input value={edit.siteZone ?? ''} onChange={(e) => setEdit({ ...edit, siteZone: e.target.value || null })} /></Field>
-              <Field label={tx('Valid from')}><Input type="date" value={edit.validFrom ?? ''} onChange={(e) => setEdit({ ...edit, validFrom: e.target.value || null })} /></Field>
-              <Field label={tx('Valid to')}><Input type="date" value={edit.validTo ?? ''} onChange={(e) => setEdit({ ...edit, validTo: e.target.value || null })} /></Field>
-              <Field label={tx('Priority')}><Input type="number" value={edit.priority} onChange={(e) => setEdit({ ...edit, priority: Number(e.target.value) })} /></Field>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setEdit(null)}>{tx('Cancel')}</Button>
-              <Button onClick={() => saveItem.mutate({ ...edit, pricelistId: p.id }, { onSuccess: () => setEdit(null), onError: err })}>{tx('Save')}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+      {edit && <PriceRuleDialog pricelistId={p.id} rule={edit} onClose={() => setEdit(null)} />}
     </div>
   );
-}
-
-/** Variant field of a product rule; hidden when the product has no variants. */
-function RuleVariantSelectField(props: Parameters<typeof RuleVariantSelect>[0]) {
-  return <Field label={tx('Variant')} hint={tx('Optional — price one variant only')}><RuleVariantSelect {...props} /></Field>;
 }

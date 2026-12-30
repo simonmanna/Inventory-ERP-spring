@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { isAxiosError } from 'axios';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -27,7 +28,9 @@ import {
   type ProductCategory,
 } from '@/features/products/api';
 import { useUoms } from '@/features/uom/api';
-import { unitPrice, type UnitAwareProduct } from '@/features/products/units';
+import { type UnitAwareProduct } from '@/features/products/units';
+import { PriceTable } from '@/features/products/price-table';
+import { badPrice, priceOf, pricesToSave, type PriceDrafts } from '@/features/products/price-table-model';
 import { isReceivablePayableControl, useAccounts, type Account } from '@/features/accounting/api';
 import { useKitchenStations } from '@/pages/pos/pos-features-api';
 import { api, resolveAssetUrl } from '@/lib/api';
@@ -198,6 +201,10 @@ export function ProductEditPage() {
   // A copy kept from an earlier visit is only shown when no newer one can be had (no connection): the form saves all it shows.
   const existingProduct = isNew || (loaded.isFetching && !loaded.isFetchedAfterMount) ? null : loaded.data;
 
+  const qc = useQueryClient();
+  // Prices typed for the price lists and for variants; sent with the product, all or nothing (ADR-S115).
+  const [priceDrafts, setPriceDrafts] = useState<PriceDrafts>({});
+
   const createProduct = useCreateProduct();
   const updateProduct = useUpdateProduct();
   const { data: categories = [] } = useProductCategories();
@@ -236,6 +243,19 @@ export function ProductEditPage() {
       ...UOM_DEFAULTS, ...INVENTORY_DEFAULTS, ...BEVERAGE_DEFAULTS,
     },
   });
+
+  // The product as it stands in the form, for the price table.
+  const [baseUnit, salesUnit, salesPriceText, costPriceText] = form.watch(['uomId', 'salesUomId', 'salesPrice', 'costPrice']);
+  const inForm: UnitAwareProduct = {
+    uomId: baseUnit || null, salesUomId: salesUnit || null, salesPrice: salesPriceText, costPrice: costPriceText,
+    uom: units.find((u) => u.id === baseUnit) ?? null,
+    salesUom: units.find((u) => u.id === salesUnit) ?? null,
+    units: unitRows.filter((r) => r.uomId && Number(r.factor) > 0),
+  };
+  const savedPack = (uomId: string) => existingProduct?.units?.find((u) => u.uomId === uomId)?.salePrice;
+  const retailEdited = !!existingProduct && (priceOf(salesPriceText) !== priceOf(existingProduct.salesPrice)
+    || priceOf(costPriceText) !== priceOf(existingProduct.costPrice)
+    || unitRows.some((r) => priceOf(r.salePrice) !== priceOf(savedPack(r.uomId) == null ? '' : String(savedPack(r.uomId)))));
 
   // Selected category
   const watchedCategoryId = form.watch('categoryId');
@@ -395,6 +415,11 @@ export function ProductEditPage() {
   };
 
   const onSubmit = form.handleSubmit(async (values) => {
+    if (badPrice(priceDrafts) || priceOf(values.salesPrice) === undefined || unitRows.some((r) => priceOf(r.salePrice) === undefined)) {
+      setActiveTab('pricing-uom');
+      notify.error(tx('One of the prices is not a number.'));
+      return;
+    }
     setSaving(true);
     try {
       const numOrUndef = (v?: string) => (v !== undefined && v !== '' ? Number(v) : undefined);
@@ -419,7 +444,7 @@ export function ProductEditPage() {
             factor: Number(r.factor),
             isPurchase: r.isPurchase,
             isSales: r.isSales,
-            salePrice: numOrUndef(r.salePrice),
+            salePrice: priceOf(r.salePrice) ?? undefined,
             purchasePrice: numOrUndef(r.purchasePrice),
             isActive: r.isActive,
           })),
@@ -431,7 +456,8 @@ export function ProductEditPage() {
         packagings: packagingRows
           .filter((r) => r.name.trim())
           .map((r) => ({ name: r.name.trim(), quantity: Number(r.quantity) || 0, barcode: r.barcode.trim() || undefined })),
-        salesPrice: values.salesPrice ? Number(values.salesPrice) : undefined,
+        // Emptied on purpose: the product then has no normal price.
+        salesPrice: priceOf(values.salesPrice) ?? (existingProduct?.salesPrice != null ? null : undefined),
         costPrice: values.costPrice ? Number(values.costPrice) : undefined,
         viewOrder: values.viewOrder === '' ? null : Number(values.viewOrder),
         image: imageFileIdRef.current || (previewSrc || undefined),
@@ -452,6 +478,7 @@ export function ProductEditPage() {
         damageAccountOverrideId: values.damageAccountOverrideId || undefined,
         expiryAccountOverrideId: values.expiryAccountOverrideId || undefined,
         varianceGainAccountOverrideId: values.varianceGainAccountOverrideId || undefined,
+        ...pricesToSave(priceDrafts),
       };
       if (isNew) {
         await createProduct.mutateAsync(payload);
@@ -463,6 +490,8 @@ export function ProductEditPage() {
       navigate('/products');
     } catch (err: any) {
       notify.error(err?.response?.data?.message ?? tx('Save failed'));
+      // Somebody else changed a price: the table shows theirs beside what was typed.
+      if (err?.response?.status === 409) void qc.invalidateQueries({ queryKey: ['sales', 'product-prices'] });
     } finally {
       setSaving(false);
     }
@@ -673,17 +702,18 @@ export function ProductEditPage() {
                 <CardHeader className="pb-2 pt-4 px-5 bg-muted/30 border-b rounded-t-lg">
                   <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{tx('Pricing')}</CardTitle>
                 </CardHeader>
-                <CardContent className="px-5 py-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label className="text-sm font-medium">{tx('Sales Price')}</Label>
-                      <Input type="number" step="0.01" min={0} placeholder="0.00" {...form.register('salesPrice')} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label className="text-sm font-medium">{tx('Cost Price')}</Label>
-                      <Input type="number" step="0.01" min={0} placeholder="0.00" {...form.register('costPrice')} />
-                    </div>
+                <CardContent className="px-5 py-4 space-y-4">
+                  <div className="max-w-xs space-y-1.5">
+                    <Label htmlFor="cost-price" className="text-sm font-medium">{tx('Cost Price')}</Label>
+                    <Input id="cost-price" type="number" step="any" min={0} placeholder="0.00" {...form.register('costPrice')} />
                   </div>
+                  <PriceTable
+                    productId={id} product={inForm} uoms={units} drafts={priceDrafts} onDrafts={setPriceDrafts} retailEdited={retailEdited}
+                    onRetail={(field, uomId, text) => {
+                      if (field === 'product') form.setValue('salesPrice', text, { shouldDirty: true });
+                      else updateUnit(unitRows.findIndex((r) => r.uomId === uomId), 'salePrice', text);
+                    }}
+                  />
                 </CardContent>
               </Card>
 
@@ -791,7 +821,7 @@ export function ProductEditPage() {
                 </CardHeader>
                 <CardContent className="px-5 py-4 space-y-2">
                   <p className="text-[11px] text-muted-foreground">
-                    {tx('Units this product is bought or sold in, with how many stock units each holds (e.g. 1 Box = 24 pieces). Sizes are per product. Changing a size later does not change documents already created.')}
+                    {tx('Units this product is bought or sold in, with how many stock units each holds (e.g. 1 Box = 24 pieces). Sizes are per product. Changing a size later does not change documents already created.')}{' '}{tx('What each unit is sold for is in the price table above.')}
                   </p>
                   {!form.watch('uomId') && (
                     <p className="text-sm text-muted-foreground">{tx('Pick a stock unit first.')}</p>
@@ -800,35 +830,19 @@ export function ProductEditPage() {
                     <p className="text-sm text-muted-foreground">{tx('No extra units. Everything is bought and sold in the stock unit.')}</p>
                   )}
                   {unitRows.length > 0 && (
-                    <div className="hidden md:grid grid-cols-[1fr_110px_60px_60px_110px_110px_auto] gap-2 text-[11px] font-medium text-muted-foreground">
+                    <div className="hidden md:grid grid-cols-[1fr_110px_60px_60px_110px_auto] gap-2 text-[11px] font-medium text-muted-foreground">
                       <span>{tx('Unit')}</span>
                       <span>{tx('Stock units in 1')}</span>
                       <span>{tx('Buy')}</span>
                       <span>{tx('Sell')}</span>
-                      <span>{tx('Sale price')}</span>
                       <span>{tx('Purchase price')}</span>
                       <span />
                     </div>
                   )}
                   {unitRows.map((row, i) => {
                     const baseCode = units.find((u: any) => u.id === form.watch('uomId'))?.code ?? '';
-                    const salesPrice = Number(form.watch('salesPrice') || 0);
-                    const factor = Number(row.factor || 0);
-                    // D1: the sales price is per default sales unit, so the pack suggestion follows units.ts (never
-                    // salesPrice × factor when the default sales unit is itself a pack).
-                    const baseId = form.watch('uomId');
-                    const salesUomId = form.watch('salesUomId') || null;
-                    const draft: UnitAwareProduct = {
-                      uomId: baseId || null, salesUomId, salesPrice,
-                      uom: units.find((u) => u.id === baseId) ?? null,
-                      salesUom: salesUomId ? units.find((u) => u.id === salesUomId) ?? null : null,
-                      units: unitRows.filter((r) => r.uomId).map((r) => ({
-                        uomId: r.uomId, factor: r.factor, isPurchase: r.isPurchase, isSales: r.isSales, isActive: true,
-                      })),
-                    };
-                    const suggested = salesPrice && factor && row.uomId ? unitPrice(draft, row.uomId, 'sales') : null;
                     return (
-                      <div key={i} className="grid grid-cols-2 md:grid-cols-[1fr_110px_60px_60px_110px_110px_auto] gap-2 items-center">
+                      <div key={i} className="grid grid-cols-2 md:grid-cols-[1fr_110px_60px_60px_110px_auto] gap-2 items-center">
                         <select
                           aria-label={tx('Unit')}
                           className="w-full rounded-md border bg-background px-2 py-2 text-sm"
@@ -859,13 +873,6 @@ export function ProductEditPage() {
                           <input type="checkbox" checked={row.isSales} onChange={(e) => updateUnit(i, 'isSales', e.target.checked)} />
                           <span className="md:hidden">{tx('Sell')}</span>
                         </label>
-                        <Input
-                          type="number" step="0.01" min={0}
-                          aria-label={tx('Sale price')}
-                          placeholder={suggested !== null ? String(Number(suggested.toFixed(2))) : tx('Auto')}
-                          value={row.salePrice}
-                          onChange={(e) => updateUnit(i, 'salePrice', e.target.value)}
-                        />
                         <Input
                           type="number" step="0.01" min={0}
                           aria-label={tx('Purchase price')}

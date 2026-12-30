@@ -631,6 +631,12 @@ approve):
 
 ## Central pricing engine (ADR-S022)
 
+**Price table of a product (ADR-S115).** `GET /sales/pricing/product-prices?productId=&variantId=` (`sales:pricing:read`): the units of the product
+and, per pricelist (`levels`), a cell for each: `own`, `price` with `source`, `inherited` with `inheritedSource` (what holds without the product's own prices), and
+`special`, the other rules for it. Without `productId`: the lists alone. Saved by `POST|PATCH /products` (`docs/spec/core.md`). `POST /sales/pricing/resolve` takes
+`pricelistId`, the list chosen for the sale, and answers `madeOf`: the full packs and single ones of a price. `GET /sales/pricing/history`: every change of a
+selling price, with person, unit, variant and currency. A rule for a unit the product does not convert to is refused: 400.
+
 **Full packs (ADR-S115).** `GET|PUT /sales/pricing/policy` carries `packPricing` (default false). On: as many pieces of a line as fill a pack have
 the pack's price, the rest the single one, on the normal prices and on every pricelist; a line in a pack unit is priced by the pieces it holds. The
 normal price is then answered with the source `pack_price`. `PUT` takes `precedence`, `packPricing` or both; what is not sent stays. On or off,
