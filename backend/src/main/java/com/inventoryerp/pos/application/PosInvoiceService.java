@@ -2234,6 +2234,9 @@ public class PosInvoiceService {
             if (fully) {
                 data.put("status", "refunded");
                 data.put("settlementStatus", "settled");
+            } else if ("credit".equals(inv.get("paymentMode")) && residual.signum() > 0
+                    && residual.compareTo(arReduction) <= 0) {
+                data.put("settlementStatus", "settled"); // paid in part, the rest brought back: nothing is owed any more
             }
             db.update(Invoice.class, data, "id = ?", invoiceId);
             if (loyalty != null && partnerId != null && SqlRows.dec(inv, "totalAmount").signum() > 0) {
