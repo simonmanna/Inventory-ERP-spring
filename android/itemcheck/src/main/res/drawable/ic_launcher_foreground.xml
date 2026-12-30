@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A bottle with a barcode for a label. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M49,28h10v14c6,3 9,8 9,14v22c0,2 -2,4 -4,4h-20c-2,0 -4,-2 -4,-4v-22c0,-6 3,-11 9,-14z" />
+    <path android:fillColor="#0F766E" android:pathData="M45,58h2v14h-2zM49,58h1v14h-1zM52,58h3v14h-3zM57,58h1v14h-1zM60,58h2v14h-2z" />
+</vector>

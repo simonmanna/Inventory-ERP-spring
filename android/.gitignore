@@ -11,3 +11,4 @@ field/build/
 captures/
 .externalNativeBuild/
 .cxx/
+itemcheck/build/
