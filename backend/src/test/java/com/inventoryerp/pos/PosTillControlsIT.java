@@ -179,10 +179,10 @@ class PosTillControlsIT extends PosTillCurrencyFixtures {
         assertThat(agreed.status()).as(agreed.raw().body()).isLessThan(300);
         assertThat(audits(t, "items_removed")).isEqualTo(1);
 
-        Res refused = as(t.b(), "POST", "/pos/orders/" + order + "/cancel", Map.of("reason", "Customer left"));
+        Res refused = moneyAs(t.b(), "POST", "/pos/orders/" + order + "/cancel", Map.of("reason", "Customer left"));
         assertThat(refused.status()).as(refused.raw().body()).isEqualTo(403);
         assertThat(message(refused)).contains("manager approval");
-        Res given = as(t.b(), "POST", "/pos/orders/" + order + "/cancel", Map.of("reason", "Customer left", "overrideById",
+        Res given = moneyAs(t.b(), "POST", "/pos/orders/" + order + "/cancel", Map.of("reason", "Customer left", "overrideById",
                 t.b().ownerId(), "overridePin", PIN));
         assertThat(given.status()).as(given.raw().body()).isLessThan(300);
     }
