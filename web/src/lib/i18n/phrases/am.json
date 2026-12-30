@@ -22433,5 +22433,11 @@
   "{{countedTotal}} of {{length}} counted · {{varianceCount}} different": "{{countedTotal}} ከ{{length}} ተቆጥሯል · {{varianceCount}} ልዩነት",
   "{{n}} difference(s) need a reason. Use one for all:": "{{n}} ልዩነቶች ምክንያት ይፈልጋሉ። ለሁሉም አንድ ይጠቀሙ፦",
   "{{n}} item(s) are not counted yet. Their stock stays as it is. Submit the count?": "{{n}} ዕቃዎች ገና አልተቆጠሩም። ክምችታቸው እንዳለ ይቆያል። ቆጠራው ይላክ?",
-  "Not sure": "እርግጠኛ አይደለሁም"
+  "Not sure": "እርግጠኛ አይደለሁም",
+  "Cash difference that needs a manager": "የአስተዳዳሪ ፈቃድ የሚያስፈልገው የገንዘብ ልዩነት",
+  "When the counted cash differs from the expected cash by this amount or more, another person must approve the end of the shift with a PIN. The differences of all currencies in the drawer are added together.": "የተቆጠረው ገንዘብ ከሚጠበቀው በዚህ መጠን ወይም ከዚያ በላይ ሲለይ፣ የፈረቃውን መዝጊያ ሌላ ሰው በፒን ማጽደቅ አለበት። በመሳቢያው ውስጥ ያሉ የሁሉም ገንዘቦች ልዩነቶች አንድ ላይ ይደመራሉ።",
+  "Approval needed from ({{ccy}})": "ፈቃድ የሚያስፈልገው ከዚህ መጠን ጀምሮ ({{ccy}})",
+  "A smaller difference still needs a reason and waits for review.": "ከዚህ ያነሰ ልዩነትም ምክንያት ያስፈልገዋል፣ ግምገማንም ይጠብቃል።",
+  "Enter an amount above 0.": "ከ0 በላይ የሆነ መጠን ያስገቡ።",
+  "Cash difference limit saved": "የገንዘብ ልዩነት ገደብ ተቀምጧል"
 }

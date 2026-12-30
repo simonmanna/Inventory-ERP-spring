@@ -281,6 +281,29 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
     }
 
     @Test
+    @DisplayName("the company sets from which cash difference a manager must approve; an amount of 0 is refused")
+    void theCompanySetsTheCashDifferenceLimit() {
+        Till t = till();
+        exampleA(t);
+        String key = "cash.varianceApprovalThreshold";
+        assertThat(okAs(t.b(), 200, "GET", "/settings/effective?group=accounting", null).toString()).contains(key);
+        for (Object wrong : List.of(0, -5, "")) {
+            assertThat(okAs(t.b(), 400, "PUT", "/settings/" + key, Map.of("value", wrong)).get("message").asString())
+                    .isEqualTo("The cash difference that needs a manager must be an amount above 0");
+        }
+        okAs(t.b(), 200, "PUT", "/settings/" + key, Map.of("value", 4000));
+        // 1 USD short = 4,500: below the default of 20,000, above the company's own 4,000
+        List<Map<String, Object>> counts = List.of(count(t.usd(), 9), count(t.ugx(), 20000));
+        Res alone = close(t, t.sessionId(), 31000, counts, "One note short", null);
+        assertThat(alone.status()).as(alone.raw().body()).isEqualTo(400);
+        assertThat(alone.body().get("code").asString()).isEqualTo("MANAGER_APPROVAL_REQUIRED");
+        okAs(t.b(), 200, "PUT", "/settings/" + key, Map.of("value", 5000));
+        Res below = close(t, t.sessionId(), 31000, counts, "One note short", null);
+        assertThat(below.status()).as(below.raw().body()).isEqualTo(200);
+        assertThat(below.body().get("varianceStatus").asString()).isEqualTo("pending_review");
+    }
+
+    @Test
     @DisplayName("a difference in another currency alone is listed, reviewed and only then final, like one in shillings")
     void aDifferenceInDollarsIsReviewed() {
         Till t = till();

@@ -21098,5 +21098,11 @@
   "Narrower than 5 cm": "Kifunda okusinga sentimita 5",
   "Same as a row above": "Kifaanagana n'olunyiriri oluli waggulu",
   "Days the field app works without a connection (1–60)": "Ennaku app y'ebweru z'ekola nga terina yintaneeti (1–60)",
-  "Not sure": "Sikakasa"
+  "Not sure": "Sikakasa",
+  "Cash difference that needs a manager": "",
+  "When the counted cash differs from the expected cash by this amount or more, another person must approve the end of the shift with a PIN. The differences of all currencies in the drawer are added together.": "",
+  "Approval needed from ({{ccy}})": "",
+  "A smaller difference still needs a reason and waits for review.": "",
+  "Enter an amount above 0.": "",
+  "Cash difference limit saved": ""
 }

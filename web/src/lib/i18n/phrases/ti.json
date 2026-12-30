@@ -21098,5 +21098,11 @@
   "Narrower than 5 cm": "ካብ 5 ሴ.ሜ ንታሕቲ",
   "Same as a row above": "ምስ ኣብ ላዕሊ ዘሎ መስመር ሓደ",
   "Days the field app works without a connection (1–60)": "መተግበሪ ስራሕ ደገ ብዘይ መስመር ዝሰርሓለን መዓልትታት (1–60)",
-  "Not sure": "ርግጸኛ ኣይኮንኩን"
+  "Not sure": "ርግጸኛ ኣይኮንኩን",
+  "Cash difference that needs a manager": "",
+  "When the counted cash differs from the expected cash by this amount or more, another person must approve the end of the shift with a PIN. The differences of all currencies in the drawer are added together.": "",
+  "Approval needed from ({{ccy}})": "",
+  "A smaller difference still needs a reason and waits for review.": "",
+  "Enter an amount above 0.": "",
+  "Cash difference limit saved": ""
 }

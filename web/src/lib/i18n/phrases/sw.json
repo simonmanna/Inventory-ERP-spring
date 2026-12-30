@@ -21098,5 +21098,11 @@
   "Narrower than 5 cm": "Nyembamba kuliko sentimita 5",
   "Same as a row above": "Sawa na safu iliyo juu",
   "Days the field app works without a connection (1–60)": "Siku programu ya eneo la kazi hufanya kazi bila mtandao (1–60)",
-  "Not sure": "Sina uhakika"
+  "Not sure": "Sina uhakika",
+  "Cash difference that needs a manager": "",
+  "When the counted cash differs from the expected cash by this amount or more, another person must approve the end of the shift with a PIN. The differences of all currencies in the drawer are added together.": "",
+  "Approval needed from ({{ccy}})": "",
+  "A smaller difference still needs a reason and waits for review.": "",
+  "Enter an amount above 0.": "",
+  "Cash difference limit saved": ""
 }

@@ -460,6 +460,10 @@ labelled, each a deliberate change from Nest):
   movement but no longer skips the reason / approval threshold or clears `varianceStatus`.
 - **Variance threshold per organization.** Setting `cash.varianceApprovalThreshold` overrides the
   `CASH_VARIANCE_APPROVAL_THRESHOLD` env value (default 20000).
+  Since 2026-12-30 (owner request) it is listed in `GET /settings/effective?group=accounting` and has a card on the POS
+  Settings page ("Cash difference that needs a manager"). It is one amount in the company's own currency, compared with
+  the differences of all currencies together. An amount of 0 or less is refused: 400 `The cash difference that needs a
+  manager must be an amount above 0`; `DELETE /settings/cash.varianceApprovalThreshold` brings the default back.
 - **Ambiguous shift.** Close / cash movement without a session id, for a user with open shifts on more than one
   register, answers 400 `You have shifts open on more than one register; choose the shift` (Nest picked one).
   The close advisory lock is per organization + branch; the open-orders check is scoped to the session's branch.
