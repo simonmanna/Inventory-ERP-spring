@@ -176,6 +176,105 @@ class SyncOfflineTillIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("ADR-S115: the shared examples of full packs, with the company's switch on, and what a till is sent")
+    void packPrices() throws Exception {
+        JsonNode examples = JsonMapper.builder().build().readTree(Files.readString(EXAMPLES)).get("packs");
+        Map<String, String> ids = new LinkedHashMap<>();
+        for (var p : examples.get("products").properties()) {
+            String id = product(p.getKey(), 1);
+            ids.put(p.getKey(), id);
+            jdbc.sql("UPDATE \"Product\" SET \"salesPrice\" = ? WHERE id = ?").params(p.getValue().get("salesPrice")
+                    .decimalValue(), id).update();
+            List<Map<String, Object>> units = new ArrayList<>();
+            for (var u : p.getValue().get("packs").properties()) {
+                String uom = UUID.randomUUID().toString();
+                jdbc.sql("INSERT INTO \"UnitOfMeasure\" (id, \"organizationId\", code, name, category, factor, ratio,"
+                        + " \"roundingPrecision\", \"updatedAt\") VALUES (?, ?, ?, 'Pack', 'unit', 1, 1, 1, now())")
+                        .params(uom, demoOrg, "PK-" + sfx()).update();
+                ids.put(p.getKey() + "." + u.getKey(), uom);
+                Map<String, Object> unit = new LinkedHashMap<>(Map.of("uomId", uom, "factor", u.getValue().get("factor")
+                        .asInt(), "isPurchase", true, "isSales", u.getValue().path("sold").asBoolean(true)));
+                if (u.getValue().has("price")) {
+                    unit.put("salePrice", u.getValue().get("price").decimalValue());
+                }
+                units.add(unit);
+            }
+            ok(200, "PATCH", "/products/" + id, Map.of("units", units));
+            if (p.getValue().has("variants")) {
+                variants(id, p.getValue().get("variants"), ids);
+                p.getValue().get("variants").properties().forEach(v -> jdbc.sql("UPDATE \"ProductVariant\" SET"
+                        + " \"salesPrice\" = ? WHERE id = ?").params(v.getValue().decimalValue(), ids.get(v.getKey()))
+                        .update());
+                for (var v : p.getValue().get("variantPacks").properties()) {
+                    v.getValue().properties().forEach(u -> jdbc.sql("INSERT INTO \"ProductVariantUomPrice\""
+                            + " (\"organizationId\", \"variantId\", \"uomId\", \"salePrice\") VALUES (?, ?, ?, ?)")
+                            .params(demoOrg, ids.get(v.getKey()), ids.get(p.getKey() + "." + u.getKey()), u.getValue()
+                                    .decimalValue()).update());
+                }
+            }
+        }
+        for (var l : examples.get("lists").properties()) {
+            Map<String, Object> body = new LinkedHashMap<>(Map.of("code", "OT-" + sfx(), "name", l.getKey(),
+                    "tillSelectable", true));
+            if (l.getValue().has("base")) {
+                body.put("basePricelistId", ids.get("list:" + l.getValue().get("base").asString()));
+            }
+            String list = ok(201, "POST", "/sales/pricelists", body).get("id").asString();
+            lists.add(list);
+            ids.put("list:" + l.getKey(), list);
+            for (JsonNode i : l.getValue().get("items")) {
+                ok(201, "POST", "/sales/pricelists/" + list + "/items", rule(i, ids));
+            }
+        }
+        BigDecimal off = packQuote(ids, "cola", null, new BigDecimal("13"), null);
+        assertThat(off).as("switched off, bottles have the single price").isEqualByComparingTo("0.75");
+        assertThat(cola(ids).get("pack").asBoolean()).isFalse();
+        ok(200, "PUT", "/sales/pricing/policy", Map.of("packPricing", true));
+        try {
+            for (JsonNode c : examples.get("cases")) {
+                BigDecimal quantity = c.get("quantity").decimalValue();
+                BigDecimal each = packQuote(ids, c.get("product").asString(), c.path("variant").asString(null), quantity,
+                        c.path("chosen").asString(null));
+                // one unit price of six decimals for the whole line
+                assertThat(each.multiply(quantity)).as(c.get("name").asString()).isCloseTo(c.get("total").decimalValue(),
+                        org.assertj.core.api.Assertions.within(quantity.movePointLeft(6)));
+            }
+            JsonNode sent = cola(ids);
+            assertThat(sent.get("pack").asBoolean()).isTrue();
+            assertThat(sent.get("salePrice").decimalValue()).isEqualByComparingTo("8.4");
+        } finally {
+            ok(200, "PUT", "/sales/pricing/policy", Map.of("packPricing", false));
+        }
+    }
+
+    BigDecimal packQuote(Map<String, String> ids, String product, String variant, BigDecimal quantity, String chosen) {
+        Map<String, Object> line = new LinkedHashMap<>(Map.of("productId", ids.get(product), "description", "x",
+                "quantity", quantity, "unitPrice", 0));
+        if (variant != null) {
+            line.put("variantId", ids.get(variant));
+        }
+        Map<String, Object> body = new LinkedHashMap<>(Map.of("lines", List.of(line)));
+        if (chosen != null) {
+            body.put("pricelistId", ids.get("list:" + chosen));
+        }
+        Res quote = as("POST", "/pos/orders/quote", body);
+        assertThat(quote.status()).as(quote.raw().body()).isLessThan(300);
+        return quote.body().get("baseLines").get(0).get("unitPrice").decimalValue();
+    }
+
+    /** The case of 12 as a till gets it. */
+    JsonNode cola(Map<String, String> ids) {
+        Res pull = call("GET", "/sync/pull?scopes=uomConversions", null, Map.of("X-Device-Token", token));
+        assertThat(pull.status()).as(pull.raw().body()).isEqualTo(200);
+        for (JsonNode u : pull.body().get("data").get("uomConversions")) {
+            if (ids.get("cola.case12").equals(u.get("uomId").asString())) {
+                return u;
+            }
+        }
+        throw new AssertionError("the case was not sent");
+    }
+
+    @Test
     @DisplayName("a price list in another currency never prices a till line, with or without a connection")
     void otherCurrency() {
         String own = jdbc.sql("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?").param(demoOrg)

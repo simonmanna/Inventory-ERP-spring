@@ -5,7 +5,7 @@
 - Builds on: [ADR-S003](ADR-S003-product-units.md) (units of a product), [ADR-S022](ADR-S022-central-credit-and-pricing.md) (one pricing
   engine), [ADR-S083](ADR-S083-offline-hybrid.md) (offline tills), [ADR-S113](ADR-S113-till-price-lists.md) (price lists at the till)
 - Replaces: the named price lists (SALES-3, V63) and the CRM price rules (ADR-S010, V17), and their two tiers in ADR-S022 section 4
-- Migrations: the next free numbers when a step is written ([registry](migration-registry.md))
+- Migrations: **V887_12** (step 2); the later ones take the next free numbers when they are written ([registry](migration-registry.md))
 - Extension: no NestJS counterpart
 
 ## Context
@@ -29,7 +29,8 @@ It answers one question: what do *n* stock units cost when they are sold loose?
 
 1. The packs that count: units of the product that are active, sold, hold **more than one** stock unit, have a price of their own on this price level,
    and cost less than the same number of single ones.
-2. Take the largest. As many whole ones as fit have its price. Go on with the rest and the next smaller one.
+   "Less" means at least 0.00001 for each piece: a price that was only worked out must not count as cheaper because of its rounding.
+2. Take the largest (of two of the same size the cheaper one). As many whole ones as fit have its price. Go on with the rest and the next smaller one.
 3. What is left has the single price. With the switch off, or without such a pack, everything has it.
 
 Bottle 0.75, carton of 12 at 8.40, carton of 24 at 15.60:
@@ -49,8 +50,12 @@ Bottle 0.75, carton of 12 at 8.40, carton of 24 at 15.60:
   when they are cheaper.
 
 **The same goods cost the same, however they were entered** (owner, 30 December 2026). A line in a pack unit is priced by the pieces it holds: 2 cartons of 12
-are 24 bottles, and cost 15.60 when a carton of 24 does. One carton of 12 is 8.40 as before. This matters only for a product with two packs. It also means that an order
+are 24 bottles, and cost 15.60 when a carton of 24 does. One carton of 12 is 8.40 as before. This matters for a product with two packs and for parts of a pack: half a carton is six
+bottles, 4.50 and not 4.20. It also means that an order
 which the back office stores as 24 bottles (`OrdersService.applyEntryUnits`) has the same price when the till prices it again.
+
+One exception: **a pack that costs more than its pieces** (a gift box, say) keeps its own price when it is sold as that pack. Somebody set it on purpose, and a rule
+that quietly charged less would hide it. Loose pieces never get it.
 
 ### 2. One line, one price
 
@@ -85,7 +90,7 @@ A pack price has the source `pack_price`, never `list`. Invoices, orders, delive
 catalogue price in its place, which knows no packs.
 
 If pricing a line fails, the till charges the catalogue price and writes a line in the log (`PosOrdersService.applyRetail`). That stays, because a till must go on
-selling, but it raises an alert, and a test fails on it.
+selling, but each one counts in `erp_pricing_failures_total`, which raises the alert `TillPricingFailed`.
 
 ## Who uses the default list today
 
@@ -94,8 +99,8 @@ Checked in the code. Each gets a test with an empty default list before any rule
 | Consumer | How | With an empty default list |
 |---|---|---|
 | Till, online | `PosPriceLists.forTill`, `PricingEngine.tillLists` | The button stays. Prices are those of the product, packs included |
-| Till, offline | `SyncSalesScopes.priceLists`, `estimatePrice`, `till-price-lists.ts` | Same. **Needs pack prices**: `SyncPullService.uomConversions` sends sizes but no prices today |
-| Tills of a company without price lists | `applyRetail` does not ask the engine at all | Asked as soon as the switch is on |
+| Till, offline | `SyncSalesScopes.priceLists`, `estimatePrice`, `till-price-lists.ts` | Same. `SyncPullService.uomConversions` sends `pack`, `salePrice` and `variantPrices`; a till that gets none of them prices as before |
+| Tills of a company without price lists | `applyRetail` asks for the normal price with packs only (`packPrice`) | Packs, and no list, rule or promotion |
 | Field sales without a connection | `FieldSalesPage`, `estimatePrice` | Same as the till, by the same function |
 | Quotations, sales orders | `SalesPricingEngine` directly | Normal price with packs |
 | Invoices, orders, deliveries | `PriceListService.resolve` | Same, through `pack_price` |
@@ -141,7 +146,7 @@ One migration, all or nothing. It stops with a message that names the company an
 
 Otherwise it
 
-1. adds the switch to `PricingPolicy` (off) and a table for the pack price of a variant,
+1. finds the switch (`PricingPolicy.packPricing`) and the table for the pack price of a variant (`ProductVariantUomPrice`) of step 2 in place,
 2. for each company whose default list holds only such rules: writes a variant's pack price where the rule names a variant, switches the pack rule on, removes the rules,
 3. adds the unique index, clears the two old tiers from stored orders of rules, moves the right,
 4. drops the four tables with the function `sales_price_list_item_history` and its trigger. Old rows of `SalesPriceHistory` stay.
@@ -173,9 +178,10 @@ old ones. After the first new sale this loses sales, so it is decided the same e
 | Step | What |
 |---|---|
 | 1 | Two faults of the product pages (web), no part of these rules |
-| 2 | This text, then the engine, the tills and the migration |
-| 3 | Price history: person, unit, variant and sales price, whatever changed them |
-| 4 | The page: units as rows, price levels as columns, saved together |
+| 2 | The engine with the pack rule and the unit order, tills with and without a connection, the switch (Pricing Tools → Precedence). **V887_12**, additions only; off in every company, so no price changes |
+| 3 | The two old systems go, the default lists lose their copied rules and those companies get the switch: the migration below. Until then the switch alone changes nothing where such rules still stand |
+| 4 | Price history: person, unit, variant and sales price, whatever changed them |
+| 5 | The page: units as rows, price levels as columns, saved together. The pack price of a variant is entered there; "1 × 12 + 1" is shown |
 
 ## Alternatives rejected
 

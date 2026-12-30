@@ -5091,6 +5091,8 @@
   "Could not leave the conversation": "",
   "Could not link the account": "",
   "Could not load": "",
+  "Full packs get the pack price": "العبوات الكاملة بسعر العبوة",
+  "As many pieces as fill a pack cost what the pack costs. The rest have the single price.": "القطع التي تملأ عبوة كاملة تُحسب بسعر العبوة، والباقي بسعر القطعة.",
   "Could not load attachments.": "",
   "Could not load bins": "",
   "Could not load capacity.": "",

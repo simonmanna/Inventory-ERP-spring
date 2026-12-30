@@ -25,6 +25,14 @@ public class JobMetrics {
         }
     }
 
+    /** A till line that could not be priced and took the catalogue price. Prometheus: {@code erp_pricing_failures_total}. */
+    public void priceFailed() {
+        MeterRegistry r = meters.getIfAvailable();
+        if (r != null) {
+            r.counter("erp.pricing.failures").increment();
+        }
+    }
+
     public void providerFailed(String provider) {
         MeterRegistry r = meters.getIfAvailable();
         if (r != null) {

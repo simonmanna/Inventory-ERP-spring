@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SyncEngine } from '@/lib/offline/engine';
-import type { CustomerCredit, PriceList } from '@/features/sales-field/offline-sales';
+import { unitsByProduct, type CustomerCredit, type PriceList } from '@/features/sales-field/offline-sales';
 import type { OfflineTillData } from './offline-quote';
 import { posEngine } from './pos-sync';
 
@@ -16,6 +16,7 @@ async function read(engine: SyncEngine): Promise<OfflineTillData> {
     products: new Map(products.map((p) => [String(p.id), p])),
     variantPrices: new Map(variants.filter((v) => !v.deletedAt && v.price != null).map((v) => [String(v.id), Number(v.price)])),
     unitFactors: new Map(units.map((u) => [`${u.productId}:${u.uomId}`, Number(u.factor)])),
+    units: unitsByProduct(units),
     priceLists, credit: new Map(credit.map((c) => [c.id, c])), ops,
   };
 }

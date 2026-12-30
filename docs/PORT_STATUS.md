@@ -2865,3 +2865,13 @@ and AXEN Site Measure do not change.
 - [x] Whether a phone may act as the till's Bluetooth scanner can be tried in it
 - [ ] The trial in the shop. Steps 1 to 6 of the ADR start only when it has passed
 - Tests: `CoreTest`, `JudgeTest`, `ShopTest`, `ScreensTest`, `ThemeTest`; on an emulator `WholeCheckTest`, `PhoneTest`
+
+## One price system, step 2: full packs (ADR-S115, V887_12; 2026-12-30; no Nest counterpart)
+
+[ADR](adr/ADR-S115-one-price-system.md), contract in `docs/spec/sales.md`, "Central pricing engine". No new route; off in every company.
+
+- [x] `packPricing` on `GET|PUT /api/v1/sales/pricing/policy`; the switch under Pricing Tools → Precedence
+- [x] Pack rule on normal prices and pricelists for documents, tills with and without price lists, tills and field sales without a connection
+- [x] The price of the unit being sold before one per stock unit
+- [ ] Steps 3 to 5 of the ADR: removing the two old systems, price history, the price table on the product page
+- Tests: `PackPricingIT`, `SyncOfflineTillIT`; web `offline-quote` (the same examples, `till-prices.json`)

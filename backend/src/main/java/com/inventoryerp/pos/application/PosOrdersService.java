@@ -219,6 +219,13 @@ public class PosOrdersService {
         this.priceLists = priceLists;
     }
 
+    private com.inventoryerp.kernel.health.JobMetrics jobMetrics;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setJobMetrics(com.inventoryerp.kernel.health.JobMetrics jobMetrics) {
+        this.jobMetrics = jobMetrics;
+    }
+
     /** R-series: the bill's rounding line (setter: keeps the constructor unchanged). */
     @org.springframework.beans.factory.annotation.Autowired
     void setRounding(PosRounding rounding) {
@@ -1306,13 +1313,15 @@ public class PosOrdersService {
         Boolean taxInclusive = r.taxInclusive();
         boolean productLine = r.productId() != null && r.menuItemId() == null && r.comboId() == null;
         // pricelist: the customer's price for the product (before modifiers, which product lines do not carry)
-        if (rc.pricelists() && productLine && priceLists != null && r.modifiers().isEmpty()) {
+        // A till without price lists has the normal prices, full packs included (ADR-S115).
+        if (productLine && priceLists != null && r.modifiers().isEmpty()) {
             try {
-                com.inventoryerp.core.application.PriceListService.ListPrice lp = priceLists.resolveWithPromotions(
-                        new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(), r.productId(),
-                                BigDecimal.valueOf(r.quantity()), null, null, null,
-                                rc.pricelistId() == null ? BusinessZone.today() : PosPriceLists.day(),
-                                r.variantId(), rc.pricelistId()));
+                var asked = new com.inventoryerp.core.application.PriceListService.PriceQuery(rc.partnerId(),
+                        r.productId(), BigDecimal.valueOf(r.quantity()), null, null, null,
+                        rc.pricelistId() == null ? BusinessZone.today() : PosPriceLists.day(), r.variantId(),
+                        rc.pricelistId());
+                com.inventoryerp.core.application.PriceListService.ListPrice lp = rc.pricelists()
+                        ? priceLists.resolveWithPromotions(asked) : priceLists.packPrice(asked);
                 if (lp != null) {
                     // the tier's unit price (or the catalog price) less the tier's discount: a percent promotion
                     // comes back as the list price plus a discount
@@ -1325,6 +1334,9 @@ public class PosOrdersService {
                 }
             } catch (RuntimeException e) {
                 log.warn("pricelist price skipped for {}: {}", r.productId(), e.toString());
+                if (jobMetrics != null) {
+                    jobMetrics.priceFailed();
+                }
             }
         }
         // manual price override (approved at settle / checkout; recorded on the order line)

@@ -19,9 +19,18 @@ public interface PricingEngine {
      *
      * @return the winning tier ({@code source}): {@code agreement}, {@code customer_rule}, {@code crm_rule},
      *     {@code customer_pricelist}, {@code category_pricelist}, {@code price_list}, {@code branch_default},
-     *     {@code org_default}, {@code standing_discount} or {@code list}
+     *     {@code org_default}, {@code standing_discount}, {@code pack_price} (ADR-S115: the normal price, with full packs)
+     *     or {@code list}
      */
     Quote quote(PriceQuery query);
+
+    /**
+     * ADR-S115: the normal price of a line that holds full packs, and nothing else: no list, no rule, no promotion. For a
+     * till that uses no price lists. Null when the company has not switched packs on, or they change nothing here.
+     */
+    default Quote packPrice(PriceQuery query) {
+        return null;
+    }
 
     /**
      * R-series: as {@link #quote} for a retail till bill, where active promotions also apply (a sales document keeps
