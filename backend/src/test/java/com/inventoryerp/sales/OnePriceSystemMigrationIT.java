@@ -65,6 +65,8 @@ class OnePriceSystemMigrationIT extends ApiTestSupport {
         database = "price_case_" + UUID.randomUUID().toString().substring(0, 8);
         administer("CREATE DATABASE " + database + " TEMPLATE " + template);
         db = connect(database);
+        run("INSERT INTO \"Currency\" (id, code, symbol, name, \"updatedAt\") VALUES ('usd', 'USD', '$', 'US Dollar', now())"
+                + " ON CONFLICT (code) DO NOTHING");
         run("INSERT INTO \"Organization\" (id, code, name, \"updatedAt\") VALUES ('shop', 'SHOP', 'Shop', now()),"
                 + " ('other', 'OTHER', 'Other', now())");
         run("INSERT INTO \"UnitOfMeasure\" (id, \"organizationId\", code, name, \"updatedAt\") VALUES"

@@ -19,7 +19,7 @@
       { "product": "beer", "compute": "fixed", "value": 3, "customer": "other" },
       { "product": "gin", "compute": "fixed", "value": 4, "zone": "airport", "priority": 9 },
       { "product": "beer", "compute": "discount", "value": 5, "minQuantity": 6 },
-      { "product": "beer", "compute": "discount", "value": 50, "minQuantity": 6, "priority": -1 }
+      { "product": "beer", "compute": "discount", "value": 50, "minQuantity": 7, "priority": -1 }
     ] },
     "expired": { "validTo": -1, "items": [ { "compute": "fixed", "value": 7 } ] },
     "staff": { "offered": true, "base": "wholesale", "items": [ { "compute": "surcharge", "value": 10 } ] }
