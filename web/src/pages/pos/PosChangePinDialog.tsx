@@ -51,6 +51,7 @@ export function PosChangePinDialog({ open, onOpenChange }: Props) {
             <Input
               id="currentPin"
               type="password"
+              autoComplete="one-time-code"
               inputMode="numeric"
               maxLength={8}
               value={currentPin}
@@ -63,6 +64,7 @@ export function PosChangePinDialog({ open, onOpenChange }: Props) {
             <Input
               id="newPin"
               type="password"
+              autoComplete="one-time-code"
               inputMode="numeric"
               maxLength={8}
               value={newPin}

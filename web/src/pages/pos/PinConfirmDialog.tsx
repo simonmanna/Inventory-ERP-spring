@@ -93,6 +93,7 @@ export const PinConfirmDialog: React.FC<Props> = ({
             </Label>
             <Input
               type="password"
+              autoComplete="one-time-code"
               inputMode="numeric"
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}

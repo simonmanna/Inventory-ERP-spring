@@ -31,10 +31,6 @@ main > .pos-shell-pro { height: calc(100vh - 0.5rem); }
   background: #0f172a;
 }
 
-body.pos-terminal-fullscreen .app-shell-header {
-  display: none;
-}
-
 /* ============== Topbar ============== */
 /* Messages stand below the top bar of the till: they covered "Close shift" and "Log off". */
 body:has(.pos-shell-pro) [data-sonner-toaster][data-y-position='top'] { top: 68px !important; }
@@ -1183,7 +1179,7 @@ body:has(.pos-shell-pro) [data-sonner-toaster][data-y-position='top'] { top: 68p
   margin-bottom: 0.25rem;
 }
 .pos-report-kpi h3 {
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: hsl(var(--muted-foreground));
 }
@@ -1200,6 +1196,9 @@ body:has(.pos-shell-pro) [data-sonner-toaster][data-y-position='top'] { top: 68p
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+/* Figures stand close together: the table under them is what people come for. */
+.pos-report-kpi { padding: 0.45rem 0.75rem; border-radius: 10px; }
+.pos-report-kpi .big { margin-top: 0; font-size: 1.1rem; }
 
 .pos-report-grid {
   display: grid;

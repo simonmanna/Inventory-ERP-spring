@@ -151,9 +151,10 @@ public class PosReceiptsController {
             @RequestParam(required = false) String pageSize, @RequestParam(required = false) String search,
             @RequestParam(required = false) String paymentMode,
             @RequestParam(required = false) String settlementStatus,
-            @RequestParam(required = false) String dateFrom, @RequestParam(required = false) String dateTo) {
+            @RequestParam(required = false) String dateFrom, @RequestParam(required = false) String dateTo,
+            @RequestParam(required = false) String kind) {
         return svc.listReceipts(orDefault(page, 1), Math.min(orDefault(pageSize, 20), 100), search, paymentMode,
-                settlementStatus, dateFrom, dateTo);
+                settlementStatus, dateFrom, dateTo, kind);
     }
 
     @PatchMapping("/{invoiceId}/settings/receipt")

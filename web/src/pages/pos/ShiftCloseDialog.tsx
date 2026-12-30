@@ -1340,7 +1340,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                         value={managerPin}
                         onChange={(e) => setManagerPin(e.target.value)}
                         placeholder={tx('Manager PIN')}
-                        autoComplete="off"
+                        autoComplete="one-time-code"
                       />
                     </div>
                   </div>

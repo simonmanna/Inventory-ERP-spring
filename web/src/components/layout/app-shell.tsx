@@ -157,6 +157,7 @@ import { useCanViewReport } from '@/features/reports/access-api';
 import { REPORT_DIRECTORY_PERMISSIONS } from '@/features/reports/report-directory';
 import { REPORT_CATEGORIES, reportCategoryPath } from '@/features/reports/report-categories';
 import { cn } from '@/lib/utils';
+import { CashRegister } from '@/components/icons/cash-register';
 import { Button } from '@/components/ui/button';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -460,10 +461,10 @@ const NAV_SECTIONS: NavSection[] = [
   {
     zone: 'Sales',
     title: 'POS',
-    icon: Coffee,
+    icon: CashRegister,
     items: [
       { to: '/pos/dashboard', label: tx('POS Dashboard'), icon: LayoutDashboard, permission: PERMISSIONS.pos.reports, posVisibility: 'showDashboard' },
-      { to: '/pos/terminal', label: tx('POS Terminal'), icon: Coffee, permission: PERMISSIONS.pos.checkout },
+      { to: '/pos/terminal', label: tx('POS Terminal'), icon: CashRegister, permission: PERMISSIONS.pos.checkout },
       { to: '/orders', label: tx('Orders'), icon: ClipboardList, permission: PERMISSIONS.orders.read },
       { to: '/pos/cash-registers', label: tx('Cash Register'), icon: Banknote, permission: PERMISSIONS.cashSession.read },
       { to: '/pos/receipts', label: tx('POS Receipts'), icon: ScrollText, permission: PERMISSIONS.pos.read },
@@ -510,12 +511,12 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'Purchases',
     icon: Truck,
     items: [
+      { to: '/procurement/purchase-orders', label: tx('Purchase Orders'), icon: ShoppingCart, permission: 'purchase_order:read' },
       { to: '/procurement/analytics', label: tx('Purchasing Dashboard'), icon: BarChart3, permission: PERMISSIONS.procurementAnalytics.read },
       { to: '/procurement/purchase-requests', label: tx('Purchase Requests'), icon: ClipboardList, permission: PERMISSIONS.procurement.purchaseRequest.read },
       { to: '/procurement/replenishment', label: tx('Replenishment'), icon: PackagePlus, permission: PERMISSIONS.replenishment.read },
       { to: '/procurement/sourcing', label: tx('Sourcing Workbench'), icon: PackageSearch, permission: PERMISSIONS.procurement.purchaseOrder.create },
       { to: '/procurement/rfqs', label: tx('RFQs'), icon: FileQuestion, permission: PERMISSIONS.rfq.read },
-      { to: '/procurement/purchase-orders', label: tx('Purchase Orders'), icon: ShoppingCart, permission: 'purchase_order:read' },
       { to: '/procurement/po-changes', label: tx('Order Changes'), icon: ClipboardCheck, permission: PERMISSIONS.poChange.approve },
       { to: '/procurement/goods-receipts', label: tx('Goods Receipts'), icon: Truck, permission: 'goods_receipt:read' },
       { to: '/vendor-bills', label: tx('Vendor Bills'), icon: ReceiptText, permission: PERMISSIONS.expense.read },
@@ -1563,7 +1564,7 @@ export function AppShell() {
               boxShadow: '0 0 0 1px rgba(217,184,114,0.35), 0 6px 16px -6px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.25)',
             }}
           >
-            <Coffee style={{ width: 18, height: 18, color: '#fff' }} />
+            <CashRegister style={{ width: 18, height: 18, color: '#fff' }} />
           </div>
           {!collapsed && (
             <div className="ml-1 flex flex-1 flex-col leading-none">

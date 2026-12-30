@@ -209,6 +209,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
             <Input
               ref={pinBox}
               type="password"
+              autoComplete="one-time-code"
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
               placeholder="••••"
@@ -234,6 +235,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
             <Label className="mb-1.5 block">{tx('Manager password')}</Label>
             <Input
               type="password"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"

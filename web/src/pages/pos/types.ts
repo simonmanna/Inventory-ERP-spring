@@ -799,6 +799,13 @@ export interface PaymentResult {
 
 export interface Receipt {
   id: string;
+  /** Only in the list with payments: a payment taken later on a sale on account; `id` is then no sale's. */
+  kind?: 'sale' | 'payment';
+  /** Of a payment: the sale it was paid on, and what was handed over when that was another currency. */
+  invoiceId?: string;
+  invoiceNumber?: string;
+  tenderCurrency?: string;
+  tenderAmount?: string;
   documentNumber: string;
   issueDate: string;
   totalAmount: string;
@@ -815,7 +822,8 @@ export interface Receipt {
   tableName?: string | null;
   subtotal: string;
   discountTotal: string;
-  itemCount: number;
+  /** Absent for a payment. */
+  itemCount?: number;
   /** ADR-S106 section 20: only on the detail of a sale of a till with several currencies. */
   cashLines?: ReceiptCashLine[];
   cashTotals?: ReceiptCashTotal[];
