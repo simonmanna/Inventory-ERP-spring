@@ -477,8 +477,10 @@ class SalesReportFiguresIT extends SaleTestBase {
         invoice(c, goods, first.minusDays(1), 9, 100, false);
         invoice(c, goods, first, 2, 100, false);
         boolean over = today.equals(first.plusMonths(1).minusDays(1));
-        // 200 against 100 of the same days, or against 1,000 once both months are over
-        double growth = over ? -80 : 100;
+        // 30 December stands against 1-30 November: the same days are then all of the shorter month before
+        boolean allOfBefore = over || today.getDayOfMonth() >= before.lengthOfMonth();
+        // 200 against 100 of the same days, or against 1,000 once they reach the last day of the month before
+        double growth = allOfBefore ? -80 : 100;
         String mine = halfYear() + "&partnerId=" + c;
         JsonNode monthly = run("monthly-sales", mine);
         JsonNode running = row(monthly, "label", first.toString().substring(0, 7));
@@ -487,7 +489,7 @@ class SalesReportFiguresIT extends SaleTestBase {
         JsonNode trend = run("sales-trend", mine);
         JsonNode r = row(trend, "label", first.toString().substring(0, 7));
         money(r.get("mom").decimalValue(), growth, "month on month");
-        assertThat(r.get("direction").asString()).isEqualTo(over ? "down" : "up");
+        assertThat(r.get("direction").asString()).isEqualTo(allOfBefore ? "down" : "up");
         assertThat(r.get("movingAverage").isNull()).as("no average over a month that is not over").isEqualTo(!over);
         // the month before the filter is compared with too
         JsonNode one = run("monthly-sales", "from=" + first + "&to=" + today + "&partnerId=" + c);

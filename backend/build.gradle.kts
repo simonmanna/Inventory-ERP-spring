@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.web.push) { exclude(group = "org.asynchttpclient") }
     constraints {
         implementation("org.bitbucket.b_c:jose4j:0.9.6") { because("CVE-2023-31582, CVE-2024-29371 in 0.7.9 via web-push") }
+        implementation("com.aayushatharva.brotli4j:brotli4j:1.24.0") { because("CVE-2026-111497 in 1.23.0 via openpdf") }
     }
     implementation(libs.bouncycastle)
     implementation(libs.totp)
