@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { badPrice, cellKey, cellView, madeOfText, marginOf, priceOf, priceRows, pricesToSave, retailOf, type PriceLevel, type PriceSource, type VariantPrices } from './price-table-model';
+import { badPrice, cellKey, cellView, madeOfText, marginOf, priceOf, priceRows, pricesToSave, retailOf, type PriceLevel, type PriceSource, type VariantPrices, typed } from './price-table-model';
 
 const uoms = [{ id: 'b', code: 'Bottle' }, { id: 'c', code: 'Carton' }];
 const cola = {
@@ -67,6 +67,15 @@ describe('price table of a product', () => {
     expect(retailOf(on[0])).toBe(1);
     const off = priceRows(cola, uoms, large);
     expect(off[1]).toMatchObject({ retail: '', field: null, worked: 12 });
+  });
+
+  it('keeps the price a cell was first typed over, until "Keep mine"', () => {
+    const first = typed({}, 'k', '0.6', 0.65);
+    expect(first.k).toEqual({ value: '0.6', was: 0.65 });
+    const later = typed(first, 'k', '0.61', 0.7); // somebody saved 0.70 in between
+    expect(later.k).toEqual({ value: '0.61', was: 0.65 });
+    expect(typed(later, 'k', '0.61', 0.7, true).k).toEqual({ value: '0.61', was: 0.7 });
+    expect(typed(later, 'k', '0.7', 0.7)).toEqual({});
   });
 
   it('says what a price was put together from', () => {

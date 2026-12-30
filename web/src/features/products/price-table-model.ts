@@ -131,6 +131,17 @@ export function retailOf(r: PriceRow): number | null {
 export interface PriceDraft { value: string; was: number | null }
 export type PriceDrafts = Record<string, PriceDraft>;
 
+/**
+ * The drafts after a cell was typed. A draft keeps the price it was first typed over, so a change of somebody else
+ * in between is still found when saving; only `keep` ("Keep mine") accepts the price of now. Typed back to it: no draft.
+ */
+export function typed(drafts: PriceDrafts, key: string, value: string, saved: number | null, keep = false): PriceDrafts {
+  const next = { ...drafts };
+  if (priceOf(value) === saved) delete next[key];
+  else next[key] = { value, was: keep || !drafts[key] ? saved : drafts[key].was };
+  return next;
+}
+
 /** Key of a cell; `level` null is the normal price of a variant. */
 export const cellKey = (level: string | null, variantId: string | null, uomId: string | null) => `${level ?? ''}|${variantId ?? ''}|${uomId ?? ''}`;
 

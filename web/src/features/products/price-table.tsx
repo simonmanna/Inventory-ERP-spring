@@ -17,7 +17,7 @@ import { priceTermsText } from '@/features/sales/price-history';
 import { PriceRuleDialog, blankRule } from '@/features/sales/price-rule-dialog';
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  cellKey, cellView, marginOf, priceOf, priceRows, priceText, retailOf,
+  cellKey, cellView, marginOf, priceOf, priceRows, priceText, retailOf, typed,
   type PriceDrafts, type PriceLevel, type PriceRow, type PriceTableData,
 } from './price-table-model';
 import { PriceCheck } from './price-check';
@@ -65,13 +65,8 @@ export function PriceTable({ productId, product, uoms, drafts, onDrafts, onRetai
   const variant = variantId ? (data?.variantId === variantId ? data.variant : undefined) : null;
   const variantText = (uomId: string | null) => (variantId ? drafts[cellKey(null, variantId, uomId)]?.value : undefined);
   const rows = variant === undefined ? [] : priceRows(product, uoms, variant, variantText, data?.packPricing);
-  const type = (level: string | null, uomId: string | null, value: string, saved: number | null) => {
-    const key = cellKey(level, variantId, uomId);
-    const next = { ...drafts };
-    if (priceOf(value) === saved) delete next[key]; // typed back to what is saved
-    else next[key] = { value, was: saved };
-    onDrafts(next);
-  };
+  const type = (level: string | null, uomId: string | null, value: string, saved: number | null, keep = false) =>
+    onDrafts(typed(drafts, cellKey(level, variantId, uomId), value, saved, keep));
   const savedVariantPrice = (uomId: string | null): number | null => {
     const p = uomId === null ? variant?.salesPrice : variant?.packs.find((x) => x.uomId === uomId)?.salePrice;
     return p === null || p === undefined ? null : Number(p);
@@ -120,7 +115,7 @@ export function PriceTable({ productId, product, uoms, drafts, onDrafts, onRetai
                 {levels.map((l) => (
                   <Cell key={l.id} level={l} row={r} rows={rows} drafts={drafts} variantId={variantId} retail={retail} retailEdited={retailEdited}
                     ownCurrency={!l.currencyCode || l.currencyCode === currency} canManage={canManage}
-                    onType={(text) => type(l.id, r.uomId, text, l.cells?.find((c) => c.uomId === r.uomId)?.own ?? null)}
+                    onType={(text, keep) => type(l.id, r.uomId, text, l.cells?.find((c) => c.uomId === r.uomId)?.own ?? null, keep)}
                     onForget={() => { const next = { ...drafts }; delete next[cellKey(l.id, variantId, r.uomId)]; onDrafts(next); }} />))}
               </tr>);
           })}
@@ -142,7 +137,7 @@ function Margin({ price, cost }: { price: number | null; cost: number | null }) 
 function Cell({ level, row, rows, drafts, variantId, retail, retailEdited, ownCurrency, canManage, onType, onForget }: {
   level: PriceLevel; row: PriceRow; rows: PriceRow[]; drafts: PriceDrafts; variantId: string | null; retail: number | null; retailEdited: boolean;
   /** Compared with the normal price and the cost only in the company's own currency. */
-  ownCurrency: boolean; canManage: boolean; onType: (text: string) => void; onForget: () => void;
+  ownCurrency: boolean; canManage: boolean; onType: (text: string, keep?: boolean) => void; onForget: () => void;
 }) {
   const v = cellView(level, row, rows, drafts, variantId, retailEdited);
   const bad = priceOf(v.text) === undefined;
@@ -160,7 +155,7 @@ function Cell({ level, row, rows, drafts, variantId, retail, retailEdited, ownCu
       {v.changedTo !== undefined && (
         <span className="block text-xs text-destructive">
           {v.changedTo === null ? tx('Somebody took this price away meanwhile.') : tx('Somebody changed it to {{price}} meanwhile.', { price: priceText(v.changedTo) })}{' '}
-          <button type="button" className="underline" onClick={() => onType(v.text)}>{tx('Keep mine')}</button>{' · '}
+          <button type="button" className="underline" onClick={() => onType(v.text, true)}>{tx('Keep mine')}</button>{' · '}
           <button type="button" className="underline" onClick={onForget}>{tx('Take theirs')}</button>
         </span>)}
     </td>
