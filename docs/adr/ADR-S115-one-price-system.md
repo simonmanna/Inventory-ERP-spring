@@ -1,7 +1,7 @@
 # ADR-S115 — One place for every selling price
 
-- Status: **rules for review, nothing of it is built** (30 December 2026). The owner approved the design; code starts only on the owner's word
-  after this text. Points marked **⚑** need an answer first
+- Status: **accepted** (owner, 30 December 2026: the design, and the three questions this text asked, all as recommended). Built in steps, see the end.
+  Real sales have not started, so breaking changes are allowed
 - Builds on: [ADR-S003](ADR-S003-product-units.md) (units of a product), [ADR-S022](ADR-S022-central-credit-and-pricing.md) (one pricing
   engine), [ADR-S083](ADR-S083-offline-hybrid.md) (offline tills), [ADR-S113](ADR-S113-till-price-lists.md) (price lists at the till)
 - Replaces: the named price lists (SALES-3, V63) and the CRM price rules (ADR-S010, V17), and their two tiers in ADR-S022 section 4
@@ -48,12 +48,9 @@ Bottle 0.75, carton of 12 at 8.40, carton of 24 at 15.60:
 - **A rule "from 12 pieces"** stays what it is: all pieces have its price, not only those above 12. It gives the single price; packs are taken before it
   when they are cheaper.
 
-**A line sold in a pack unit** has that unit's price, whatever the quantity: 2 cartons of 12 are 16.80, though 24 loose bottles are 15.60.
-
-> **⚑ 1. Two cartons of 12 or 24 bottles?** An order in the back office stores "2 cartons" as 24 bottles (`OrdersService.applyEntryUnits`), and the
-> till prices an order again when a list was chosen for it or another customer pays (`PosOrdersService.pricesStand`). It would then find 15.60 where 16.80 was agreed. Either the entered unit is taken into account
-> when the order is priced again, or the pack rule goes by the number of pieces alone, however they were entered: then both are 15.60.
-> **Recommended: by the pieces alone.** The same goods cost the same, and there is no case to tell apart. It only matters for a product with two packs.
+**The same goods cost the same, however they were entered** (owner, 30 December 2026). A line in a pack unit is priced by the pieces it holds: 2 cartons of 12
+are 24 bottles, and cost 15.60 when a carton of 24 does. One carton of 12 is 8.40 as before. This matters only for a product with two packs. It also means that an order
+which the back office stores as 24 bottles (`OrdersService.applyEntryUnits`) has the same price when the till prices it again.
 
 ### 2. One line, one price
 
@@ -108,16 +105,16 @@ Checked in the code. Each gets a test with an empty default list before any rule
 | Lists that take a percentage off the default list | `basePricelistId` | Off the normal price for the quantity |
 | Default list of a branch | own tier, before the company's | Unchanged. It may have rules: prices of that branch |
 | Promotions | own tier, before every list | Unchanged |
-| Standing discount of a customer | tier after the default list | **Changes**, see ⚑ 3 |
+| Standing discount of a customer | tier after the default list | **Changes**: it now counts for every quantity |
 | Android till | sells at the catalogue price, knows no lists | Unchanged: no pack rule there, as today. The server keeps the price it sends |
 
 ## What changes for a company that has the rule today
 
-> **⚑ 2. Loose pieces beyond a full pack cost more.** Today, "from 12" makes **every** bottle a twelfth of the carton. With the pack rule only the full
+**Loose pieces beyond a full pack cost more** (agreed by the owner). Until now, "from 12" made **every** bottle a twelfth of the carton. With the pack rule only the full
 > carton is: 13 bottles 9.10 → 9.15, 18 bottles 12.60 → 12.90, 23 bottles 16.10 → 16.65. Below 12 and at whole cartons nothing changes.
 
-> **⚑ 3. Standing discounts.** From 12 bottles on, the rule of the default list comes before a customer's standing discount, so the customer gets none.
-> Without that rule the discount counts for every quantity. **Recommended**, because it is what the discount says.
+**A customer's standing discount counts for every quantity** (agreed by the owner). Until now the rule of the default list came before it, so from 12 bottles on the customer
+got none.
 
 ## Saving
 
@@ -169,7 +166,7 @@ old ones. After the first new sale this loses sales, so it is decided the same e
 - Server: promotion, agreement, price typed by hand, pack unit, each consumer above, unit before stock unit, the same rule twice, the migration with a row that must stop it.
 - A pack price changed while a till has no connection: the sale stands, and the till has the new price after the next exchange.
 - Comparison on a copy, old against new program: 1, pack − 1, pack, pack + 1, two packs, by the piece and by the pack, with and without the wholesale list. Differences are
-  allowed only where ⚑ 2 and ⚑ 3 say so.
+  allowed only for loose pieces beyond a full pack and for standing discounts.
 
 ## Steps
 
