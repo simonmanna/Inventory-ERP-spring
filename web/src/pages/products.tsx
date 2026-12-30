@@ -22,6 +22,7 @@ import {
   DataTablePagination, ExportMenu, FilterChips, FilterSelect, ListCard, ListPageHeader,
   ListToolbar, SearchInput, StatusPill, describeFilters, useListState, type ActiveChip,
 } from '@/components/list';
+import { salesMarginPercent } from '@/features/products/units';
 import { api, resolveAssetUrl } from '@/lib/api';
 import { fetchAllPages, type ExportColumn } from '@/lib/export-list';
 import { money, statusLabel, useOrgCurrency } from '@/lib/format';
@@ -45,14 +46,6 @@ const TYPE_OPTIONS = PRODUCT_TYPES.map((t) => ({ value: t, label: statusLabel(t)
 const FILTERS = { categoryId: '', productType: '' };
 // Radix Select forbids an empty-string item value.
 const NO_PARENT = '__none__';
-
-/** Gross margin % from sales vs cost price, or null when either is missing. */
-function marginPct(p: Product): number | null {
-  const sale = Number(p.salesPrice);
-  const cost = Number(p.costPrice);
-  if (p.salesPrice == null || p.costPrice == null || !(sale > 0) || !(cost > 0)) return null;
-  return ((sale - cost) / sale) * 100;
-}
 
 function ProductThumb({ p }: { p: Product }) {
   const [failed, setFailed] = useState(false);
@@ -213,7 +206,7 @@ export function ProductsPage() {
       header: tx('Margin'),
       className: 'text-right',
       render: (p) => {
-        const m = marginPct(p);
+        const m = salesMarginPercent(p);
         if (m == null) return <span className="text-muted-foreground/50">—</span>;
         const tone = m < 0 ? 'text-rose-600 dark:text-rose-400' : m < 20 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400';
         return <span className={`text-xs font-medium tabular-nums ${tone}`}>{m.toFixed(1)}%</span>;
@@ -257,7 +250,7 @@ export function ProductsPage() {
     { header: tx('Type'), value: (p) => statusLabel(p.productType) },
     { header: tx('Cost'), value: (p) => (p.costPrice != null ? money(p.costPrice, currency) : ''), align: 'right' },
     { header: tx('Sales price'), value: (p) => (p.salesPrice != null ? money(p.salesPrice, currency) : ''), align: 'right' },
-    { header: tx('Margin %'), value: (p) => marginPct(p)?.toFixed(1) ?? '', align: 'right' },
+    { header: tx('Margin %'), value: (p) => salesMarginPercent(p)?.toFixed(1) ?? '', align: 'right' },
     { header: tx('Status'), value: (p) => (p.isActive ? 'Active' : 'Inactive') },
   ];
 
