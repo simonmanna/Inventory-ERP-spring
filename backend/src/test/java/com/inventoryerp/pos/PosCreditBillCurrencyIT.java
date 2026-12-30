@@ -467,4 +467,106 @@ class PosCreditBillCurrencyIT extends PosTillCurrencyRoundingFixtures {
         // another company sees none of them
         assertThat(each(listed(till(), "?kind=all"), "id")).isEmpty();
     }
+
+    // ------------------------------------------------------------------ paid in the back office, past the till
+
+    /** Records what the customer pays in the back office (Payments), not at the till. */
+    String office(Till t, String invoice, int amount) {
+        Res r = moneyAs(t.b(), "POST", "/payments", new LinkedHashMap<>(Map.of("partnerId", t.customerId(), "paymentDate",
+                demoToday().toString(), "amount", amount, "paymentMethod", "cash", "allocations",
+                List.of(Map.of("invoiceId", invoice, "amount", amount)))));
+        assertThat(r.status()).as(r.raw().body()).isIn(200, 201);
+        return r.body().get("id").asString();
+    }
+
+    /** The bills on Point of Sale > Receivables, and how the bill stands in the list of receipts. */
+    void stands(Till t, String invoice, String status, String... owed) {
+        List<String> rows = new ArrayList<>();
+        okAs(t.b(), 200, "GET", "/pos/credit/open", null).get("rows").forEach(r -> rows.add(r.get("invoiceId").asString()));
+        assertThat(rows).as("receivables").containsExactlyInAnyOrder(owed);
+        listed(t, "").get("data").forEach(r -> {
+            if (invoice.equals(r.get("id").asString())) {
+                assertThat(r.get("settlementStatus").asString()).isEqualTo(status);
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("a credit bill paid in the back office leaves the receivables, whether in one payment or in parts")
+    void paidInTheOffice() {
+        Till t = nearest100("3750", "3800");
+        String other = onCredit(t, 50000);
+        String bill = onCredit(t, 100000);
+        stands(t, bill, "unsettled", bill, other);
+        office(t, bill, 60000);
+        stands(t, bill, "partially_settled", bill, other);
+        String rest = office(t, bill, 40000);
+        assertThat(open(t, bill)).isEqualByComparingTo("0");
+        stands(t, bill, "settled", other);
+        Res back = moneyAs(t.b(), "POST", "/payments/" + rest + "/void", new LinkedHashMap<>(Map.of("reason", "Wrong")));
+        assertThat(back.status()).as("such a payment is not voided, the sale is refunded").isEqualTo(400);
+        stands(t, bill, "settled", other);
+        // the other one in part in the office, the rest at the till
+        office(t, other, 20000);
+        stands(t, other, "partially_settled", other);
+        closed(t, other, paying(t, List.of(tender("cash", 30000)), null));
+        stands(t, other, "settled");
+        everythingTies(t);
+    }
+
+    @Test
+    @DisplayName("a credit bill paid in part whose rest is brought back is settled")
+    void theRestBroughtBack() {
+        Till t = nearest100("3750", "3800");
+        onCredit(t, 100); // the customer has credit
+        String productId = okAs(t.b(), 201, "POST", "/products", Map.of("code", "BCK-" + sfx(), "name", "Bottle",
+                "productType", "service", "salesPrice", 10000, "costPrice", 0)).get("id").asString();
+        Map<String, Object> body = sale(t, List.of(), null);
+        body.remove("tenders");
+        body.put("settleMode", "credit");
+        body.put("lines", List.of(Map.of("productId", productId, "description", "Bottle", "quantity", 2, "unitPrice", 10000)));
+        Res sold = moneyAs(t.b(), "POST", "/pos/checkout", body);
+        assertThat(sold.status()).as(sold.raw().body()).isEqualTo(200);
+        String bill = sold.body().get("invoiceId").asString();
+        office(t, bill, 10000);
+        String lineId = inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT id FROM \"InvoiceItem\" WHERE"
+                + " \"invoiceId\" = ? AND \"productId\" = ?").params(bill, productId).query(String.class).single());
+        Res r = moneyAs(t.b(), "POST", "/pos/invoices/" + bill + "/refund", new LinkedHashMap<>(Map.of("reason", "Broken seal",
+                "overrideById", t.b().ownerId(), "overridePin", PIN, "stockDisposition", "no_return", "cashSessionId",
+                t.sessionId(), "lines", List.of(Map.of("lineId", lineId, "quantity", 1)))));
+        assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+        assertThat(open(t, bill)).isEqualByComparingTo("0");
+        assertThat(statusOf(t, bill)).isEqualTo("settled");
+        everythingTies(t);
+    }
+
+    String statusOf(Till t, String invoice) {
+        return inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT \"settlementStatus\"::text FROM \"Invoice\""
+                + " WHERE id = ?").param(invoice).query(String.class).single());
+    }
+
+    @Test
+    @DisplayName("V887.11 brings the status of earlier credit bills in step with what is owed, and leaves the others alone")
+    void earlierBills() throws java.io.IOException {
+        Till t = nearest100("3750", "3800");
+        String paid = onCredit(t, 100000);
+        office(t, paid, 100000);
+        String owed = onCredit(t, 50000);
+        String off = onCredit(t, 30000);
+        String cash = sold(t, 5000, List.of(tender("cash", 5000)), null).get("invoiceId").asString();
+        String repair;
+        try (var in = getClass().getResourceAsStream("/db/migration/V887_11__credit_bills_settled_as_owed.sql")) {
+            repair = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        inTenant(t.b().org(), t.b().ownerId(), () -> {
+            String set = "UPDATE \"Invoice\" SET \"settlementStatus\" = ?::\"InvoiceSettlementStatus\" WHERE id = ?";
+            jdbc.sql(set).params("unsettled", paid).update();
+            jdbc.sql(set).params("settled", owed).update();
+            jdbc.sql(set).params("written_off", off).update();
+            jdbc.sql(set).params("unsettled", cash).update();
+            return jdbc.sql(repair).update();
+        });
+        assertThat(List.of(statusOf(t, paid), statusOf(t, owed), statusOf(t, off), statusOf(t, cash)))
+                .containsExactly("settled", "unsettled", "written_off", "unsettled");
+    }
 }

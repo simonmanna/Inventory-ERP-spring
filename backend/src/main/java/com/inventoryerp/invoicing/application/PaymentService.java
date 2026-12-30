@@ -674,6 +674,7 @@ public class PaymentService {
                                 + " \"createdAt\") VALUES (?, ?, ?, ?, ?, " + NOW + ")")
                         .params(UUID.randomUUID().toString(), org, paymentId, inv.get("id"), allocAmount).update();
                 apply("Invoice", "InvoiceStatus", inv, allocAmount);
+                CreditBillStatus.follow(jdbc, org, inv.get("id"));
                 allocated = allocated.add(allocAmount);
                 allocatedEvent(org, paymentId, (String) inv.get("id"), allocAmount);
                 continue;

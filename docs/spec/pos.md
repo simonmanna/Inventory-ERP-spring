@@ -2135,6 +2135,19 @@ No route and no field changed. What behaves differently:
 Tests: `PosRestaurantWorkflowIT`, `SyncDeviceIntegrityIT`, `SyncLedgerIT`; Android `KitchenFireTest`; web
 `cash-registers-page`.
 
+### A credit sale paid in the back office leaves the receivables (2026-12-30, owner's request)
+
+Deviation from Nest, where only the till moves `settlementStatus`. No route or field changed.
+
+- A payment recorded in the back office on a till sale on credit (`paymentMode = credit`) now moves its
+  `settlementStatus` with what is owed: `settled` or `partially_settled`. Before, a paid bill stayed on *Receivables*
+  (`GET /pos/credit/open`) with 0. Written-off, refunded and cancelled sales keep their status; other sales are settled
+  by the till only. Such a payment is still not voided: the sale is refunded.
+- A bill paid in part whose rest is brought back is `settled` too.
+- `V887_11` brings earlier bills in step. It changes this status only, no amount and no entry.
+
+Code: `CreditBillStatus`. Tests: `PosCreditBillCurrencyIT`.
+
 ### Payments on credit among the receipts, and small faults of the till (2026-12-30, owner's request)
 
 Deviations from Nest, additions only. No migration.
