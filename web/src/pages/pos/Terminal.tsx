@@ -444,21 +444,16 @@ const TerminalPage: React.FC = () => {
   );
 
   /* ============== Fullscreen ============== */
-  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
 
   const enterFullscreen = useCallback(() => {
     setFullscreen(true);
-    document.body.classList.add('pos-terminal-fullscreen');
     document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
 
-  // Listen for browser-fullscreen-change to keep React state + body class in sync (ESC exit)
+  // Listen for browser-fullscreen-change to keep React state in sync (ESC exit)
   useEffect(() => {
-    const onFsChange = () => {
-      const isFullscreen = !!document.fullscreenElement;
-      setFullscreen(isFullscreen);
-      document.body.classList.toggle('pos-terminal-fullscreen', isFullscreen);
-    };
+    const onFsChange = () => setFullscreen(!!document.fullscreenElement);
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
@@ -2218,7 +2213,6 @@ const TerminalPage: React.FC = () => {
   const onToggleFullscreen = () => {
     const next = !fullscreen;
     setFullscreen(next);
-    document.body.classList.toggle('pos-terminal-fullscreen', next);
     try {
       if (next) document.documentElement.requestFullscreen?.();
       else document.exitFullscreen?.();
@@ -2301,7 +2295,6 @@ const TerminalPage: React.FC = () => {
           onBeforeSubmit={enterFullscreen}
           onExit={() => {
             setFullscreen(false);
-            document.body.classList.remove('pos-terminal-fullscreen');
             document.exitFullscreen?.().catch(() => {});
             navigate('/');
           }}

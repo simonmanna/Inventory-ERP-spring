@@ -69,6 +69,10 @@ const runs = (values: Array<string | undefined>) => values.filter((v, i) => v !=
 const repeated = (values: Array<string | undefined>) => values.filter((v, i) => values.indexOf(v) !== i);
 
 describe('side menu', () => {
+  it('starts Purchases with the purchase orders, as the owner wants it', () => {
+    expect(menu.find((p) => p.title === 'Purchases')?.links[0].to).toBe('/procurement/purchase-orders');
+  });
+
   it('shows each section heading once', () => {
     expect(menu.length).toBeGreaterThan(20);
     expect(repeated(runs(menu.map((p) => p.zone)))).toEqual([]);

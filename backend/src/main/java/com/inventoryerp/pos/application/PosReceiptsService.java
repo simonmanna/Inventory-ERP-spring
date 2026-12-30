@@ -1720,10 +1720,32 @@ public class PosReceiptsService {
     }
 
     public Map<String, Object> listReceipts(int page, int pageSize, String search, String paymentMode,
-            String settlementStatus, String dateFrom, String dateTo) {
+            String settlementStatus, String dateFrom, String dateTo, String kind) {
+        if ("all".equals(kind) || "payment".equals(kind)) {
+            return listWithPayments(page, pageSize, search, paymentMode, settlementStatus, dateFrom, dateTo,
+                    "all".equals(kind));
+        }
+        List<Object> params = new ArrayList<>();
+        String where = salesWhere(params, search, paymentMode, settlementStatus, dateFrom, dateTo);
+        List<Object> pp = new ArrayList<>(params);
+        pp.add(pageSize);
+        pp.add((page - 1) * pageSize);
+        List<Map<String, Object>> data = saleRows("WHERE " + where + " ORDER BY i.\"createdAt\" DESC LIMIT ? OFFSET ?", pp);
+        long total = jdbc.sql("SELECT count(*) FROM \"Invoice\" i WHERE " + where).params(params).query(Long.class).single();
+        return Obj.of("data", data, "meta", meta(page, pageSize, total));
+    }
+
+    private static Map<String, Object> meta(int page, int pageSize, long total) {
+        return Obj.of("page", page, "pageSize", pageSize, "total", total,
+                "totalPages", Math.max(1, (long) Math.ceil(total / (double) pageSize)));
+    }
+
+    /** The sales the filters of the receipts page leave; adds what they ask for to {@code params}. */
+    private String salesWhere(List<Object> params, String search, String paymentMode, String settlementStatus,
+            String dateFrom, String dateTo) {
         String orgId = org();
         StringBuilder where = new StringBuilder("i.\"organizationId\" = ?");
-        List<Object> params = new ArrayList<>(List.of(orgId));
+        params.add(orgId);
         if (search != null && !search.trim().isEmpty()) {
             String q = search.trim();
             List<String> partnerIds = jdbc.sql("SELECT id FROM \"Partner\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL"
@@ -1754,9 +1776,12 @@ public class PosReceiptsService {
             where.append(" AND i.\"issueDate\" < ?");
             params.add(SqlRows.ts(BusinessZone.end(BusinessZone.day(BusinessZone.until(to)))));
         }
-        List<Object> pp = new ArrayList<>(params);
-        pp.add(pageSize);
-        pp.add((page - 1) * pageSize);
+        return where.toString();
+    }
+
+    /** The rows of the sales {@code tail} (its WHERE, order and page) names. */
+    private List<Map<String, Object>> saleRows(String tail, List<Object> params) {
+        String orgId = org();
         List<Map<String, Object>> items = SqlRows.list(jdbc.sql("SELECT i.id, i.\"invoiceNumber\", i.\"issueDate\","
                 + " i.\"totalAmount\", i.\"amountPaid\", i.\"amountResidual\", i.subtotal, i.\"discountTotal\","
                 + " i.\"paymentStatus\"::text AS \"paymentStatus\", i.\"paymentMode\"::text AS \"paymentMode\","
@@ -1765,8 +1790,7 @@ public class PosReceiptsService {
                 // what was sold: the rows of a service charge and of a cash rounding are no items
                 + " (SELECT count(*) FROM \"InvoiceItem\" ii WHERE ii.\"invoiceId\" = i.id AND ii.\"lineKind\" IS NULL)"
                 + " AS \"itemCount\""
-                + " FROM \"Invoice\" i WHERE " + where + " ORDER BY i.\"createdAt\" DESC LIMIT ? OFFSET ?").params(pp));
-        long total = jdbc.sql("SELECT count(*) FROM \"Invoice\" i WHERE " + where).params(params).query(Long.class).single();
+                + " FROM \"Invoice\" i " + tail).params(params));
         List<Map<String, Object>> data = new ArrayList<>();
         for (Map<String, Object> i : items) {
             Map<String, Object> partner = i.get("partnerId") == null ? null : SqlRows.one(jdbc.sql("SELECT id, name FROM"
@@ -1779,8 +1803,114 @@ public class PosReceiptsService {
                     "status", i.get("status"), "partnerId", i.get("partnerId"), "partner", partner,
                     "orderType", i.get("orderType"), "itemCount", i.get("itemCount")));
         }
-        return Obj.of("data", data, "meta", Obj.of("page", page, "pageSize", pageSize, "total", total,
-                "totalPages", Math.max(1, (long) Math.ceil(total / (double) pageSize))));
+        return data;
+    }
+
+    /**
+     * Receipts with the payments taken later on a sale on account, newest first ({@code kind=all}), or those payments
+     * alone ({@code kind=payment}). A credit sale is listed on the day it was sold; what the customer pays on it is a
+     * receipt of its own, with its own number, day, method and amount. Not in Nest: without {@code kind} the answer is
+     * the list of sales, as before.
+     */
+    private Map<String, Object> listWithPayments(int page, int pageSize, String search, String paymentMode,
+            String settlementStatus, String dateFrom, String dateTo, boolean withSales) {
+        List<Object> params = new ArrayList<>();
+        String rows = "SELECT a.id, 'payment' AS kind, p.\"createdAt\" AS at " + PAYMENTS_ON_ACCOUNT + " WHERE "
+                + paymentsWhere(params, search, paymentMode, settlementStatus, dateFrom, dateTo);
+        if (withSales) {
+            List<Object> own = new ArrayList<>();
+            rows = "SELECT i.id, 'sale' AS kind, i.\"createdAt\" AS at FROM \"Invoice\" i WHERE "
+                    + salesWhere(own, search, paymentMode, settlementStatus, dateFrom, dateTo) + " UNION ALL " + rows;
+            params.addAll(0, own);
+        }
+        long total = jdbc.sql("SELECT count(*) FROM (" + rows + ") r").params(params).query(Long.class).single();
+        params.add(pageSize);
+        params.add((page - 1) * pageSize);
+        List<String> order = new ArrayList<>();
+        List<Object> sales = new ArrayList<>();
+        List<Object> payments = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT id, kind FROM (" + rows
+                + ") r ORDER BY at DESC, id LIMIT ? OFFSET ?").params(params))) {
+            order.add((String) r.get("id"));
+            ("sale".equals(r.get("kind")) ? sales : payments).add(r.get("id"));
+        }
+        Map<Object, Map<String, Object>> byId = new HashMap<>();
+        if (!sales.isEmpty()) {
+            for (Map<String, Object> m : saleRows("WHERE i.id IN (" + PosSql.marks(sales.size()) + ")", sales)) {
+                m.put("kind", "sale");
+                byId.put(m.get("id"), m);
+            }
+        }
+        if (!payments.isEmpty()) {
+            paymentRows(payments).forEach(m -> byId.put(m.get("id"), m));
+        }
+        return Obj.of("data", order.stream().map(byId::get).toList(), "meta", meta(page, pageSize, total));
+    }
+
+    private static final String PAYMENTS_ON_ACCOUNT = "FROM \"PaymentAllocation\" a JOIN \"Payment\" p ON p.id ="
+            + " a.\"paymentId\" JOIN \"Invoice\" i ON i.id = a.\"invoiceId\"";
+
+    /** Where the bill stands: a payment recorded in the back office leaves its own status behind, so by what is open. */
+    private static final String BILL_STANDS = "CASE WHEN i.\"settlementStatus\" = 'written_off' THEN 'written_off'"
+            + " WHEN i.\"amountResidual\" <= 0 THEN 'settled' ELSE 'partially_settled' END";
+
+    private String paymentsWhere(List<Object> params, String search, String paymentMode, String settlementStatus,
+            String dateFrom, String dateTo) {
+        StringBuilder where = new StringBuilder("a.\"organizationId\" = ? AND p.\"organizationId\" = a.\"organizationId\""
+                + " AND i.\"organizationId\" = a.\"organizationId\" AND p.direction = 'inbound' AND p.status <> 'cancelled'"
+                + " AND i.\"paymentMode\" = 'credit'");
+        params.add(org());
+        if (search != null && !search.trim().isEmpty()) {
+            String q = PosSql.contains(search.trim());
+            where.append(" AND (p.\"paymentNumber\" ILIKE ? OR i.\"invoiceNumber\" ILIKE ? OR EXISTS (SELECT 1 FROM"
+                    + " \"Partner\" c WHERE c.id = i.\"partnerId\" AND c.\"deletedAt\" IS NULL AND c.name ILIKE ?))");
+            params.addAll(List.of(q, q, q));
+        }
+        if (paymentMode != null && RECEIPT_PAYMENT_MODES.contains(paymentMode)) {
+            where.append(" AND p.\"paymentMethod\" = ?");
+            params.add(paymentMode);
+        }
+        if (settlementStatus != null && RECEIPT_SETTLEMENT_STATUSES.contains(settlementStatus)) {
+            where.append(" AND ").append(BILL_STANDS).append(" = ?");
+            params.add(settlementStatus);
+        }
+        Instant from = validDate(dateFrom);
+        Instant to = validDate(dateTo);
+        if (from != null) {
+            where.append(" AND p.\"paymentDate\" >= ?");
+            params.add(SqlRows.ts(BusinessZone.from(from)));
+        }
+        if (to != null) {
+            where.append(" AND p.\"paymentDate\" < ?");
+            params.add(SqlRows.ts(BusinessZone.end(BusinessZone.day(BusinessZone.until(to)))));
+        }
+        return where.toString();
+    }
+
+    private List<Map<String, Object>> paymentRows(List<Object> ids) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT a.id, i.id AS \"invoiceId\", i.\"invoiceNumber\","
+                + " p.\"paymentNumber\", p.\"paymentDate\", p.\"paymentMethod\", a.amount, i.\"amountResidual\","
+                + " i.\"paymentStatus\"::text AS \"paymentStatus\", " + BILL_STANDS + " AS stands, i.status::text AS status,"
+                + " i.\"partnerId\", c.name AS \"partnerName\", p.\"tenderCurrencyId\", p.\"tenderAmount\","
+                + " p.amount AS \"paymentAmount\" " + PAYMENTS_ON_ACCOUNT + " LEFT JOIN \"Partner\" c ON c.id ="
+                + " i.\"partnerId\" AND c.\"deletedAt\" IS NULL WHERE a.id IN (" + PosSql.marks(ids.size()) + ")").params(ids))) {
+            Map<String, Object> m = Obj.of("id", r.get("id"), "kind", "payment", "documentNumber", r.get("paymentNumber"),
+                    "invoiceId", r.get("invoiceId"), "invoiceNumber", r.get("invoiceNumber"),
+                    "issueDate", r.get("paymentDate"), "totalAmount", r.get("amount"), "amountPaid", r.get("amount"),
+                    "amountResidual", r.get("amountResidual"), "paymentStatus", r.get("paymentStatus"),
+                    "paymentMode", r.get("paymentMethod"), "settlementStatus", r.get("stands"),
+                    "status", r.get("status"), "partnerId", r.get("partnerId"),
+                    "partner", r.get("partnerName") == null ? null
+                            : Obj.of("id", r.get("partnerId"), "name", r.get("partnerName")));
+            // ADR-S106: what was handed over, when it was another currency and all of it went to this bill
+            if (r.get("tenderCurrencyId") != null && PosSql.dec(r.get("amount")).compareTo(PosSql.dec(r.get("paymentAmount"))) == 0) {
+                m.put("tenderCurrency", r.get("tenderCurrencyId"));
+                m.put("tenderAmount", r.get("tenderAmount"));
+            }
+            out.add(m);
+        }
+        return out;
     }
 
     private static Instant validDate(String v) {

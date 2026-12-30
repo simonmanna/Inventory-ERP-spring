@@ -403,4 +403,68 @@ class PosCreditBillCurrencyIT extends PosTillCurrencyRoundingFixtures {
         everythingTies(t);
         closes(t);
     }
+
+    // ------------------------------------------------------------------ the list of receipts
+
+    JsonNode listed(Till t, String query) {
+        return okAs(t.b(), 200, "GET", "/pos/receipts" + query, null);
+    }
+
+    List<String> each(JsonNode list, String field) {
+        List<String> out = new ArrayList<>();
+        list.get("data").forEach(r -> out.add(r.get(field).asString()));
+        return out;
+    }
+
+    @Test
+    @DisplayName("what a customer pays later on a credit sale is a receipt of its own in the list; a client that does not ask sees the sales")
+    void paymentsStandAmongTheReceipts() {
+        Till t = nearest100("3750", "3800");
+        String cash = sold(t, 5000, List.of(tender("cash", 5000)), null).get("invoiceId").asString();
+        String first = onCredit(t, 100000);
+        String second = onCredit(t, 120000);
+        Map<String, Object> part = paying(t, List.of(tender("cash", 60000)), null);
+        part.put("allowPartial", true);
+        paid(t, first, part);
+        closed(t, second, paying(t, List.of(tender(t, t.usd(), 120000, 32)), null));
+
+        JsonNode sales = listed(t, "");
+        assertThat(each(sales, "id")).containsExactly(second, first, cash);
+        assertThat(sales.get("data").get(0).has("kind")).as("the answer of before").isFalse();
+
+        JsonNode all = listed(t, "?kind=all");
+        assertThat(each(all, "kind")).containsExactly("payment", "payment", "sale", "sale", "sale");
+        assertThat(all.get("meta").get("total").asInt()).isEqualTo(5);
+        JsonNode dollars = all.get("data").get(0);
+        assertThat(dollars.get("invoiceId").asString()).isEqualTo(second);
+        assertThat(dollars.get("documentNumber").asString()).startsWith("PAY-");
+        assertThat(new BigDecimal(dollars.get("totalAmount").asString())).isEqualByComparingTo("120000");
+        assertThat(dollars.get("tenderCurrency").asString()).isEqualTo(t.usd());
+        assertThat(new BigDecimal(dollars.get("tenderAmount").asString())).isEqualByComparingTo("32");
+        assertThat(dollars.get("settlementStatus").asString()).isEqualTo("settled");
+        assertThat(dollars.get("partner").get("id").asString()).isEqualTo(t.customerId());
+        JsonNode partly = all.get("data").get(1);
+        assertThat(partly.get("invoiceId").asString()).isEqualTo(first);
+        assertThat(new BigDecimal(partly.get("totalAmount").asString())).isEqualByComparingTo("60000");
+        assertThat(partly.get("settlementStatus").asString()).isEqualTo("partially_settled");
+        assertThat(partly.has("tenderCurrency")).isFalse();
+
+        // pages run on through both kinds
+        assertThat(each(listed(t, "?kind=all&pageSize=2&page=1"), "kind")).containsExactly("payment", "payment");
+        assertThat(each(listed(t, "?kind=all&pageSize=2&page=2"), "id")).containsExactly(second, first);
+
+        // the filters: number of the payment or of its sale, method, what is left open, day
+        assertThat(each(listed(t, "?kind=all&search=" + partly.get("documentNumber").asString()), "invoiceId"))
+                .containsExactly(first);
+        assertThat(each(listed(t, "?kind=all&search=" + partly.get("invoiceNumber").asString()), "kind"))
+                .containsExactly("payment", "sale");
+        assertThat(each(listed(t, "?kind=payment"), "invoiceId")).containsExactly(second, first);
+        assertThat(each(listed(t, "?kind=all&paymentMode=cash"), "kind")).containsExactly("payment", "payment", "sale");
+        assertThat(each(listed(t, "?kind=all&paymentMode=credit"), "kind")).containsExactly("sale", "sale");
+        assertThat(each(listed(t, "?kind=payment&settlementStatus=partially_settled"), "invoiceId")).containsExactly(first);
+        assertThat(each(listed(t, "?kind=payment&dateFrom=2001-01-01&dateTo=2001-01-31"), "id")).isEmpty();
+
+        // another company sees none of them
+        assertThat(each(listed(till(), "?kind=all"), "id")).isEmpty();
+    }
 }

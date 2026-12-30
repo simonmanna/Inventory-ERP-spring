@@ -224,6 +224,7 @@ export const Topbar: React.FC<Props> = ({
           onChange={(e) => onSearch(e.target.value)}
           onKeyDown={onSearchKeyDown}
           data-pos-search=""
+          autoComplete="off"
           autoFocus
         />
         <span className="pos-search-kbd">/</span>

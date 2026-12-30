@@ -268,7 +268,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
             </div>
             <div>
               <Label>{tx('Their PIN')}</Label>
-              <Input type="password" inputMode="numeric" value={incomingPin} onChange={(e) => setIncomingPin(e.target.value)} placeholder="••••" />
+              <Input type="password" autoComplete="one-time-code" inputMode="numeric" value={incomingPin} onChange={(e) => setIncomingPin(e.target.value)} placeholder="••••" />
             </div>
             <div>
               <Label>{tx('Approving manager')}</Label>
@@ -279,7 +279,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
             </div>
             <div>
               <Label>{tx('Manager PIN')}</Label>
-              <Input type="password" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} placeholder="••••" />
+              <Input type="password" autoComplete="one-time-code" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} placeholder="••••" />
             </div>
           </div>
 

@@ -449,7 +449,7 @@ export function BottleCountPage() {
             </div>
             <div>
               <label className="text-sm font-medium">{tx('Manager PIN')} <span className="text-muted-foreground font-normal">{tx('(if set)')}</span></label>
-              <Input type="password" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} placeholder="••••" />
+              <Input type="password" autoComplete="one-time-code" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} placeholder="••••" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => setApprovalOpen(false)}>{tx('Cancel')}</Button>

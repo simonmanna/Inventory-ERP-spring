@@ -2135,6 +2135,25 @@ No route and no field changed. What behaves differently:
 Tests: `PosRestaurantWorkflowIT`, `SyncDeviceIntegrityIT`, `SyncLedgerIT`; Android `KitchenFireTest`; web
 `cash-registers-page`.
 
+### Payments on credit among the receipts, and small faults of the till (2026-12-30, owner's request)
+
+Deviations from Nest, additions only. No migration.
+
+- **`GET /pos/receipts` takes `kind`.** Without it the answer is the list of sales, unchanged (the Android till and older
+  pages do not send it). `kind=all` adds the payments customers make later on a credit sale, newest first by the time
+  they were recorded; `kind=payment` lists those alone. Such a row has `kind: "payment"`, its own `id` (of the
+  allocation), `documentNumber` = the payment number, `invoiceId` / `invoiceNumber` of the sale, `issueDate` = the day of
+  the payment, `totalAmount` = what went to that sale, `paymentMode` = how it came in, no `itemCount`; `tenderCurrency` /
+  `tenderAmount` when it was paid in another currency. Payments recorded in the back office are listed too; cancelled ones
+  are not. `settlementStatus` of a payment row says where the bill stands by what is still open on it. Filters work on
+  both kinds; `credit` and `mixed` match sales only. The export adds up sales only, or payments only when those are
+  chosen: together a credit sale would count twice. Test: `PosCreditBillCurrencyIT`.
+- **PIN and password fields of the till** carry `autocomplete="one-time-code"` / `"new-password"`. A browser that had kept
+  the login of the website filled it into the window that asks for a PIN, and the e-mail into the search box behind it.
+  Test: `secret-fields.test.ts`.
+- **The page header came back hidden** when the till was left in full screen: the class that hid it stayed on the page. It
+  is gone; the till page has no header of its own to hide.
+
 ## Status
 
 P5: 219/219 routes in 30 controllers (`pos.web`). Services (`pos.application`): settings/lookup, kitchen stations,

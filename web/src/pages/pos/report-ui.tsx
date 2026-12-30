@@ -36,13 +36,13 @@ export const ReportCard: React.FC<{
     <div className="flex items-center justify-between gap-2">
       <h3>{title}</h3>
       {Icon ? (
-        <span className={cn('no-print flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', TONES[tone ?? (accent ? 'info' : 'neutral')])}>
-          <Icon className="h-4 w-4" aria-hidden="true" />
+        <span className={cn('no-print flex h-5 w-5 shrink-0 items-center justify-center rounded-md', TONES[tone ?? (accent ? 'info' : 'neutral')])}>
+          <Icon className="h-3 w-3" aria-hidden="true" />
         </span>
       ) : null}
     </div>
     <div className={cn('big', negative && 'text-rose-600 dark:text-rose-400')}>{value}</div>
-    {sub ? <div className="mt-1 text-sm text-muted-foreground">{sub}</div> : null}
+    {sub ? <div className="text-xs leading-snug text-muted-foreground">{sub}</div> : null}
   </div>
 );
 
@@ -66,7 +66,7 @@ export const ReportSkeleton: React.FC<{ label: string }> = ({ label }) => (
   <div className="space-y-4" role="status">
     <span className="sr-only">{label}</span>
     <div className="pos-report-grid">
-      {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
+      {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 rounded-xl" />)}
     </div>
     <Skeleton className="h-72 rounded-xl" />
   </div>

@@ -262,7 +262,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
                         value={managerPin}
                         onChange={(e) => setManagerPin(e.target.value)}
                         placeholder={tx('Manager PIN')}
-                        autoComplete="off"
+                        autoComplete="one-time-code"
                       />
                     </div>
                   </>

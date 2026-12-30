@@ -1003,6 +1003,8 @@ export interface ReceiptListParams {
   page?: number;
   pageSize?: number;
   search?: string;
+  /** Without it the server lists the sales only. */
+  kind?: 'all' | 'payment';
   paymentMode?: string;
   settlementStatus?: string;
   dateFrom?: string;
@@ -1578,7 +1580,7 @@ export function useReceivePayment() {
 
 /** Everything on screen that a payment on a bill changes; also after one whose answer was lost has been recovered. */
 export function refreshAfterPayment(qc: QueryClient) {
-  for (const key of ['pos-tables', 'pos-reports', 'pos-credit', 'customer-statement', 'invoice', 'cash-session']) {
+  for (const key of ['pos-tables', 'pos-reports', 'pos-credit', 'customer-statement', 'invoice', 'cash-session', 'receipts', 'receipt']) {
     qc.invalidateQueries({ queryKey: [key] });
   }
 }
