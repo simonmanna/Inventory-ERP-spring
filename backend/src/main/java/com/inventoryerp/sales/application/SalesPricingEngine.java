@@ -116,11 +116,20 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         }
     }
 
-    /** Resolved price with provenance and margin information. */
+    /** Resolved price with provenance and margin information. {@code madeOf}: the packs and single ones it was put together from. */
     public record Result(String productId, BigDecimal quantity, BigDecimal listPrice, BigDecimal unitPrice,
             BigDecimal discountPercent, String source, String pricelistId, String pricelistName, String itemId,
             String taxId, boolean taxInclusive, String description, BigDecimal cost, BigDecimal minMarginPercent,
-            BigDecimal floorPrice) {
+            BigDecimal floorPrice, List<Map<String, Object>> madeOf) {
+
+        /** A price that is not put together from full packs. */
+        public Result(String productId, BigDecimal quantity, BigDecimal listPrice, BigDecimal unitPrice,
+                BigDecimal discountPercent, String source, String pricelistId, String pricelistName, String itemId,
+                String taxId, boolean taxInclusive, String description, BigDecimal cost, BigDecimal minMarginPercent,
+                BigDecimal floorPrice) {
+            this(productId, quantity, listPrice, unitPrice, discountPercent, source, pricelistId, pricelistName, itemId,
+                    taxId, taxInclusive, description, cost, minMarginPercent, floorPrice, List.of());
+        }
 
         /** As a document-line price. */
         public QuotationPricingPort.Price price() {
@@ -155,6 +164,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             m.put("minMarginPercent", minMarginPercent == null ? null : JsNumbers.js(minMarginPercent));
             m.put("floorPrice", floorPrice == null ? null : JsNumbers.js(floorPrice));
             m.put("marginPercent", marginPercent() == null ? null : JsNumbers.js(marginPercent()));
+            m.put("madeOf", madeOf);
             return m;
         }
     }
@@ -231,7 +241,10 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
 
     private static final ThreadLocal<Boolean> PROMOTIONS = new ThreadLocal<>();
 
-    /** {@code POST /sales/pricing/resolve}: price {@code lines [{productId, quantity, uomId}]}, with the breakdown. */
+    /**
+     * {@code POST /sales/pricing/resolve}: price {@code lines [{productId, quantity, uomId}]}, with the breakdown.
+     * {@code pricelistId}: the pricelist chosen for the sale, if any.
+     */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
     public Map<String, Object> resolve(Map<String, Object> in) {
@@ -242,15 +255,31 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             for (Object o : lines) {
                 Map<String, Object> l = (Map<String, Object>) o;
                 BigDecimal qty = l.get("quantity") == null ? BigDecimal.ONE : dec(l.get("quantity"));
-                Result r = resolve(new Context(partnerId, str(l.get("productId")), qty, str(l.get("uomId")),
+                Context c = new Context(partnerId, str(l.get("productId")), qty, str(l.get("uomId")),
                         str(in.get("siteId")), str(in.get("branchId")), str(in.get("currencyCode")), on, null,
-                        blank(str(l.get("variantId"))) ? null : str(l.get("variantId"))));
+                        blank(str(l.get("variantId"))) ? null : str(l.get("variantId")));
+                Result r = blank(str(in.get("pricelistId"))) ? resolve(c) : withList(c, str(in.get("pricelistId")));
                 Map<String, Object> j = r.json();
                 j.put("breakdown", breakdown(r));
                 out.add(j);
             }
         }
         return Obj.of("partnerId", partnerId, "lines", out);
+    }
+
+    /** One line of a sale with a chosen pricelist (ADR-S113), as the till prices it, promotions included. */
+    private Result withList(Context c, String pricelistId) {
+        if (db.count("SELECT count(*) FROM \"Pricelist\" WHERE id = ? AND \"organizationId\" = ? AND \"isActive\" AND"
+                + " \"deletedAt\" IS NULL", List.of(pricelistId, org())) == 0) {
+            throw ApiException.notFound("Pricelist not found");
+        }
+        PROMOTIONS.set(Boolean.TRUE);
+        try {
+            return price(c, new PriceQuery(c.partnerId(), c.productId(), c.quantity(), c.uomId(), c.branchId(), c.siteId(),
+                    c.on(), c.variantId(), pricelistId));
+        } finally {
+            PROMOTIONS.remove();
+        }
     }
 
     /**
@@ -276,8 +305,24 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         return price(c, asked, null);
     }
 
+    /**
+     * What one unit costs on a pricelist today, for nobody in particular (the price table of a product, ADR-S115): the
+     * list's price, else the normal one. {@code without}: rules to leave out, to say what holds when they are taken away.
+     */
+    @Transactional(readOnly = true)
+    public Result onList(String pricelistId, String productId, String variantId, String uomId, List<String> without) {
+        LocalDate today = BusinessZone.today();
+        return price(new Context(null, productId, BigDecimal.ONE, uomId, null, null, null, today, null, variantId),
+                new PriceQuery(null, productId, BigDecimal.ONE, uomId, null, null, today, variantId, pricelistId),
+                List.of(CHOSEN_LIST), without);
+    }
+
     /** {@code tiers}: the tiers to try; null is the company's order, none the normal price alone. */
     private Result price(Context c, PriceQuery asked, List<String> tiers) {
+        return price(c, asked, tiers, List.of());
+    }
+
+    private Result price(Context c, PriceQuery asked, List<String> tiers, List<String> without) {
         Map<String, Object> product = db.row("SELECT id, name, \"salesPrice\", \"costPrice\", \"categoryId\", \"taxId\","
                 + " \"taxInclusive\", \"uomId\", \"salesUomId\" FROM \"Product\" WHERE id = ? AND \"organizationId\" = ? AND"
                 + " \"deletedAt\" IS NULL", c.productId(), org());
@@ -321,7 +366,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                 : factorToBase(c.productId(), salesUom);
         Line plain = new Line(c, product, factor, list, cost, partnerCat, zone, on, chosen,
                 c.quantity().multiply(factor), dec(product.get("salesPrice")).divide(salesFactor, 10,
-                        RoundingMode.HALF_UP), packs);
+                        RoundingMode.HALF_UP), packs, without);
         Parts full = byPieces(plain, SalesPricingEngine::normal);
         // The normal price of this quantity: what every percentage and the standing discount are taken from.
         Line line = full == null ? plain : plain.at(full.unitPrice());
@@ -355,7 +400,8 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             }
         }
         return new Result(c.productId(), c.quantity(), line.list(), line.list(), BigDecimal.ZERO,
-                full == null ? "list" : PACK_PRICE, null, null, null, taxId, incl, name, cost, floor.min, floor.price);
+                full == null ? "list" : PACK_PRICE, null, null, null, taxId, incl, name, cost, floor.min, floor.price,
+                full == null ? List.of() : full.madeOf());
     }
 
     /** What {@code factor} stock units cost, or null when the product has no cost. */
@@ -429,7 +475,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             Result r = level.apply(l.in(p));
             if (r != null && one.multiply(p.factor()).subtract(r.net())
                     .compareTo(SMALLEST_SAVING.multiply(p.factor())) >= 0) {
-                parts.add(new Part(count, r));
+                parts.add(new Part(count, p.uomId(), r));
                 rest = rest.subtract(count.multiply(p.factor()));
             }
         }
@@ -438,7 +484,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             return null;
         }
         if (rest.signum() > 0) {
-            parts.add(new Part(rest, single != null ? single : normal(l.single())));
+            parts.add(new Part(rest, l.single().c().uomId(), single != null ? single : normal(l.single())));
         }
         // One percentage for all of it stays a percentage; prices of different kinds are added up net.
         BigDecimal discount = parts.getFirst().price().discountPercent();
@@ -446,7 +492,8 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         BigDecimal total = parts.stream().map(p -> p.count().multiply(same ? p.price().unitPrice() : p.price().net()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new Parts(total.divide(l.c().quantity(), 6, RoundingMode.HALF_UP), same ? discount : BigDecimal.ZERO,
-                parts.getFirst().price());
+                parts.getFirst().price(), parts.stream().map(p -> Obj.of("quantity", JsNumbers.js(p.count()), "uomId",
+                        p.uomId(), "unitPrice", JsNumbers.js(p.price().net()))).toList());
     }
 
     /**
@@ -562,7 +609,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         Result by = full.by();
         return new Result(l.c().productId(), l.c().quantity(), l.list(), full.unitPrice(),
                 full.discountPercent(), "pricelist", by.pricelistId(), by.pricelistName(), by.itemId(), taxId, incl, name,
-                l.cost(), floor.min, floor.price);
+                l.cost(), floor.min, floor.price, full.madeOf());
     }
 
     /** The active pricelist scoped to the customer site (ADR-S075), dates as any pricelist. */
@@ -893,14 +940,16 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     /**
      * {@code chosen}: the pricelist chosen for the sale of this line (ADR-S113), or null. {@code pieces}: the stock units
      * the whole line holds, also when this is one unit of it. {@code piece}: the normal price of one stock unit.
+     * {@code without}: rules of pricelists that do not count.
      */
     private record Line(Context c, Map<String, Object> product, BigDecimal factor, BigDecimal list, BigDecimal cost,
             String partnerCat, String zone, LocalDate on, String chosen, BigDecimal pieces, BigDecimal piece,
-            List<Pack> packs) {
+            List<Pack> packs, List<String> without) {
 
         /** The same line at another normal price. */
         Line at(BigDecimal normalPrice) {
-            return new Line(c, product, factor, normalPrice, cost, partnerCat, zone, on, chosen, pieces, piece, packs);
+            return new Line(c, product, factor, normalPrice, cost, partnerCat, zone, on, chosen, pieces, piece, packs,
+                    without);
         }
 
         /** The pieces of the line as single ones. */
@@ -917,7 +966,7 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             return new Line(new Context(c.partnerId(), c.productId(), pieces.divide(size, 10, RoundingMode.HALF_UP), uomId,
                     c.siteId(), c.branchId(), c.currencyCode(), c.on(), c.agreementId(), c.variantId()), product, size,
                     normalPrice, SalesPricingEngine.cost(product, size), partnerCat, zone, on, chosen, pieces, piece,
-                    packs);
+                    packs, without);
         }
     }
 
@@ -925,10 +974,10 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     private record Pack(String uomId, BigDecimal factor, BigDecimal price) {}
 
     /** So many of one unit, and what one of them costs. */
-    private record Part(BigDecimal count, Result price) {}
+    private record Part(BigDecimal count, String uomId, Result price) {}
 
     /** A line priced by its pieces: the average price of one line unit; {@code by}: the price of its largest pack. */
-    private record Parts(BigDecimal unitPrice, BigDecimal discountPercent, Result by) {}
+    private record Parts(BigDecimal unitPrice, BigDecimal discountPercent, Result by, List<Map<String, Object>> madeOf) {}
 
     private record Floor(BigDecimal min, BigDecimal price) {}
 
@@ -980,6 +1029,10 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
             params.add(pricelistId);
             params.add(c.partnerId() == null ? "" : c.partnerId());
             params.add(l.partnerCat() == null ? "" : l.partnerCat());
+        }
+        if (!l.without().isEmpty()) {
+            sql.append(" AND NOT i.id = ANY(?::text[])");
+            params.add(l.without().toArray(String[]::new));
         }
         sql.append(" ORDER BY i.priority DESC, (i.\"variantId\" IS NOT NULL) DESC, CASE i.scope WHEN 'product' THEN 3 WHEN 'category' THEN 2 ELSE 1 END DESC,"
                 + " CASE WHEN i.\"partnerId\" IS NOT NULL THEN 2 WHEN i.\"partnerCategoryId\" IS NOT NULL THEN 1 ELSE 0 END"

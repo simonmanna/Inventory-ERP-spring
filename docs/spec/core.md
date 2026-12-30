@@ -163,6 +163,10 @@ Status: built, not compiled or run. `GET|PUT /user-data-scopes/:userId` (`user:r
 price; it asks the sales pricing engine. Price lists are kept under `/sales/pricelists` (`docs/spec/sales.md`). The named price lists of
 SALES-3 (`/price-lists` CRUD, V63) are gone since [ADR-S115](../adr/ADR-S115-one-price-system.md). Test: `PriceListIT`.
 
+**Saved with a product** (ADR-S115): `POST|PATCH /products` take `listPrices` (`pricelistId`, `variantId`, `uomId`, `price`, `was`; also needs
+`sales:pricing:manage`) and `variantPrices` (`variantId`, `uomId`, `price`, `was`). `price` null takes the price away; `was` is the one the user saw: 409 when it is
+another by now. Product, units and prices are saved in one transaction or not at all. Port `ProductListPrices`, implemented by `sales`. Test: `ProductPricesIT`.
+
 ## INV-2 product attributes, specifications and grades (built, unverified)
 
 `ProductSpecController` (11 routes on `/product-grades`, `/product-attributes`, `/product-specifications`), `ProductSpecService`,

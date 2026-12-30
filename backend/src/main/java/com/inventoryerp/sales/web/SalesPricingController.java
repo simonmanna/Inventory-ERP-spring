@@ -26,9 +26,12 @@ public class SalesPricingController {
     private final SalesPricelistService svc;
     private final SalesPricingEngine engine;
     private final com.inventoryerp.sales.application.SalesPricingToolsService tools;
+    private final com.inventoryerp.sales.application.SalesProductPricesService productPrices;
 
     public SalesPricingController(SalesPricelistService svc, SalesPricingEngine engine,
-            com.inventoryerp.sales.application.SalesPricingToolsService tools) {
+            com.inventoryerp.sales.application.SalesPricingToolsService tools,
+            com.inventoryerp.sales.application.SalesProductPricesService productPrices) {
+        this.productPrices = productPrices;
         this.svc = svc;
         this.engine = engine;
         this.tools = tools;
@@ -167,6 +170,15 @@ public class SalesPricingController {
     @RequirePermissions(Permissions.SALES__PRICING_READ)
     public java.util.List<Map<String, Object>> grid(@org.springframework.web.bind.annotation.RequestParam String productId) {
         return tools.grid(productId);
+    }
+
+    /** ADR-S115: the price table of a product, its units against the pricelists; they are saved with the product. */
+    @GetMapping("/pricing/product-prices")
+    @RequirePermissions(Permissions.SALES__PRICING_READ)
+    public Map<String, Object> productPrices(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String productId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String variantId) {
+        return productPrices.table(productId, variantId);
     }
 
     @GetMapping("/pricing/history")

@@ -128,6 +128,7 @@ got none.
 - The port asks for `sales:pricing:manage` itself. Whoever may edit products but not prices is refused when list prices are sent.
 - Events and the audit of a product already wait for the commit.
 - A rule that somebody else changed since the page was opened: 409, nothing is saved.
+- The page sends for each price also the one it saw. That is how the change of somebody else is found; the page then shows theirs beside what was typed.
 - **This test must pass before the page may be merged:** a change of a product with three list prices of which the last is refused leaves product, packs, prices, history
   and audit as they were, and sends no event. A new product in that case does not exist.
 
@@ -174,6 +175,18 @@ old ones. After the first new sale this loses sales, so it is decided the same e
 - A pack price changed while a till has no connection: the sale stands, and the till has the new price after the next exchange.
 - Comparison on a copy, old against new program: 1, pack − 1, pack, pack + 1, two packs, by the piece and by the pack, with and without the wholesale list. Differences are
   allowed only for loose pieces beyond a full pack and for standing discounts.
+
+## The price table
+
+- A product's **own price** on a list is a plain rule: a fixed price for this product (or one variant), one unit, every customer, place, day and quantity. A price for
+  the stock unit is written without a unit, as rules always were. Everything else the list says about the product is a **special rule**: shown beside the table,
+  opened in the rule window, saved at once.
+- A list is a column while it is in use and valid today. Lists of one customer site are not shown; the default list only when it has rules, because without any it says
+  what Retail says.
+- Grey prices come from the engine. While something is typed and not saved, the page works them out from the same source; the engine has the last word after saving.
+- An own price that does not count, because a rule with a higher priority goes before it, says so. So does one that is dearer than Retail.
+- A variant's pack price can be typed where the company has the pack rule. Without the rule it would never be used.
+- Sales Price and the prices of packs are typed in the table and nowhere else on the page. Emptying Sales Price takes it away; before, that was ignored.
 
 ## Price history
 

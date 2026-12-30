@@ -73,20 +73,34 @@ public class ProductService extends BaseCrudService<Product> {
     public record Unit(String uomId, BigDecimal factor, Boolean isPurchase, Boolean isSales, BigDecimal salePrice,
             BigDecimal purchasePrice, Boolean isActive) {}
 
+    /** Prices saved with a product: those on the pricelists, and those of its variants. Null or empty: none. */
+    public record Prices(List<ProductListPrices.ListPrice> lists, List<ProductVariantService.VariantPrice> variants) {
+
+        static final Prices NONE = new Prices(null, null);
+    }
+
+    /** The members of a request that are not columns of the product. */
+    private static final String[] PARTS = {"packagings", "units", "listPrices", "variantPrices"};
+
     private final AuditService audit;
     private final EventBus events;
     private final FilesService files;
     private final ObjectProvider<ProductCostingPolicy> costingPolicy;
     private final ObjectProvider<ProductStockGuard> stockGuard;
+    private final ProductVariantService variants;
+    private final ObjectProvider<ProductListPrices> listPrices;
 
     public ProductService(EntityManager em, AuditService audit, EventBus events, FilesService files,
-            ObjectProvider<ProductCostingPolicy> costingPolicy, ObjectProvider<ProductStockGuard> stockGuard) {
+            ObjectProvider<ProductCostingPolicy> costingPolicy, ObjectProvider<ProductStockGuard> stockGuard,
+            ProductVariantService variants, ObjectProvider<ProductListPrices> listPrices) {
         super(em, Product.class);
         this.audit = audit;
         this.events = events;
         this.files = files;
         this.costingPolicy = costingPolicy;
         this.stockGuard = stockGuard;
+        this.variants = variants;
+        this.listPrices = listPrices;
     }
 
     @Override
@@ -184,18 +198,25 @@ public class ProductService extends BaseCrudService<Product> {
      */
     @Transactional
     public Map<String, Object> create(Record dto, List<Packaging> packagings) {
-        return insert(EntityPatch.data(dto, "packagings", "units"), packagings, null);
+        return insert(EntityPatch.data(dto, PARTS), packagings, null, Prices.NONE);
     }
 
     /** Create with the product's extra units ({@code units} null: derive from the legacy {@code uomConversion}). */
     @Transactional
     public Map<String, Object> create(Record dto, List<Packaging> packagings, List<Unit> units) {
-        Map<String, Object> data = EntityPatch.data(dto, "packagings", "units");
-        applyBarcode(data, null);
-        return insert(data, packagings, units);
+        return create(dto, packagings, units, Prices.NONE);
     }
 
-    private Map<String, Object> insert(Map<String, Object> given, List<Packaging> packagings, List<Unit> units) {
+    /** Create with its prices: all of it, or nothing when one price is refused. */
+    @Transactional
+    public Map<String, Object> create(Record dto, List<Packaging> packagings, List<Unit> units, Prices prices) {
+        Map<String, Object> data = EntityPatch.data(dto, PARTS);
+        applyBarcode(data, null);
+        return insert(data, packagings, units, prices);
+    }
+
+    private Map<String, Object> insert(Map<String, Object> given, List<Packaging> packagings, List<Unit> units,
+            Prices prices) {
         Map<String, Object> data = applyBeverageComputation(given, null);
         applyCostingPolicy(data, null);
         applyOrgInventoryDefaults(data);
@@ -207,6 +228,7 @@ public class ProductService extends BaseCrudService<Product> {
         if (packagings != null) {
             syncPackagings(row.getId(), packagings);
         }
+        savePrices(row.getId(), prices);
         String orgId = TenantContext.organizationId();
         AfterCommit.run(() -> {
             events.publish(DomainEvents.PRODUCT_CREATED, Map.of("id", row.getId(), "organizationId", orgId));
@@ -218,15 +240,22 @@ public class ProductService extends BaseCrudService<Product> {
     /** Update by an import or the sync (see {@link #create(Record, List)}). */
     @Transactional
     public Map<String, Object> update(String id, Record dto, List<Packaging> packagings) {
-        return updateData(id, EntityPatch.data(dto, "packagings", "units"), packagings, null);
+        return updateData(id, EntityPatch.data(dto, PARTS), packagings, null, Prices.NONE);
     }
 
     /** Update; a non-null {@code units} list replaces the product's extra units. */
     @Transactional
     public Map<String, Object> update(String id, Record dto, List<Packaging> packagings, List<Unit> units) {
-        Map<String, Object> data = EntityPatch.data(dto, "packagings", "units");
+        return update(id, dto, packagings, units, Prices.NONE);
+    }
+
+    /** Update with its prices: all of it, or nothing when one price is refused. */
+    @Transactional
+    public Map<String, Object> update(String id, Record dto, List<Packaging> packagings, List<Unit> units,
+            Prices prices) {
+        Map<String, Object> data = EntityPatch.data(dto, PARTS);
         applyBarcode(data, data.containsKey("barcode") ? require(id) : null);
-        return updateData(id, data, packagings, units);
+        return updateData(id, data, packagings, units, prices);
     }
 
     /** Master-data fields a PLM engineering change order may set (ADR-S086). */
@@ -250,11 +279,22 @@ public class ProductService extends BaseCrudService<Product> {
         if (data.containsKey("name") && (data.get("name") == null || data.get("name").toString().isBlank())) {
             throw ApiException.badRequest("name should not be empty");
         }
-        return updateData(id, data, null, null);
+        return updateData(id, data, null, null, Prices.NONE);
+    }
+
+    /** After the product and its units, because a price names one of them; in the same transaction. */
+    private void savePrices(String productId, Prices prices) {
+        em.flush();
+        if (prices.variants() != null && !prices.variants().isEmpty()) {
+            variants.savePrices(productId, prices.variants());
+        }
+        if (prices.lists() != null && !prices.lists().isEmpty()) {
+            listPrices.getObject().save(productId, prices.lists());
+        }
     }
 
     private Map<String, Object> updateData(String id, Map<String, Object> data, List<Packaging> packagings,
-            List<Unit> units) {
+            List<Unit> units, Prices prices) {
         boolean beverageTouched = BEVERAGE_FIELDS.stream().anyMatch(data::containsKey);
         boolean inventoryTouched = INVENTORY_CONFIG_FIELDS.stream().anyMatch(data::containsKey);
         boolean costTouched = data.containsKey("costPrice");
@@ -286,6 +326,7 @@ public class ProductService extends BaseCrudService<Product> {
         if (packagings != null) {
             syncPackagings(id, packagings);
         }
+        savePrices(id, prices);
         String orgId = TenantContext.organizationId();
         AfterCommit.run(() -> {
             events.publish(DomainEvents.PRODUCT_UPDATED, Map.of("id", id, "organizationId", orgId));

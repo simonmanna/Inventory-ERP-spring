@@ -7,6 +7,7 @@ import static com.inventoryerp.sales.application.SalesDb.org;
 import static com.inventoryerp.sales.application.SalesDb.str;
 import static com.inventoryerp.sales.application.SalesDb.user;
 
+import com.inventoryerp.core.application.UomConversionService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.common.Obj;
@@ -30,7 +31,10 @@ public class SalesPricelistService {
     private final SalesDb db;
     private final AuditService audit;
 
-    public SalesPricelistService(SalesDb db, AuditService audit) {
+    private final UomConversionService uoms;
+
+    public SalesPricelistService(SalesDb db, AuditService audit, UomConversionService uoms) {
+        this.uoms = uoms;
         this.db = db;
         this.audit = audit;
     }
@@ -49,7 +53,7 @@ public class SalesPricelistService {
     public Map<String, Object> get(String id) {
         Map<String, Object> p = require(id);
         p.put("items", db.rows("SELECT i.*, pr.name AS \"productName\", pv.name AS \"variantName\", pa.name AS"
-                + " \"partnerName\" FROM \"PricelistItem\" i LEFT JOIN \"Product\" pr ON pr.id = i.\"productId\""
+                + " \"partnerName\", u.code AS \"uomCode\" FROM \"PricelistItem\" i LEFT JOIN \"UnitOfMeasure\" u ON u.id = i.\"uomId\" LEFT JOIN \"Product\" pr ON pr.id = i.\"productId\""
                 + " LEFT JOIN \"ProductVariant\" pv ON pv.id = i.\"variantId\" LEFT JOIN \"Partner\" pa ON pa.id = i.\"partnerId\""
                 + " WHERE i.\"pricelistId\" = ? AND i.\"organizationId\" = ? ORDER BY i.priority DESC, i.\"createdAt\"", id,
                 org()));
@@ -220,6 +224,10 @@ public class SalesPricelistService {
         }
         if (!"category".equals(scope)) {
             d.put("productCategoryId", null);
+        }
+        if ("product".equals(scope) && d.get("uomId") != null && uoms.tryFactorToBase(str(d.getOrDefault("productId",
+                cur.get("productId"))), str(d.get("uomId"))) == null) {
+            throw ApiException.badRequest("This product is not sold in that unit. Add the unit to the product first.");
         }
         if (d.getOrDefault("partnerId", cur.get("partnerId")) != null
                 && d.getOrDefault("partnerCategoryId", cur.get("partnerCategoryId")) != null) {

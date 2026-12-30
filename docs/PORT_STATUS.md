@@ -2873,7 +2873,6 @@ and AXEN Site Measure do not change.
 - [x] `packPricing` on `GET|PUT /api/v1/sales/pricing/policy`; the switch under Pricing Tools → Precedence
 - [x] Pack rule on normal prices and pricelists for documents, tills with and without price lists, tills and field sales without a connection
 - [x] The price of the unit being sold before one per stock unit
-- [ ] Step 5 of the ADR: the price table on the product page
 - Tests: `PackPricingIT`, `SyncOfflineTillIT`; web `offline-quote` (the same examples, `till-prices.json`)
 
 ## One price system, step 3: the two old systems go (ADR-S115, V887_13; 2026-12-30; no Nest counterpart)
@@ -2892,3 +2891,11 @@ and AXEN Site Measure do not change.
   variant, currency and list name
 - [x] Pricing Tools → History in words, with a choice of the product
 - Tests: `PriceHistoryIT`; web `price-history`
+
+## One price system, step 5: the price table of a product (ADR-S115; 2026-12-30; no Nest counterpart, no migration)
+
+- [x] `GET /api/v1/sales/pricing/product-prices`; `listPrices` and `variantPrices` on `POST|PATCH /products`, all or nothing
+- [x] `pricelistId` and `madeOf` on `POST /sales/pricing/resolve`; a rule for a unit that does not convert: 400
+- [x] Product page, "Pricing & UOM": the table, special rules, "Check a price"; the rule window has a unit
+- [ ] Looked at in a browser with DEMO
+- Tests: `ProductPricesIT`; web `price-table-model`
