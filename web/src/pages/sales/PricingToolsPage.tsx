@@ -107,7 +107,7 @@ function TierGrid() {
   );
 }
 
-const TIER_LABEL: Record<string, string> = { agreement: 'Customer agreement', promotion: 'Promotion', site_pricelist: 'Customer site pricelist', customer_rule: 'Customer rule', crm_rule: 'CRM rule', customer_pricelist: 'Customer pricelist', category_pricelist: 'Customer category pricelist', price_list: 'Named price list', branch_default: 'Branch default', org_default: 'Organization default', standing_discount: 'Standing discount' };
+const TIER_LABEL: Record<string, string> = { agreement: 'Customer agreement', promotion: 'Promotion', site_pricelist: 'Customer site pricelist', customer_rule: 'Customer rule', customer_pricelist: 'Customer pricelist', category_pricelist: 'Customer category pricelist', branch_default: 'Branch default', org_default: 'Organization default', standing_discount: 'Standing discount' };
 
 /** ADR-S115: whether full packs have the pack price, for the whole company. Off until somebody ticks it. */
 function PackPricing({ on, canManage }: { on: boolean; canManage: boolean }) {

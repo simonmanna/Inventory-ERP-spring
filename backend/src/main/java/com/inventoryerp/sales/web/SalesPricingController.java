@@ -169,12 +169,6 @@ public class SalesPricingController {
         return tools.grid(productId);
     }
 
-    @GetMapping("/pricing/lists")
-    @RequirePermissions(Permissions.SALES__PRICING_READ)
-    public Map<String, Object> lists() {
-        return tools.lists();
-    }
-
     @GetMapping("/pricing/history")
     @RequirePermissions(Permissions.SALES__PRICING_READ)
     public java.util.List<Map<String, Object>> history(@org.springframework.web.bind.annotation.RequestParam Map<String, String> q) {

@@ -165,6 +165,17 @@ class PackPricingIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("sales orders and quotations keep a line with full packs, and say where its price is from")
+    void salesDocuments() {
+        for (String path : List.of("/sales/orders", "/sales/quotations")) {
+            JsonNode line = ok(201, "POST", path, Map.of("partnerId", customer(0), "lines", List.of(Map.of("productId",
+                    cola, "quantity", 13)))).get("lines").get(0);
+            assertThat(new BigDecimal(line.get("unitPrice").asString())).as(path).isEqualByComparingTo("0.703846");
+            assertThat(line.get("priceSource").asString()).as(path).isEqualTo("pack_price");
+        }
+    }
+
+    @Test
     @DisplayName("on a list, the price of the unit being sold goes before one per stock unit, whichever was entered first")
     void unitBeforeStockUnit() {
         String c = customer(0);

@@ -2873,5 +2873,15 @@ and AXEN Site Measure do not change.
 - [x] `packPricing` on `GET|PUT /api/v1/sales/pricing/policy`; the switch under Pricing Tools → Precedence
 - [x] Pack rule on normal prices and pricelists for documents, tills with and without price lists, tills and field sales without a connection
 - [x] The price of the unit being sold before one per stock unit
-- [ ] Steps 3 to 5 of the ADR: removing the two old systems, price history, the price table on the product page
+- [ ] Steps 4 and 5 of the ADR: price history, the price table on the product page
 - Tests: `PackPricingIT`, `SyncOfflineTillIT`; web `offline-quote` (the same examples, `till-prices.json`)
+
+## One price system, step 3: the two old systems go (ADR-S115, V887_13; 2026-12-30; no Nest counterpart)
+
+- [x] Removed: `GET|POST /api/v1/price-lists`, `GET|PUT|DELETE /price-lists/{id}`, `/crm/pricing/rules` (4 routes), `/crm/pricing/resolve`,
+  `GET /sales/pricing/lists`, the pages `/price-lists` and `/crm/pricing`, permissions `price_list:manage`, `crm:pricing:read|manage`
+- [x] Stays: `POST /price-lists/resolve` (`price_list:read`)
+- [x] `priceRules` of `GET /crm/customers/{id}` comes from the pricelists
+- [x] The same rule twice on a list: 409
+- [x] Sales orders and quotations can be saved with full packs (`priceSource` `pack_price`)
+- Tests: `OnePriceSystemMigrationIT`, `PriceListIT`, `CentralPricingIT`, `SalesPricingIT`, `SalesPricingToolsIT`, `PackPricingIT`, `CrmSuiteIT`

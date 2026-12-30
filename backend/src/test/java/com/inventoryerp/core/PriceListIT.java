@@ -14,7 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-/** SALES-3: named lists, tiers and unit prices, applied only to lines without a price. */
+/** The price lookup of the forms, and the lists behind it: applied only to lines without a price. */
 class PriceListIT extends ApiTestSupport {
 
     String ton;
@@ -58,34 +58,30 @@ class PriceListIT extends ApiTestSupport {
     @Test
     @DisplayName("a contract list prices its customer, a quantity break wins, others keep the catalogue price")
     void tiersAndBreaks() {
-        ok(201, "POST", "/price-lists", Map.of("code", "CON-" + sfx(), "name", "Contract", "tier", "contract",
-                "partnerIds", List.of(customer), "items", List.of(
-                        Map.of("productId", sand, "minQuantity", 0, "unitPrice", 90),
-                        Map.of("productId", sand, "minQuantity", 100, "unitPrice", 80))));
+        String list = customerPricelist(sand, 90, customer);
+        ok(201, "POST", "/sales/pricelists/" + list + "/items", Map.of("scope", "product", "productId", sand, "compute",
+                "fixed", "minQuantity", 100, "value", 80));
         assertThat(resolve(customer, 10, null).get("unitPrice").decimalValue()).isEqualByComparingTo("90");
         assertThat(resolve(customer, 100, null).get("unitPrice").decimalValue()).isEqualByComparingTo("80");
         assertThat(resolve(other, 10, null).get("matched").asBoolean()).isFalse();
     }
 
     @Test
-    @DisplayName("an item in the sales unit scales to the line's unit; an item in that unit is exact")
+    @DisplayName("a rule per stock unit scales to the line's unit; a rule in that unit is exact")
     void unitPrices() {
         String c = partner();
-        ok(201, "POST", "/price-lists", Map.of("code", "UOM-" + sfx(), "name", "Units", "partnerIds", List.of(c),
-                "items", List.of(Map.of("productId", sand, "unitPrice", 90))));
+        String list = customerPricelist(sand, 90, c);
         assertThat(resolve(c, 1, truck).get("unitPrice").decimalValue()).isEqualByComparingTo("2700");
-        String d = partner();
-        ok(201, "POST", "/price-lists", Map.of("code", "UOT-" + sfx(), "name", "Truck price", "partnerIds", List.of(d),
-                "items", List.of(Map.of("productId", sand, "uomId", truck, "unitPrice", 2500))));
-        assertThat(resolve(d, 1, truck).get("unitPrice").decimalValue()).isEqualByComparingTo("2500");
+        ok(201, "POST", "/sales/pricelists/" + list + "/items", Map.of("scope", "product", "productId", sand, "compute",
+                "fixed", "uomId", truck, "value", 2500));
+        assertThat(resolve(c, 1, truck).get("unitPrice").decimalValue()).isEqualByComparingTo("2500");
     }
 
     @Test
     @DisplayName("invoices and orders: a line with no price takes the list, a typed price wins")
     void applied() {
         String c = partner();
-        ok(201, "POST", "/price-lists", Map.of("code", "APP-" + sfx(), "name", "Applied", "partnerIds", List.of(c),
-                "items", List.of(Map.of("productId", sand, "unitPrice", 70))));
+        customerPricelist(sand, 70, c);
         JsonNode inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", LocalDate.now().toString(),
                 "lines", List.of(Map.of("productId", sand, "quantity", 2), Map.of("productId", sand, "quantity", 2,
                         "unitPrice", 95))));
@@ -98,21 +94,21 @@ class PriceListIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("an expired list and a line with neither price nor discount are refused or ignored")
-    void validation() {
+    @DisplayName("an expired list prices nothing")
+    void expired() {
         String c = partner();
-        ok(201, "POST", "/price-lists", Map.of("code", "OLD-" + sfx(), "name", "Old", "validTo", "2020-01-01",
-                "partnerIds", List.of(c), "items", List.of(Map.of("productId", sand, "unitPrice", 1))));
+        String list = customerPricelist(sand, 1, c);
+        ok(200, "PUT", "/sales/pricelists/" + list, Map.of("validTo", "2020-01-01"));
         assertThat(resolve(c, 1, null).get("matched").asBoolean()).isFalse();
-        assertThat(as("POST", "/price-lists", Map.of("code", "BAD-" + sfx(), "name", "Bad", "items",
-                List.of(Map.of("productId", sand)))).status()).isEqualTo(400);
     }
 
     @Test
-    @DisplayName("tenant isolation and authorization matrix")
+    @DisplayName("another company finds no price for this product; the lookup needs its right")
     void guards() {
-        String id = ok(201, "POST", "/price-lists", Map.of("code", "ISO-" + sfx(), "name", "Iso")).get("id").asString();
-        assertThat(call("GET", "/price-lists/" + id, null, otherToken).status()).isEqualTo(404);
-        assertThat(assertAuthorizationMatrix(PriceListController.class)).isEqualTo(6);
+        String c = partner();
+        customerPricelist(sand, 90, c);
+        assertThat(call("POST", "/price-lists/resolve", Map.of("partnerId", c, "productId", sand, "quantity", 1),
+                otherToken).body().get("matched").asBoolean()).isFalse();
+        assertThat(assertAuthorizationMatrix(PriceListController.class)).isEqualTo(1);
     }
 }

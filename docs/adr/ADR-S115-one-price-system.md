@@ -5,7 +5,7 @@
 - Builds on: [ADR-S003](ADR-S003-product-units.md) (units of a product), [ADR-S022](ADR-S022-central-credit-and-pricing.md) (one pricing
   engine), [ADR-S083](ADR-S083-offline-hybrid.md) (offline tills), [ADR-S113](ADR-S113-till-price-lists.md) (price lists at the till)
 - Replaces: the named price lists (SALES-3, V63) and the CRM price rules (ADR-S010, V17), and their two tiers in ADR-S022 section 4
-- Migrations: **V887_12** (step 2); the later ones take the next free numbers when they are written ([registry](migration-registry.md))
+- Migrations: **V887_12** (step 2), **V887_13** (step 3); the later ones take the next free numbers when they are written ([registry](migration-registry.md))
 - Extension: no NestJS counterpart
 
 ## Context
@@ -135,7 +135,7 @@ got none.
 
 `crm:pricing:read` becomes `sales:pricing:read`: both show the cost behind a price today. **`price_list:read` stays**, for looking up a price on orders and
 invoices: turning it into `sales:pricing:read` would show purchase costs to people who do not see them now. `price_list:manage` and `crm:pricing:manage` go
-without a replacement; nobody gets a wider right by a migration.
+without a replacement; nobody gets a wider right by a migration. API clients are treated like roles.
 
 ## Migration
 
@@ -147,11 +147,13 @@ One migration, all or nothing. It stops with a message that names the company an
 Otherwise it
 
 1. finds the switch (`PricingPolicy.packPricing`) and the table for the pack price of a variant (`ProductVariantUomPrice`) of step 2 in place,
-2. for each company whose default list holds only such rules: writes a variant's pack price where the rule names a variant, switches the pack rule on, removes the rules,
-3. adds the unique index, clears the two old tiers from stored orders of rules, moves the right,
+2. for each company whose default list holds only such rules: writes down for each variant the pack price it had until now (by a rule for the variant, else by the
+   one for the product), switches the pack rule on, removes the rules,
+3. adds the unique index (it stops when a list holds the same rule twice), clears the two old tiers from stored orders of rules, moves the right,
+   and lets sales order and quotation lines say `pack_price`: with the switch on they could not be saved before,
 4. drops the four tables with the function `sales_price_list_item_history` and its trigger. Old rows of `SalesPriceHistory` stay.
 
-Read on 30 December from a database at version 887.11: the four tables are empty; the only foreign keys to them are their own; no view and no other function names them.
+Read on 30 December from a database at version 887.11: the four tables are empty; the only foreign keys to them are their own; no view and no other function names them. `OnePriceSystemMigrationIT` runs the migration on a database of its own: the whole take-over, and each reason to stop.
 
 ### Release and way back
 
@@ -179,7 +181,7 @@ old ones. After the first new sale this loses sales, so it is decided the same e
 |---|---|
 | 1 | Two faults of the product pages (web), no part of these rules |
 | 2 | The engine with the pack rule and the unit order, tills with and without a connection, the switch (Pricing Tools → Precedence). **V887_12**, additions only; off in every company, so no price changes |
-| 3 | The two old systems go, the default lists lose their copied rules and those companies get the switch: the migration below. Until then the switch alone changes nothing where such rules still stand |
+| 3 | The two old systems go, the default lists lose their copied rules and those companies get the switch: the migration above (**V887_13**). Until then the switch alone changes nothing where such rules still stand |
 | 4 | Price history: person, unit, variant and sales price, whatever changed them |
 | 5 | The page: units as rows, price levels as columns, saved together. The pack price of a variant is entered there; "1 × 12 + 1" is shown |
 

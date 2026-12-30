@@ -192,7 +192,7 @@ are reviewed.
   customer-specific item → customer pricelist → customer-category pricelist → branch default → product list price.
   Returns price, source, rule id, floor.
 - Documents snapshot price + source + rule id; history is never repriced; authorised manual override records a reason.
-- `CrmPriceRule` rows migrate into a "Migrated rules" pricelist; `/crm/pricing/*` delegates.
+- There is no other kind of price list or rule (ADR-S115). The same rule cannot stand twice on a list: 409.
 
 ## 7. Approvals
 

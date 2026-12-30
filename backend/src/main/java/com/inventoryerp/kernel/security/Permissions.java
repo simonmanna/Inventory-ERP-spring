@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * RBAC permission catalog, format {@code resource:action}. Mirrors packages/shared/src/permissions.ts
- * exactly (773 permissions). Constant name = GROUP__ACTION.
+ * exactly (770 permissions). Constant name = GROUP__ACTION.
  */
 public final class Permissions {
 
@@ -175,7 +175,6 @@ public final class Permissions {
     public static final String INVOICE__DELETE = "invoice:delete";
     public static final String INVOICE__SEND = "invoice:send";
     public static final String PRICE_LIST__READ = "price_list:read";
-    public static final String PRICE_LIST__MANAGE = "price_list:manage";
     public static final String CREDIT_CONTROL__READ = "credit_control:read";
     public static final String CREDIT_CONTROL__MANAGE = "credit_control:manage";
     public static final String CREDIT_CONTROL__OVERRIDE = "credit_control:override";
@@ -472,8 +471,6 @@ public final class Permissions {
     public static final String CRM__QUOTATION_WRITE = "crm:quotation:write";
     public static final String CRM__QUOTATION_APPROVE = "crm:quotation:approve";
     public static final String CRM__QUOTATION_CONVERT = "crm:quotation:convert";
-    public static final String CRM__PRICING_READ = "crm:pricing:read";
-    public static final String CRM__PRICING_MANAGE = "crm:pricing:manage";
     public static final String CRM__REPORT_READ = "crm:report:read";
     public static final String CRM__CONFIGURE = "crm:configure";
     public static final String CRM__CASE_READ = "crm:case:read";
@@ -951,7 +948,6 @@ public final class Permissions {
             "invoice:delete",
             "invoice:send",
             "price_list:read",
-            "price_list:manage",
             "credit_control:read",
             "credit_control:manage",
             "credit_control:override",
@@ -1248,8 +1244,6 @@ public final class Permissions {
             "crm:quotation:write",
             "crm:quotation:approve",
             "crm:quotation:convert",
-            "crm:pricing:read",
-            "crm:pricing:manage",
             "crm:report:read",
             "crm:configure",
             "crm:case:read",

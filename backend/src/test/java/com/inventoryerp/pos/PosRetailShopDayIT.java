@@ -383,8 +383,7 @@ class PosRetailShopDayIT extends ApiTestSupport {
     void savedSaleFollowsCustomerAndPrices() {
         String till = openAdminShift("SHD4-" + suffix, registers);
         String juiceId = product("JUI", "Juice 1 L", 4400);
-        ok(201, "POST", "/price-lists", Map.of("code", "SHOP-" + suffix, "name", "Trade " + suffix, "partnerIds",
-                List.of(customerId), "items", List.of(Map.of("productId", juiceId, "unitPrice", 4000))));
+        customerPricelist(juiceId, 4000, customerId);
         Map<String, Object> juice = line(juiceId, "Juice 1 L", 1, 4400);
         JsonNode order = ok(201, "POST", "/pos/orders", Map.of("orderType", "takeaway", "cashSessionId", till,
                 "guestCount", 1, "lines", List.of(juice)));

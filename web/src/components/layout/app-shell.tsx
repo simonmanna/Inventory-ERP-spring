@@ -397,7 +397,6 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/crm/marketing/messages', label: tx('Messages'), icon: Send, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
       { to: '/crm/marketing/follow-ups', label: tx('Follow-ups'), icon: Repeat, permission: PERMISSIONS.crm.marketingRead, group: 'Marketing' },
       { to: '/crm/reports', label: tx('CRM Reports'), icon: BarChart3, permission: PERMISSIONS.crm.reportRead, group: 'Reporting' },
-      { to: '/crm/pricing', label: tx('Price Rules'), icon: Tags, permission: PERMISSIONS.crm.pricingRead, group: 'Configuration' },
       { to: '/crm/marketing/settings', label: tx('Marketing Settings'), icon: Settings2, permission: PERMISSIONS.crm.marketingRead, group: 'Configuration' },
       { to: '/crm/settings', label: tx('CRM Settings'), icon: SettingsIcon, permission: PERMISSIONS.crm.configure, group: 'Configuration' },
     ],
