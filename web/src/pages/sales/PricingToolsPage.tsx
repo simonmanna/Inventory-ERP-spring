@@ -11,15 +11,17 @@ import { ListPageHeader } from '@/components/list';
 import { useProductOptions } from '@/features/crm/suite-api';
 import { api } from '@/lib/api';
 import { apiErrorMessage } from '@/lib/api-error';
-import { date } from '@/lib/format';
+import { date, dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { RuleVariantSelect } from '@/features/products/variant-select';
 import { Field } from '@/pages/crm/crm-ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { promotionFormError, promotionOfferBody, promotionOfferLabel } from '@/features/sales/promotion-offer';
+import { priceChangePlace, priceTermsText, type PriceChange } from '@/features/sales/price-history';
 import { localDay } from '@/lib/dates';
 
 const th = 'px-3 py-2';
+const thStart = `${th} text-start`;
 const fail = (e: unknown) => toast.error(apiErrorMessage(e, tx('Action failed')));
 
 function useProducts() {
@@ -149,11 +151,21 @@ function Precedence({ canManage }: { canManage: boolean }) {
 }
 
 function History() {
-  const { data } = useQuery({ queryKey: ['sales', 'pricing-history'], queryFn: async () => (await api.get<Array<{ id: number; system: string; action: string; productName: string | null; oldValue: unknown; newValue: unknown; changedAt: string }>>('/sales/pricing/history')).data });
+  const [productId, setProductId] = useState('');
+  const productOpts = useProducts();
+  const { data } = useQuery({ queryKey: ['sales', 'pricing-history', productId], queryFn: async () => (await api.get<PriceChange[]>('/sales/pricing/history', { params: productId ? { productId } : {} })).data });
   return (
-    <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-      <table className="w-full min-w-[720px] text-sm"><thead className="bg-muted/40 text-left text-xs font-semibold uppercase text-muted-foreground"><tr><th className={th}>{tx('When')}</th><th className={th}>{tx('Product')}</th><th className={th}>{tx('Change')}</th><th className={th}>{tx('Before')}</th><th className={th}>{tx('After')}</th></tr></thead>
-        <tbody>{(data ?? []).map((h) => <tr key={h.id} className="border-t align-top"><td className={th}>{date(h.changedAt)}</td><td className={th}>{h.productName ?? tx('All products')}</td><td className={th}>{tx(h.action)}</td><td className={`${th} break-all text-xs text-muted-foreground`}>{h.oldValue ? JSON.stringify(h.oldValue) : '—'}</td><td className={`${th} break-all text-xs`}>{h.newValue ? JSON.stringify(h.newValue) : '—'}</td></tr>)}</tbody></table>
+    <div className="space-y-3">
+      <div className="max-w-sm"><Field label={tx('Product')}><SearchableSelect value={productId} onValueChange={setProductId} options={productOpts} placeholder={tx('All products')} /></Field></div>
+      <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
+        <table className="w-full min-w-[820px] text-sm"><thead className="bg-muted/40 text-start text-xs font-semibold uppercase text-muted-foreground"><tr><th className={thStart}>{tx('When')}</th><th className={thStart}>{tx('Person')}</th><th className={thStart}>{tx('Product')}</th><th className={thStart}>{tx('Price list')}</th><th className={thStart}>{tx('Unit')}</th><th className={thStart}>{tx('Before')}</th><th className={thStart}>{tx('After')}</th></tr></thead>
+          <tbody>{(data ?? []).map((h) => (
+            <tr key={h.id} className="border-t align-top"><td className={`${th} whitespace-nowrap`}>{dateTime(h.changedAt)}</td><td className={th}>{h.userName ?? <span className="text-muted-foreground">{tx('Unknown')}</span>}</td>
+              <td className={th}>{h.productName ?? tx('All products')}{h.variantName && <span className="block text-xs text-muted-foreground">{h.variantName}</span>}</td>
+              <td className={th}>{priceChangePlace(h)}</td><td className={th}>{h.uomCode ?? '—'}</td>
+              <td className={`${th} text-muted-foreground`}>{priceTermsText(h.oldValue, h.currency)}</td><td className={th}>{priceTermsText(h.newValue, h.currency)}</td></tr>))}
+            {data?.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">{tx('No price was changed yet.')}</td></tr>}</tbody></table>
+      </div>
     </div>
   );
 }

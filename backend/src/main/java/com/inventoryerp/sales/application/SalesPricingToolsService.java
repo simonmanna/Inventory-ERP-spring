@@ -179,16 +179,31 @@ public class SalesPricingToolsService {
                  WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId);
     }
 
+    /**
+     * The changes of selling prices, newest first: of the product, a variant, a pack ({@code system} product, variant, pack,
+     * variant_pack) and of the rules of a pricelist. {@code oldValue} and {@code newValue} hold {@code price}, or the terms of
+     * the rule; the person is null when nobody is known.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> history(Map<String, String> q) {
         List<Object> params = new ArrayList<>(List.of(org()));
-        String where = " WHERE h.\"organizationId\" = ?";
-        if (!blank(q.get("productId"))) {
-            where += " AND h.\"productId\" = ?";
-            params.add(q.get("productId"));
+        String where = "";
+        for (String filter : List.of("productId", "variantId", "listId")) {
+            if (!blank(q.get(filter))) {
+                where += " AND h.\"" + filter + "\" = ?";
+                params.add(q.get(filter));
+            }
         }
-        return db.rows("SELECT h.id, h.system, h.action, h.\"listId\", h.\"productId\", p.name AS \"productName\", h.\"oldValue\", h.\"newValue\","
-                + " h.\"changedAt\" FROM \"SalesPriceHistory\" h LEFT JOIN \"Product\" p ON p.id = h.\"productId\"" + where
-                + " ORDER BY h.\"changedAt\" DESC, h.id DESC LIMIT 300", params);
+        return db.rows("""
+                SELECT h.id, h.system, h.action, h."listId", l.name AS "listName", h."productId", p.name AS "productName", h."variantId",
+                       v.name AS "variantName", h."uomId", u.code AS "uomCode", h.currency, h."oldValue", h."newValue", h."changedAt",
+                       h."userId", COALESCE(NULLIF(trim(concat_ws(' ', w."firstName", w."lastName")), ''), w.email) AS "userName"
+                  FROM "SalesPriceHistory" h
+                  LEFT JOIN "Pricelist" l ON l.id = h."listId" AND l."organizationId" = h."organizationId"
+                  LEFT JOIN "Product" p ON p.id = h."productId" AND p."organizationId" = h."organizationId"
+                  LEFT JOIN "ProductVariant" v ON v.id = h."variantId" AND v."organizationId" = h."organizationId"
+                  LEFT JOIN "UnitOfMeasure" u ON u.id = h."uomId"
+                  LEFT JOIN "User" w ON w.id = h."userId" AND w."organizationId" = h."organizationId"
+                 WHERE h."organizationId" = ?""" + where + " ORDER BY h.\"changedAt\" DESC, h.id DESC LIMIT 300", params);
     }
 }
