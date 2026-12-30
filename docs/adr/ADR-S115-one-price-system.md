@@ -175,6 +175,13 @@ old ones. After the first new sale this loses sales, so it is decided the same e
 - Comparison on a copy, old against new program: 1, pack − 1, pack, pack + 1, two packs, by the piece and by the pack, with and without the wholesale list. Differences are
   allowed only for loose pieces beyond a full pack and for standing discounts.
 
+## Price history
+
+The database writes it, so a page, an import, the sync and a job are all in it: the price of the product, of a variant, of a pack, of a variant's pack, and
+the rules of a pricelist, each with unit, currency, before and after. The person comes from the setting `app.user_id` of the connection, which is set with
+the company; without one the change says "unknown". Nothing is written when the price stays the same; for a rule also its customer, dates and place count, its
+note does not. Units of a product are changed in place on a save (before, all were deleted and written again); a unit that goes takes its variant prices with it.
+
 ## Steps
 
 | Step | What |
@@ -182,7 +189,7 @@ old ones. After the first new sale this loses sales, so it is decided the same e
 | 1 | Two faults of the product pages (web), no part of these rules |
 | 2 | The engine with the pack rule and the unit order, tills with and without a connection, the switch (Pricing Tools → Precedence). **V887_12**, additions only; off in every company, so no price changes |
 | 3 | The two old systems go, the default lists lose their copied rules and those companies get the switch: the migration above (**V887_13**). Until then the switch alone changes nothing where such rules still stand |
-| 4 | Price history: person, unit, variant and sales price, whatever changed them |
+| 4 | Price history: person, unit, variant and sales price, whatever changed them (**V887_14**) |
 | 5 | The page: units as rows, price levels as columns, saved together. The pack price of a variant is entered there; "1 × 12 + 1" is shown |
 
 ## Alternatives rejected

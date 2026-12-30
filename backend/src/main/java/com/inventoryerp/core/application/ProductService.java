@@ -799,10 +799,25 @@ public class ProductService extends BaseCrudService<Product> {
                 throw ApiException.badRequest("Conversion for unit " + uom.getCode() + " must be greater than 0");
             }
         }
-        em.createQuery("delete from ProductUom u where u.productId = :pid and u.organizationId = :org")
-                .setParameter("pid", product.getId()).setParameter("org", orgId).executeUpdate();
+        // Changed in place: deleting and writing them again would put every pack price into the price history on each save.
+        Map<String, ProductUom> old = new LinkedHashMap<>();
+        em.createQuery("select u from ProductUom u where u.productId = :pid and u.organizationId = :org", ProductUom.class)
+                .setParameter("pid", product.getId()).setParameter("org", orgId).getResultList()
+                .forEach(u -> old.put(u.getUomId(), u));
         for (Unit u : units) {
-            em.persist(newUnit(orgId, product.getId(), u));
+            ProductUom row = old.remove(u.uomId());
+            if (row == null) {
+                em.persist(newUnit(orgId, product.getId(), u));
+            } else {
+                apply(row, u);
+            }
+        }
+        for (ProductUom gone : old.values()) {
+            em.createNativeQuery("DELETE FROM \"ProductVariantUomPrice\" x USING \"ProductVariant\" v WHERE v.id ="
+                            + " x.\"variantId\" AND v.\"productId\" = :pid AND x.\"organizationId\" = :org AND x.\"uomId\" = :uom")
+                    .setParameter("pid", product.getId()).setParameter("org", orgId).setParameter("uom", gone.getUomId())
+                    .executeUpdate();
+            em.remove(gone);
         }
         em.flush();
     }
@@ -812,13 +827,17 @@ public class ProductService extends BaseCrudService<Product> {
         row.setOrganizationId(orgId);
         row.setProductId(productId);
         row.setUomId(u.uomId());
+        apply(row, u);
+        return row;
+    }
+
+    private static void apply(ProductUom row, Unit u) {
         row.setFactor(u.factor());
         row.setIsPurchase(u.isPurchase() == null || u.isPurchase());
         row.setIsSales(u.isSales() == null || u.isSales());
         row.setSalePrice(u.salePrice());
         row.setPurchasePrice(u.purchasePrice());
         row.setIsActive(u.isActive() == null || u.isActive());
-        return row;
     }
 
     /** Replace a product's packaging rows with the supplied set (delete-all + create). */

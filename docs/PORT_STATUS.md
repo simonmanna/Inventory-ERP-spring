@@ -2873,7 +2873,7 @@ and AXEN Site Measure do not change.
 - [x] `packPricing` on `GET|PUT /api/v1/sales/pricing/policy`; the switch under Pricing Tools → Precedence
 - [x] Pack rule on normal prices and pricelists for documents, tills with and without price lists, tills and field sales without a connection
 - [x] The price of the unit being sold before one per stock unit
-- [ ] Steps 4 and 5 of the ADR: price history, the price table on the product page
+- [ ] Step 5 of the ADR: the price table on the product page
 - Tests: `PackPricingIT`, `SyncOfflineTillIT`; web `offline-quote` (the same examples, `till-prices.json`)
 
 ## One price system, step 3: the two old systems go (ADR-S115, V887_13; 2026-12-30; no Nest counterpart)
@@ -2885,3 +2885,10 @@ and AXEN Site Measure do not change.
 - [x] The same rule twice on a list: 409
 - [x] Sales orders and quotations can be saved with full packs (`priceSource` `pack_price`)
 - Tests: `OnePriceSystemMigrationIT`, `PriceListIT`, `CentralPricingIT`, `SalesPricingIT`, `SalesPricingToolsIT`, `PackPricingIT`, `CrmSuiteIT`
+
+## One price system, step 4: price history (ADR-S115, V887_14; 2026-12-30; no Nest counterpart)
+
+- [x] `GET /api/v1/sales/pricing/history` (`productId`, `variantId`, `listId`): also the prices of products, variants and packs; adds person, unit,
+  variant, currency and list name
+- [x] Pricing Tools → History in words, with a choice of the product
+- Tests: `PriceHistoryIT`; web `price-history`

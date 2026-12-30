@@ -130,7 +130,8 @@ class SalesPricingToolsIT extends ApiTestSupport {
         assertThat(grid).hasSize(1);
         assertThat(grid.get(0).get("listId").asString()).isEqualTo(sp);
         JsonNode history = ok(200, "GET", "/sales/pricing/history?productId=" + p, null);
-        assertThat(history).hasSize(1);
+        assertThat(history).as("the price of the new product, then the rule").hasSize(2);
+        assertThat(history.get(0).get("listId").asString()).isEqualTo(sp);
     }
 
     @Test
