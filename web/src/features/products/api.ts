@@ -159,6 +159,19 @@ export function useProducts(params: ListParams, enabled = true) {
   });
 }
 
+/**
+ * One product, for the page that edits it. Always read again when the page opens: what it shows is what is saved back.
+ * Unlike the list it also answers for an inactive product.
+ */
+export function useProduct(id: string | undefined) {
+  return useQuery({
+    queryKey: ['products', id],
+    queryFn: async () => (await api.get<Product>(`/products/${encodeURIComponent(id!)}`)).data,
+    enabled: !!id,
+    staleTime: 0,
+  });
+}
+
 export function useCreateProduct() {
   const qc = useQueryClient();
   return useMutation({
