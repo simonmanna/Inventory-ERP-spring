@@ -66,6 +66,11 @@ public final class OfflineReplay {
         return s == null ? null : s.stated().get(name);
     }
 
+    /** True while running a sale in the shift {@code cashSessionId} that a supervisor chose for it. */
+    public static boolean supervisedShift(Object cashSessionId) {
+        return cashSessionId != null && cashSessionId.equals(stated(SUPERVISED_SHIFT));
+    }
+
     /** Run {@code body} as the replay of an offline sale. */
     public static <T> T run(Supplier<T> body) {
         return run(Set.of(), Map.of(), body);

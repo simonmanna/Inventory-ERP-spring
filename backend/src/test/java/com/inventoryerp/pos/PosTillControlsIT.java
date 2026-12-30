@@ -198,7 +198,8 @@ class PosTillControlsIT extends PosTillCurrencyFixtures {
     }
 
     Res save(Till t, String order, int quantity, String pin) {
-        Map<String, Object> body = new LinkedHashMap<>(Map.of("lines", lines(t, quantity)));
+        Map<String, Object> body = new LinkedHashMap<>(Map.of("lines", lines(t, quantity), "expectedVersion",
+                okAs(t.b(), 200, "GET", "/pos/orders/" + order, null).get("version").asInt()));
         if (pin != null) {
             body.put("removalApprovedById", t.b().ownerId());
             body.put("removalPin", pin);

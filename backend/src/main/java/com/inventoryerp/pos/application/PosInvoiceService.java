@@ -769,9 +769,11 @@ public class PosInvoiceService {
         Instant occurredAt = OccurredAt.resolveRecorded((String) dto.get("occurredAt"), "pos.invoice");
 
         Map<String, Object> invoice = tx.execute(st -> {
-            String cashSessionId = order.get("cashSessionId") != null ? (String) order.get("cashSessionId")
+            // A supervisor chose the shift this late sale goes into: the one its order was saved in is closed.
+            boolean chosen = com.inventoryerp.kernel.common.OfflineReplay.supervisedShift(dto.get("cashSessionId"));
+            String cashSessionId = order.get("cashSessionId") != null && !chosen ? (String) order.get("cashSessionId")
                     : (String) dto.get("cashSessionId");
-            if (order.get("cashSessionId") != null && dto.get("cashSessionId") != null
+            if (!chosen && order.get("cashSessionId") != null && dto.get("cashSessionId") != null
                     && !order.get("cashSessionId").equals(dto.get("cashSessionId"))) {
                 throw ApiException.badRequest("Order belongs to another register session");
             }
@@ -804,7 +806,7 @@ public class PosInvoiceService {
             approvals.claim(orderId, discountInput);
             // with the bill, so that an order whose bill is refused does not count as approved
             stampPriceOverride(orderId, discountInput.get(PricingPolicy.PRICE_OVERRIDE_BY));
-            if (order.get("cashSessionId") == null && cashSessionId != null) {
+            if ((order.get("cashSessionId") == null || chosen) && cashSessionId != null) {
                 db.update(Order.class, Obj.of("cashSessionId", cashSessionId), "id = ?", orderId);
             }
             List<DocumentBuilderService.LineInput> inputs = PosLines.lineInputs(lineInputs);
@@ -1496,7 +1498,8 @@ public class PosInvoiceService {
                 flagClosedPeriod("pos.payment", invoice, occurredAt, paidAt);
             }
             String paymentDate = JsonConfig.toJsIso(paidAt);
-            boolean shared = sharedDrawer();
+            boolean shared = sharedDrawer()
+                    || com.inventoryerp.kernel.common.OfflineReplay.supervisedShift(dto.get("cashSessionId"));
             String lastPaymentId = null;
             List<String> paymentIds = new ArrayList<>();
             boolean tillSides = plan != null && plan.foreign();

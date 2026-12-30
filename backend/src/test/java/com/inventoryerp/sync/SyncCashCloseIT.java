@@ -77,10 +77,19 @@ class SyncCashCloseIT extends ApiTestSupport {
     }
 
     Res close(String sessionId, String overrideReason, String bearer) {
+        return close(sessionId, overrideReason, bearer, true);
+    }
+
+    /** {@code manager}: the close carries a manager's name and PIN, who holds {@code pos:override}. */
+    Res close(String sessionId, String overrideReason, String bearer, boolean manager) {
         Map<String, Object> body = new LinkedHashMap<>(withUncountedTenders(Map.of("sessionId", sessionId,
                 "closingCounted", 0, "pendingSyncCount", 3)));
         if (overrideReason != null) {
             body.put("syncOverrideReason", overrideReason);
+        }
+        if (!manager) {
+            body.remove("approvedById");
+            body.remove("managerPin");
         }
         releaseHeldOrders();
         return call("POST", "/cash-sessions/close", body, Map.of("Authorization", "Bearer " + (bearer == null
@@ -140,7 +149,7 @@ class SyncCashCloseIT extends ApiTestSupport {
         String session = openShift(cashier);
         String dl = deadLetter("sale.refund", "open", Map.of("cashSessionId", session));
 
-        Res noPermission = close(session, "I checked it", cashierToken);
+        Res noPermission = close(session, "I checked it", cashierToken, false);
         assertThat(noPermission.status()).as(noPermission.raw().body()).isEqualTo(403);
         assertThat(status(session)).isEqualTo("open");
 

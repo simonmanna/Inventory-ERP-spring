@@ -51,10 +51,19 @@ class PosCloseUnsyncedIT extends ApiTestSupport {
     }
 
     Res close(String sessionId, Object pending, String reason, String token) {
+        return close(sessionId, pending, reason, token, true);
+    }
+
+    /** {@code manager}: the close carries a manager's name and PIN, who holds {@code pos:override}. */
+    Res close(String sessionId, Object pending, String reason, String token, boolean manager) {
         Map<String, Object> body = new LinkedHashMap<>(withUncountedTenders(Map.of("sessionId", sessionId,
                 "closingCounted", 0, "pendingSyncCount", pending)));
         if (reason != null) {
             body.put("syncOverrideReason", reason);
+        }
+        if (!manager) {
+            body.remove("approvedById");
+            body.remove("managerPin");
         }
         return keyed("POST", "/cash-sessions/close", body, token);
     }
@@ -85,9 +94,15 @@ class PosCloseUnsyncedIT extends ApiTestSupport {
     void supervisorOverride() {
         String cashierToken = tokenHolding("cash_session:open", "cash_session:close", "pos:read", "pos:checkout");
         String cashierSession = openShift(cashierToken);
-        Res noPermission = close(cashierSession, 1, "The network is down", cashierToken);
+        Res noPermission = close(cashierSession, 1, "The network is down", cashierToken, false);
         assertThat(noPermission.status()).as(noPermission.raw().body()).isEqualTo(403);
         assertThat(status(cashierSession)).isEqualTo("open");
+        // With a manager's name and PIN the same cashier may close it, and the record names that manager.
+        Res signed = close(cashierSession, 1, "The network is down", cashierToken);
+        assertThat(signed.status()).as(signed.raw().body()).isEqualTo(200);
+        assertThat(jdbc.sql("SELECT \"newValues\"->>'approvedById' FROM \"AuditLog\" WHERE \"entityId\" = ? AND"
+                + " \"newValues\"::text LIKE '%sync_pending_override%'").param(cashierSession).query(String.class)
+                .single()).isEqualTo(withUncountedTenders(Map.of()).get("approvedById"));
 
         String session = openShift(adminToken);
         Res blank = close(session, 1, "   ", adminToken);

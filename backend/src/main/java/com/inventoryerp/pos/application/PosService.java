@@ -1119,8 +1119,7 @@ public class PosService {
                 throw ApiException.badRequest("This register is no longer active. Close its session and select another register.");
             }
             if (userId == null || !userId.equals(session.get("userId"))) {
-                if (!settings.sharedDrawer() && !id.equals(com.inventoryerp.kernel.common.OfflineReplay.stated(
-                        com.inventoryerp.kernel.common.OfflineReplay.SUPERVISED_SHIFT))) {
+                if (!settings.sharedDrawer() && !com.inventoryerp.kernel.common.OfflineReplay.supervisedShift(id)) {
                     throw ApiException.badRequest("This register is open under another cashier. Complete a shift handover"
                             + " before selling on it, or enable the shared-drawer setting.");
                 }
