@@ -73,7 +73,7 @@ class PackPricingIT extends ApiTestSupport {
         return id;
     }
 
-    String customer(Integer discount) {
+    String customer(int discount) {
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Partner\" (id, \"organizationId\", code, name, \"isCustomer\","
                 + " \"discountPercentOverride\", \"updatedAt\") VALUES (?, ?, ?, ?, true, ?, now())")
@@ -101,7 +101,7 @@ class PackPricingIT extends ApiTestSupport {
     @Test
     @DisplayName("the same goods cost the same, however they were entered")
     void byThePieces() {
-        for (String partner : new String[] {null, customer(null)}) {
+        for (String partner : new String[] {null, customer(0)}) {
             assertThat(total(priced(partner, cola, "24", bottle))).isEqualByComparingTo("15.60");
             assertThat(total(priced(partner, cola, "2", carton))).as("two cartons are a crate").isEqualByComparingTo("15.60");
             assertThat(total(priced(partner, cola, "1", crate))).isEqualByComparingTo("15.60");
@@ -152,7 +152,7 @@ class PackPricingIT extends ApiTestSupport {
     @Test
     @DisplayName("invoices and orders of the back office have the pack price, not their own catalogue price")
     void documents() {
-        String c = customer(null);
+        String c = customer(0);
         JsonNode inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", LocalDate.now().toString(),
                 "lines", List.of(Map.of("productId", cola, "quantity", 13))));
         assertThat(new BigDecimal(inv.get("lines").get(0).get("unitPrice").asString()))
@@ -167,7 +167,7 @@ class PackPricingIT extends ApiTestSupport {
     @Test
     @DisplayName("on a list, the price of the unit being sold goes before one per stock unit, whichever was entered first")
     void unitBeforeStockUnit() {
-        String c = customer(null);
+        String c = customer(0);
         String list = ok(201, "POST", "/sales/pricelists", Map.of("code", "PKL-" + sfx(), "name", "Trade " + sfx()))
                 .get("id").asString();
         ok(201, "POST", "/sales/pricelists/" + list + "/items", Map.of("scope", "product", "productId", cola, "compute",
