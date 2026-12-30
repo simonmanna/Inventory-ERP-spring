@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Phase S2 of ADR-S011: pricelists and rules, the resolution tiers of the pricing engine (customer rule → CRM rule →
+ * Phase S2 of ADR-S011: pricelists and rules, the resolution tiers of the pricing engine (customer rule →
  * customer pricelist → category pricelist → default → standing discount → list), quantity breaks and delivery
- * zones, margin floors, commercial approval of quotations and sales orders, and the CRM resolve facade.
+ * zones, margin floors, and commercial approval of quotations and sales orders.
  */
 class SalesPricingIT extends ApiTestSupport {
 
@@ -186,15 +186,20 @@ class SalesPricingIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("CRM price rules stay a tier; /crm/pricing/resolve answers from the sales engine")
-    void crmFacade() {
-        JsonNode rule = ok(201, "POST", "/crm/pricing/rules", Map.of("name", "Legacy " + sfx, "partnerId", other,
-                "productId", sand, "kind", "fixed_price", "value", 18000));
-        JsonNode r = ok(200, "POST", "/crm/pricing/resolve", Map.of("partnerId", other, "lines", List.of(Map.of(
-                "productId", sand, "quantity", 1)))).get("lines").get(0);
-        assertThat(r.get("source").asString()).isEqualTo("rule");
-        assertThat(r.get("netPrice").asDouble()).isEqualTo(18000);
-        assertThat(r.get("ruleId").asString()).isEqualTo(rule.get("id").asString());
-        ok(200, "DELETE", "/crm/pricing/rules/" + rule.get("id").asString(), null);
+    @DisplayName("ADR-S115: the same rule cannot be entered twice, neither new nor by changing another one")
+    void sameRuleOnce() {
+        String id = pricelist("ONCE", "wholesale").get("id").asString();
+        Map<String, Object> rule = Map.of("scope", "product", "productId", sand, "compute", "fixed", "value", 18000);
+        item(id, rule);
+        assertThat(as("POST", "/sales/pricelists/" + id + "/items", rule).status()).isEqualTo(409);
+        assertThat(as("POST", "/sales/pricelists/" + id + "/items", Map.of("scope", "product", "productId", sand, "compute",
+                "discount", "value", 5)).status()).as("another way to say the price of the same thing").isEqualTo(409);
+        String bulk = ok(201, "POST", "/sales/pricelists/" + id + "/items", Map.of("scope", "product", "productId", sand,
+                "compute", "fixed", "value", 17000, "minQuantity", 50, "validFrom", "2026-01-01")).get("id").asString();
+        ok(200, "PUT", "/sales/pricelists/" + id + "/items/" + bulk, Map.of("value", 16500));
+        Map<String, Object> asTheFirst = new java.util.HashMap<>(Map.of("minQuantity", 0));
+        asTheFirst.put("validFrom", null);
+        assertThat(as("PUT", "/sales/pricelists/" + id + "/items/" + bulk, asTheFirst).status()).isEqualTo(409);
+        item(pricelist("TWICE", "wholesale").get("id").asString(), rule);
     }
 }

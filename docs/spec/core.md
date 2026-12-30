@@ -156,12 +156,16 @@ Status: built, not compiled or run. `GET|PUT /user-data-scopes/:userId` (`user:r
 `UserDataScope` (V62). `BranchScopeService.scope()` returns the grant; `assertBranch`, `documentBranch` and
 `assertUnrestricted` are the helpers. Inventory uses it through `LocationScope`. Test: `UserDataScopeIT`.
 
-## Price lists (SALES-3)
+## Price of a line
 
-Status: built, not compiled or run. `/price-lists` CRUD and `POST /price-lists/resolve` (`price_list:read|manage`),
-tables `PriceList`, `PriceListItem`, `PriceListAssignment` (V63). `PriceListService.resolve` is called by
-`InvoiceService`, `OrdersService`, `FleetDeliveryOrderService` and `CrmPricingService` for lines with no price; POS never
-calls it. Screen: `/price-lists`. Test: `PriceListIT`.
+`POST /price-lists/resolve` (`price_list:read`) answers the price of one line for the forms of invoices and orders.
+`PriceListService.resolve` is called by `InvoiceService`, `OrdersService`, `FleetDeliveryOrderService` and the tills for lines with no
+price; it asks the sales pricing engine. Price lists are kept under `/sales/pricelists` (`docs/spec/sales.md`). The named price lists of
+SALES-3 (`/price-lists` CRUD, V63) are gone since [ADR-S115](../adr/ADR-S115-one-price-system.md). Test: `PriceListIT`.
+
+**Saved with a product** (ADR-S115): `POST|PATCH /products` take `listPrices` (`pricelistId`, `variantId`, `uomId`, `price`, `was`; also needs
+`sales:pricing:manage`) and `variantPrices` (`variantId`, `uomId`, `price`, `was`). `price` null takes the price away; `was` is the one the user saw: 409 when it is
+another by now. Product, units and prices are saved in one transaction or not at all. Port `ProductListPrices`, implemented by `sales`. Test: `ProductPricesIT`.
 
 ## INV-2 product attributes, specifications and grades (built, unverified)
 

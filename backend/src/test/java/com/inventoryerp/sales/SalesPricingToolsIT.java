@@ -44,7 +44,7 @@ class SalesPricingToolsIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("a promotion prices sales documents only inside its dates; a named list without one still wins as before")
+    @DisplayName("a promotion prices sales documents only inside its dates; without one the list price stands")
     void promotionDates() {
         String p = product(100);
         LocalDate today = LocalDate.now();
@@ -59,12 +59,11 @@ class SalesPricingToolsIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("precedence: an agreement beats a promotion, a promotion beats a named list")
+    @DisplayName("precedence: an agreement beats a promotion, a promotion beats the customer's list")
     void precedence() {
         String p = product(100);
         LocalDate today = LocalDate.now();
-        ok(201, "POST", "/price-lists", Map.of("code", "G6L-" + UUID.randomUUID(), "name", "SG6 list " + UUID.randomUUID(), "partnerIds",
-                List.of(customer), "items", List.of(Map.of("productId", p, "unitPrice", 90))));
+        customerPricelist(p, 90, customer);
         assertThat(order(Map.of(), Map.of("productId", p, "quantity", 1)).get("lines").get(0).get("unitPrice").asDouble()).isEqualTo(90);
         promo(p, "fixed_price", 70, today, today.plusDays(1));
         JsonNode promoted = order(Map.of(), Map.of("productId", p, "quantity", 1)).get("lines").get(0);
@@ -120,20 +119,19 @@ class SalesPricingToolsIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("price history records changes from both list systems; the grid shows both")
+    @DisplayName("price history records changes of a rule; the grid shows every quantity break")
     void historyAndGrid() {
         String p = product(100);
-        String list = ok(201, "POST", "/price-lists", Map.of("code", "G6H-" + UUID.randomUUID(), "name", "SG6 hist " + UUID.randomUUID(),
-                "partnerIds", List.of(customer), "items", List.of(Map.of("productId", p, "unitPrice", 90)))).get("id").asString();
-        assertThat(list).isNotBlank();
         String sp = ok(201, "POST", "/sales/pricelists", Map.of("code", "G6S-" + UUID.randomUUID(), "name", "SG6 s " + UUID.randomUUID(), "type",
                 "wholesale")).get("id").asString();
         ok(201, "POST", "/sales/pricelists/" + sp + "/items", Map.of("scope", "product", "productId", p, "compute", "fixed", "value", 85,
                 "minQuantity", 10));
         JsonNode grid = ok(200, "GET", "/sales/pricing/grid?productId=" + p, null);
-        assertThat(grid.toString()).contains("price_list").contains("pricelist");
+        assertThat(grid).hasSize(1);
+        assertThat(grid.get(0).get("listId").asString()).isEqualTo(sp);
         JsonNode history = ok(200, "GET", "/sales/pricing/history?productId=" + p, null);
-        assertThat(history.size()).isGreaterThanOrEqualTo(2);
+        assertThat(history).as("the price of the new product, then the rule").hasSize(2);
+        assertThat(history.get(0).get("listId").asString()).isEqualTo(sp);
     }
 
     @Test

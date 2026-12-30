@@ -356,7 +356,9 @@ export interface PricelistItem {
   partnerId: string | null;
   partnerName?: string | null;
   partnerCategoryId: string | null;
+  /** Unit the price and the minimum quantity are for (null = stock unit). */
   uomId: string | null;
+  uomCode?: string | null;
   minQuantity: number;
   siteZone: string | null;
   branchId: string | null;
@@ -421,6 +423,8 @@ export interface ResolvedPrice {
   cost: number | null;
   marginPercent: number | null;
   description: string;
+  /** ADR-S115: the full packs and single ones the price was put together from; empty for one price for all. */
+  madeOf?: Array<{ quantity: number; uomId: string | null; unitPrice: number }>;
 }
 
 export const pricingApi = {
@@ -435,7 +439,7 @@ export const pricingApi = {
   saveFloor: async ({ id, ...body }: MarginFloor) =>
     (id ? await api.put<MarginFloor>(`/sales/margin-floors/${id}`, body) : await api.post<MarginFloor>('/sales/margin-floors', body)).data,
   deleteFloor: async (id: string) => (await api.delete(`/sales/margin-floors/${id}`)).data,
-  resolve: async (body: { partnerId?: string; branchId?: string; siteId?: string; date?: string; lines: Array<{ productId: string; variantId?: string; quantity: number; uomId?: string }> }) =>
+  resolve: async (body: { partnerId?: string; pricelistId?: string; branchId?: string; siteId?: string; date?: string; lines: Array<{ productId: string; variantId?: string; quantity: number; uomId?: string }> }) =>
     (await api.post<{ lines: ResolvedPrice[] }>('/sales/pricing/resolve', body)).data,
 };
 

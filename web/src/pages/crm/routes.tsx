@@ -12,7 +12,6 @@ const QuotationsPage = lazy(() => import('./QuotationsPage').then((m) => ({ defa
 const QuotationEditorPage = lazy(() => import('./QuotationEditorPage').then((m) => ({ default: m.QuotationEditorPage })));
 const CustomerDetailPage = lazy(() => import('./CustomersPage').then((m) => ({ default: m.CustomerDetailPage })));
 const CustomersPage = lazy(() => import('./CustomersPage').then((m) => ({ default: m.CustomersPage })));
-const PriceRulesPage = lazy(() => import('./PriceRulesPage').then((m) => ({ default: m.PriceRulesPage })));
 const CrmReportsPage = lazy(() => import('./CrmReportsPage').then((m) => ({ default: m.CrmReportsPage })));
 const CrmSettingsPage = lazy(() => import('./CrmSettingsPage').then((m) => ({ default: m.CrmSettingsPage })));
 const SalesTeamsPage = lazy(() => import('./SalesTeamsPage').then((m) => ({ default: m.SalesTeamsPage })));
@@ -55,7 +54,6 @@ export const crmRoutes = (
     <Route path="/crm/customers/:id" element={<RequirePermission permission={P.dealRead}><CustomerDetailPage /></RequirePermission>} />
     <Route path="/crm/cases" element={<RequirePermission permission={P.caseRead}><CasesPage /></RequirePermission>} />
     <Route path="/crm/cases/:id" element={<RequirePermission permission={P.caseRead}><CaseDetailPage /></RequirePermission>} />
-    <Route path="/crm/pricing" element={<RequirePermission permission={P.pricingRead}><PriceRulesPage /></RequirePermission>} />
     <Route path="/crm/reports" element={<RequirePermission permission={P.reportRead}><CrmReportsPage /></RequirePermission>} />
     <Route path="/crm/sales-teams" element={<RequirePermission permission={P.configure}><SalesTeamsPage /></RequirePermission>} />
     <Route path="/crm/settings" element={<RequirePermission permission={P.configure}><CrmSettingsPage /></RequirePermission>} />

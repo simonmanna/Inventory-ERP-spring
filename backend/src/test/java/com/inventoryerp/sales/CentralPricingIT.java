@@ -42,16 +42,15 @@ class CentralPricingIT extends ApiTestSupport {
         return id;
     }
 
-    String namedList(String customer, int price) {
-        return ok(201, "POST", "/price-lists", Map.of("code", "CPL-" + sfx(), "name", "Contract " + sfx(), "partnerIds",
-                List.of(customer), "items", List.of(Map.of("productId", product, "unitPrice", price)))).get("id")
-                .asString();
+    String customerList(String customer, int price) {
+        return customerPricelist(product, price, customer);
     }
 
-    void crmRule(String customer, int price) {
-        jdbc.sql("INSERT INTO \"CrmPriceRule\" (id, \"organizationId\", name, \"partnerId\", \"productId\", kind, value,"
-                + " \"minQuantity\") VALUES (?, ?, ?, ?, ?, 'fixed_price', ?, 0)").params(UUID.randomUUID().toString(),
-                demoOrg, "Rule " + sfx(), customer, product, price).update();
+    /** A price agreed with this customer, on a list that is not theirs. */
+    void customerRule(String customer, int price) {
+        String list = customerPricelist(product, 99);
+        ok(201, "POST", "/sales/pricelists/" + list + "/items", Map.of("scope", "product", "productId", product, "compute",
+                "fixed", "value", price, "partnerId", customer));
     }
 
     JsonNode engine(String customer) {
@@ -78,15 +77,15 @@ class CentralPricingIT extends ApiTestSupport {
     @DisplayName("every channel gets the same price from the same tiers")
     void oneEngine() {
         String c = customer();
-        namedList(c, 70);
+        customerList(c, 70);
         JsonNode sales = engine(c);
-        assertThat(sales.get("source").asString()).isEqualTo("price_list");
+        assertThat(sales.get("source").asString()).isEqualTo("pricelist");
         assertThat(new BigDecimal(sales.get("unitPrice").asString())).isEqualByComparingTo("70");
         assertThat(invoicePrice(c)).isEqualByComparingTo("70");
         assertThat(orderPrice(c)).isEqualByComparingTo("70");
 
-        // A CRM customer rule outranks named lists in the default precedence — in every channel.
-        crmRule(c, 60);
+        // A rule for the customer goes before the customer's list in the default order, in every channel.
+        customerRule(c, 60);
         assertThat(new BigDecimal(engine(c).get("unitPrice").asString())).isEqualByComparingTo("60");
         assertThat(invoicePrice(c)).isEqualByComparingTo("60");
         assertThat(orderPrice(c)).isEqualByComparingTo("60");
@@ -96,18 +95,20 @@ class CentralPricingIT extends ApiTestSupport {
     @DisplayName("precedence is configurable and deterministic")
     void precedence() {
         String c = customer();
-        namedList(c, 70);
-        crmRule(c, 60);
+        customerList(c, 70);
+        customerRule(c, 60);
         JsonNode policy = ok(200, "GET", "/sales/pricing/policy", null);
         assertThat(policy.get("precedence").get(0).asString()).isEqualTo("agreement");
-        ok(200, "PUT", "/sales/pricing/policy", Map.of("precedence", List.of("agreement", "price_list", "crm_rule",
-                "customer_rule", "customer_pricelist", "category_pricelist", "branch_default", "org_default",
+        ok(200, "PUT", "/sales/pricing/policy", Map.of("precedence", List.of("agreement", "customer_pricelist",
+                "customer_rule", "category_pricelist", "branch_default", "org_default",
                 "standing_discount")));
         assertThat(new BigDecimal(engine(c).get("unitPrice").asString())).isEqualByComparingTo("70");
         assertThat(engine(c).toString()).isEqualTo(engine(c).toString());
-        assertThat(as("PUT", "/sales/pricing/policy", Map.of("precedence", List.of("crm_rule", "crm_rule"))).status())
-                .isEqualTo(400);
+        assertThat(as("PUT", "/sales/pricing/policy", Map.of("precedence", List.of("customer_rule", "customer_rule")))
+                .status()).isEqualTo(400);
         assertThat(as("PUT", "/sales/pricing/policy", Map.of("precedence", List.of("magic"))).status()).isEqualTo(400);
+        assertThat(as("PUT", "/sales/pricing/policy", Map.of("precedence", List.of("crm_rule"))).status())
+                .as("gone with ADR-S115").isEqualTo(400);
     }
 
     @Test
@@ -127,7 +128,7 @@ class CentralPricingIT extends ApiTestSupport {
     @DisplayName("posting snapshots the price; later list changes never touch the invoice or its snapshot")
     void immutableSnapshots() {
         String c = customer();
-        String list = namedList(c, 70);
+        String list = customerList(c, 70);
         JsonNode inv = ok(200, "POST", "/invoices", Map.of("partnerId", c, "issueDate", LocalDate.now().toString(),
                 "lines", List.of(Map.of("productId", product, "quantity", 2))));
         String id = inv.get("id").asString();
@@ -136,11 +137,11 @@ class CentralPricingIT extends ApiTestSupport {
                 + " \"PriceSnapshot\" WHERE \"documentType\" = 'invoice' AND \"documentId\" = ?").param(id).query()
                 .singleRow();
         assertThat((BigDecimal) snap.get("unitPrice")).isEqualByComparingTo("70");
-        assertThat((String) snap.get("b")).contains("\"source\": \"price_list\"");
+        assertThat((String) snap.get("b")).contains("\"source\": \"pricelist\"");
         assertThat(snap.get("manualPrice")).isEqualTo(false);
 
-        ok(200, "PUT", "/price-lists/" + list, Map.of("code", "CPL-" + sfx(), "name", "Raised", "partnerIds",
-                List.of(c), "items", List.of(Map.of("productId", product, "unitPrice", 90))));
+        String item = ok(200, "GET", "/sales/pricelists/" + list, null).get("items").get(0).get("id").asString();
+        ok(200, "PUT", "/sales/pricelists/" + list + "/items/" + item, Map.of("value", 90));
         JsonNode again = ok(200, "GET", "/invoices/" + id, null);
         assertThat(new BigDecimal(again.get("lines").get(0).get("unitPrice").asString())).isEqualByComparingTo("70");
         assertThat(jdbc.sql("SELECT \"unitPrice\" FROM \"PriceSnapshot\" WHERE \"documentId\" = ?").param(id)

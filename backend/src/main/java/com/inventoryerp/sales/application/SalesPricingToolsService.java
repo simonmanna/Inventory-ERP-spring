@@ -1,6 +1,5 @@
 package com.inventoryerp.sales.application;
 
-import static com.inventoryerp.sales.application.SalesDb.NOW;
 import static com.inventoryerp.sales.application.SalesDb.blank;
 import static com.inventoryerp.sales.application.SalesDb.dec;
 import static com.inventoryerp.sales.application.SalesDb.org;
@@ -20,7 +19,7 @@ import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Promotions, price limits, the combined tier grid of both list systems, and price history (SG-6). */
+/** Promotions, price limits, the grid of quantity breaks, and price history (SG-6). */
 @Service
 public class SalesPricingToolsService {
 
@@ -167,48 +166,44 @@ public class SalesPricingToolsService {
         return null;
     }
 
-    /** Every quantity break for a product across both list systems, for the tier grid. */
+    /** Every quantity break for a product on any pricelist, for the tier grid. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> grid(String productId) {
         if (blank(productId)) {
             throw ApiException.badRequest("productId should not be empty");
         }
-        List<Map<String, Object>> out = new ArrayList<>(db.rows("""
+        return db.rows("""
                 SELECT 'pricelist' AS system, l.id AS "listId", l.name AS "listName", l."isActive", i.id AS "itemId", i."minQuantity", i.compute,
                        i.value, u.code AS "uomCode", i."validFrom", i."validTo"
                   FROM "PricelistItem" i JOIN "Pricelist" l ON l.id = i."pricelistId" LEFT JOIN "UnitOfMeasure" u ON u.id = i."uomId"
-                 WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId));
-        out.addAll(db.rows("""
-                SELECT 'price_list' AS system, l.id AS "listId", l.name AS "listName", l."isActive", i.id AS "itemId", i."minQuantity",
-                       CASE WHEN i."unitPrice" IS NOT NULL THEN 'fixed' ELSE 'discount' END AS compute,
-                       COALESCE(i."unitPrice", i."discountPercent") AS value, u.code AS "uomCode", l."validFrom", l."validTo"
-                  FROM "PriceListItem" i JOIN "PriceList" l ON l.id = i."priceListId" LEFT JOIN "UnitOfMeasure" u ON u.id = i."uomId"
-                 WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId));
-        return out;
+                 WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId);
     }
 
-    /** Both list systems side by side, with what depends on each. */
-    @Transactional(readOnly = true)
-    public Map<String, Object> lists() {
-        List<Map<String, Object>> lists = new ArrayList<>(db.rows("SELECT 'pricelist' AS system, l.id, l.code, l.name, l.\"isActive\","
-                + " (SELECT count(*) FROM \"PricelistItem\" i WHERE i.\"pricelistId\" = l.id) AS items FROM \"Pricelist\" l WHERE"
-                + " l.\"organizationId\" = ? AND l.\"deletedAt\" IS NULL ORDER BY l.name", org()));
-        lists.addAll(db.rows("SELECT 'price_list' AS system, l.id, l.code, l.name, l.\"isActive\", (SELECT count(*) FROM \"PriceListItem\" i"
-                + " WHERE i.\"priceListId\" = l.id) AS items FROM \"PriceList\" l WHERE l.\"organizationId\" = ? AND l.\"deletedAt\" IS NULL"
-                + " ORDER BY l.name", org()));
-        return Obj.of("lists", lists);
-    }
-
+    /**
+     * The changes of selling prices, newest first: of the product, a variant, a pack ({@code system} product, variant, pack,
+     * variant_pack) and of the rules of a pricelist. {@code oldValue} and {@code newValue} hold {@code price}, or the terms of
+     * the rule; the person is null when nobody is known.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> history(Map<String, String> q) {
         List<Object> params = new ArrayList<>(List.of(org()));
-        String where = " WHERE h.\"organizationId\" = ?";
-        if (!blank(q.get("productId"))) {
-            where += " AND h.\"productId\" = ?";
-            params.add(q.get("productId"));
+        String where = "";
+        for (String filter : List.of("productId", "variantId", "listId")) {
+            if (!blank(q.get(filter))) {
+                where += " AND h.\"" + filter + "\" = ?";
+                params.add(q.get(filter));
+            }
         }
-        return db.rows("SELECT h.id, h.system, h.action, h.\"listId\", h.\"productId\", p.name AS \"productName\", h.\"oldValue\", h.\"newValue\","
-                + " h.\"changedAt\" FROM \"SalesPriceHistory\" h LEFT JOIN \"Product\" p ON p.id = h.\"productId\"" + where
-                + " ORDER BY h.\"changedAt\" DESC, h.id DESC LIMIT 300", params);
+        return db.rows("""
+                SELECT h.id, h.system, h.action, h."listId", l.name AS "listName", h."productId", p.name AS "productName", h."variantId",
+                       v.name AS "variantName", h."uomId", u.code AS "uomCode", h.currency, h."oldValue", h."newValue", h."changedAt",
+                       h."userId", COALESCE(NULLIF(trim(concat_ws(' ', w."firstName", w."lastName")), ''), w.email) AS "userName"
+                  FROM "SalesPriceHistory" h
+                  LEFT JOIN "Pricelist" l ON l.id = h."listId" AND l."organizationId" = h."organizationId"
+                  LEFT JOIN "Product" p ON p.id = h."productId" AND p."organizationId" = h."organizationId"
+                  LEFT JOIN "ProductVariant" v ON v.id = h."variantId" AND v."organizationId" = h."organizationId"
+                  LEFT JOIN "UnitOfMeasure" u ON u.id = h."uomId"
+                  LEFT JOIN "User" w ON w.id = h."userId" AND w."organizationId" = h."organizationId"
+                 WHERE h."organizationId" = ?""" + where + " ORDER BY h.\"changedAt\" DESC, h.id DESC LIMIT 300", params);
     }
 }

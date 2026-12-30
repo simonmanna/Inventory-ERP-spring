@@ -1,6 +1,8 @@
 package com.inventoryerp.core.web;
 
+import com.inventoryerp.core.application.ProductListPrices;
 import com.inventoryerp.core.application.ProductService;
+import com.inventoryerp.core.application.ProductVariantService;
 import com.inventoryerp.kernel.common.JsNumbers;
 import com.inventoryerp.kernel.crud.QueryParams;
 import com.inventoryerp.kernel.security.Permissions;
@@ -54,6 +56,21 @@ public class ProductController {
             @DecimalMin(value = "0", message = "must not be less than 0") BigDecimal purchasePrice,
             Boolean isActive) {}
 
+    /** The product's own price on a pricelist (ADR-S115); {@code price} null takes it away, {@code was}: the one the user saw. */
+    public record ListPriceRequest(
+            @NotBlank(message = "should not be empty") String pricelistId,
+            String variantId,
+            String uomId,
+            @DecimalMin(value = "0", message = "must not be less than 0") BigDecimal price,
+            BigDecimal was) {}
+
+    /** The normal price of a variant, for one sales unit or for a pack (ADR-S115). */
+    public record VariantPriceRequest(
+            @NotBlank(message = "should not be empty") String variantId,
+            String uomId,
+            @DecimalMin(value = "0", message = "must not be less than 0") BigDecimal price,
+            BigDecimal was) {}
+
     /** {@code CreateProductDto}. */
     public record CreateProductRequest(
             @NotNull(message = "must be a string") @NotBlank(message = "should not be empty") String code,
@@ -76,6 +93,8 @@ public class ProductController {
             BigDecimal maxSaleQty,
             List<@Valid PackagingRequest> packagings,
             List<@Valid ProductUnitRequest> units,
+            List<@Valid ListPriceRequest> listPrices,
+            List<@Valid VariantPriceRequest> variantPrices,
             String taxId,
             BigDecimal salesPrice,
             BigDecimal costPrice,
@@ -127,6 +146,8 @@ public class ProductController {
             BigDecimal maxSaleQty,
             List<@Valid PackagingRequest> packagings,
             List<@Valid ProductUnitRequest> units,
+            List<@Valid ListPriceRequest> listPrices,
+            List<@Valid VariantPriceRequest> variantPrices,
             String taxId,
             BigDecimal salesPrice,
             BigDecimal costPrice,
@@ -194,13 +215,15 @@ public class ProductController {
     @ResponseStatus(HttpStatus.CREATED)
     @RequirePermissions(Permissions.PRODUCT__CREATE)
     public Map<String, Object> create(@Valid @RequestBody CreateProductRequest dto) {
-        return products.create(dto, packagings(dto.packagings()), units(dto.units()));
+        return products.create(dto, packagings(dto.packagings()), units(dto.units()),
+                prices(dto.listPrices(), dto.variantPrices()));
     }
 
     @PatchMapping("/{id}")
     @RequirePermissions(Permissions.PRODUCT__UPDATE)
     public Map<String, Object> update(@PathVariable String id, @Valid @RequestBody UpdateProductRequest dto) {
-        return products.update(id, dto, packagings(dto.packagings()), units(dto.units()));
+        return products.update(id, dto, packagings(dto.packagings()), units(dto.units()),
+                prices(dto.listPrices(), dto.variantPrices()));
     }
 
     @DeleteMapping("/{id}")
@@ -214,6 +237,13 @@ public class ProductController {
     @RequirePermissions(Permissions.PRODUCT__UPDATE)
     public Map<String, Object> restore(@PathVariable String id) {
         return products.restore(id);
+    }
+
+    private static ProductService.Prices prices(List<ListPriceRequest> lists, List<VariantPriceRequest> variants) {
+        return new ProductService.Prices(lists == null ? null : lists.stream().map(p -> new ProductListPrices.ListPrice(
+                p.pricelistId(), p.variantId(), p.uomId(), p.price(), p.was())).toList(), variants == null ? null
+                : variants.stream().map(p -> new ProductVariantService.VariantPrice(p.variantId(), p.uomId(), p.price(),
+                        p.was())).toList());
     }
 
     private static List<ProductService.Unit> units(List<ProductUnitRequest> rows) {

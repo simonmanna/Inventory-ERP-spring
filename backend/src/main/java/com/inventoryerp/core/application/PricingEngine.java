@@ -17,11 +17,20 @@ public interface PricingEngine {
     /**
      * Price one line, or {@code null} when the product does not exist in this organization.
      *
-     * @return the winning tier ({@code source}): {@code agreement}, {@code customer_rule}, {@code crm_rule},
-     *     {@code customer_pricelist}, {@code category_pricelist}, {@code price_list}, {@code branch_default},
-     *     {@code org_default}, {@code standing_discount} or {@code list}
+     * @return the winning tier ({@code source}): {@code agreement}, {@code customer_rule},
+     *     {@code customer_pricelist}, {@code category_pricelist}, {@code branch_default},
+     *     {@code org_default}, {@code standing_discount}, {@code pack_price} (ADR-S115: the normal price, with full packs)
+     *     or {@code list}
      */
     Quote quote(PriceQuery query);
+
+    /**
+     * ADR-S115: the normal price of a line that holds full packs, and nothing else: no list, no rule, no promotion. For a
+     * till that uses no price lists. Null when the company has not switched packs on, or they change nothing here.
+     */
+    default Quote packPrice(PriceQuery query) {
+        return null;
+    }
 
     /**
      * R-series: as {@link #quote} for a retail till bill, where active promotions also apply (a sales document keeps
@@ -86,8 +95,7 @@ public interface PricingEngine {
     }
 
     /**
-     * {@code unitPrice} is per the requested unit; null (named price lists only) means the catalogue price with
-     * {@code discountPercent}. {@code breakdown}: base price, discount, net, tax and final price.
+     * {@code unitPrice} is per the requested unit, before {@code discountPercent}. {@code breakdown}: base price, discount, net, tax and final price.
      */
     record Quote(String source, BigDecimal unitPrice, BigDecimal discountPercent, String ruleId, String ruleName,
             Map<String, Object> breakdown) {}

@@ -257,8 +257,7 @@
     "send": "invoice:send"
   },
   "priceList": {
-    "read": "price_list:read",
-    "manage": "price_list:manage"
+    "read": "price_list:read"
   },
   "creditControl": {
     "read": "credit_control:read",
@@ -681,8 +680,6 @@
     "quotationWrite": "crm:quotation:write",
     "quotationApprove": "crm:quotation:approve",
     "quotationConvert": "crm:quotation:convert",
-    "pricingRead": "crm:pricing:read",
-    "pricingManage": "crm:pricing:manage",
     "reportRead": "crm:report:read",
     "configure": "crm:configure",
     "caseRead": "crm:case:read",

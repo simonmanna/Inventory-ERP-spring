@@ -247,7 +247,8 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
 - **Web POS (O2):** see ADR-S083 "O2 — Web POS on the protocol".
 - **Read-only cached web app (O3):** client only, no wire change; see ADR-S083 "O3 as built" under S3.
 - **Warehouse ops (O4):** push op types `transfer.dispatch`, `transfer.receive`, `stock.adjust`, `grn.receive`; the
-  push result gains `outcome {state, reason?}` for them. Pull scopes `openPurchaseOrders`, `transfers`, `lots`,
+  push result gains `outcome {state, reason?}` for them. `uomConversions` rows also say `pack` (ADR-S115: full ones have the pack
+  price in this company), and then `salePrice` and `variantPrices {variantId: price}`. Pull scopes `openPurchaseOrders`, `transfers`, `lots`,
   `serials`, `uomConversions` are sent only when named and are limited to the device's branch; `stockLocations` rows
   gain `branchId`. New route `GET /sync/stock-discrepancies` (`inventory:read`). Columns `recordedOffline` /
   `occurredAt` on `StockTransfer`, `StockAdjustment`, `GoodsReceiptNote` (V596). See ADR-S083 "O4 as built".

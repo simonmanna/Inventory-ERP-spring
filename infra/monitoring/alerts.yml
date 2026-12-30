@@ -60,6 +60,13 @@ groups:
 
   - name: inventory-erp-business
     rules:
+      - alert: TillPricingFailed
+        expr: sum(increase(erp_pricing_failures_total{job="inventory-erp-api"}[15m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A till line took the catalogue price because pricing it failed"
+          description: "Price lists, full packs and promotions were not applied to it. Search the API log for 'pricelist price skipped'."
+
       - alert: StockPostingBacklog
         expr: max(erp_stock_posting_jobs_pending{job="inventory-erp-api"}) > 50
         for: 15m

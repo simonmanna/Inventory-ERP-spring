@@ -114,6 +114,7 @@ export function CustomerDetailPage() {
   // merging archives the duplicate Partner: CRM configure + partner delete (server enforces both)
   const canMerge = useAuthStore((s) => s.hasPermission(PERMISSIONS.crm.configure) && s.hasPermission(PERMISSIONS.partner.delete));
   const canSalesOrders = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.orderRead));
+  const canPrices = useAuthStore((s) => s.hasPermission(PERMISSIONS.sales.pricingRead));
   const [dialog, setDialog] = useState<'opp' | 'activity' | 'merge' | null>(null);
   if (isLoading) return <Skeleton className="h-96 w-full" />;
   if (isError) return <ErrorState message={tx('Could not load this customer.')} onRetry={() => refetch()} />;
@@ -164,7 +165,7 @@ export function CustomerDetailPage() {
         <TabsContent value="invoices"><SimpleTable rows={data.invoices.map((d) => ({ key: d.id, link: `/invoices/${d.id}`, cells: [d.documentNumber, date(d.issueDate), statusLabel(d.documentType), statusLabel(d.paymentStatus), money(d.amountResidual) + ' / ' + money(d.totalAmount)] }))} /></TabsContent>
         {canDeposits && <TabsContent value="deposits"><CustomerDepositsList partnerId={p.id} partnerName={p.name} /></TabsContent>}
         <TabsContent value="contacts"><SimpleTable rows={p.contacts.map((c) => ({ key: c.id, cells: [[c.firstName, c.lastName].filter(Boolean).join(' ') + (c.isPrimary ? ' ★' : ''), c.position ?? '', c.email ?? '', c.phone ?? '', ''] }))} /></TabsContent>
-        <TabsContent value="prices"><SimpleTable rows={data.priceRules.map((r) => ({ key: r.id, link: '/crm/pricing', cells: [r.name, r.productName ?? tx('All products'), r.kind === 'fixed_price' ? money(r.value) : `${r.value}% ${tx('off')}`, Number(r.minQuantity) > 0 ? `≥ ${r.minQuantity}` : '', [r.validFrom, r.validTo].filter(Boolean).join(' → ')] }))} /></TabsContent>
+        <TabsContent value="prices"><SimpleTable rows={data.priceRules.map((r) => ({ key: r.id, link: canPrices ? `/sales/pricelists/${r.pricelistId}` : undefined, cells: [r.name, r.productName ?? tx('All products'), r.compute === 'fixed' ? money(r.value ?? 0) : r.compute === 'discount' ? `${Number(r.value)}% ${tx('off')}` : r.compute === 'surcharge' ? `+${Number(r.value)}%` : tx('Cost + %'), Number(r.minQuantity) > 0 ? `≥ ${r.minQuantity}` : '', [r.validFrom, r.validTo].filter(Boolean).join(' → ')] }))} /></TabsContent>
         <TabsContent value="activity"><SimpleTable rows={data.activities.map((a) => ({ key: a.id, link: a.dealId ? `/crm/opportunities/${a.dealId}` : undefined, cells: [a.title, typeLabel(a.type), statusLabel(a.status), a.outcome ?? '', relativeTime(a.occurredAt)] }))} /></TabsContent>
       </Tabs>
       <OpportunityDialog open={dialog === 'opp'} onOpenChange={(v) => !v && setDialog(null)} kind="opportunity" initial={null}

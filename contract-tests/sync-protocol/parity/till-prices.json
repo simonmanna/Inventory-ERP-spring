@@ -19,7 +19,7 @@
       { "product": "beer", "compute": "fixed", "value": 3, "customer": "other" },
       { "product": "gin", "compute": "fixed", "value": 4, "zone": "airport", "priority": 9 },
       { "product": "beer", "compute": "discount", "value": 5, "minQuantity": 6 },
-      { "product": "beer", "compute": "discount", "value": 50, "minQuantity": 6, "priority": -1 }
+      { "product": "beer", "compute": "discount", "value": 50, "minQuantity": 7, "priority": -1 }
     ] },
     "expired": { "validTo": -1, "items": [ { "compute": "fixed", "value": 7 } ] },
     "staff": { "offered": true, "base": "wholesale", "items": [ { "compute": "surcharge", "value": 10 } ] }
@@ -51,5 +51,52 @@
     { "name": "not on the chosen list: the default list", "chosen": "wholesale", "product": "wine", "quantity": 12, "price": 2999.7 },
     { "name": "not on the chosen list: never the customer's own", "customer": "shop", "chosen": "default", "product": "gin", "quantity": 1, "price": 1000 },
     { "name": "a rule of one customer goes before the chosen list", "customer": "other", "chosen": "staff", "product": "beer", "quantity": 1, "price": 3 }
-  ]
+  ],
+  "packs": {
+    "about": "The same till in a company where full packs have the pack price (ADR-S115). The cases above are priced with that switched off. packs: units of the product with their size and, where they have one, their own price; sold: false is a unit that is not for sale; variantPacks: the pack prices of one size. Rules name a pack by product.pack.",
+    "products": {
+      "cola": { "salesPrice": 0.75, "packs": { "case12": { "factor": 12, "price": 8.4 }, "crate24": { "factor": 24, "price": 15.6 } } },
+      "chips": { "salesPrice": 1, "packs": { "ten": { "factor": 10, "price": 9 }, "six": { "factor": 6, "price": 5.5 } } },
+      "gift": { "salesPrice": 2, "packs": { "box6": { "factor": 6, "price": 13 }, "case12": { "factor": 12 }, "old24": { "factor": 24, "price": 30, "sold": false } } },
+      "soda": { "salesPrice": 0.5, "variants": { "small": 0.5, "large": 0.9 }, "packs": { "case12": { "factor": 12, "price": 4 } }, "variantPacks": { "small": { "case12": 5.4 } } }
+    },
+    "lists": {
+      "trade": { "offered": true, "items": [
+        { "product": "cola", "compute": "fixed", "value": 0.65 },
+        { "product": "cola", "compute": "fixed", "value": 7.5, "unit": "cola.case12" },
+        { "product": "chips", "compute": "fixed", "value": 0.8 },
+        { "product": "gift", "compute": "fixed", "value": 20, "unit": "gift.case12" }
+      ] },
+      "tenoff": { "offered": true, "items": [ { "compute": "discount", "value": 10 } ] },
+      "fromsix": { "offered": true, "items": [ { "product": "cola", "compute": "fixed", "value": 0.72, "minQuantity": 6 } ] },
+      "ontrade": { "offered": true, "base": "trade", "items": [ { "compute": "surcharge", "value": 10 } ] }
+    },
+    "cases": [
+      { "name": "one", "product": "cola", "quantity": 1, "total": 0.75 },
+      { "name": "one less than a pack", "product": "cola", "quantity": 11, "total": 8.25 },
+      { "name": "a full pack", "product": "cola", "quantity": 12, "total": 8.4 },
+      { "name": "a pack and a half piece", "product": "cola", "quantity": 12.5, "total": 8.775 },
+      { "name": "a pack and one", "product": "cola", "quantity": 13, "total": 9.15 },
+      { "name": "one less than two packs", "product": "cola", "quantity": 23, "total": 16.65 },
+      { "name": "the larger pack first", "product": "cola", "quantity": 24, "total": 15.6 },
+      { "name": "the larger pack and one", "product": "cola", "quantity": 25, "total": 16.35 },
+      { "name": "both packs", "product": "cola", "quantity": 36, "total": 24 },
+      { "name": "both packs and one", "product": "cola", "quantity": 37, "total": 24.75 },
+      { "name": "largest first, also where two small ones cost less", "product": "chips", "quantity": 12, "total": 11 },
+      { "name": "the small pack from what the large one left", "product": "chips", "quantity": 16, "total": 14.5 },
+      { "name": "a pack that costs more than single ones", "product": "gift", "quantity": 6, "total": 12 },
+      { "name": "a pack without a price, one that is not sold", "product": "gift", "quantity": 24, "total": 48 },
+      { "name": "the pack of a size", "product": "soda", "variant": "small", "quantity": 13, "total": 5.9 },
+      { "name": "a size without a pack price never has the product's", "product": "soda", "variant": "large", "quantity": 12, "total": 10.8 },
+      { "name": "the packs of a list", "chosen": "trade", "product": "cola", "quantity": 13, "total": 8.15 },
+      { "name": "a pack that is not on the list does not count there", "chosen": "trade", "product": "cola", "quantity": 24, "total": 15 },
+      { "name": "a list with a single price only", "chosen": "trade", "product": "chips", "quantity": 12, "total": 9.6 },
+      { "name": "a list with a pack price only: below it the normal price", "chosen": "trade", "product": "gift", "quantity": 11, "total": 22 },
+      { "name": "a list with a pack price only: the rest at the normal price", "chosen": "trade", "product": "gift", "quantity": 13, "total": 22 },
+      { "name": "a percentage off the normal price of the quantity", "chosen": "tenoff", "product": "cola", "quantity": 13, "total": 8.235 },
+      { "name": "a percentage off a single one", "chosen": "tenoff", "product": "cola", "quantity": 1, "total": 0.675 },
+      { "name": "a quantity price for all, packs before it", "chosen": "fromsix", "product": "cola", "quantity": 7, "total": 5.04 },
+      { "name": "a percentage on the packs of another list", "chosen": "ontrade", "product": "cola", "quantity": 13, "total": 8.965 }
+    ]
+  }
 }

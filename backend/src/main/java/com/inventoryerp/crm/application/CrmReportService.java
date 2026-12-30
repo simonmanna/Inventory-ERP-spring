@@ -452,9 +452,14 @@ public class CrmReportService {
                 + " FROM \"Order\" WHERE \"organizationId\" = ? AND \"partnerId\" = ? ORDER BY \"createdAt\" DESC LIMIT"
                 + " 20", org(), partnerId));
         out.put("credit", finance ? quotations.creditOfCustomer(partnerId) : null);
-        out.put("priceRules", db.rows("SELECT r.*, pr.name AS \"productName\" FROM \"CrmPriceRule\" r LEFT JOIN"
-                + " \"Product\" pr ON pr.id = r.\"productId\" WHERE r.\"organizationId\" = ? AND r.\"isActive\" AND"
-                + " (r.\"partnerId\" = ? OR r.\"partnerCategoryId\" = ?) ORDER BY r.priority DESC", org(), partnerId,
+        // ADR-S115: what was agreed with this customer or its category, on any pricelist in use. A rule made from the cost
+        // names no value: this page shows no costs.
+        out.put("priceRules", db.rows("SELECT r.id, l.id AS \"pricelistId\", l.name, pr.name AS \"productName\","
+                + " r.\"minQuantity\", r.compute, CASE WHEN r.compute = 'cost_plus' THEN NULL ELSE r.value END AS value,"
+                + " r.\"validFrom\", r.\"validTo\" FROM \"PricelistItem\" r JOIN \"Pricelist\" l ON l.id = r.\"pricelistId\""
+                + " LEFT JOIN \"Product\" pr ON pr.id = r.\"productId\" WHERE r.\"organizationId\" = ? AND l.\"isActive\""
+                + " AND l.\"deletedAt\" IS NULL AND (r.\"partnerId\" = ? OR r.\"partnerCategoryId\" = ?)"
+                + " ORDER BY r.priority DESC, l.name, pr.name, r.\"minQuantity\"", org(), partnerId,
                 partner.get("categoryId") == null ? "" : partner.get("categoryId")));
         return out;
     }

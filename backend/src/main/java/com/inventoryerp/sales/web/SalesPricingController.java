@@ -26,9 +26,12 @@ public class SalesPricingController {
     private final SalesPricelistService svc;
     private final SalesPricingEngine engine;
     private final com.inventoryerp.sales.application.SalesPricingToolsService tools;
+    private final com.inventoryerp.sales.application.SalesProductPricesService productPrices;
 
     public SalesPricingController(SalesPricelistService svc, SalesPricingEngine engine,
-            com.inventoryerp.sales.application.SalesPricingToolsService tools) {
+            com.inventoryerp.sales.application.SalesPricingToolsService tools,
+            com.inventoryerp.sales.application.SalesProductPricesService productPrices) {
+        this.productPrices = productPrices;
         this.svc = svc;
         this.engine = engine;
         this.tools = tools;
@@ -169,10 +172,13 @@ public class SalesPricingController {
         return tools.grid(productId);
     }
 
-    @GetMapping("/pricing/lists")
+    /** ADR-S115: the price table of a product, its units against the pricelists; they are saved with the product. */
+    @GetMapping("/pricing/product-prices")
     @RequirePermissions(Permissions.SALES__PRICING_READ)
-    public Map<String, Object> lists() {
-        return tools.lists();
+    public Map<String, Object> productPrices(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String productId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String variantId) {
+        return productPrices.table(productId, variantId);
     }
 
     @GetMapping("/pricing/history")
@@ -196,9 +202,7 @@ public class SalesPricingController {
 
     @PutMapping("/pricing/policy")
     @RequirePermissions(Permissions.SALES__PRICING_MANAGE)
-    @SuppressWarnings("unchecked")
     public Map<String, Object> savePolicy(@RequestBody Map<String, Object> b) {
-        Object p = body(b).get("precedence");
-        return engine.savePrecedence(p instanceof java.util.List<?> l ? (java.util.List<String>) l : null);
+        return engine.savePolicy(body(b));
     }
 }

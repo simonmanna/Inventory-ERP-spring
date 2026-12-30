@@ -19,8 +19,8 @@ import { syncEngineFor } from '@/lib/offline/web';
 import { offlineWindow } from '@/lib/offline/session';
 import { DEFAULT_POLICY, type DeviceInfo, type OfflinePolicy, type SyncOp } from '@/lib/offline/types';
 import {
-  autoAllocate, capView, creditView, describeSale, estimatePrice, lineFor, lineTotal, orderOp, orderTotal, paymentOp,
-  quoteOp, SALES_OP_TYPES, unsyncedOrders, type CustomerCredit, type OpDraft, type OpenInvoice, type OrderLine,
+  autoAllocate, capView, creditView, describeSale, estimatePrice, lineFor, lineTotal, orderOp, orderTotal, packsOf, paymentOp,
+  quoteOp, SALES_OP_TYPES, unitsByProduct, unsyncedOrders, type CustomerCredit, type OpDraft, type OpenInvoice, type OrderLine,
   type PriceList,
 } from '@/features/sales-field/offline-sales';
 import { localDay } from '@/lib/dates';
@@ -43,6 +43,7 @@ function useFieldData(org: string | undefined, me: string | undefined) {
   const [credit, setCredit] = useState<Record<string, CustomerCredit>>({});
   const [products, setProducts] = useState<Row[]>([]);
   const [priceLists, setPriceLists] = useState<PriceList[]>([]);
+  const [units, setUnits] = useState<Map<string, Row[]>>(new Map());
   const [terms, setTerms] = useState<PaymentTerm[]>([]);
   const [invoices, setInvoices] = useState<OpenInvoice[]>([]);
   const [orders, setOrders] = useState<OpenOrder[]>([]);
@@ -57,12 +58,13 @@ function useFieldData(org: string | undefined, me: string | undefined) {
     setDevice(d ?? null);
     if (!d) return;
     const st = engine.store;
-    const [cs, cc, ps, pls, pts, inv, oo, all, synced, pol] = await Promise.all([
+    const [cs, cc, ps, pls, pts, inv, oo, all, synced, pol, us] = await Promise.all([
       st.getRows<Customer>('partners'), st.getRows<CustomerCredit>('customerCredit'), st.getRows<Row>('products'),
       st.getRows<PriceList>('priceLists'), st.getRows<PaymentTerm>('paymentTerms'), st.getRows<OpenInvoice>('openInvoices'),
       st.getRows<OpenOrder>('openSalesOrders'), st.listOps(), st.getMeta<number>('lastSyncAt'),
-      st.getMeta<OfflinePolicy>('offlinePolicy'),
+      st.getMeta<OfflinePolicy>('offlinePolicy'), st.getRows<Row>('uomConversions'),
     ]);
+    setUnits(unitsByProduct(us));
     setCustomers(cs.filter((c) => !c.deletedAt).sort((a, b) => a.name.localeCompare(b.name)));
     setCredit(Object.fromEntries(cc.map((c) => [c.id, c])));
     setProducts(ps.filter((p) => !p.deletedAt && p.isActive !== false && p.canBeSold !== false));
@@ -81,7 +83,7 @@ function useFieldData(org: string | undefined, me: string | undefined) {
     return syncEngineFor(org).subscribe(() => void load());
   }, [org, load]);
 
-  return { device, customers, credit, products, priceLists, terms, invoices, orders, ops, policy, lastSyncAt, me,
+  return { device, customers, credit, products, priceLists, units, terms, invoices, orders, ops, policy, lastSyncAt, me,
     reload: load };
 }
 
@@ -145,7 +147,9 @@ function OrderLines({ data, partnerId, lines, setLines }: { data: Data; partnerI
       .includes(s) || String(p.barcode ?? '') === s || String(p.sku ?? '').toLowerCase() === s).slice(0, 20);
   }, [q, data.products]);
   const price = (p: Row, qty: number) => estimatePrice({ product: p, quantity: qty, customer: data.credit[partnerId],
-    priceLists: data.priceLists, branchId: data.device?.branchId ?? null, today: today() });
+    priceLists: data.priceLists, branchId: data.device?.branchId ?? null, today: today(),
+    // an order goes out in the sales unit: without its size the device cannot count pieces
+    packs: !p.salesUomId || p.salesUomId === p.uomId ? packsOf(data.units.get(String(p.id))) : [] });
   const add = (p: Row) => {
     const i = lines.findIndex((l) => l.productId === p.id);
     if (i >= 0) {

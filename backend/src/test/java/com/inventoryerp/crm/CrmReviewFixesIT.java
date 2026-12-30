@@ -130,38 +130,6 @@ class CrmReviewFixesIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("price rule PATCH is checked against the stored rule: target pair, discount cap, date order")
-    void priceRulePatchUsesStoredValues() {
-        String category = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO \"PartnerCategory\" (id, \"organizationId\", name, \"updatedAt\") VALUES (?, ?, ?, now())")
-                .params(category, demoOrg, "Review cat " + sfx).update();
-        String rule = ok(201, "POST", "/crm/pricing/rules", Map.of("name", "Fixed " + sfx, "kind", "fixed_price",
-                "value", 150, "partnerId", customer, "productId", service, "validFrom", "2026-01-10")).get("id")
-                .asString();
-
-        Res both = as("PATCH", "/crm/pricing/rules/" + rule, Map.of("partnerCategoryId", category));
-        assertThat(both.status()).isEqualTo(400);
-        assertThat(both.body().get("message").asString())
-                .isEqualTo("Choose a customer or a customer category, not both");
-
-        Res flip = as("PATCH", "/crm/pricing/rules/" + rule, Map.of("kind", "discount_percent"));
-        assertThat(flip.status()).isEqualTo(400);
-        assertThat(flip.body().get("message").asString()).isEqualTo("A discount cannot exceed 100%");
-
-        Res dates = as("PATCH", "/crm/pricing/rules/" + rule, Map.of("validTo", "2026-01-01"));
-        assertThat(dates.status()).isEqualTo(400);
-        assertThat(dates.body().get("message").asString()).isEqualTo("validTo must be on or after validFrom");
-
-        // Switching target explicitly (clear one, set the other) still works.
-        Map<String, Object> sw = new java.util.HashMap<>();
-        sw.put("partnerId", null);
-        sw.put("partnerCategoryId", category);
-        JsonNode switched = ok(200, "PATCH", "/crm/pricing/rules/" + rule, sw);
-        assertThat(switched.get("partnerCategoryId").asString()).isEqualTo(category);
-        ok(200, "DELETE", "/crm/pricing/rules/" + rule, null);
-    }
-
-    @Test
     @DisplayName("lookups load for any CRM read permission (not only crm:deal:read); none at all is still 403")
     void lookupsForAnyCrmReader() {
         String role = UUID.randomUUID().toString();

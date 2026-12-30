@@ -122,8 +122,12 @@ export interface CreateProductInput {
     uomId: string; factor: number; isPurchase: boolean; isSales: boolean;
     salePrice?: number; purchasePrice?: number; isActive?: boolean;
   }[];
-  salesPrice?: number;
+  /** null takes the price away. */
+  salesPrice?: number | null;
   costPrice?: number;
+  /** Own prices on the price lists and of variants, saved with the product (ADR-S115); `was` is the price the user saw. */
+  listPrices?: { pricelistId: string; variantId?: string; uomId?: string; price: number | null; was: number | null }[];
+  variantPrices?: { variantId: string; uomId?: string; price: number | null; was: number | null }[];
   /** null clears the place. */
   viewOrder?: number | null;
   image?: string;
@@ -188,7 +192,7 @@ export function useUpdateProduct() {
       (await api.patch<Product>(`/products/${id}`, data)).data,
     // The pickers of quotations, orders and stock screens show the product's name, price and place too.
     onSuccess: () => {
-      for (const key of ['products', 'crm-products', 'search-picker', 'inventory-product-stock-levels']) {
+      for (const key of ['products', 'crm-products', 'search-picker', 'inventory-product-stock-levels', 'product-variants', 'sales']) {
         qc.invalidateQueries({ queryKey: [key] });
       }
     },

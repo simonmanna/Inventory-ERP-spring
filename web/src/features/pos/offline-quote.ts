@@ -9,7 +9,7 @@
  * price that is too low is only found by the server.
  */
 import type { SyncOp } from '@/lib/offline/types';
-import { estimatePrice, type CustomerCredit, type PriceList } from '@/features/sales-field/offline-sales';
+import { estimatePrice, packsOf, type CustomerCredit, type PriceList } from '@/features/sales-field/offline-sales';
 import type { CreditStanding } from './payment-rules';
 import { pricedCart } from './priced-cart';
 import type { CartLine } from './types';
@@ -24,6 +24,8 @@ export interface OfflineTillData {
   variantPrices: Map<string, number>;
   /** Base units per unit, by `productId:uomId`. */
   unitFactors: Map<string, number>;
+  /** The synced units of each product, for its full packs (ADR-S115). */
+  units?: Map<string, Row[]>;
   priceLists: PriceList[];
   credit: Map<string, CustomerCredit>;
   ops: SyncOp[];
@@ -65,6 +67,7 @@ export function offlineUnitPrice(line: CartLine, data: OfflineTillData, customer
     product, quantity: line.quantity, variantId: line.variantId, variantPrice, today, priceLists: data.priceLists, chosenListId,
     customer: customerId ? data.credit.get(customerId) ?? { id: customerId } : undefined,
     salesUnitFactor: data.unitFactors.get(`${line.productId}:${product.salesUomId}`),
+    packs: packsOf(data.units?.get(String(product.id)), line.variantId),
   });
   return at6(e.unitPrice * (1 - e.discountPercent / 100));
 }

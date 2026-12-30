@@ -2865,3 +2865,37 @@ and AXEN Site Measure do not change.
 - [x] Whether a phone may act as the till's Bluetooth scanner can be tried in it
 - [ ] The trial in the shop. Steps 1 to 6 of the ADR start only when it has passed
 - Tests: `CoreTest`, `JudgeTest`, `ShopTest`, `ScreensTest`, `ThemeTest`; on an emulator `WholeCheckTest`, `PhoneTest`
+
+## One price system, step 2: full packs (ADR-S115, V887_12; 2026-12-30; no Nest counterpart)
+
+[ADR](adr/ADR-S115-one-price-system.md), contract in `docs/spec/sales.md`, "Central pricing engine". No new route; off in every company.
+
+- [x] `packPricing` on `GET|PUT /api/v1/sales/pricing/policy`; the switch under Pricing Tools → Precedence
+- [x] Pack rule on normal prices and pricelists for documents, tills with and without price lists, tills and field sales without a connection
+- [x] The price of the unit being sold before one per stock unit
+- Tests: `PackPricingIT`, `SyncOfflineTillIT`; web `offline-quote` (the same examples, `till-prices.json`)
+
+## One price system, step 3: the two old systems go (ADR-S115, V887_13; 2026-12-30; no Nest counterpart)
+
+- [x] Removed: `GET|POST /api/v1/price-lists`, `GET|PUT|DELETE /price-lists/{id}`, `/crm/pricing/rules` (4 routes), `/crm/pricing/resolve`,
+  `GET /sales/pricing/lists`, the pages `/price-lists` and `/crm/pricing`, permissions `price_list:manage`, `crm:pricing:read|manage`
+- [x] Stays: `POST /price-lists/resolve` (`price_list:read`)
+- [x] `priceRules` of `GET /crm/customers/{id}` comes from the pricelists
+- [x] The same rule twice on a list: 409
+- [x] Sales orders and quotations can be saved with full packs (`priceSource` `pack_price`)
+- Tests: `OnePriceSystemMigrationIT`, `PriceListIT`, `CentralPricingIT`, `SalesPricingIT`, `SalesPricingToolsIT`, `PackPricingIT`, `CrmSuiteIT`
+
+## One price system, step 4: price history (ADR-S115, V887_14; 2026-12-30; no Nest counterpart)
+
+- [x] `GET /api/v1/sales/pricing/history` (`productId`, `variantId`, `listId`): also the prices of products, variants and packs; adds person, unit,
+  variant, currency and list name
+- [x] Pricing Tools → History in words, with a choice of the product
+- Tests: `PriceHistoryIT`; web `price-history`
+
+## One price system, step 5: the price table of a product (ADR-S115; 2026-12-30; no Nest counterpart, no migration)
+
+- [x] `GET /api/v1/sales/pricing/product-prices`; `listPrices` and `variantPrices` on `POST|PATCH /products`, all or nothing
+- [x] `pricelistId` and `madeOf` on `POST /sales/pricing/resolve`; a rule for a unit that does not convert: 400
+- [x] Product page, "Pricing & UOM": the table, special rules, "Check a price"; the rule window has a unit
+- [ ] Looked at in a browser with DEMO
+- Tests: `ProductPricesIT`; web `price-table-model`
