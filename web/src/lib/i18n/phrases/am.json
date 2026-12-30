@@ -5091,6 +5091,8 @@
   "Could not leave the conversation": "",
   "Could not link the account": "",
   "Could not load": "",
+  "Full packs get the pack price": "ሙሉ እሽጎች በእሽግ ዋጋ ይሸጣሉ",
+  "As many pieces as fill a pack cost what the pack costs. The rest have the single price.": "ሙሉ እሽግ የሚሞሉ ቁርጥራጮች በእሽጉ ዋጋ ይሰላሉ። የቀሩት በነጠላ ዋጋ ይሰላሉ።",
   "Could not load this product": "ይህን ምርት መጫን አልተቻለም",
   "Could not load attachments.": "",
   "Could not load bins": "",

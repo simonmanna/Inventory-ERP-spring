@@ -631,6 +631,11 @@ approve):
 
 ## Central pricing engine (ADR-S022)
 
+**Full packs (ADR-S115).** `GET|PUT /sales/pricing/policy` carries `packPricing` (default false). On: as many pieces of a line as fill a pack have
+the pack's price, the rest the single one, on the normal prices and on every pricelist; a line in a pack unit is priced by the pieces it holds. The
+normal price is then answered with the source `pack_price`. `PUT` takes `precedence`, `packPricing` or both; what is not sent stays. On or off,
+a pricelist rule for the unit being sold goes before one per stock unit of the same priority, item and customer. Tests: `PackPricingIT`, `SyncOfflineTillIT`.
+
 `SalesPricingEngine` prices every channel (sales directly; POS orders, invoices, manual delivery orders and CRM through
 `core.PricingEngine` / `PriceListService.resolve`). Tiers in `PricingPolicy.precedence` (default: agreement,
 customer_rule, crm_rule, customer_pricelist, category_pricelist, price_list, branch_default, org_default,

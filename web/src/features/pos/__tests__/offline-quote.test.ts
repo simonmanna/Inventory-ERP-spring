@@ -12,15 +12,20 @@ const dayFrom = (n?: number) => (n == null ? null : new Date(Date.parse(`${today
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const examples = JSON.parse(readFileSync(resolve(process.cwd(), '../contract-tests/sync-protocol/parity/till-prices.json'), 'utf8')) as any;
 
-/** The examples as a till has them after a sync. */
-function synced(): OfflineTillData {
+/** The examples as a till has them after a sync; `examples.packs` is a company where full packs have the pack price. */
+function synced(from: any = examples): OfflineTillData {
   const products = new Map<string, any>();
   const variantPrices = new Map<string, number>();
-  for (const [id, p] of Object.entries<any>(examples.products)) {
+  const units = new Map<string, any[]>();
+  for (const [id, p] of Object.entries<any>(from.products)) {
+    units.set(id, Object.entries<any>(p.packs ?? {}).map(([u, k]) => ({
+      productId: id, uomId: `${id}.${u}`, factor: k.factor, pack: k.sold !== false, salePrice: k.sold === false ? null : k.price ?? null,
+      variantPrices: Object.fromEntries(Object.entries<any>(p.variantPacks ?? {}).filter(([, own]) => u in own).map(([v, own]) => [v, own[u]])),
+    })));
     products.set(id, { id, salesPrice: String(p.salesPrice), uomId: 'bottle' });
     for (const [v, price] of Object.entries<any>(p.variants ?? {})) variantPrices.set(v, price);
   }
-  const priceLists = Object.entries<any>(examples.lists).map(([id, l]): PriceList => ({
+  const priceLists = Object.entries<any>(from.lists).map(([id, l]): PriceList => ({
     id, name: id, isDefault: !!l.isDefault, basePricelistId: l.base ?? null, validTo: dayFrom(l.validTo), tillSelectable: !!l.offered,
     // the server keeps a rule for one delivery zone to itself
     items: l.items.filter((i: any) => !i.zone).map((i: any, n: number): PriceItem => ({
@@ -29,9 +34,9 @@ function synced(): OfflineTillData {
       validFrom: dayFrom(i.validFrom), validTo: dayFrom(i.validTo),
     })),
   }));
-  const credit = new Map<string, CustomerCredit>(Object.entries<any>(examples.customers).map(([id, l]) =>
-    [id, { id, pricelistId: l, categoryPricelistId: examples.categories[id] ?? null }]));
-  return { products, variantPrices, unitFactors: new Map(), priceLists, credit, ops: [] };
+  const credit = new Map<string, CustomerCredit>(Object.entries<any>(from.customers ?? {}).map(([id, l]) =>
+    [id, { id, pricelistId: l, categoryPricelistId: from.categories?.[id] ?? null }]));
+  return { products, variantPrices, unitFactors: new Map(), units, priceLists, credit, ops: [] };
 }
 
 const line = (over: Partial<CartLine>): CartLine => ({ lineId: 'l', productId: 'gin', name: 'Gin', quantity: 1, unitPrice: 1000, discountPercent: 0, ...over });
@@ -45,6 +50,35 @@ describe('a till without a connection charges what the server would', () => {
       expect(offlineUnitPrice(line({ productId: c.product, variantId: c.variant, quantity: c.quantity }), synced(), c.customer, today, c.chosen)).toBeCloseTo(c.price, 6);
     });
   }
+
+  describe('with full packs at the pack price', () => {
+    for (const c of examples.packs.cases) {
+      it(c.name, () => {
+        const each = offlineUnitPrice(line({ productId: c.product, variantId: c.variant, quantity: c.quantity }), synced(examples.packs), undefined, today, c.chosen);
+        // one unit price of six decimals for the whole line
+        expect(Math.abs(each * c.quantity - c.total)).toBeLessThanOrEqual(c.quantity * 1e-6);
+      });
+    }
+
+    it('also at a till that uses no price lists', () => {
+      const base = { data: synced(examples.packs), pricelists: false, today, decimals: 2, chosenListId: 'trade' };
+      expect(offlineQuote({ ...base, lines: [line({ productId: 'cola', quantity: 13 })] }).total).toBe(9.15);
+    });
+
+    it('not when an older server says nothing about packs', () => {
+      const d = synced(examples.packs);
+      d.units = new Map([...d.units!].map(([id, rows]) => [id, rows.map(({ productId, uomId, factor }) => ({ productId, uomId, factor }))]));
+      expect(offlineUnitPrice(line({ productId: 'cola', quantity: 12 }), d, undefined, today)).toBe(0.75);
+    });
+
+    it('counts the pieces of a product that is sold by the carton', () => {
+      const d = synced(examples.packs);
+      d.products.set('cola', { id: 'cola', salesPrice: 8.4, uomId: 'bottle', salesUomId: 'cola.case12' });
+      d.unitFactors.set('cola:cola.case12', 12);
+      expect(offlineUnitPrice(line({ productId: 'cola', quantity: 1 }), d, undefined, today)).toBe(8.4);
+      expect(offlineUnitPrice(line({ productId: 'cola', quantity: 2 }), d, undefined, today)).toBe(7.8);
+    });
+  });
 
   it('totals the cart with line and sale discounts, whole shillings', () => {
     const q = offlineQuote({ data: synced(), customerId: 'shop', pricelists: true, today, decimals: 0,

@@ -91,12 +91,16 @@ public class PriceListService {
 
     // ------------------------------------------------------------------ resolution
 
-    /**
-     * The price of one line from the central pricing engine, or {@code null} when only the catalogue price applies
-     * (the caller keeps its own catalogue fallback, in its own unit).
-     */
+    /** ADR-S115: the normal price of a line with full packs, for a till without price lists; null when none applies. */
     @Transactional(readOnly = true)
+    public ListPrice packPrice(PriceQuery q) {
+        PricingEngine e = engine.getIfAvailable();
+        PricingEngine.Quote quote = e == null ? null : e.packPrice(q);
+        return quote == null ? null : new ListPrice(quote.unitPrice(), quote.discountPercent(), null, null);
+    }
+
     /** R-series: {@link #resolve} for a retail till line, active promotions included. */
+    @Transactional(readOnly = true)
     public ListPrice resolveWithPromotions(PriceQuery q) {
         PricingEngine e = engine.getIfAvailable();
         if (e == null) {
@@ -109,6 +113,11 @@ public class PriceListService {
         return new ListPrice(quote.unitPrice(), quote.discountPercent(), quote.ruleId(), quote.ruleName());
     }
 
+    /**
+     * The price of one line from the central pricing engine, or {@code null} when only the catalogue price applies
+     * (the caller keeps its own catalogue fallback, in its own unit).
+     */
+    @Transactional(readOnly = true)
     public ListPrice resolve(PriceQuery q) {
         PricingEngine e = engine.getIfAvailable();
         if (e == null) {

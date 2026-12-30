@@ -681,13 +681,33 @@ public class SyncPullService {
                 + " AND " + branch + " ORDER BY \"updatedAt\" ASC").params(params));
     }
 
-    /** Active product units with their factor to the product's base unit. */
+    /**
+     * Active product units with their factor to the product's base unit. {@code pack} (ADR-S115): full ones of it have
+     * the pack price, because the company switched that on; then {@code salePrice} is its normal price and
+     * {@code variantPrices} those of the variants that have one, by variant.
+     */
     private List<Map<String, Object>> uomConversions() {
         List<Map<String, Object>> out = SqlRows.list(jdbc.sql("SELECT pu.id, pu.\"productId\", pu.\"uomId\", u.code AS"
-                + " \"uomCode\", u.name AS \"uomName\", pu.factor, pu.\"isPurchase\", pu.\"isSales\" FROM \"ProductUom\" pu"
+                + " \"uomCode\", u.name AS \"uomName\", pu.factor, pu.\"isPurchase\", pu.\"isSales\","
+                + " (pu.\"isSales\" AND pu.factor > 1 AND EXISTS (SELECT 1 FROM \"PricingPolicy\" pp WHERE"
+                + " pp.\"organizationId\" = pu.\"organizationId\" AND pp.\"packPricing\")) AS pack, pu.\"salePrice\""
+                + " FROM \"ProductUom\" pu"
                 + " JOIN \"UnitOfMeasure\" u ON u.id = pu.\"uomId\" WHERE pu.\"organizationId\" = ? AND pu.\"isActive\" = true"
                 + " ORDER BY pu.\"productId\", u.code").param(org()));
-        out.forEach(r -> r.put("factor", jsNum(r.get("factor"))));
+        Map<String, Map<String, Object>> variants = new java.util.HashMap<>();
+        for (Map<String, Object> v : SqlRows.list(jdbc.sql("SELECT x.\"variantId\", v.\"productId\", x.\"uomId\","
+                + " x.\"salePrice\" FROM \"ProductVariantUomPrice\" x JOIN \"ProductVariant\" v ON v.id = x.\"variantId\""
+                + " WHERE x.\"organizationId\" = ?").param(org()))) {
+            variants.computeIfAbsent(v.get("productId") + ":" + v.get("uomId"), k -> new LinkedHashMap<>())
+                    .put((String) v.get("variantId"), jsNum(v.get("salePrice")));
+        }
+        for (Map<String, Object> r : out) {
+            boolean pack = Boolean.TRUE.equals(r.get("pack"));
+            r.put("factor", jsNum(r.get("factor")));
+            r.put("salePrice", pack && r.get("salePrice") != null ? jsNum(r.get("salePrice")) : null);
+            r.put("variantPrices", pack ? variants.getOrDefault(r.get("productId") + ":" + r.get("uomId"), Map.of())
+                    : Map.of());
+        }
         return out;
     }
 

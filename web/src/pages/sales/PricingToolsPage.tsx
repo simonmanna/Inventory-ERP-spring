@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowDown, ArrowUp, BadgePercent, Trash2 } from 'lucide-react';
 import { PERMISSIONS } from '@erp/shared';
@@ -109,14 +109,34 @@ function TierGrid() {
 
 const TIER_LABEL: Record<string, string> = { agreement: 'Customer agreement', promotion: 'Promotion', site_pricelist: 'Customer site pricelist', customer_rule: 'Customer rule', crm_rule: 'CRM rule', customer_pricelist: 'Customer pricelist', category_pricelist: 'Customer category pricelist', price_list: 'Named price list', branch_default: 'Branch default', org_default: 'Organization default', standing_discount: 'Standing discount' };
 
+/** ADR-S115: whether full packs have the pack price, for the whole company. Off until somebody ticks it. */
+function PackPricing({ on, canManage }: { on: boolean; canManage: boolean }) {
+  const qc = useQueryClient();
+  const save = useMutation({
+    mutationFn: async (packPricing: boolean) => (await api.put('/sales/pricing/policy', { packPricing })).data,
+    onSuccess: () => toast.success(tx('Saved')),
+    onError: fail,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['sales', 'pricing-policy'] }),
+  });
+  return (
+    <label className="flex items-start gap-3 rounded-lg border bg-card p-3 text-sm">
+      <input type="checkbox" className="mt-0.5 h-4 w-4" checked={save.isPending ? save.variables : on} disabled={!canManage || save.isPending}
+        onChange={(e) => save.mutate(e.target.checked)} />
+      <span><span className="font-medium">{tx('Full packs get the pack price')}</span>
+        <span className="block text-muted-foreground">{tx('As many pieces as fill a pack cost what the pack costs. The rest have the single price.')}</span></span>
+    </label>
+  );
+}
+
 function Precedence({ canManage }: { canManage: boolean }) {
-  const { data } = useQuery({ queryKey: ['sales', 'pricing-policy'], queryFn: async () => (await api.get<{ precedence: string[]; tiers: string[] }>('/sales/pricing/policy')).data });
+  const { data } = useQuery({ queryKey: ['sales', 'pricing-policy'], queryFn: async () => (await api.get<{ precedence: string[]; tiers: string[]; packPricing: boolean }>('/sales/pricing/policy')).data });
   const [order, setOrder] = useState<string[]>([]);
   useEffect(() => { if (data) setOrder(data.precedence); }, [data]);
   const move = (i: number, d: number) => setOrder((o) => { const n = [...o]; const j = i + d; if (j < 0 || j >= n.length) return o; [n[i], n[j]] = [n[j], n[i]]; return n; });
   const missing = (data?.tiers ?? []).filter((t) => !order.includes(t));
   return (
     <div className="max-w-xl space-y-3">
+      {data && <PackPricing on={data.packPricing} canManage={canManage} />}
       <p className="text-sm text-muted-foreground">{tx('The first tier that has a price for a line wins.')}</p>
       <ol className="space-y-1 text-sm">{order.map((t, i) => (
         <li key={t} className="flex items-center justify-between rounded-lg border bg-card px-3 py-2"><span>{i + 1}. {tx(TIER_LABEL[t] ?? t)}</span>

@@ -14,6 +14,9 @@ const num = (v: unknown, d = 0): number => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
   return Number.isFinite(n) ? n : d;
 };
+const at6 = (n: number) => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
+/** An estimated price less its discount. */
+const net = (e: { unitPrice: number; discountPercent: number }) => at6(e.unitPrice * (1 - e.discountPercent / 100));
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 export interface PriceItem {
@@ -36,7 +39,8 @@ export interface CustomerCredit {
 }
 
 export interface Estimate {
-  unitPrice: number; discountPercent: number; source: 'price_list' | 'list';
+  /** `pack_price`: the normal price, with full packs (ADR-S115). */
+  unitPrice: number; discountPercent: number; source: 'price_list' | 'pack_price' | 'list';
   /** Only the server knows the price: it follows from what the goods cost, or a rule for some category of customers fits. */
   guess?: true;
 }
@@ -47,6 +51,12 @@ export const validOn = (i: { validFrom?: string | null; validTo?: string | null 
   (!day(i.validFrom) || day(i.validFrom)! <= today) && (!day(i.validTo) || day(i.validTo)! >= today);
 const scopeRank = (s: string) => (s === 'product' ? 3 : s === 'category' ? 2 : 1);
 
+/** A unit that holds more than one base unit; `price`: its own normal price (that of the size for a size), or null. */
+export interface Pack { uomId: string; factor: number; price: number | null }
+
+/** What a pack must save on each piece to count: the server's `SMALLEST_SAVING`. */
+const SMALLEST_SAVING = 0.00001;
+
 export interface EstimateInput {
   product: Row; quantity: number; variantId?: string | null;
   /** The price of the size (`productVariants`), which replaces the product's as the list price. */
@@ -56,6 +66,8 @@ export interface EstimateInput {
   chosenListId?: string | null;
   /** Base units in one sales unit (`uomConversions`), for a product sold in another unit than its base unit. */
   salesUnitFactor?: number;
+  /** The packs of the product, when full ones have the pack price in this company (ADR-S115); none otherwise. */
+  packs?: readonly Pack[];
 }
 
 /**
@@ -65,52 +77,128 @@ export interface EstimateInput {
  * quantity break); it is computed as fixed / discount / surcharge on the list price or on the base list. A rule for
  * another unit (a carton) never prices this one. Anything else (agreements, promotions, rules for a customer category,
  * cost-plus) is the server's: the price audit catches the difference.
+ * With `packs` as many pieces as fill a pack have its price and the rest the single one, on the normal prices and on every
+ * list alike (`byPieces`, the server's method of the same name).
  * `contract-tests/sync-protocol/parity/till-prices.json` holds examples that the server and this function both pass.
  */
 export function estimatePrice(input: EstimateInput): Estimate {
   const { product, priceLists, today } = input;
   const list = input.variantId && input.variantPrice != null ? num(input.variantPrice) : num(product.salesPrice);
   const unit = String(product.salesUomId ?? product.uomId ?? '');
-  const factor = unit && unit !== String(product.uomId ?? '') ? input.salesUnitFactor ?? 1 : 1;
+  const baseUnit = String(product.uomId ?? '');
+  const factor = unit && unit !== baseUnit ? input.salesUnitFactor ?? 1 : 1;
   const partner = input.customer?.id;
 
   type Hit = { rule: PriceItem; list: PriceList };
-  /** Every rule that fits the line, whoever it is for: the goods, the day, the size, the unit and quantity, the branch. */
-  const fitting: Hit[] = priceLists.filter((l) => !l.customerSiteId && validOn(l, today)).flatMap((l) => l.items
+  /** The pieces of the line in one unit, and what one of that unit costs normally. */
+  type Unit = { uomId: string; factor: number; list: number };
+  const pieces = input.quantity * factor;
+  const line: Unit = { uomId: unit, factor, list };
+  /** Every rule that fits these goods, whoever it is for: the goods, the day, the size, the unit and quantity, the branch. */
+  const fittingIn = (u: Unit): Hit[] => priceLists.filter((l) => !l.customerSiteId && validOn(l, today)).flatMap((l) => l.items
     .filter((i) => validOn(i, today)
       && ((i.scope === 'product' && i.productId === product.id)
         || (i.scope === 'category' && !!i.productCategoryId && i.productCategoryId === product.categoryId)
         || i.scope === 'all')
       && (!i.variantId || i.variantId === input.variantId)
-      && (i.uomId ? i.uomId === unit && num(i.minQuantity) <= input.quantity : num(i.minQuantity) <= input.quantity * factor)
+      && (i.uomId ? i.uomId === u.uomId && num(i.minQuantity) <= pieces / u.factor : num(i.minQuantity) <= pieces)
       && (!i.branchId || i.branchId === input.branchId))
     .map((rule) => ({ rule, list: l })));
   const own = ({ rule }: Hit) => !!partner && rule.partnerId === partner;
-  const best = (of: (h: Hit) => boolean): Hit | undefined => fitting.filter(of)
+  const best = (of: (h: Hit) => boolean, u: Unit): Hit | undefined => fittingIn(u).filter(of)
     .sort(({ rule: a }, { rule: b }) => num(b.priority) - num(a.priority)
       || Number(!!b.variantId) - Number(!!a.variantId) || scopeRank(b.scope) - scopeRank(a.scope)
-      || Number(!!b.partnerId) - Number(!!a.partnerId) || num(b.minQuantity) - num(a.minQuantity))[0];
-  const only = (l?: PriceList) => (l ? best((h) => h.list === l && (own(h) || (!h.rule.partnerId && !h.rule.partnerCategoryId))) : undefined);
-  const price = (h: Hit, depth: number): Estimate => {
+      || Number(!!b.partnerId) - Number(!!a.partnerId)
+      || Number(!!b.uomId && b.uomId !== baseUnit) - Number(!!a.uomId && a.uomId !== baseUnit) // the unit sold before the stock unit
+      || num(b.minQuantity) - num(a.minQuantity))[0];
+  const onList = (l: PriceList) => (h: Hit) => h.list === l && (own(h) || (!h.rule.partnerId && !h.rule.partnerCategoryId));
+  const price = (h: Hit, depth: number, u: Unit): Estimate => {
     const v = num(h.rule.value);
-    if (h.rule.compute === 'fixed') return { unitPrice: v * (h.rule.uomId ? 1 : factor), discountPercent: 0, source: 'price_list' };
-    const baseHit = h.list.basePricelistId && depth < 3 ? only(priceLists.find((l) => l.id === h.list.basePricelistId)) : undefined;
-    const b = baseHit && price(baseHit, depth + 1);
-    const base = b ? b.unitPrice * (1 - b.discountPercent / 100) : list;
+    if (h.rule.compute === 'fixed') return { unitPrice: v * (h.rule.uomId ? 1 : u.factor), discountPercent: 0, source: 'price_list' };
+    const baseList = h.list.basePricelistId && depth < 3 ? priceLists.find((l) => l.id === h.list.basePricelistId) : undefined;
+    const baseHit = baseList && best(onList(baseList), u);
+    const b = baseHit && price(baseHit, depth + 1, u);
+    const base = b ? net(b) : u.list;
     const unsure = b?.guess ? { guess: true as const } : {};
     if (h.rule.compute === 'discount') return { unitPrice: base, discountPercent: v, source: 'price_list', ...unsure };
     if (h.rule.compute === 'surcharge') return { unitPrice: base * (1 + v / 100), discountPercent: 0, source: 'price_list', ...unsure };
-    return { unitPrice: list, discountPercent: 0, source: 'list', guess: true }; // cost-plus: the server knows the cost
+    return { unitPrice: u.list, discountPercent: 0, source: 'list', guess: true }; // cost-plus: the server knows the cost
   };
+
+  const piece = list / factor;
+  const packs = [...(input.packs ?? [])].filter((p) => p.factor > 1).sort((a, b) => b.factor - a.factor
+    || (a.price ?? Infinity) - (b.price ?? Infinity) || (a.uomId < b.uomId ? -1 : 1));
+  const normal = (u: Unit): Estimate => ({ unitPrice: u.list, discountPercent: 0, source: 'list' });
+  /** A pack without a normal price of its own costs what its pieces do; it is then no pack on the normal prices. */
+  const packUnit = (p: Pack): Unit => ({ uomId: p.uomId, factor: p.factor, list: p.price ?? piece * p.factor });
+  /** The line as single pieces and full packs, where `level` says what one unit costs; undefined when packs change nothing. */
+  const byPieces = (level: (u: Unit) => Estimate | undefined): Omit<Estimate, 'source'> | undefined => {
+    if (!packs.length || !(pieces > 0)) return undefined;
+    const one: Unit = { uomId: baseUnit, factor: 1, list: piece };
+    const single = level(one);
+    const each = single ? net(single) : piece;
+    const entered = factor === 1 ? single : level(line);
+    const saved = entered ? each * factor - net(entered) : 0;
+    if (saved <= -SMALLEST_SAVING * factor) return undefined; // a pack dearer than single ones: its price was set on purpose
+    const parts: Array<{ count: number; price: Estimate }> = [];
+    let rest = pieces;
+    for (const p of packs) {
+      const count = Math.floor(rest / p.factor + 1e-9);
+      const e = count > 0 ? level(packUnit(p)) : undefined;
+      if (!e || each * p.factor - net(e) < SMALLEST_SAVING * p.factor) continue;
+      parts.push({ count, price: e });
+      rest -= count * p.factor;
+    }
+    if (!parts.length && saved < SMALLEST_SAVING * factor) return undefined;
+    if (rest > 1e-9) parts.push({ count: rest, price: single ?? normal(one) });
+    const same = parts.every((p) => p.price.discountPercent === parts[0].price.discountPercent);
+    const total = parts.reduce((s, p) => s + p.count * (same ? p.price.unitPrice : net(p.price)), 0);
+    return {
+      unitPrice: at6(total / input.quantity), discountPercent: same ? parts[0].price.discountPercent : 0,
+      ...(parts.some((p) => p.price.guess) ? { guess: true as const } : {}),
+    };
+  };
+
+  const normalPacks = byPieces(normal);
+  // The normal price of this quantity: what a percentage is taken from.
+  const lineNow: Unit = normalPacks ? { ...line, list: normalPacks.unitPrice } : line;
+  const tier = (of: (h: Hit) => boolean): Estimate | undefined => {
+    const level = (u: Unit) => { const h = best(of, u === line ? lineNow : u); return h && price(h, 0, u === line ? lineNow : u); };
+    const full = byPieces(level);
+    return full ? { ...full, source: 'price_list' } : level(line);
+  };
+  const only = (l?: PriceList) => (l ? tier(onList(l)) : undefined);
   const listed = (id?: string | null) => (id ? only(priceLists.find((l) => l.id === id)) : undefined);
-  const hit = best(own)
+  const estimate: Estimate = tier(own)
     ?? (input.chosenListId ? listed(input.chosenListId)
       : listed(input.customer?.pricelistId) ?? listed(input.customer?.categoryPricelistId))
     ?? (input.branchId ? only(priceLists.find((l) => l.isDefault && l.branchId === input.branchId)) : undefined)
-    ?? only(priceLists.find((l) => l.isDefault && !l.branchId && !l.customerSiteId));
-  const estimate: Estimate = hit ? price(hit, 0) : { unitPrice: list, discountPercent: 0, source: 'list' };
-  const forSomeCategory = !!partner && fitting.some((h) => !!h.rule.partnerCategoryId && !own(h));
+    ?? only(priceLists.find((l) => l.isDefault && !l.branchId && !l.customerSiteId))
+    ?? (normalPacks ? { ...normalPacks, source: 'pack_price' } : normal(line));
+  const forSomeCategory = !!partner && [line, ...packs.map(packUnit)].some((u) => fittingIn(u)
+    .some((h) => !!h.rule.partnerCategoryId && !own(h)));
   return forSomeCategory ? { ...estimate, guess: true } : estimate;
+}
+
+/**
+ * The packs of a product out of the synced units (`uomConversions`), by product. A size has only its own pack prices, never
+ * the product's. An older server sends no `pack`: then there are none.
+ */
+export function packsOf(units: readonly Row[] | undefined, variantId?: string | null): Pack[] {
+  return (units ?? []).filter((u) => u.pack === true).map((u) => {
+    const own = variantId ? (u.variantPrices as Record<string, unknown> | undefined)?.[variantId] : u.salePrice;
+    return { uomId: String(u.uomId), factor: num(u.factor), price: own == null ? null : num(own) };
+  });
+}
+
+/** The synced units (`uomConversions`) of each product. */
+export function unitsByProduct(units: readonly Row[]): Map<string, Row[]> {
+  const out = new Map<string, Row[]>();
+  for (const u of units) {
+    const own = out.get(String(u.productId));
+    if (own) own.push(u); else out.set(String(u.productId), [u]);
+  }
+  return out;
 }
 
 export interface OrderLine {
