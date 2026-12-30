@@ -1,6 +1,5 @@
 package com.inventoryerp.sales.application;
 
-import static com.inventoryerp.sales.application.SalesDb.NOW;
 import static com.inventoryerp.sales.application.SalesDb.blank;
 import static com.inventoryerp.sales.application.SalesDb.dec;
 import static com.inventoryerp.sales.application.SalesDb.org;
@@ -13,14 +12,13 @@ import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Promotions, price limits, the combined tier grid of both list systems, and price history (SG-6). */
+/** Promotions, price limits, the grid of quantity breaks, and price history (SG-6). */
 @Service
 public class SalesPricingToolsService {
 
@@ -167,36 +165,17 @@ public class SalesPricingToolsService {
         return null;
     }
 
-    /** Every quantity break for a product across both list systems, for the tier grid. */
+    /** Every quantity break for a product on any pricelist, for the tier grid. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> grid(String productId) {
         if (blank(productId)) {
             throw ApiException.badRequest("productId should not be empty");
         }
-        List<Map<String, Object>> out = new ArrayList<>(db.rows("""
+        return db.rows("""
                 SELECT 'pricelist' AS system, l.id AS "listId", l.name AS "listName", l."isActive", i.id AS "itemId", i."minQuantity", i.compute,
                        i.value, u.code AS "uomCode", i."validFrom", i."validTo"
                   FROM "PricelistItem" i JOIN "Pricelist" l ON l.id = i."pricelistId" LEFT JOIN "UnitOfMeasure" u ON u.id = i."uomId"
-                 WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId));
-        out.addAll(db.rows("""
-                SELECT 'price_list' AS system, l.id AS "listId", l.name AS "listName", l."isActive", i.id AS "itemId", i."minQuantity",
-                       CASE WHEN i."unitPrice" IS NOT NULL THEN 'fixed' ELSE 'discount' END AS compute,
-                       COALESCE(i."unitPrice", i."discountPercent") AS value, u.code AS "uomCode", l."validFrom", l."validTo"
-                  FROM "PriceListItem" i JOIN "PriceList" l ON l.id = i."priceListId" LEFT JOIN "UnitOfMeasure" u ON u.id = i."uomId"
-                 WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId));
-        return out;
-    }
-
-    /** Both list systems side by side, with what depends on each. */
-    @Transactional(readOnly = true)
-    public Map<String, Object> lists() {
-        List<Map<String, Object>> lists = new ArrayList<>(db.rows("SELECT 'pricelist' AS system, l.id, l.code, l.name, l.\"isActive\","
-                + " (SELECT count(*) FROM \"PricelistItem\" i WHERE i.\"pricelistId\" = l.id) AS items FROM \"Pricelist\" l WHERE"
-                + " l.\"organizationId\" = ? AND l.\"deletedAt\" IS NULL ORDER BY l.name", org()));
-        lists.addAll(db.rows("SELECT 'price_list' AS system, l.id, l.code, l.name, l.\"isActive\", (SELECT count(*) FROM \"PriceListItem\" i"
-                + " WHERE i.\"priceListId\" = l.id) AS items FROM \"PriceList\" l WHERE l.\"organizationId\" = ? AND l.\"deletedAt\" IS NULL"
-                + " ORDER BY l.name", org()));
-        return Obj.of("lists", lists);
+                 WHERE i."organizationId" = ? AND i."productId" = ? AND l."deletedAt" IS NULL ORDER BY l.name, i."minQuantity\"""", org(), productId);
     }
 
     @Transactional(readOnly = true)

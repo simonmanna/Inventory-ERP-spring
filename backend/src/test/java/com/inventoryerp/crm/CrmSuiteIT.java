@@ -39,7 +39,7 @@ class CrmSuiteIT extends ApiTestSupport {
         jdbc.sql("INSERT INTO \"Role\" (id, \"organizationId\", name, \"isSystem\", permissions, \"updatedAt\")"
                 + " VALUES (?, ?, ?, false, ?, now())").params(role, demoOrg, "Sales rep " + sfx, new String[] {
                     "crm:deal:read", "crm:deal:write", "crm:lead:read", "crm:lead:write", "crm:activity:read",
-                    "crm:activity:write", "crm:quotation:read", "crm:quotation:write", "crm:pricing:read"}).update();
+                    "crm:activity:write", "crm:quotation:read", "crm:quotation:write"}).update();
         String email = "rep-" + sfx.toLowerCase() + "@demo.test";
         salesUser = createUser(demoOrg, email, "Sales@12345", role);
         salesToken = login("DEMO", email, "Sales@12345");
@@ -204,23 +204,21 @@ class CrmSuiteIT extends ApiTestSupport {
     com.inventoryerp.crm.application.CrmPlannerService planner;
 
     @Test
-    @DisplayName("price rules: customer rule beats category / global, min quantity, fixed price; standing discount")
-    void pricing() {
-        ok(201, "POST", "/crm/pricing/rules", Map.of("name", "Global 5% " + sfx, "kind", "discount_percent",
-                "value", 5, "productId", service));
-        ok(201, "POST", "/crm/pricing/rules", Map.of("name", "Customer fixed " + sfx, "kind", "fixed_price", "value",
-                80, "partnerId", customer, "productId", service, "minQuantity", 10));
-        assertThat(as("POST", "/crm/pricing/rules", Map.of("name", "Bad", "kind", "discount_percent", "value", 120))
-                .status()).isEqualTo(400);
-        JsonNode r = ok(200, "POST", "/crm/pricing/resolve", Map.of("partnerId", customer, "lines", List.of(
-                Map.of("productId", service, "quantity", 1), Map.of("productId", service, "quantity", 10))));
-        assertThat(r.get("lines").get(0).get("discountPercent").asInt()).isEqualTo(5);
-        assertThat(r.get("lines").get(0).get("source").asString()).isEqualTo("rule");
-        assertThat(r.get("lines").get(1).get("unitPrice").asInt()).isEqualTo(80);
-        assertThat(r.get("lines").get(1).get("netPrice").asInt()).isEqualTo(80);
-        JsonNode list = ok(200, "POST", "/crm/pricing/resolve", Map.of("lines", List.of(Map.of("productId", stocked))));
-        assertThat(list.get("lines").get(0).get("source").asString()).isEqualTo("list");
-        assertThat(list.get("lines").get(0).get("unitPrice").asInt()).isEqualTo(50);
+    @DisplayName("the customer page shows what was agreed with the customer on the pricelists, and no cost behind it")
+    void specialPrices() {
+        String list = customerPricelist(service, 90);
+        for (Map<String, Object> rule : List.of(Map.<String, Object>of("compute", "fixed", "value", 80, "minQuantity", 10),
+                Map.<String, Object>of("compute", "cost_plus", "value", 25, "minQuantity", 100))) {
+            Map<String, Object> body = new java.util.HashMap<>(rule);
+            body.putAll(Map.of("scope", "product", "productId", service, "partnerId", customer));
+            ok(201, "POST", "/sales/pricelists/" + list + "/items", body);
+        }
+        JsonNode rules = ok(200, "GET", "/crm/customers/" + customer, null).get("priceRules");
+        assertThat(rules).hasSize(2);
+        assertThat(rules.get(0).get("pricelistId").asString()).isEqualTo(list);
+        assertThat(rules.get(0).get("value").asInt()).isEqualTo(80);
+        assertThat(rules.get(1).get("compute").asString()).isEqualTo("cost_plus");
+        assertThat(rules.get(1).get("value").isNull()).isTrue();
     }
 
     @Test

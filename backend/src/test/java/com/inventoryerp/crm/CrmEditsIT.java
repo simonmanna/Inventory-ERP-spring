@@ -107,21 +107,4 @@ class CrmEditsIT extends ApiTestSupport {
         assertThat(jdbc.sql("SELECT status::text FROM \"Activity\" WHERE id = ?").param(second).query(String.class)
                 .single()).isEqualTo("cancelled");
     }
-
-    @Test
-    @DisplayName("price rules: edit and delete, then resolve falls back to the list price")
-    void priceRules() {
-        String product = ok(201, "POST", "/products", Map.of("code", "CRP-" + sfx, "name", "Rule item " + sfx,
-                "productType", "service", "salesPrice", 200)).get("id").asString();
-        String rule = ok(201, "POST", "/crm/pricing/rules", Map.of("name", "Promo " + sfx, "kind",
-                "discount_percent", "value", 10, "productId", product)).get("id").asString();
-        ok(200, "PATCH", "/crm/pricing/rules/" + rule, Map.of("value", 20, "name", "Promo 20 " + sfx));
-        JsonNode priced = ok(200, "POST", "/crm/pricing/resolve", Map.of("partnerId", customer, "lines",
-                List.of(Map.of("productId", product, "quantity", 1))));
-        assertThat(priced.get("lines").get(0).get("discountPercent").asInt()).isEqualTo(20);
-        ok(200, "DELETE", "/crm/pricing/rules/" + rule, null);
-        JsonNode list = ok(200, "POST", "/crm/pricing/resolve", Map.of("lines", List.of(Map.of("productId",
-                product))));
-        assertThat(list.get("lines").get(0).get("source").asString()).isEqualTo("list");
-    }
 }

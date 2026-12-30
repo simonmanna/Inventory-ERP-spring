@@ -13,7 +13,6 @@ import com.inventoryerp.crm.application.CrmEmailService;
 import com.inventoryerp.crm.application.CrmLeadFormService;
 import com.inventoryerp.crm.application.CrmPipelineService;
 import com.inventoryerp.crm.application.CrmPlannerService;
-import com.inventoryerp.crm.application.CrmPricingService;
 import com.inventoryerp.crm.application.CrmQuotationService;
 import com.inventoryerp.crm.application.CrmReportService;
 import com.inventoryerp.kernel.idempotency.Idempotent;
@@ -78,7 +77,7 @@ public final class CrmSuiteController {
         @GetMapping("/lookups")
         @RequirePermissions(value = {Permissions.CRM__DEAL_READ, Permissions.CRM__LEAD_READ,
             Permissions.CRM__ACTIVITY_READ, Permissions.CRM__QUOTATION_READ, Permissions.SALES__QUOTATION_READ,
-            Permissions.CRM__CASE_READ, Permissions.CRM__REPORT_READ, Permissions.CRM__PRICING_READ,
+            Permissions.CRM__CASE_READ, Permissions.CRM__REPORT_READ,
             Permissions.CRM__MARKETING_READ, Permissions.CRM__CONFIGURE, Permissions.CRM__DASHBOARD_READ}, anyOf = true)
         public Map<String, Object> lookups() {
             return svc.lookups();
@@ -810,49 +809,6 @@ public final class CrmSuiteController {
                 throw ApiException.badRequest("Too many fields");
             }
             return forms.submit(key, body(b), origin, host);
-        }
-    }
-
-    /** {@code /crm/pricing}: customer-specific price rules and price resolution. */
-    @RestController
-    @RequestMapping("/crm/pricing")
-    public static class PricingController {
-
-        private final CrmPricingService svc;
-
-        public PricingController(CrmPricingService svc) {
-            this.svc = svc;
-        }
-
-        @GetMapping("/rules")
-        @RequirePermissions(Permissions.CRM__PRICING_READ)
-        public List<Map<String, Object>> rules(@RequestParam Map<String, String> q) {
-            return svc.rules(q);
-        }
-
-        @PostMapping("/rules")
-        @ResponseStatus(HttpStatus.CREATED)
-        @RequirePermissions(Permissions.CRM__PRICING_MANAGE)
-        public Map<String, Object> create(@RequestBody Map<String, Object> b) {
-            return svc.saveRule(null, body(b));
-        }
-
-        @PatchMapping("/rules/{id}")
-        @RequirePermissions(Permissions.CRM__PRICING_MANAGE)
-        public Map<String, Object> update(@PathVariable String id, @RequestBody Map<String, Object> b) {
-            return svc.saveRule(id, body(b));
-        }
-
-        @DeleteMapping("/rules/{id}")
-        @RequirePermissions(Permissions.CRM__PRICING_MANAGE)
-        public Map<String, Object> delete(@PathVariable String id) {
-            return svc.deleteRule(id);
-        }
-
-        @PostMapping("/resolve")
-        @RequirePermissions(Permissions.CRM__PRICING_READ)
-        public Map<String, Object> resolve(@RequestBody Map<String, Object> b) {
-            return svc.resolve(body(b));
         }
     }
 

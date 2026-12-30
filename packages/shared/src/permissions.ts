@@ -307,7 +307,6 @@ export const PERMISSIONS = {
   },
   priceList: {
     read: 'price_list:read',
-    manage: 'price_list:manage',
   },
   creditControl: {
     read: 'credit_control:read',
@@ -806,8 +805,6 @@ export const PERMISSIONS = {
     quotationWrite: 'crm:quotation:write',
     quotationApprove: 'crm:quotation:approve',
     quotationConvert: 'crm:quotation:convert',
-    pricingRead: 'crm:pricing:read',
-    pricingManage: 'crm:pricing:manage',
     reportRead: 'crm:report:read',
     configure: 'crm:configure',
     /// Customer complaints and service requests (CRM-1).

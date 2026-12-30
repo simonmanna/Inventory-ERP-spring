@@ -253,6 +253,7 @@ public class SalesPricelistService {
             d.put("priority", in.get("priority") instanceof Number n ? n.intValue() : 0);
         }
         dates(in, d);
+        once(pricelistId, id, cur, d);
         Map<String, Object> row;
         if (id == null) {
             d.put("pricelistId", pricelistId);
@@ -262,6 +263,25 @@ public class SalesPricelistService {
         }
         audit.recordWithCommand(AuditInput.of("Pricelist", pricelistId, "update", null, Obj.of("item", row.get("id"), "change", in)));
         return row;
+    }
+
+    /** What makes two rules of a list the same one (unique index {@code PricelistItem_same_rule_key}). */
+    private static final List<String> SAME_RULE = List.of("scope", "productId", "productCategoryId", "variantId", "uomId",
+            "minQuantity", "partnerId", "partnerCategoryId", "branchId", "siteZone", "validFrom", "validTo");
+
+    /** ADR-S115: a list states a price once. Two rules for the same case would leave it to chance which one counts. */
+    private void once(String pricelistId, String id, Map<String, Object> stored, Map<String, Object> change) {
+        List<Object> params = new java.util.ArrayList<>(List.of(org(), pricelistId, id == null ? "" : id));
+        StringBuilder same = new StringBuilder();
+        for (String k : SAME_RULE) {
+            Object v = change.containsKey(k) ? change.get(k) : stored.get(k);
+            same.append(" AND \"").append(k).append("\" IS NOT DISTINCT FROM ?");
+            params.add(SalesDb.param(v == null && "minQuantity".equals(k) ? BigDecimal.ZERO : v));
+        }
+        if (db.count("SELECT count(*) FROM \"PricelistItem\" WHERE \"organizationId\" = ? AND \"pricelistId\" = ? AND id <> ?"
+                + same, params) > 0) {
+            throw ApiException.conflict("This pricelist already has a rule for the same case. Change that one instead.");
+        }
     }
 
     @Transactional

@@ -17,7 +17,7 @@ REPS = {
 SALES_ROLE = "Sales Representative"
 SALES_PERMISSIONS = ["crm:activity:read", "crm:activity:write", "crm:case:read", "crm:case:write",
                      "crm:dashboard:read", "crm:deal:read", "crm:deal:write", "crm:lead:read", "crm:lead:write",
-                     "crm:pricing:read", "crm:quotation:read", "crm:quotation:write", "crm:report:read",
+                     "sales:pricing:read", "crm:quotation:read", "crm:quotation:write", "crm:report:read",
                      "sales:quotation:read", "sales:quotation:write", "sales:quotation:send", "sales:order:read",
                      "partners.view", "partners.create", "partners.edit", "products.view"]
 DOMAIN = {"MENA": "menagranite.test", "MENA-QRY": "menaquarries.test", "MENA-SHOW": "menashowroom.test"}

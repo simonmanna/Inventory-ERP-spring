@@ -127,13 +127,14 @@ invoice link replay, analytics, tenant isolation, authorization matrix = 21 rout
 
 ## Sales suite (ADR-S010)
 
-67 routes under `/crm/config`, `/crm/saved-filters`, `/crm/opportunities`, `/crm/leads`, `/crm/planner`,
-`/crm/pricing`, `/crm/quotations`, `/crm/reports`, `/crm/dashboard`, `/crm/customers`
+62 routes under `/crm/config`, `/crm/saved-filters`, `/crm/opportunities`, `/crm/leads`, `/crm/planner`,
+`/crm/quotations`, `/crm/reports`, `/crm/dashboard`, `/crm/customers`
 (`crm/web/CrmSuiteController.java`). Design and rules: [ADR-S010](../adr/ADR-S010-crm-sales-suite.md).
 Tests: `CrmSuiteIT` (stages config, lead conversion, kanban / grouped / list, won / lost / reopen + legacy sync,
-planned activities + reminders, price rules, quotation approval / credit / conversion to Order and proforma, reports,
+planned activities + reminders, special prices of a customer, quotation approval / credit / conversion to Order and proforma, reports,
 visibility, tenant isolation). Web: `web/src/pages/crm/*` (pipeline kanban, opportunity form, leads, quotations,
-activities, customers, price rules, reports, configuration).
+activities, customers, reports, configuration). Customer prices are kept on the pricelists of Sales; the CRM price rules (`/crm/pricing`) are
+gone since [ADR-S115](../adr/ADR-S115-one-price-system.md), and the customer page shows what the pricelists say about the customer.
 
 ## Commissions (SALES-4) — superseded
 

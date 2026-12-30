@@ -22,7 +22,7 @@ LOST_REASONS = ["Too expensive", "Chose a competitor", "Timing not right"]
 # opportunities, quotations and cases, and the sales manager sees the whole pipeline and its reports.
 SALES_CRM = ["crm:dashboard:read", "crm:deal:read", "crm:deal:write", "crm:lead:read", "crm:lead:write",
              "crm:quotation:read", "crm:quotation:write", "crm:quotation:convert", "crm:case:read", "crm:case:write",
-             "crm:pricing:read", "partner_category:read"]  # the CRM customers page lists the customer categories
+             "sales:pricing:read", "partner_category:read"]  # the CRM customers page lists the customer categories
 ROLE_RIGHTS = {"Salesperson": SALES_CRM,
                "Sales Manager": SALES_CRM + ["crm:deal:view_all", "crm:report:read", "crm:quotation:approve"]}
 

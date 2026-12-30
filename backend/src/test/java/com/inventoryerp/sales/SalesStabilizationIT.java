@@ -38,9 +38,8 @@ class SalesStabilizationIT extends ApiTestSupport {
         return id;
     }
 
-    void namedList(String customer, int price) {
-        ok(201, "POST", "/price-lists", Map.of("code", "SG0L-" + sfx(), "name", "SG0 list " + sfx(), "partnerIds",
-                List.of(customer), "items", List.of(Map.of("productId", product, "unitPrice", price))));
+    void customerList(String customer, int price) {
+        customerPricelist(product, price, customer);
     }
 
     JsonNode money(String method, String path, Object body) {
@@ -53,22 +52,22 @@ class SalesStabilizationIT extends ApiTestSupport {
     }
 
     @Test
-    @DisplayName("#1 a sales order line priced from a named price list saves")
-    void orderFromNamedList() {
+    @DisplayName("#1 a sales order line priced from a price list saves")
+    void orderFromPricelist() {
         String c = customer();
-        namedList(c, 70);
+        customerList(c, 70);
         JsonNode o = ok(201, "POST", "/sales/orders", Map.of("partnerId", c, "lines", List.of(Map.of("productId", product,
                 "quantity", 2))));
         JsonNode line = o.get("lines").get(0);
-        assertThat(line.get("priceSource").asString()).isEqualTo("price_list");
+        assertThat(line.get("priceSource").asString()).isEqualTo("pricelist");
         assertThat(line.get("unitPrice").asDouble()).isEqualTo(70);
     }
 
     @Test
-    @DisplayName("#1 a quotation line priced from a named price list saves")
-    void quotationFromNamedList() {
+    @DisplayName("#1 a quotation line priced from a price list saves")
+    void quotationFromPricelist() {
         String c = customer();
-        namedList(c, 70);
+        customerList(c, 70);
         JsonNode q = ok(201, "POST", "/sales/quotations", Map.of("partnerId", c, "lines", List.of(Map.of("productId",
                 product, "quantity", 2))));
         assertThat(q.get("lines").get(0).get("unitPrice").asDouble()).isEqualTo(70);

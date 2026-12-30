@@ -347,6 +347,16 @@ public abstract class ApiTestSupport {
         return r.body();
     }
 
+    /** A new pricelist of DEMO with one fixed price for this product, given to these customers; returns its id. */
+    protected String customerPricelist(String productId, Object price, String... customers) {
+        String list = ok(201, "POST", "/sales/pricelists", Map.of("code", "CPL-" + UUID.randomUUID(), "name", "Contract "
+                + UUID.randomUUID())).get("id").asString();
+        ok(201, "POST", "/sales/pricelists/" + list + "/items", Map.of("scope", "product", "productId", productId,
+                "compute", "fixed", "value", price));
+        ok(200, "POST", "/sales/pricelists/" + list + "/assign", Map.of("partnerIds", List.of(customers)));
+        return list;
+    }
+
     /** The {@code message} array of a 400, in order. */
     protected static List<String> validationMessages(Res r) {
         List<String> out = new ArrayList<>();

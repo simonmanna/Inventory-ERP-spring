@@ -403,25 +403,17 @@ export interface QuoteRevision { id: string; revision: number; status: QuoteStat
 export interface QuoteTemplate { id: string; name: string; description: string | null; notes: string | null; terms: string | null; lineCount: number; createdAt: string; lines?: Array<Record<string, unknown>> }
 export type QuoteTotals = { count: number; total: number; byCurrency?: Array<{ currencyCode: string; count: number; total: number }> };
 
-export interface PriceRule {
+/** What was agreed with this customer or its category, on a pricelist (ADR-S115). A price made from the cost has no `value`. */
+export interface CustomerPriceRule {
   id: string;
+  pricelistId: string;
   name: string;
-  partnerId: string | null;
-  partnerName?: string | null;
-  partnerCategoryId: string | null;
-  partnerCategoryName?: string | null;
-  productId: string | null;
-  productName?: string | null;
-  productCategoryId: string | null;
-  productCategoryName?: string | null;
+  productName: string | null;
   minQuantity: number;
-  kind: 'fixed_price' | 'discount_percent';
-  value: number;
+  compute: 'fixed' | 'discount' | 'surcharge' | 'cost_plus';
+  value: number | null;
   validFrom: string | null;
   validTo: string | null;
-  priority: number;
-  isActive: boolean;
-  notes: string | null;
 }
 
 export interface ResolvedPrice {
@@ -607,12 +599,6 @@ export const crmApi = {
   saveFilter: async (body: { scope: string; name: string; filters: Record<string, string>; shared?: boolean }) => (await api.post<SavedFilter>('/crm/saved-filters', body)).data,
   deleteFilter: async (id: string) => (await api.delete(`/crm/saved-filters/${id}`)).data,
 
-  saveRule: async ({ id, ...body }: Partial<PriceRule> & { id?: string }) =>
-    (id ? await api.patch<PriceRule>(`/crm/pricing/rules/${id}`, body) : await api.post<PriceRule>('/crm/pricing/rules', body)).data,
-  deleteRule: async (id: string) => (await api.delete(`/crm/pricing/rules/${id}`)).data,
-  resolvePrices: async (body: { partnerId?: string; lines: Array<{ productId: string; quantity: number; variantId?: string; uomId?: string }> }) =>
-    (await api.post<{ lines: ResolvedPrice[] }>('/crm/pricing/resolve', body)).data,
-
   createQuote: async (body: Record<string, unknown>) => (await api.post<Quotation>(quoteBase(), body)).data,
   updateQuote: async ({ id, ...body }: { id: string } & Record<string, unknown>) => (await api.put<Quotation>(`${quoteBase()}/${id}`, body)).data,
   quoteAction: async ({ id, action, body }: { id: string; action: 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'cancel' | 'revise'; body?: Record<string, unknown> }) =>
@@ -668,13 +654,6 @@ export function usePlanner(params: Record<string, string | undefined>) {
   });
 }
 
-export function usePriceRules(params: Record<string, string | undefined> = {}) {
-  return useQuery({
-    queryKey: ['crm-suite', 'rules', params],
-    queryFn: async () => (await api.get<PriceRule[]>('/crm/pricing/rules', { params: clean(params) })).data,
-  });
-}
-
 export function useQuotations(params: Record<string, string | number | undefined>) {
   return useQuery({
     queryKey: ['crm-suite', 'quotes', params],
@@ -723,7 +702,7 @@ export interface Customer360 {
   /** Null without invoice:read (owner decision 2026-11-22), like `invoices` (then empty). */
   credit: CreditInfo | null;
   financeHidden?: boolean;
-  priceRules: PriceRule[];
+  priceRules: CustomerPriceRule[];
 }
 
 export function useCustomer(id: string | undefined) {

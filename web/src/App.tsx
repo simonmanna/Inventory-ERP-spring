@@ -163,7 +163,6 @@ const OrderCreatePage = lazy(() => import('@/pages/orders/order-create').then((m
 const OrderDetailPage = lazy(() => import('@/pages/orders/order-detail').then((m) => ({ default: m.OrderDetailPage })));
 const ArAgingPage = lazy(() => import('@/pages/invoicing/ar-aging').then((m) => ({ default: m.ArAgingPage })));
 const CreditControlPage = lazy(() => import('@/pages/invoicing/credit-control').then((m) => ({ default: m.CreditControlPage })));
-const PriceListsPage = lazy(() => import('@/pages/invoicing/price-lists').then((m) => ({ default: m.PriceListsPage })));
 const CreditNotesPage = lazy(() => import('@/pages/invoicing/credit-notes').then((m) => ({ default: m.CreditNotesPage })));
 const CreditNoteCreatePage = lazy(() => import('@/pages/invoicing/credit-note-create').then((m) => ({ default: m.CreditNoteCreatePage })));
 const CreditNoteDetailPage = lazy(() => import('@/pages/invoicing/credit-note-detail').then((m) => ({ default: m.CreditNoteDetailPage })));
@@ -415,7 +414,6 @@ const appRoutes = (
                       <Route path="/communication" element={<CommunicationInboxPage />} />
                       <Route path="/communication/rules" element={<CommunicationRulesPage />} />
                       <Route path="/communication/channels" element={<CommunicationChannelsPage />} />
-            <Route path="/price-lists" element={<RequirePermission permission={PERMISSIONS.priceList.read}><PriceListsPage /></RequirePermission>} />
             <Route path="/credit-control" element={<RequirePermission permission={PERMISSIONS.creditControl.read}><CreditControlPage /></RequirePermission>} />
             <Route path="/credit-notes" element={<RequirePermission permission={PERMISSIONS.creditNote.read}><CreditNotesPage /></RequirePermission>} />
             <Route path="/credit-notes/new" element={<RequirePermission permission={PERMISSIONS.creditNote.create}><CreditNoteCreatePage /></RequirePermission>} />

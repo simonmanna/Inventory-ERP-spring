@@ -156,12 +156,12 @@ Status: built, not compiled or run. `GET|PUT /user-data-scopes/:userId` (`user:r
 `UserDataScope` (V62). `BranchScopeService.scope()` returns the grant; `assertBranch`, `documentBranch` and
 `assertUnrestricted` are the helpers. Inventory uses it through `LocationScope`. Test: `UserDataScopeIT`.
 
-## Price lists (SALES-3)
+## Price of a line
 
-Status: built, not compiled or run. `/price-lists` CRUD and `POST /price-lists/resolve` (`price_list:read|manage`),
-tables `PriceList`, `PriceListItem`, `PriceListAssignment` (V63). `PriceListService.resolve` is called by
-`InvoiceService`, `OrdersService`, `FleetDeliveryOrderService` and `CrmPricingService` for lines with no price; POS never
-calls it. Screen: `/price-lists`. Test: `PriceListIT`.
+`POST /price-lists/resolve` (`price_list:read`) answers the price of one line for the forms of invoices and orders.
+`PriceListService.resolve` is called by `InvoiceService`, `OrdersService`, `FleetDeliveryOrderService` and the tills for lines with no
+price; it asks the sales pricing engine. Price lists are kept under `/sales/pricelists` (`docs/spec/sales.md`). The named price lists of
+SALES-3 (`/price-lists` CRUD, V63) are gone since [ADR-S115](../adr/ADR-S115-one-price-system.md). Test: `PriceListIT`.
 
 ## INV-2 product attributes, specifications and grades (built, unverified)
 

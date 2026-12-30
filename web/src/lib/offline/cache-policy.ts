@@ -101,7 +101,7 @@ export const RULES: readonly Rule[] = [
     'pos-variants', 'pos-combos', 'pos-modifier-groups', 'pos-accompaniment-groups', /^pos-menu-item/,
     'pos-group-menu-items', 'pos-product-bundle', 'pos-tables', 'pos-lookup', 'pos-kitchen-stations', 'pos-printers',
     'pos-payment-methods', 'pos-payment-method-config', 'pos-payment-accounts', 'pos-settings', 'receipt-settings',
-    'taxes', 'uoms', 'uom-categories', 'currencies', 'currency-rates', 'price-lists', 'partner-categories',
+    'taxes', 'uoms', 'uom-categories', 'currencies', 'currency-rates', 'partner-categories',
     'payment-terms', 'labels',
     // setup and structure
     'warehouses', /^inventory-locations/, 'locations-for-registers', 'branches', 'branch-options', 'branches-switch',
