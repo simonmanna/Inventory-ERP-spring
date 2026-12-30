@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { isAxiosError } from 'axios';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -22,7 +23,7 @@ import {
 } from '@/components/ui/select';
 import { notify } from '@/lib/notify';
 import {
-  useCreateProduct, useProductCategories, useProducts, useUpdateProduct,
+  useCreateProduct, useProduct, useProductCategories, useUpdateProduct,
   type ProductCategory,
 } from '@/features/products/api';
 import { useUoms } from '@/features/uom/api';
@@ -30,6 +31,7 @@ import { unitPrice, type UnitAwareProduct } from '@/features/products/units';
 import { isReceivablePayableControl, useAccounts, type Account } from '@/features/accounting/api';
 import { useKitchenStations } from '@/pages/pos/pos-features-api';
 import { api, resolveAssetUrl } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/api-error';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 
@@ -192,8 +194,9 @@ export function ProductEditPage() {
   const isNew = !id;
   const [activeTab, setActiveTab] = useState('general');
 
-  const { data: listData } = useProducts({ page: 1, pageSize: 200 });
-  const existingProduct = !isNew ? listData?.data?.find((p) => p.id === id) : null;
+  const loaded = useProduct(id);
+  // A copy kept from an earlier visit is only shown when no newer one can be had (no connection): the form saves all it shows.
+  const existingProduct = isNew || (loaded.isFetching && !loaded.isFetchedAfterMount) ? null : loaded.data;
 
   const createProduct = useCreateProduct();
   const updateProduct = useUpdateProduct();
@@ -464,6 +467,21 @@ export function ProductEditPage() {
       setSaving(false);
     }
   });
+
+  if (!isNew && loaded.isError && !existingProduct) {
+    const missing = isAxiosError(loaded.error) && loaded.error.response?.status === 404;
+    return (
+      <div className="p-8 text-center space-y-4" role="alert">
+        <p className="text-muted-foreground">
+          {missing ? tx('Product not found') : apiErrorMessage(loaded.error, tx('Could not load this product'))}
+        </p>
+        <div className="flex justify-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => navigate('/products')}>{tx('Back to products')}</Button>
+          {!missing && <Button size="sm" onClick={() => void loaded.refetch()}>{tx('Try again')}</Button>}
+        </div>
+      </div>
+    );
+  }
 
   if (!isNew && !existingProduct) {
     return (

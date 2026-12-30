@@ -147,6 +147,20 @@ export function unitPrice(product: UnitAwareProduct | undefined, uomId: string |
 }
 
 /**
+ * Margin in percent of the sales price, or null when a price is missing or cannot be converted here. The sales price is
+ * per default sales unit and the cost per stock unit, so the cost is taken for as many stock units as one sales unit
+ * holds: a carton of 12 at 8.40 with bottles at 0.45 leaves 35.7 %, not 94.6 %.
+ */
+export function salesMarginPercent(product: UnitAwareProduct | undefined): number | null {
+  if (!product) return null;
+  const price = num(product.salesPrice);
+  const unitCost = num(product.costPrice);
+  const factor = unitFactor(product, product.uomId ? defaultUnitId(product, 'sales') : null);
+  if (price === null || unitCost === null || factor === null || !(price > 0) || !(unitCost > 0) || !(factor > 0)) return null;
+  return ((price - unitCost * factor) / price) * 100;
+}
+
+/**
  * True when {@link unitPrice} has no answer for `uomId` although one is needed: the product (or variant) has a price
  * for the role that cannot be converted to that unit here, or the unit's conversion is unknown. The line's price must
  * then be typed; it is never carried over from another unit or converted with an assumed factor of 1.
