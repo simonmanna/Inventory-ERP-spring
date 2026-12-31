@@ -106,6 +106,13 @@ whole bill due at its cash total).
 - A pending rate cannot be approved once a rate entered after it is approved; it would take over from the newer one.
   It can be rejected.
 - A rate is in force from its stated time or its approval, whichever is later. A rate cannot start in the past.
+- **One rate per currency is active: the one entered last** (owner, 2026-12-31: "always use the latest active exchange rate; if
+  a new rate is created, deactivate all the others"). Once it has started, every rate entered before it is out of use for good.
+  Before, the start time decided: an older entry that was to start later took over from the newer one. The rows stay as
+  evidence; the history calls them inactive.
+- The window for a new rate asks for no start time any more: a rate is active as soon as it is saved or approved. The time was typed from a
+  clock an hour ahead of the company's, so each new rate came an hour late. The route still takes `effectiveAt`. Planned rates get
+  a screen of their own with section 23.
 - **A till rate is never overwritten.** Every change is a new row. The general rate route replaces a row that has the
   same pair, time and type; the till-rate path does not use it. A database guard, like the evidence guards of V826,
   allows one change only, pending to approved or rejected, and no delete.
