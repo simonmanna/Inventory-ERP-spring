@@ -22482,5 +22482,8 @@
   "special rule": "ልዩ ደንብ",
   "The price and the minimum quantity are for this unit": "ዋጋውና ዝቅተኛው መጠን ለዚህ መለኪያ ናቸው",
   "One of the prices is not a number.": "ከዋጋዎቹ አንዱ ቁጥር አይደለም።",
-  "What each unit is sold for is in the price table above.": "እያንዳንዱ መለኪያ የሚሸጥበት ዋጋ ከላይ ባለው የዋጋ ሠንጠረዥ ነው።"
+  "What each unit is sold for is in the price table above.": "እያንዳንዱ መለኪያ የሚሸጥበት ዋጋ ከላይ ባለው የዋጋ ሠንጠረዥ ነው።",
+  "How is it sold? Choose the unit.": "እንዴት ይሸጣል? መለኪያውን ይምረጡ።",
+  "Ask at the till which unit is sold": "በሽያጭ ጊዜ የትኛው መለኪያ እንደሚሸጥ ይጠይቅ",
+  "A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.": "በሽያጭ ማሽኑ ላይ ምርቱ ሲነካ ለሽያጭ የተመረጡትን መለኪያዎች ሁሉ የያዘ መስኮት ይከፈታል፤ ለምሳሌ አንድ ፍሬ፣ ፓኬት ወይም ካርቶን። በሱቅ ሽያጭ ማሽን ላይ ይሰራል።"
 }

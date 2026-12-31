@@ -31,6 +31,8 @@ export interface Product {
   allowFractionalSale?: boolean;
   minSaleQty?: string | null;
   maxSaleQty?: string | null;
+  /** The till asks which unit is sold (piece, packet, carton) when the product is tapped. */
+  askUnitAtTill?: boolean;
   packagings?: { id: string; name: string; quantity: string; barcode: string | null; isActive: boolean }[];
   salesPrice: string | null;
   costPrice: string | null;
@@ -116,6 +118,7 @@ export interface CreateProductInput {
   allowFractionalSale?: boolean;
   minSaleQty?: number;
   maxSaleQty?: number;
+  askUnitAtTill?: boolean;
   packagings?: { name: string; quantity: number; barcode?: string; isActive?: boolean }[];
   /** Replaces the product's extra units when sent. */
   units?: {

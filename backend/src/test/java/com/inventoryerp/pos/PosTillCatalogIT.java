@@ -190,6 +190,52 @@ class PosTillCatalogIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("ask which unit is sold: off until it is ticked, kept by other edits, and the till is told on the tile, a"
+            + " scan and a lookup")
+    void asksForTheUnit() {
+        String tag = "AU" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        String code = "TC4U" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        String id = ok(201, "POST", "/products", Map.of("code", tag, "name", "Cigarettes " + tag, "barcode", code))
+                .get("id").asString();
+        assertThat(ok(200, "GET", "/products/" + id, null).get("askUnitAtTill").asBoolean()).as("off to begin with").isFalse();
+        assertThat(tile(tag, id).get("askUnitAtTill").asBoolean()).isFalse();
+
+        assertThat(ok(200, "PATCH", "/products/" + id, Map.of("askUnitAtTill", true)).get("askUnitAtTill").asBoolean())
+                .isTrue();
+        ok(200, "PATCH", "/products/" + id, Map.of("description", "By the piece")); // an absent key keeps it
+        assertThat(tile(tag, id).get("askUnitAtTill").asBoolean()).isTrue();
+        assertThat(get("/pos/catalog/resolve-barcode?code=" + code, cashier).get("product").get("askUnitAtTill").asBoolean())
+                .isTrue();
+        assertThat(get("/pos/lookup?sku=" + code, cashier).get(0).get("askUnitAtTill").asBoolean()).isTrue();
+
+        String made = ok(201, "POST", "/products", Map.of("code", tag + "-2", "name", "Sweets " + tag, "askUnitAtTill", true))
+                .get("id").asString();
+        assertThat(tile(tag, made).get("askUnitAtTill").asBoolean()).as("ticked on a new product").isTrue();
+        assertThat(ok(200, "PATCH", "/products/" + made, Map.of("askUnitAtTill", false)).get("askUnitAtTill").asBoolean())
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("a selling unit says whether full ones have the pack price: only where the company switched that on")
+    void unitsSayWhetherTheyArePacks() {
+        Boolean before = jdbc.sql("SELECT \"packPricing\" FROM \"PricingPolicy\" WHERE \"organizationId\" = ?")
+                .param(demoOrg).query(Boolean.class).optional().orElse(false);
+        try {
+            ok(200, "PUT", "/sales/pricing/policy", Map.of("packPricing", false));
+            assertThat(tile(sfx, productId).get("units").get(0).get(PosCatalogService.PACK).asBoolean()).isFalse();
+            ok(200, "PUT", "/sales/pricing/policy", Map.of("packPricing", true));
+            assertThat(tile(sfx, productId).get("units").get(0).get(PosCatalogService.PACK).asBoolean()).isTrue();
+        } finally {
+            ok(200, "PUT", "/sales/pricing/policy", Map.of("packPricing", before));
+        }
+    }
+
+    /** One product as the till's tile list has it. */
+    JsonNode tile(String search, String id) {
+        return row(get("/pos/catalog/products?page=1&pageSize=200&search=" + search, cashier).get("data"), id);
+    }
+
+    @Test
     @DisplayName("categories, barcode and variants: the till's fields only, no cost")
     void categoriesBarcodeAndVariants() {
         JsonNode category = row(get("/pos/catalog/categories", cashier), categoryId);

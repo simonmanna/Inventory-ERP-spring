@@ -22482,5 +22482,8 @@
   "special rule": "قاعدة خاصة",
   "The price and the minimum quantity are for this unit": "السعر والحد الأدنى للكمية لهذه الوحدة",
   "One of the prices is not a number.": "أحد الأسعار ليس رقمًا.",
-  "What each unit is sold for is in the price table above.": "سعر بيع كل وحدة موجود في جدول الأسعار أعلاه."
+  "What each unit is sold for is in the price table above.": "سعر بيع كل وحدة موجود في جدول الأسعار أعلاه.",
+  "How is it sold? Choose the unit.": "كيف يُباع؟ اختر الوحدة.",
+  "Ask at the till which unit is sold": "اسأل عند البيع عن الوحدة المباعة",
+  "A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.": "عند لمس المنتج في نقطة البيع تُفتح نافذة بكل الوحدات المحددة للبيع، مثل قطعة واحدة أو علبة أو كرتونة. تعمل في نقطة بيع المتجر."
 }
