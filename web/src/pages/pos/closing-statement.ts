@@ -216,7 +216,8 @@ export function buildHandoverSlipText(p: HandoverSlipInput): string {
   out.push('-'.repeat(W));
   out.push(two(tx('Outgoing cashier'), name(p.outgoingCashierName)));
   out.push(two(tx('Incoming cashier'), name(p.incomingCashierName)));
-  out.push(two(tx('Approved by'), name(p.approvedByName)));
+  // A company may hand over without an approval: the paper then has no manager on it.
+  if (p.approvedByName) out.push(two(tx('Approved by'), name(p.approvedByName)));
   out.push('-'.repeat(W));
   if (p.openingFloat != null) out.push(two(tx('Opening Float'), cur(p.openingFloat)));
   if (p.expected != null) out.push(two(tx('Cash Expected'), cur(p.expected)));
@@ -235,7 +236,7 @@ export function buildHandoverSlipText(p: HandoverSlipInput): string {
   for (const c of p.currencies ?? []) if (Number(c.counted ?? 0) !== 0) out.push(two('', `${c.currency} ${money(c.counted)}`));
   if (p.carriedOpenOrders) out.push(two(tx('Open orders handed over'), String(p.carriedOpenOrders)));
   out.push('-'.repeat(W));
-  for (const who of [tx('Outgoing cashier'), tx('Incoming cashier'), tx('Manager')]) out.push('', `${who}:`, '', '_'.repeat(W));
+  for (const who of [tx('Outgoing cashier'), tx('Incoming cashier'), ...(p.approvedByName ? [tx('Manager')] : [])]) out.push('', `${who}:`, '', '_'.repeat(W));
   out.push('', two(tx('Printed'), when(new Date().toISOString())));
   out.push('='.repeat(W));
   return out.join('\n');

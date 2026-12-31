@@ -3,6 +3,7 @@ package com.inventoryerp.pos.application;
 import static com.inventoryerp.pos.application.PosSql.NOW;
 import static com.inventoryerp.pos.application.PosSql.org;
 
+import com.inventoryerp.accounting.application.CashSessionService;
 import com.inventoryerp.core.domain.Product;
 import com.inventoryerp.inventory.domain.StockItem;
 import com.inventoryerp.kernel.audit.AuditService;
@@ -285,6 +286,9 @@ public class PosSettingsService {
         out.put("connectionMode", "online".equals(config.get("connectionMode")) ? "online" : "offline");
         out.put("showClosingAmounts", !Boolean.FALSE.equals(config.get("showClosingAmounts")));
         out.put("tillBanking", !Boolean.FALSE.equals(config.get("tillBanking")));
+        CashSessionService.HandoverApproval handover = handoverApproval(config);
+        out.put("handoverNeedsManager", handover.required());
+        out.put("handoverCashierMayApprove", handover.cashierMayApprove());
         // ADR-S098: the resolved capability profile (mode default + organisation overrides).
         Object overrides = config.get("capabilities");
         out.put("capabilityOverrides", overrides instanceof Map<?, ?> ? overrides : Map.of());
@@ -376,6 +380,17 @@ public class PosSettingsService {
     public boolean tillBanking() {
         Map<String, Object> config = moduleConfig(org());
         return config == null || !Boolean.FALSE.equals(config.get("tillBanking"));
+    }
+
+    /** Whether a manager approves a shift handover, and who that may be (default: always, and neither of the two cashiers). */
+    public CashSessionService.HandoverApproval handoverApproval() {
+        Map<String, Object> config = moduleConfig(org());
+        return config == null ? CashSessionService.HandoverApproval.DEFAULT : handoverApproval(config);
+    }
+
+    private static CashSessionService.HandoverApproval handoverApproval(Map<String, Object> config) {
+        return new CashSessionService.HandoverApproval(!Boolean.FALSE.equals(config.get("handoverNeedsManager")),
+                Boolean.TRUE.equals(config.get("handoverCashierMayApprove")));
     }
 
     /** The settings a save changed, old and new, in the audit trail: they decide what a till may do without a manager. */
