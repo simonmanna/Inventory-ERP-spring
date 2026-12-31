@@ -406,6 +406,10 @@ export function usePosSettings() {
       sharedDrawer?: boolean;
       /** False: the cash of the tills never goes to a bank, so no till screen offers one (absent on an older API: true). */
       tillBanking?: boolean;
+      /** A manager approves a shift handover with a PIN (absent on an older API: true). */
+      handoverNeedsManager?: boolean;
+      /** That manager may be the one who hands over or takes over the till (absent: no). */
+      handoverCashierMayApprove?: boolean;
       /** offline = local-only install, no connectivity checks; online = monitor the server link. */
       connectionMode?: 'offline' | 'online';
       /** Show expected closing amounts while closing/handing over a shift.
@@ -440,7 +444,7 @@ export function useTillBanking(): boolean | undefined {
 export function useUpdatePosSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { posMode?: string; sharedDrawer?: boolean; tillBanking?: boolean; connectionMode?: 'offline' | 'online'; showClosingAmounts?: boolean } & PosNavVisibility) =>
+    mutationFn: async (data: { posMode?: string; sharedDrawer?: boolean; tillBanking?: boolean; handoverNeedsManager?: boolean; handoverCashierMayApprove?: boolean; connectionMode?: 'offline' | 'online'; showClosingAmounts?: boolean } & PosNavVisibility) =>
       (await api.patch('/pos/settings', data)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-settings'] }),
   });

@@ -33,8 +33,9 @@ public class PosShiftController {
             @NotNull(message = NUM) @DecimalMin(value = "0", message = MIN0) BigDecimal closingCounted,
             @NotNull(message = STR) String incomingUserId,
             @NotNull(message = STR) String incomingPin,
-            @NotNull(message = STR) String approvedById,
-            @NotNull(message = STR) String managerPin,
+            // needed unless the company switched it off (POS Settings, handoverNeedsManager)
+            String approvedById,
+            String managerPin,
             String varianceReason,
             @DecimalMin(value = "0", message = MIN0) BigDecimal openingFloat,
             String notes,

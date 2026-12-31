@@ -1946,6 +1946,7 @@ hidden (a blind count). The other currencies come first, the company's own last.
 | `GET /cash-registers/{id}/drawer-balance` | `drawers[]`: `currency`, `decimals`, `own`, `accountId`, `accountCode`, `accountName`, `ledger` |
 | `GET /pos/receipts/{invoiceId}` | `cashLines[]`: `at`, `kind` (`received`, `change`, `refund`, `cash_in`, `cash_out`), `currency`, `amount`, `rate` and `value` (another currency only), `drawer`, `label` (when `drawer` is false). `cashTotals[]`: `currency`, `decimals`, `in`, `out`, `net` |
 | `GET /pos/settings`, `PATCH /pos/settings` | `tillBanking` (default true). False: `GET /cash-sessions/{id}/drop-targets` answers `banks: []` |
+| `GET /pos/settings`, `PATCH /pos/settings` | `handoverNeedsManager` (default true), `handoverCashierMayApprove` (default false): `docs/spec/pos-retail.md` "Shift handovers" |
 
 One answer changes: the `currencies[].openingFloat` of an open shift (`GET /cash-sessions/{id}`, `/{id}/reconciliation` and the
 X report) is no longer hidden from a cashier who closes blind. The opening of the company's own drawer never was, and the

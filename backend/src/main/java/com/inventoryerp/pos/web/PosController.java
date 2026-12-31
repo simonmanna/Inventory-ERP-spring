@@ -40,6 +40,10 @@ public class PosController {
             Boolean sharedDrawer,
             // Whether the cash of the tills goes to a bank (absent = yes); off = no bank is named at the tills.
             Boolean tillBanking,
+            // Whether a manager approves a shift handover with a PIN (absent = yes), and whether that may be the one who
+            // hands over or takes over the till (absent = no).
+            Boolean handoverNeedsManager,
+            Boolean handoverCashierMayApprove,
             @OneOf({"offline", "online"}) String connectionMode,
             Boolean showClosingAmounts,
             // Sidebar visibility of optional Point of Sale pages (web only; absent = shown).
