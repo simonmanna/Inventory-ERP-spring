@@ -166,11 +166,24 @@ public class CashSessionService {
         return new java.util.AbstractMap.SimpleEntry<>(line.inCurrency(held.currency(), plain(units)), rate);
     }
 
-    /** Handover body (POS shift handover). */
+    /**
+     * Who approves a handover, as the company set it.
+     *
+     * @param required whether every handover needs a manager
+     * @param cashierMayApprove whether that manager may be the one who hands over or takes over the till
+     */
+    public record HandoverApproval(boolean required, boolean cashierMayApprove) {
+
+        /** What applies until a company says otherwise: always a manager, who is neither of the two. */
+        public static final HandoverApproval DEFAULT = new HandoverApproval(true, false);
+    }
+
+    /** Handover body (POS shift handover); the PIN of {@code approvedById} has been checked by the caller. */
     public record HandoverInput(String cashRegisterId, BigDecimal closingCounted, String incomingUserId,
             String varianceReason, BigDecimal openingFloat, String notes, String approvedById,
             Map<String, Object> closingDenomination, Map<String, Object> closingAccounts,
-            Map<String, Object> uncountedAccounts, List<Map<String, Object>> closingCurrencies) {
+            Map<String, Object> uncountedAccounts, List<Map<String, Object>> closingCurrencies,
+            HandoverApproval approval) {
 
         /** Without counts of other currencies (ADR-S106). */
         public HandoverInput(String cashRegisterId, BigDecimal closingCounted, String incomingUserId,
@@ -178,7 +191,7 @@ public class CashSessionService {
                 Map<String, Object> closingDenomination, Map<String, Object> closingAccounts,
                 Map<String, Object> uncountedAccounts) {
             this(cashRegisterId, closingCounted, incomingUserId, varianceReason, openingFloat, notes, approvedById,
-                    closingDenomination, closingAccounts, uncountedAccounts, null);
+                    closingDenomination, closingAccounts, uncountedAccounts, null, HandoverApproval.DEFAULT);
         }
     }
 
@@ -657,7 +670,8 @@ public class CashSessionService {
         if (opening.compareTo(counted) != 0) {
             throw ApiException.badRequest("Handover must carry the counted physical cash; record float changes as a separate movement");
         }
-        if (dto.approvedById() == null) {
+        String approver = dto.approvedById();
+        if (approver == null && dto.approval().required()) {
             throw ApiException.badRequest("A manager must approve the handover");
         }
         drainStockPostings(jdbc.sql("SELECT id FROM \"CashSession\" WHERE \"organizationId\" = ? AND \"cashRegisterId\" = ?"
@@ -674,7 +688,9 @@ public class CashSessionService {
             if (dto.incomingUserId().equals(outgoing.get("userId"))) {
                 throw ApiException.badRequest("The incoming cashier must be a different person");
             }
-            if (dto.approvedById().equals(outgoing.get("userId")) || dto.approvedById().equals(dto.incomingUserId())) {
+            boolean ownShift = approver != null && approver.equals(outgoing.get("userId"));
+            if (approver != null && (ownShift || approver.equals(dto.incomingUserId()))
+                    && !dto.approval().cashierMayApprove()) {
                 throw ApiException.forbidden("The approving manager must be neither the outgoing nor the incoming cashier");
             }
             long incomingUser = jdbc.sql("SELECT count(*) FROM \"User\" WHERE id = ? AND \"organizationId\" = ? AND \"isActive\" = true"
@@ -682,8 +698,10 @@ public class CashSessionService {
             if (incomingUser == 0) {
                 throw ApiException.badRequest("Incoming cashier not found");
             }
+            // Whoever hands over their own shift approves the handover, never what is missing in it: a difference is then
+            // treated as at a normal close (listed for review, and from the company's limit on another manager).
             Closing closing = validateClosing(outgoing, counted, dto.closingAccounts(), dto.uncountedAccounts(),
-                    dto.varianceReason(), false, new Approval(dto.approvedById(), null, null, null), true,
+                    dto.varianceReason(), false, new Approval(ownShift ? null : approver, null, null, null), true,
                     dto.closingCurrencies());
             finishClosing(outgoing, closing, counted, Instant.now(), (String) outgoing.get("notes"), dto.closingDenomination(),
                     body("kind", "handover_out", "actorId", TenantContext.userId(), "incomingUserId", dto.incomingUserId()));
@@ -730,7 +748,7 @@ public class CashSessionService {
                     .params(incomingId, organizationId, outgoing.get("id")).update();
             audit.recordInTx(AuditInput.of("CashSession", incomingId, "create", null, body("kind", "handover_in",
                     "handoverFromSessionId", outgoing.get("id"), "userId", dto.incomingUserId(), "openingFloat", plain(opening),
-                    "approvedById", dto.approvedById(), "carriedOpenOrders", carried)));
+                    "approvedById", approver, "carriedOpenOrders", carried)));
             Map<String, Object> result = body("outgoingSessionId", outgoing.get("id"), "incomingSessionId", incomingId,
                     "expected", plain(closing.expected()), "counted", plain(counted), "variance", plain(closing.difference()));
             if (!closing.currencies().isEmpty()) {
