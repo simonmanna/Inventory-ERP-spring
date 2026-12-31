@@ -53,6 +53,8 @@ export interface TillCurrencySetup {
   requireRateApproval: boolean;
   /** A new rate that differs by more percent from the one in force has to be confirmed (absent on an older server). */
   largeChangePct?: number | string;
+  /** A new till rate is the exchange rate of the whole system as well (absent on an older server). */
+  applyToBooks?: boolean;
   currencies: TillCurrencySetupRow[];
 }
 
@@ -159,8 +161,11 @@ export function useDecideTillRate() {
 export function useSaveTillRatePolicy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { requireApproval: boolean; largeChangePct?: number }) => (await api.put('/pos/till-rates/policy', body)).data,
-    onSuccess: () => refreshSetup(qc),
+    mutationFn: async (body: { requireApproval: boolean; largeChangePct?: number; applyToBooks?: boolean }) => (await api.put('/pos/till-rates/policy', body)).data,
+    onSuccess: () => {
+      refreshSetup(qc);
+      qc.invalidateQueries({ queryKey: ['currency-rates'] });
+    },
   });
 }
 

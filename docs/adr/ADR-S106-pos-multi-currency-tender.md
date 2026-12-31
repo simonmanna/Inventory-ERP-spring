@@ -534,6 +534,15 @@ In some markets the rate changes several times a day. Sections 22 to 28 say what
 - A rate of the books that a posted entry has used is never overwritten; a later one is a new row.
 - The Currency page says when the rate of the books is missing, older than the till's, or more than 10 % away from it.
 
+**Built 2026-12-31 on the owner's word: `off` and `apply`** (setting `accounting.tillRateForBooks`, the box "Use this rate in the whole system" on the page Exchange Rates, right `currency:policy`).
+
+- A till rate that takes effect (entered without approval, or approved) is stored as the `official` rate of its day, source `till`. Switching on takes over the rates in force at once. Only the rate for taking payment is used.
+- **One official rate per day,** as with a rate typed by hand: the last till rate of the day replaces the one before, and also one typed or fetched for that day. This differs from the third point above: many documents carry
+  a date without a time, so a second rate on the same day would not be found. Every document and entry keeps the rate it was made at, and each change is audited.
+- A planned rate goes to the day it starts, and holds for that whole day.
+- A company whose policies name another rate type (bank, cash, market) for a purpose keeps that for the purpose. A policy that wants official rates approved applies: such a rate then waits once more.
+- Off by default. Whether a company may switch it on is for its accountant to confirm. `propose` and the notice on the Currency page are not built.
+
 ### 26. Changing money at the drawer (FR-5)
 
 Replaces point 12 of the open points for a company that switches it on.

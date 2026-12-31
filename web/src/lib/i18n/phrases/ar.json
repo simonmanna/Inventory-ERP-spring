@@ -1,4 +1,6 @@
 {
+  "Use this rate in the whole system": "استخدم هذا السعر في النظام كله",
+  "A new rate for taking payment then also becomes the exchange rate of the day for sales, purchases, expenses, bank and accounting. Documents already made keep their rate.": "عندئذ يصبح السعر الجديد لاستلام الدفع سعر الصرف اليومي للمبيعات والمشتريات والمصروفات والبنك والمحاسبة أيضًا. المستندات السابقة تحتفظ بسعرها.",
   "Not higher than the rate for taking payment.": "لا يزيد عن سعر استلام الدفع.",
   "The rate for giving change cannot be higher than the rate for taking payment.": "لا يمكن أن يكون سعر إعطاء الباقي أعلى من سعر استلام الدفع.",
   "This rate is too large. Check it.": "هذا السعر كبير جدًا. تحقق منه.",

@@ -1,4 +1,6 @@
 {
+  "Use this rate in the whole system": "ይህን ተመን በመላው ሥርዓት ይጠቀሙ",
+  "A new rate for taking payment then also becomes the exchange rate of the day for sales, purchases, expenses, bank and accounting. Documents already made keep their rate.": "ከዚያ ክፍያ ለመቀበል የሚገባ አዲስ ተመን ለሽያጭ፣ ለግዢ፣ ለወጪ፣ ለባንክ እና ለሂሳብም የዕለቱ የምንዛሬ ተመን ይሆናል። ቀድሞ የተሠሩ ሰነዶች ተመናቸውን ይይዛሉ።",
   "Not higher than the rate for taking payment.": "ክፍያ ለመቀበል ከሚውለው ተመን ያልበለጠ።",
   "The rate for giving change cannot be higher than the rate for taking payment.": "መልስ ለመስጠት የሚውለው ተመን ክፍያ ለመቀበል ከሚውለው ተመን መብለጥ አይችልም።",
   "This rate is too large. Check it.": "ይህ ተመን በጣም ትልቅ ነው። ያረጋግጡት።",

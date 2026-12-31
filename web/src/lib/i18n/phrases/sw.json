@@ -1,4 +1,6 @@
 {
+  "Use this rate in the whole system": "",
+  "A new rate for taking payment then also becomes the exchange rate of the day for sales, purchases, expenses, bank and accounting. Documents already made keep their rate.": "",
   "Not higher than the rate for taking payment.": "",
   "The rate for giving change cannot be higher than the rate for taking payment.": "",
   "This rate is too large. Check it.": "",

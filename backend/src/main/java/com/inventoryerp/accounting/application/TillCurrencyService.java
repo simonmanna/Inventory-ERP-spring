@@ -198,6 +198,7 @@ public class TillCurrencyService {
         Map<String, Object> policy = rates.policy();
         out.put("requireRateApproval", policy.get("requireApproval"));
         out.put("largeChangePct", policy.get("largeChangePct"));
+        out.put("applyToBooks", policy.get("applyToBooks"));
         List<Map<String, Object>> currencies = new ArrayList<>();
         Instant now = Instant.now();
         for (Row r : rows(org)) {
