@@ -297,8 +297,6 @@ export function useCloseShift() {
       notes?: string;
       varianceReason?: string;
       varianceStatus?: string;
-      /** Accepted drawer difference: auto-recorded as a pay-out / pay-in movement. */
-      autoAdjustCash?: boolean;
       /** The manager who signs off, chosen from the staff of the till; by e-mail where that list cannot be read. */
       approvedById?: string;
       approverEmail?: string;
