@@ -13,12 +13,15 @@ export function handoverRules(settings: { handoverNeedsManager?: boolean; handov
   return { needsManager: settings?.handoverNeedsManager !== false, cashierMayApprove: settings?.handoverCashierMayApprove === true };
 }
 
+/** The approval is the PIN: a manager who has set none cannot give it. */
+const hasPin = (u: TillStaff) => u.hasPin !== false;
+
 /**
- * The managers to choose from, and those who may approve but are left out because they hand over or take over this till.
+ * The managers with a PIN to choose from, and those who may approve but are left out because they hand over or take over this till.
  * The window names the latter: a shop whose two managers run the till saw an empty list and no reason.
  */
 export function handoverApprovers(staff: TillStaff[], outgoingId: string | null | undefined, incomingId: string, rules: HandoverRules): { choices: TillStaff[]; leftOut: TillStaff[] } {
-  const may = staff.filter((u) => u.canApproveShift !== false);
+  const may = staff.filter((u) => u.canApproveShift !== false && hasPin(u));
   if (rules.cashierMayApprove) return { choices: may, leftOut: [] };
   const own = (u: TillStaff) => u.id === outgoingId || u.id === incomingId;
   return { choices: may.filter((u) => !own(u)), leftOut: may.filter((u) => own(u) && u.canApproveShift === true) };
@@ -31,7 +34,7 @@ export function handoverApprovers(staff: TillStaff[], outgoingId: string | null 
  */
 export function handoverStart(me: TillStaff | undefined, outgoingId?: string | null, rules: HandoverRules = ALWAYS): { incoming: string; approver: string } {
   if (!me) return { incoming: '', approver: '' };
-  if (me.id === outgoingId) return { incoming: '', approver: rules.cashierMayApprove && me.canApproveShift ? me.id : '' };
-  if (me.canApproveShift) return { incoming: '', approver: me.id };
+  if (me.id === outgoingId) return { incoming: '', approver: rules.cashierMayApprove && me.canApproveShift && hasPin(me) ? me.id : '' };
+  if (me.canApproveShift) return { incoming: '', approver: hasPin(me) ? me.id : '' };
   return { incoming: me.canSell === false ? '' : me.id, approver: '' };
 }

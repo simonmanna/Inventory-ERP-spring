@@ -334,6 +334,7 @@ counted: an empty box is refused, and `0` is typed for an empty drawer.
   then listed for review, and from the company's limit on (or with a wallet that was not checked) the answer is 400
   `MANAGER_APPROVAL_REQUIRED` until another manager approves. The same holds with the approval switched off; the window then
   shows the two boxes for the manager.
+- Only managers who have set a PIN are offered.
 - The window names the managers it does not offer because they hand over or take over this till. The slip and the report
   name no manager when there was none.
 

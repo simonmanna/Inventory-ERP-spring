@@ -56,4 +56,15 @@ describe('who may approve a shift handover', () => {
     expect(handoverStart(nora, 'nora', handoverRules({ handoverCashierMayApprove: true }))).toEqual({ incoming: '', approver: 'nora' });
     expect(handoverStart(person('eve', { canApproveShift: false }), 'eve', handoverRules({ handoverCashierMayApprove: true }))).toEqual({ incoming: '', approver: '' });
   });
+
+  it('leaves out a manager who has no PIN, also the one who opens the window', () => {
+    const office = person('office', { canApproveShift: true, hasPin: false });
+    const all = handoverApprovers([...staff, office], 'nora', 'karl', handoverRules({ handoverCashierMayApprove: true }));
+    expect(ids(all.choices)).toEqual(['nora', 'karl', 'olga']);
+    const { choices, leftOut } = handoverApprovers([...staff, office], 'office', 'karl', handoverRules({}));
+    expect(ids(choices)).toEqual(['nora', 'olga']);
+    expect(ids(leftOut)).toEqual(['karl']);
+    expect(handoverStart(office, 'nora')).toEqual({ incoming: '', approver: '' });
+    expect(handoverStart(office, 'office', handoverRules({ handoverCashierMayApprove: true }))).toEqual({ incoming: '', approver: '' });
+  });
 });

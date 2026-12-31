@@ -295,6 +295,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
             </div>
             </>) : null}
           </div>
+          {askManager && approvers.length === 0 && staff.length > 0 ? (
+            <p className="text-xs text-amber-700">{tx('Nobody in this list: only managers who have set a PIN can approve. A PIN is set on the Staff page.')}</p>
+          ) : null}
           {askManager && leftOut.length > 0 ? (
             <p className="text-xs text-slate-500">
               {tx('{{names}} cannot approve: they hand over or take over this till. POS Settings → "Approval of a shift handover" can allow it.', { names: leftOut.map(fullName).join(', ') })}

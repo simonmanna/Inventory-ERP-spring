@@ -3182,6 +3182,7 @@
   "A large cash difference, or a wallet that was not checked, always needs a manager other than the one who hands over.": "ትልቅ የገንዘብ ልዩነት ወይም ያልተረጋገጠ የሞባይል ገንዘብ ሒሳብ ሁልጊዜ ከሚያስረክበው ሰው ሌላ ሥራ አስኪያጅ ይፈልጋል።",
   "The difference is large, or a wallet was not checked. A manager other than the one who hands over must approve it: choose their name and enter their PIN, then hand over again.": "ልዩነቱ ትልቅ ነው ወይም የሞባይል ገንዘብ ሒሳብ አልተረጋገጠም። ከሚያስረክበው ሰው ሌላ ሥራ አስኪያጅ ማጽደቅ አለበት፦ ስሙን ይምረጡ፣ PIN ያስገቡ፣ ከዚያ እንደገና ያስረክቡ።",
   "{{names}} cannot approve: they hand over or take over this till. POS Settings → \"Approval of a shift handover\" can allow it.": "{{names}} ማጽደቅ አይችሉም፦ ይህን ካዝና ያስረክባሉ ወይም ይረከባሉ። በPOS ቅንብሮች → \"የፈረቃ ርክክብ ማጽደቅ\" መፍቀድ ይቻላል።",
+  "Nobody in this list: only managers who have set a PIN can approve. A PIN is set on the Staff page.": "በዚህ ዝርዝር ውስጥ ማንም የለም፦ ማጽደቅ የሚችሉት PIN ያላቸው ሥራ አስኪያጆች ብቻ ናቸው። PIN በሠራተኞች ገጽ ላይ ይዘጋጃል።",
   "Blind session closing": "ዕውር የክፍለ-ጊዜ መዝጊያ",
   "Block": "አግድ",
   "Block {{n}}": "",
