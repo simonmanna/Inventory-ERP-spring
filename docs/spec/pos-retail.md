@@ -85,6 +85,8 @@ with) and one button for each unit, with its price in the company's currency and
 - The window says what the till works out (`estimatePrice`, on the price list of the sale); the quote of the server has the
   last word, as for the tiles. A scan while the window is open is refused, as with every window of the till.
 - It works without a connection: the tick box comes with the synced products, the units with `uomConversions`.
+  A browser that is no registered till has only its product list: it prices full packs from that (`catalogueTill`), for every
+  product. Before, it charged them as single ones without a connection.
 - `GET /pos/catalog/products` and `/pos/catalog/resolve-barcode` send `askUnitAtTill`, and `pack` on each of `units[]`
   (full ones have the pack price), as the synced units do.
 

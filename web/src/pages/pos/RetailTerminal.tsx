@@ -75,7 +75,7 @@ import {
 } from '@/features/pos/retail-scan';
 import { isProductCode, matchNames, rankByName } from '@/features/pos/name-search';
 import { usePricedCart } from '@/features/pos/use-priced-cart';
-import { offlineCredit, offlineQuote } from '@/features/pos/offline-quote';
+import { offlineCredit, catalogueTill, offlineQuote } from '@/features/pos/offline-quote';
 import { useOfflineTill } from '@/features/pos/use-offline-till';
 import { orgCur } from '@/features/pos/currency';
 import { creditProblem } from '@/features/pos/payment-rules';
@@ -413,8 +413,14 @@ const RetailTerminal: React.FC = () => {
     limit: { percent: discountTier1, amount: discountTier1Amount, mayDiscount }, decimals: currencyDecimals(orgCur()),
   })), [connected, offlineTill, lines, customer?.id, caps.pricelists, chosenListId, transactionDiscountType, transactionDiscountPercent,
     transactionDiscountAmount, discountTier1, discountTier1Amount, mayDiscount]);
+  /* A browser that is no registered till has only its product list: full packs have their price all the same. */
+  const productsOnly = useMemo(() => (connected || offlineTill ? null : catalogueTill(allProducts as any[])), [connected, offlineTill, allProducts]);
+  const packQuote = useMemo(() => (!productsOnly || lines.length === 0 ? undefined : offlineQuote({
+    lines, data: productsOnly, pricelists: false, today: localDay(), decimals: currencyDecimals(orgCur()),
+    orderDiscount: { type: transactionDiscountType, percent: transactionDiscountPercent, amount: transactionDiscountAmount },
+  })), [productsOnly, lines, transactionDiscountType, transactionDiscountPercent, transactionDiscountAmount]);
   /** The server's price of this very cart, else the device's own while there is no connection. */
-  const cartQuote = saleQuote.data ?? deviceQuote;
+  const cartQuote = saleQuote.data ?? deviceQuote ?? packQuote;
   const total = cartQuote?.total ?? estimatedTotal;
   /** For the payment without a connection: what the till shows now, and what this device has synced (nothing, when it is no registered till). */
   const offlineRef = useRef({ total, till: offlineTill });
