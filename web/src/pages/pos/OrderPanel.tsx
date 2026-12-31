@@ -111,6 +111,8 @@ interface Props {
   lookingUp?: string;
   /** Retail: lines that ask for more than there is in stock, with what is left. A note, never a block. */
   shortOf?: Map<string, number>;
+  /** Retail: a line in packs and single ones, for a product the till asks the unit of; empty for any other. */
+  unitsText?: (line: CartLine) => string;
   /** Pay was pressed and the till waits for the server's price: the button says so and takes no second press. */
   payPending?: boolean;
   /** Retail (ADR-S113): the price list of the sale at the end of the head, and what it still asks for under it. */
@@ -173,6 +175,7 @@ export const OrderPanel: React.FC<Props> = ({
   onSendCourse,
   payPending = false,
   shortOf,
+  unitsText,
   lookingUp,
   priceLists,
   priceListNote,
@@ -445,6 +448,7 @@ export const OrderPanel: React.FC<Props> = ({
                     @ {fmt(unitPrice, false)}
                     {it.discountPercent > 0 ? ` · −${it.discountPercent}%` : it.discountType === 'fixed_amount' && (it.discountAmount ?? 0) > 0 ? tx(' · −{{v1}} fixed', { v1: fmt(it.discountAmount!, false) }) : ""}
                   </div>
+                  {unitsText?.(it) ? <div className="pos-oline-meta truncate" data-testid="line-units">{unitsText(it)}</div> : null}
                   {it.variantName && !(hideCafeFeatures && it.name.includes(it.variantName))
                     ? <div className="pos-oline-meta truncate">{it.variantName}</div> : null}
                   {it.accompanimentNames && it.accompanimentNames.length > 0 && (

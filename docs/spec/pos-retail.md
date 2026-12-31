@@ -69,6 +69,28 @@ Array (≤5), exact matches first. Each row: product/menu fields as before plus
 `expiry {nearest, expiredOnHand, sellableOnHand}` for batch-tracked products, `serialTracking`.
 `%` / `_` are literals. Variant and packaging barcodes are searched.
 
+## Which unit is sold (owner decision 2026-12-31)
+Some goods are sold by the piece, the packet and the carton. `Product.askUnitAtTill` (V887_15, off for every product; the
+tick box *Ask at the till which unit is sold* in the card *Pack Sizes & Extra Units* of the product page) makes the shop
+till ask: a tap on the product, its name in the search box or its own barcode opens a window with a number (1 to begin
+with) and one button for each unit, with its price in the company's currency and as cash in each other currency of the till.
+
+- **Units offered**: the unit the product is sold in, the stock unit and every active unit ticked under *Sell*, when it is
+  a whole number of the unit the product is sold in. With fewer than two there is no question. To sell single pieces the
+  product has to be counted in pieces.
+- **What goes on the sale is always the unit the product is sold in**: a packet of 20 is a line of 20 pieces, so stock and
+  returns stay in pieces, and full packs have the pack price by the rule of ADR-S115. The same goods cost the same whichever
+  button was pressed. A packet and three single ones share a line, with "1 × Packet + 3 × Piece" under its name.
+- **A pack barcode, or a label of the scale, says itself how much is sold** and opens no window.
+- The window says what the till works out (`estimatePrice`, on the price list of the sale); the quote of the server has the
+  last word, as for the tiles. A scan while the window is open is refused, as with every window of the till.
+- It works without a connection: the tick box comes with the synced products, the units with `uomConversions`.
+- `GET /pos/catalog/products` and `/pos/catalog/resolve-barcode` send `askUnitAtTill`, and `pack` on each of `units[]`
+  (full ones have the pack price), as the synced units do.
+
+Not included: products with sizes, the restaurant till, the Android till, and packs on the printed receipt (it says how many
+pieces were sold).
+
 ## Line voids — `POST /pos/line-voids` (pos:checkout, `Idempotency-Key`, 200 like every keyed POS route)
 Body `{ orderId?, cashSessionId?, reason, lines: [{productId?, variantId?, menuItemId?, description, quantity, unitPrice}],
 approvedById?, occurredAt? }` → `{ recorded: n }`. Audit + loss-prevention record of lines removed from a cart before
@@ -452,6 +474,7 @@ buy quantity and a free quantity above zero", "A buy X get Y promotion must name
   `PosGiftCardLedger.journalEntryId/note/reversesId` (an undo cancels one write-off at most). Additive.
 - V887_10 `till_price_lists`: `Pricelist.tillSelectable`, `Order.pricelistId`, `Invoice.pricelistId`, table `PosSaleApproval`
   (rows are only added, RLS tenant policy), review kind `till_approval`. Additive; the version before it runs on it.
+- V887_15 `ask_unit_at_till`: `Product.askUnitAtTill`. Additive; the version before it runs on it.
 
 ## Not built (left for later, owner to prioritise)
 Mix & match / happy-hour promotions, PLU keyboard, gift card void / reload, offline gift cards. EFRIS sandbox
@@ -480,6 +503,8 @@ and unit-tested but not yet tried on devices (runbook §1, §6).
     `belowCostReason`: a split bill with a discount over the limit had no way to be approved. A saved order settled with an
     approval given for a price change is accepted, like a checkout; it answered "This manager approval authorises
     price_change, not discount".
+13. The till asks which unit is sold for products marked for it (owner decision 2026-12-31, "Which unit is sold"). Nest puts
+    one of the unit a product is sold in on the sale.
 
 ## Wholesale and sales on account without a connection (2026-12-24, branch `fix/offline-wholesale-credit`; **deviations awaiting owner approval**)
 A registered till (Settings → Offline devices) prices the cart itself while the server cannot be reached. It charged the

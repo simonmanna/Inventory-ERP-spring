@@ -22,6 +22,7 @@ import { api } from '@/lib/api';
 import { useCartStore } from './cart.store';
 import type { RefundPolicy } from './till-currency-api';
 import type { AutomaticLists, TillPriceList } from './till-price-lists';
+import { withSyncedUnits } from './unit-choice';
 import type {
   CartLine,
   CheckoutResult,
@@ -41,8 +42,8 @@ export interface PosProductsParams {
 
 /** The pulled `products` scope as the catalog (offline, registered device). */
 async function productsFromScopes(engine: import('@/lib/offline/engine').SyncEngine): Promise<PosProduct[] | undefined> {
-  const rows = await engine.store.getRows('products');
-  const live = rows.filter((r) => !r.deletedAt && r.isActive !== false);
+  const [rows, units] = await Promise.all([engine.store.getRows('products'), engine.store.getRows('uomConversions')]);
+  const live = withSyncedUnits(rows.filter((r) => !r.deletedAt && r.isActive !== false), units);
   return live.length ? (live as unknown as PosProduct[]) : undefined;
 }
 

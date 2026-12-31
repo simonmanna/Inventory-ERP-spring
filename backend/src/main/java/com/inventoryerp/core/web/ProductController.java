@@ -103,6 +103,7 @@ public class ProductController {
             Boolean canBeSold,
             @Min(value = 0, message = "must not be less than 0")
             @Max(value = 999999, message = "must not be greater than 999999") Integer viewOrder,
+            Boolean askUnitAtTill,
             @OneOf({"block", "warn", "silent"}) String stockPolicy,
             @OneOf({"raw", "semi_finished", "finished"}) String manufacturingRole,
             @OneOf({"AVCO", "FIFO", "STANDARD", "SPECIFIC"}) String costingMethod,
@@ -156,6 +157,7 @@ public class ProductController {
             Boolean canBeSold,
             @Min(value = 0, message = "must not be less than 0")
             @Max(value = 999999, message = "must not be greater than 999999") Integer viewOrder,
+            Boolean askUnitAtTill,
             @OneOf({"block", "warn", "silent"}) String stockPolicy,
             @OneOf({"raw", "semi_finished", "finished"}) String manufacturingRole,
             @OneOf({"AVCO", "FIFO", "STANDARD", "SPECIFIC"}) String costingMethod,
