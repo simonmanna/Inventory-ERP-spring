@@ -103,6 +103,28 @@ export function drawerDifference(drawer: CurrencyDrawer, state: DrawerCountState
   return Number((counted - drawer.expected).toFixed(drawer.decimals));
 }
 
+/** A drawer that does not hold what it should: `amount` is without a sign, `kind` says which way it is off. */
+export interface CashDifference {
+  currency: string;
+  amount: number;
+  kind: 'shortage' | 'overage';
+}
+
+/** Which way a counted difference (counted − expected) is off; null when it is exact or not known. */
+export function differenceKind(difference: number | string | null | undefined): CashDifference['kind'] | null {
+  const n = Number(difference ?? 0);
+  if (!Number.isFinite(n) || Math.abs(n) <= 1e-9) return null;
+  return n < 0 ? 'shortage' : 'overage';
+}
+
+/** The drawers that are off, in the order given; exact ones and ones that are not known are left out. */
+export function cashDifferences(rows: Array<{ currency: string; difference: number | null }>): CashDifference[] {
+  return rows.flatMap(({ currency, difference }) => {
+    const kind = differenceKind(difference);
+    return kind === null ? [] : [{ currency, amount: Math.abs(Number(difference)), kind }];
+  });
+}
+
 export interface DrawerCountInput {
   currency: string;
   counted: number;

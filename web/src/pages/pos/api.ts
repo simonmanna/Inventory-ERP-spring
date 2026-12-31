@@ -297,8 +297,6 @@ export function useCloseShift() {
       notes?: string;
       varianceReason?: string;
       varianceStatus?: string;
-      /** Accepted drawer difference: auto-recorded as a pay-out / pay-in movement. */
-      autoAdjustCash?: boolean;
       /** The manager who signs off, chosen from the staff of the till; by e-mail where that list cannot be read. */
       approvedById?: string;
       approverEmail?: string;
@@ -358,7 +356,7 @@ export function useForceCloseShift() {
 /**
  * Shift handover (module 8) — close the outgoing cashier's session and open a
  * new one on the same register for the incoming cashier in a single atomic step.
- * Requires the incoming cashier's PIN and a manager approval.
+ * Requires the incoming cashier's PIN and, unless POS Settings switch it off, a manager approval.
  */
 export function useShiftHandover() {
   const qc = useQueryClient();
@@ -369,8 +367,8 @@ export function useShiftHandover() {
       closingAccounts?: Record<string, number>;
       incomingUserId: string;
       incomingPin: string;
-      approvedById: string;
-      managerPin: string;
+      approvedById?: string;
+      managerPin?: string;
       varianceReason?: string;
       openingFloat?: number;
       notes?: string;

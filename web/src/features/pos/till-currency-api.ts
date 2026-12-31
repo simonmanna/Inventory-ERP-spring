@@ -53,6 +53,8 @@ export interface TillCurrencySetup {
   requireRateApproval: boolean;
   /** A new rate that differs by more percent from the one in force has to be confirmed (absent on an older server). */
   largeChangePct?: number | string;
+  /** A new till rate is the exchange rate of the whole system as well (absent on an older server). */
+  applyToBooks?: boolean;
   currencies: TillCurrencySetupRow[];
 }
 
@@ -114,13 +116,13 @@ export interface TillRateHistoryRow {
 }
 
 /** Every till rate ever entered, newest first; a rate is never overwritten. */
-export function useTillRateHistory(currencyCode?: string, enabled = true) {
+export function useTillRateHistory(currencyCode?: string, enabled = true, limit = 60) {
   return useQuery({
-    queryKey: ['pos-till-rates', currencyCode ?? null],
+    queryKey: ['pos-till-rates', currencyCode ?? null, limit],
     enabled,
     staleTime: 0,
     queryFn: async () => (await api.get<TillRateHistoryRow[]>('/pos/till-rates/history', {
-      params: { currencyCode: currencyCode || undefined, limit: 60 },
+      params: { currencyCode: currencyCode || undefined, limit },
     })).data,
   });
 }
@@ -159,8 +161,11 @@ export function useDecideTillRate() {
 export function useSaveTillRatePolicy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (body: { requireApproval: boolean; largeChangePct?: number }) => (await api.put('/pos/till-rates/policy', body)).data,
-    onSuccess: () => refreshSetup(qc),
+    mutationFn: async (body: { requireApproval: boolean; largeChangePct?: number; applyToBooks?: boolean }) => (await api.put('/pos/till-rates/policy', body)).data,
+    onSuccess: () => {
+      refreshSetup(qc);
+      qc.invalidateQueries({ queryKey: ['currency-rates'] });
+    },
   });
 }
 

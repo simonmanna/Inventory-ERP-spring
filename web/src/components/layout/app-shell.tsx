@@ -4,6 +4,7 @@ import { PendingCashOperations } from '@/pages/pos/PendingCashOperations';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import {
+  ArrowLeftRight,
   LayoutDashboard,
   Compass,
   Workflow,
@@ -168,7 +169,7 @@ import { APP_NAME } from '@/lib/brand';
 import { useOrgFeatures, useSidebarTagline } from '@/lib/use-org-features';
 import { OPENING_ENTRY_PERMISSIONS, useOpeningEntriesOn } from '@/features/opening-balances/api';
 import { useModuleCatalog } from '@/lib/use-module-catalog';
-import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable } from '@/lib/features';
+import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable, featureLicensed, switchesOf, type CatalogModule } from '@/lib/features';
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { LicenseBanner } from '@/components/license/LicenseBanner';
 import { OfflineDataBanner } from '@/components/offline/OfflineDataBanner';
@@ -198,6 +199,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { tx } from '@/lib/i18n/tx';
 import { AI_OPS_PATH, AI_OPS_PERMISSIONS } from '@/pages/ai-operations/access';
+import { ALWAYS_SHOWN, menuKey, takenOut, type MenuBand, type MenuPage } from '@/lib/menu-visibility';
 
 interface BranchOption {
   id: string;
@@ -322,6 +324,8 @@ interface NavItem {
   flag?: 'VITE_ENABLE_BEVERAGE' | 'VITE_ENABLE_TASKS' | 'VITE_ENABLE_MANUFACTURING' | 'VITE_ENABLE_HR' | 'VITE_ENABLE_ORDERS';
   /** Sub-heading inside the section (e.g. "Configuration"); shown above the first item of each run. */
   group?: string;
+  /** Belongs to the item above it: shown further in. */
+  child?: boolean;
   /** POS modes this item applies to (Menus and Tables are cafe-only). */
   posModes?: string[];
   /** POS Settings toggle that hides this item when switched off. */
@@ -485,6 +489,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/pos/kitchen-stations', label: tx('Kitchen Stations'), icon: UtensilsCrossed, permission: PERMISSIONS.pos.override, group: 'Configuration', posModes: ['cafe'] },
       { to: '/pos/printers', label: tx('Printers'), icon: Printer, permission: PERMISSIONS.pos.override, group: 'Configuration' },
       { to: '/pos/settings', label: tx('POS Settings'), icon: Settings2, permission: PERMISSIONS.setting.update, group: 'Configuration' },
+      { to: '/pos/settings/exchange-rates', label: tx('Exchange Rates'), icon: ArrowLeftRight, permission: PERMISSIONS.setting.update, group: 'Configuration', child: true },
       { to: '/settings/payment-methods', label: tx('Payment Methods'), icon: Wallet, permission: PERMISSIONS.account.read, group: 'Configuration' },
       { to: '/settings/registers', label: tx('Registers and Devices'), icon: Banknote, permission: PERMISSIONS.cashRegister.read, group: 'Configuration' },
       { to: '/settings/devices', label: tx('Offline Devices'), icon: Smartphone, permission: PERMISSIONS.organization.read, group: 'Configuration' },
@@ -1154,6 +1159,31 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+/** The whole side menu as Developer Settings lists it: what this installation, POS mode and server can show at all. */
+export function menuBands(
+  t: (k: string) => string, licensed?: string[] | null, posMode?: string, catalog?: CatalogModule[] | null,
+): MenuBand[] {
+  const bands: MenuBand[] = [];
+  for (const section of VISIBLE_SECTIONS) {
+    if (!sectionEnabled({}, section.title, null, posMode, catalog)) continue;
+    const pages = section.items
+      .filter((i) => flagEnabled(i.flag) && posModeAllows(i.posModes, posMode) && (!i.feature || serverModuleAvailable(catalog, i.feature)))
+      .map((i): MenuPage => {
+        const switches = switchesOf(section.title, i.feature);
+        return {
+          key: menuKey(section.title, i.to), label: i.label, switches, posSwitch: i.posVisibility,
+          licensed: switches.every((s) => featureLicensed(licensed, s)), locked: i.to === ALWAYS_SHOWN,
+        };
+      });
+    if (pages.length === 0) continue;
+    const zone = section.zone ?? '';
+    let band = bands.find((b) => b.key === zone);
+    if (!band) bands.push(band = { key: zone, label: tx(zone), modules: [] });
+    band.modules.push({ key: section.title ?? pages[0].key, label: section.title && sectionTitle(section.title, t), pages });
+  }
+  return bands;
+}
+
 /** Parent routes that are also nav items: highlight them only on the exact path, not on their children. */
 const EXACT_MATCH_ROUTES = new Set(
   NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.to)).filter(
@@ -1400,6 +1430,7 @@ export function AppShell() {
           const items = section.items.filter(
                       (i) =>
                         flagEnabled(i.flag) &&
+                        !takenOut(orgFeatures, section.title, i.to) &&
                         (!i.feature ||
                           (featureAvailable(orgFeatures, license?.features, i.feature) &&
                             serverModuleAvailable(moduleCatalog, i.feature))) &&
@@ -1502,7 +1533,7 @@ export function AppShell() {
                     className={({ isActive }) =>
                       cn(
                         'sb-link press group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[15px]',
-                        section.title && !collapsed && 'enter-up pl-6',
+                        section.title && !collapsed && (item.child ? 'enter-up pl-11' : 'enter-up pl-6'),
                         // One account's page has no menu entry of its own; it lights up Accounts.
                         (isActive || (item.to === MONEY_SECTIONS.accounts && moneySection === item.to)) && 'is-active',
                         collapsed && 'justify-center px-2',

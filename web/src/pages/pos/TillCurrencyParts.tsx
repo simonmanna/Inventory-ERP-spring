@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { orgCur } from '@/features/pos/currency';
 import type { CashRule } from '@/features/pos/retail-money';
 import {
-  canGiveChangeIn, ccyAmount, changeFromAmounts, changeGiven, changePayload, changeShortIn, rateIsOld, rateText,
+  canGiveChangeIn, ccyAmount, changeFromAmounts, changeGiven, changePayload, changeShortIn, quotedRate, rateIsOld,
   smallestWhenNotPayable, suggestChange, type ChangeLeg, type ChangeSuggestion, type TillCurrencies, type TillCurrency,
 } from '@/features/pos/till-currency';
 import { localDayOf } from '@/lib/dates';
@@ -74,11 +74,12 @@ export function TenderRateLines({ currency, amount, value, baseCode, rateOldAfte
   currency: TillCurrency; amount: number; value: number; baseCode: string; rateOldAfterHours?: number; cash?: boolean;
 }) {
   const since = currency.buy?.inForceSince;
+  const quote = quotedRate(currency.buy!.rate, currency.currencyCode, baseCode);
   return (
     <>
       <p className="mt-1 text-xs font-semibold text-slate-600" data-testid="tender-rate-line" dir="ltr">
         {ccyAmount(amount, currency.currencyCode, currency.decimals)} = {fmt(value)}
-        <span className="font-normal text-slate-500"> · 1 {currency.currencyCode} = {baseCode} {rateText(currency.buy!.rate)}</span>
+        <span className="font-normal text-slate-500"> · 1 {quote.one} = {quote.other} {quote.rate}</span>
       </p>
       {cash ? <NotesHint amount={amount} currency={currency} /> : null}
       {!since ? null : rateIsOld(since, rateOldAfterHours) ? (

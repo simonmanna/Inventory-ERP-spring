@@ -179,6 +179,7 @@ const ReturnsPage = lazy(() => import('@/pages/returns/ReturnsPage').then((m) =>
 const NewReturnPage = lazy(() => import('@/pages/returns/NewReturnPage').then((m) => ({ default: m.NewReturnPage })));
 const ReturnDetailPage = lazy(() => import('@/pages/returns/ReturnDetailPage').then((m) => ({ default: m.ReturnDetailPage })));
 const ReceivablesPage = lazy(() => import('@/pages/pos/ReceivablesPage').then((m) => ({ default: m.ReceivablesPage })));
+const ExchangeRatesPage = lazy(() => import('@/pages/pos/ExchangeRatesPage').then((m) => ({ default: m.ExchangeRatesPage })));
 const PosSettingsPage = lazy(() => import('@/pages/pos/SettingsPage').then((m) => ({ default: m.PosSettingsPage })));
 const ExpensesPage = lazy(() => import('@/pages/expenses/ExpensesPage').then((m) => ({ default: m.ExpensesPage })));
 const ExpensesReportPage = lazy(() => import('@/pages/expenses/ExpensesReportPage'));
@@ -371,6 +372,7 @@ const appRoutes = (
             {/* POS Dashboard — the sales/KPI dashboard, reachable from the Point of Sale menu. */}
             <Route path="/pos/dashboard" element={<DashboardPage />} />
             <Route path="/pos/settings" element={<RequirePermission permission={PERMISSIONS.setting.update}><PosSettingsPage /></RequirePermission>} />
+            <Route path="/pos/settings/exchange-rates" element={<RequirePermission permission={PERMISSIONS.setting.update}><ExchangeRatesPage /></RequirePermission>} />
             {/* KDS station configuration (admin, inside the shell). */}
             <Route path="/pos/kitchen-stations" element={<KitchenStationsPage />} />
             <Route path="/pos/printers" element={<PrintersPage />} />

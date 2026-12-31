@@ -64,13 +64,14 @@ public class PosTillCurrencyController {
 
     /**
      * Whether a till rate waits for a second person, and by how many percent it may differ from the one in force without
-     * being confirmed (left out: as it is).
+     * being confirmed, and whether it is the exchange rate of the whole system (left out: as they are).
      */
     public record RatePolicyRequest(
             @NotNull(message = "requireApproval must be a boolean value") Boolean requireApproval,
             @DecimalMin(value = "0", message = "largeChangePct must not be less than 0")
             @DecimalMax(value = "1000", message = "largeChangePct must not be greater than 1000")
-            BigDecimal largeChangePct) {}
+            BigDecimal largeChangePct,
+            Boolean applyToBooks) {}
 
     /** One note or coin. */
     public record DenominationRequest(
@@ -160,7 +161,7 @@ public class PosTillCurrencyController {
     @PutMapping("/till-rates/policy")
     @RequirePermissions(Permissions.CURRENCY__POLICY)
     public Map<String, Object> saveRatePolicy(@Valid @RequestBody RatePolicyRequest dto) {
-        return rates.savePolicy(dto.requireApproval(), dto.largeChangePct());
+        return rates.savePolicy(dto.requireApproval(), dto.largeChangePct(), dto.applyToBooks());
     }
 
     @GetMapping("/denominations/{code}")

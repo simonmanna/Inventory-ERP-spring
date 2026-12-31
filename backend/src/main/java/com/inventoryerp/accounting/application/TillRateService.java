@@ -4,6 +4,7 @@ import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.notifications.NotificationsService;
 import com.inventoryerp.kernel.security.Permissions;
+import com.inventoryerp.kernel.settings.SettingsService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import java.math.BigDecimal;
@@ -71,6 +72,8 @@ public class TillRateService {
     private final JdbcClient jdbc;
     private AuditService audit;
     private NotificationsService notifications;
+    private CurrencyService currencies;
+    private SettingsService settings;
 
     public TillRateService(JdbcClient jdbc) {
         this.jdbc = jdbc;
@@ -85,6 +88,13 @@ public class TillRateService {
     @Autowired(required = false)
     void setNotifications(NotificationsService notifications) {
         this.notifications = notifications;
+    }
+
+    /** The exchange rates of the rest of the system, for a company that lets its tills set them (section 25). */
+    @Autowired(required = false)
+    void setBooks(CurrencyService currencies, SettingsService settings) {
+        this.currencies = currencies;
+        this.settings = settings;
     }
 
     static boolean isTillType(Object rateType) {
@@ -111,15 +121,17 @@ public class TillRateService {
         out.put("context", CONTEXT);
         out.put("requireApproval", approvalRequired());
         out.put("largeChangePct", num(largeChangePct()));
+        out.put("applyToBooks", currencies != null && currencies.tillRateForBooks());
         return out;
     }
 
     /**
      * Store whether a till rate needs a second person, and from which change on it has to be confirmed
-     * ({@code largeChangePct}; {@code null} keeps what is stored).
+     * ({@code largeChangePct}), and whether it is the exchange rate of the whole system ({@code applyToBooks}); {@code null}
+     * keeps what is stored. Switched on, the rates in force are taken over at once.
      */
     @Transactional
-    public Map<String, Object> savePolicy(boolean requireApproval, BigDecimal largeChangePct) {
+    public Map<String, Object> savePolicy(boolean requireApproval, BigDecimal largeChangePct, Boolean applyToBooks) {
         jdbc.sql("INSERT INTO \"FxRatePolicy\" (id, \"organizationId\", context, \"rateType\", \"requireApprovedRate\","
                         + " \"statedRateTolerancePct\", \"allowStatedRate\", \"updatedBy\") VALUES (?, ?, ?, ?, ?, ?, false, ?)"
                         + " ON CONFLICT (\"organizationId\", context) DO UPDATE SET \"requireApprovedRate\" ="
@@ -129,6 +141,17 @@ public class TillRateService {
                 .params(UUID.randomUUID().toString(), org(), CONTEXT, BUY, requireApproval, largeChangePct,
                         TenantContext.userId(), ts(Instant.now()))
                 .update();
+        if (applyToBooks != null && applyToBooks != currencies.tillRateForBooks()) {
+            settings.set(CurrencyService.TILL_RATE_FOR_BOOKS, applyToBooks ? "apply" : "off", null, null);
+            if (applyToBooks) {
+                Instant now = Instant.now();
+                String base = ForeignCash.functional(jdbc, org());
+                for (String code : jdbc.sql("SELECT \"currencyCode\" FROM \"PosTillCurrency\" WHERE \"organizationId\" = ?"
+                        + " AND \"isActive\" ORDER BY \"currencyCode\"").param(org()).query(String.class).list()) {
+                    currencies.takeOverTillRate(code, base, now);
+                }
+            }
+        }
         Map<String, Object> out = policy();
         audited("FxRatePolicy", CONTEXT, "update", new LinkedHashMap<>(out));
         return out;
@@ -207,6 +230,8 @@ public class TillRateService {
         out.put("sell", sell == null ? null : side(sellId, sell, before == null ? null : before.sell().rate()));
         if (pending) {
             tellApprovers(org, code, base, buyId, buy, sell, before, reason);
+        } else if (currencies != null) {
+            currencies.takeOverTillRate(code, base, from);
         }
         return out;
     }
@@ -467,7 +492,7 @@ public class TillRateService {
         return Timestamp.valueOf(i.atOffset(ZoneOffset.UTC).toLocalDateTime());
     }
 
-    private static Instant instant(Timestamp t) {
+    static Instant instant(Timestamp t) {
         return t == null ? null : t.toLocalDateTime().toInstant(ZoneOffset.UTC);
     }
 
