@@ -10,7 +10,6 @@ import { useTaxes } from '@/features/accounting/api';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { RetailSettingsCard } from './RetailSettingsCard';
-import { TillCurrenciesCard } from './TillCurrenciesCard';
 import { retailSettingsError, retailSettingsForm, retailSettingsPatch, type RetailSettingsForm } from '@/features/pos/retail-extras';
 
 
@@ -275,8 +274,6 @@ export function PosSettingsPage() {
         <Button onClick={handleSave} disabled={update.isPending}>
           {update.isPending ? tx('Saving...') : tx('Save')}
         </Button>
-        {/* ADR-S106: saves on its own, so it sits below the page's Save button. */}
-        <TillCurrenciesCard />
         </>
       )}
     </div>

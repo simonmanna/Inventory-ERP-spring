@@ -49,7 +49,7 @@ import { approvalProblem } from './report-approval';
 import { sumMoney, fmtDate, fmtDateTime, fmtTime, humanise, todayIso } from './report-utils';
 import { rateLine, showReportsIn } from './report-currency';
 import './pos-pro.css';
-import { ccyAmount, rateText } from '@/features/pos/till-currency';
+import { ccyAmount, perBaseUnit, rateText, shownRate } from '@/features/pos/till-currency';
 import type { ReconCurrency } from '@/features/pos/session-reconciliation';
 import { cn } from '@/lib/utils';
 import { tx } from '@/lib/i18n/tx';
@@ -1213,8 +1213,8 @@ const CurrencyTakingsView: React.FC<{ report?: CurrencyTakingsReport; loading: b
             { key: 'sale', header: tx('Sale'), sort: (r) => r.invoiceNumber ?? '', cell: (r) => <span className="font-mono text-sm">{r.invoiceNumber ?? '—'}</span>, text: (r) => r.invoiceNumber ?? '—' },
             { key: 'till', header: tx('Till'), sort: (r) => r.registerName ?? '', cell: (r) => <span className="text-sm">{r.registerName ?? '—'}</span>, text: (r) => r.registerName ?? '—' },
             { key: 'amount', header: tx('Amount'), align: 'right', sort: (r) => Number(r.amount), cell: (r) => <span className="whitespace-nowrap font-mono">{ccyAmount(r.amount, r.currency, r.decimals)}</span>, text: (r) => ccyAmount(r.amount, r.currency, r.decimals) },
-            { key: 'rate', header: tx('Rate used'), align: 'right', sort: (r) => Number(r.rate), cell: (r) => <span className="font-mono">{rateText(r.rate)}</span>, text: (r) => rateText(r.rate) },
-            { key: 'rateInForce', header: tx('Rate in force'), align: 'right', sort: (r) => (r.rateInForce == null ? null : Number(r.rateInForce)), cell: (r) => <span className="font-mono">{r.rateInForce == null ? '—' : rateText(r.rateInForce)}</span>, text: (r) => (r.rateInForce == null ? '—' : rateText(r.rateInForce)) },
+            { key: 'rate', header: tx('Rate used'), align: 'right', sort: (r) => Number(shownRate(r.rate)), cell: (r) => <span className="font-mono">{rateText(shownRate(r.rate))}</span>, text: (r) => rateText(shownRate(r.rate)) },
+            { key: 'rateInForce', header: tx('Rate in force'), align: 'right', sort: (r) => (r.rateInForce == null ? null : Number(shownRate(r.rateInForce, perBaseUnit(r.rate)))), cell: (r) => <span className="font-mono">{r.rateInForce == null ? '—' : rateText(shownRate(r.rateInForce, perBaseUnit(r.rate)))}</span>, text: (r) => (r.rateInForce == null ? '—' : rateText(shownRate(r.rateInForce, perBaseUnit(r.rate)))) },
             { key: 'difference', header: tx('Difference'), align: 'right', sort: (r) => Number(r.difference ?? 0), cell: (r) => (r.difference == null ? '—' : money(r.difference)), text: (r) => (r.difference == null ? '—' : num(r.difference)), pdf: (r) => (r.difference == null ? '—' : fmt(r.difference)), footer: totalOf((r: OldRateSale) => r.difference) },
           ]}
         />

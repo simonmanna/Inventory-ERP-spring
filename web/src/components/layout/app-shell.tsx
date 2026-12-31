@@ -4,6 +4,7 @@ import { PendingCashOperations } from '@/pages/pos/PendingCashOperations';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { PageSuspense } from '@/components/page-loading';
 import {
+  ArrowLeftRight,
   LayoutDashboard,
   Compass,
   Workflow,
@@ -322,6 +323,8 @@ interface NavItem {
   flag?: 'VITE_ENABLE_BEVERAGE' | 'VITE_ENABLE_TASKS' | 'VITE_ENABLE_MANUFACTURING' | 'VITE_ENABLE_HR' | 'VITE_ENABLE_ORDERS';
   /** Sub-heading inside the section (e.g. "Configuration"); shown above the first item of each run. */
   group?: string;
+  /** Belongs to the item above it: shown further in. */
+  child?: boolean;
   /** POS modes this item applies to (Menus and Tables are cafe-only). */
   posModes?: string[];
   /** POS Settings toggle that hides this item when switched off. */
@@ -485,6 +488,7 @@ const NAV_SECTIONS: NavSection[] = [
       { to: '/pos/kitchen-stations', label: tx('Kitchen Stations'), icon: UtensilsCrossed, permission: PERMISSIONS.pos.override, group: 'Configuration', posModes: ['cafe'] },
       { to: '/pos/printers', label: tx('Printers'), icon: Printer, permission: PERMISSIONS.pos.override, group: 'Configuration' },
       { to: '/pos/settings', label: tx('POS Settings'), icon: Settings2, permission: PERMISSIONS.setting.update, group: 'Configuration' },
+      { to: '/pos/settings/exchange-rates', label: tx('Exchange Rates'), icon: ArrowLeftRight, permission: PERMISSIONS.setting.update, group: 'Configuration', child: true },
       { to: '/settings/payment-methods', label: tx('Payment Methods'), icon: Wallet, permission: PERMISSIONS.account.read, group: 'Configuration' },
       { to: '/settings/registers', label: tx('Registers and Devices'), icon: Banknote, permission: PERMISSIONS.cashRegister.read, group: 'Configuration' },
       { to: '/settings/devices', label: tx('Offline Devices'), icon: Smartphone, permission: PERMISSIONS.organization.read, group: 'Configuration' },
@@ -1502,7 +1506,7 @@ export function AppShell() {
                     className={({ isActive }) =>
                       cn(
                         'sb-link press group relative flex items-center gap-3 rounded-lg px-3 py-2 text-[15px]',
-                        section.title && !collapsed && 'enter-up pl-6',
+                        section.title && !collapsed && (item.child ? 'enter-up pl-11' : 'enter-up pl-6'),
                         // One account's page has no menu entry of its own; it lights up Accounts.
                         (isActive || (item.to === MONEY_SECTIONS.accounts && moneySection === item.to)) && 'is-active',
                         collapsed && 'justify-center px-2',

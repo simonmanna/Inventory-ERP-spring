@@ -1,4 +1,10 @@
 {
+  "Not higher than the rate for taking payment.": "",
+  "The rate for giving change cannot be higher than the rate for taking payment.": "",
+  "This rate is too large. Check it.": "",
+  "Enter it as 1 {{ccy}} = … {{other}}": "",
+  "The currencies your tills take besides your own, and what they are worth.": "",
+  "Could not load the exchange rates.": "",
   "The list is not active, so no till shows it.": "",
   "The list is not valid today, so no till shows it now.": "",
   "Offer at the till": "",
