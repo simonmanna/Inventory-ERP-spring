@@ -1,6 +1,7 @@
 package com.inventoryerp.kernel.events;
 
 import com.inventoryerp.kernel.common.DetachedWrites;
+import com.inventoryerp.kernel.idempotency.BusinessOutcome;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -28,6 +29,7 @@ public class EventBus {
     private final OutboxHandlers handlers;
     private final DetachedWrites detached;
     private final TransactionTemplate newTx;
+    private final TransactionTemplate noticeTx;
 
     public EventBus(EventOutboxService outbox, OutboxHandlers handlers, DetachedWrites detached,
             PlatformTransactionManager txm) {
@@ -36,12 +38,27 @@ public class EventBus {
         this.detached = detached;
         // REQUIRED: a detached write never runs inside the caller's transaction (DetachedWrites), but joins a batch flush.
         this.newTx = new TransactionTemplate(txm);
+        this.noticeTx = new TransactionTemplate(txm);
+        this.noticeTx.setName(BusinessOutcome.RETRY_SAFE_TX);
     }
 
     public void publish(String eventName, Map<String, Object> payload) {
+        publish(newTx, eventName, payload);
+    }
+
+    /**
+     * Like {@link #publish}, for the notice that a request was refused (a wrong PIN). Outside a transaction it is
+     * written while the request still runs; its commit must not count as something the request booked, or the refusal
+     * is kept as an unfinished operation ({@link BusinessOutcome#RETRY_SAFE_TX}).
+     */
+    public void publishRefusal(String eventName, Map<String, Object> payload) {
+        publish(noticeTx, eventName, payload);
+    }
+
+    private void publish(TransactionTemplate tx, String eventName, Map<String, Object> payload) {
         detached.submit(() -> {
             try {
-                newTx.executeWithoutResult(s -> outbox.publish(eventName, payload));
+                tx.executeWithoutResult(s -> outbox.publish(eventName, payload));
             } catch (RuntimeException err) {
                 log.error("Failed to publish {}: {}", eventName, err.toString());
             }

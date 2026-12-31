@@ -278,7 +278,7 @@ public class PosOverridesService {
     private void recordOverrideFailure(Manager manager, String reason) {
         insertAttempt(manager.email(), reason);
         try {
-            events.publish("pos.override.lockout_warning", Obj.of("organizationId", org(), "managerId", manager.id(),
+            events.publishRefusal("pos.override.lockout_warning", Obj.of("organizationId", org(), "managerId", manager.id(),
                     "locked", guard.lockedFor(org(), CredentialGuard.MANAGER_PIN, manager.id()).isPresent()));
         } catch (RuntimeException ignored) {
             // logging must never break the rejection

@@ -14,7 +14,6 @@ import { useShiftHandover, useExpectedCash } from './api';
 import { usePosSettings, useTillStaff, type TillStaff } from '@/features/pos/api';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation } from '@/features/pos/session-reconciliation';
-import { apiErrorMessage } from '@/lib/api-error';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
@@ -24,7 +23,7 @@ import {
   closingCounts, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
 } from '@/features/pos/currency-drawers';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
-import { handoverApprovers, handoverRules, handoverStart } from '@/features/pos/handover-start';
+import { handoverApprovers, handoverProblem, handoverRules, handoverStart } from '@/features/pos/handover-start';
 import type { HandoverSlipInput } from './closing-statement';
 import { HandoverDone } from './HandoverSlip';
 
@@ -187,7 +186,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
         return;
       }
       const refused = e?.response?.data?.code ? decodeError(e.response.data) : null;
-      setErr(refused ? `${refused.title}. ${refused.detail}` : apiErrorMessage(e, tx('Handover failed')));
+      setErr(refused ? `${refused.title}. ${refused.detail}` : handoverProblem(e));
     }
   };
 

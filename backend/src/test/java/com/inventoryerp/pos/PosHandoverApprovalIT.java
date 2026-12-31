@@ -126,7 +126,40 @@ class PosHandoverApprovalIT extends ApiTestSupport {
                 .param(session).query(String.class).single();
     }
 
+    /** How the server remembers the request sent with {@code key}, without its answer. */
+    Map<String, Object> remembered(String key) {
+        return jdbc.sql("SELECT status, \"statusCode\" AS code, \"committedAttempt\" AS booked FROM \"IdempotencyRecord\""
+                + " WHERE \"organizationId\" = ? AND key = ?").params(demoOrg, key).query().singleRow();
+    }
+
+    long lockoutWarnings() {
+        return jdbc.sql("SELECT count(*) FROM \"EventOutbox\" WHERE \"eventName\" = 'pos.override.lockout_warning'"
+                + " AND payload->>'managerId' = ?").param(thirdId).query(Long.class).single();
+    }
+
     // ------------------------------------------------------------------ tests
+
+    @Test
+    @DisplayName("a wrong manager PIN is a refusal: it says nothing was booked, and the next try goes through")
+    void wrongManagerPin() {
+        settings(true, false);
+        String session = shift("HOW");
+        long warned = lockoutWarnings();
+        String key = UUID.randomUUID().toString();
+        Map<String, Object> body = Map.of("cashRegisterId", registers.getLast(), "closingCounted", 0, "incomingUserId",
+                inId, "incomingPin", IN_PIN, "approvedById", thirdId, "managerPin", "0001");
+        Res wrong = call("POST", "/pos/shift/handover", body,
+                Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", key));
+        refused(wrong, 401, "Invalid override PIN");
+        assertThat(wrong.body().path("safeToRetry").asBoolean()).as(wrong.raw().body()).isTrue();
+        assertThat(remembered(key)).containsEntry("status", "completed").containsEntry("code", 401)
+                .containsEntry("booked", null);
+        // the managers are still warned about it
+        assertThat(lockoutWarnings()).isEqualTo(warned + 1);
+        assertThat(closed(session)).containsEntry("status", "open");
+        assertThat(handOver(session, 0, thirdId, THIRD_PIN).status()).isEqualTo(200);
+        assertThat(closed(session)).containsEntry("status", "closed");
+    }
 
     @Test
     @DisplayName("until a company says otherwise: always a manager, and neither of the two cashiers")
