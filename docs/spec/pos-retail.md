@@ -327,6 +327,11 @@ counted: an empty box is refused, and `0` is typed for an empty drawer.
 | `handoverNeedsManager` | true | A manager approves every handover with a PIN. False: the two cashiers hand over alone; the PIN of who takes over is still asked. |
 | `handoverCashierMayApprove` | false | That manager may be the one who hands over or takes over the till: for a shop whose managers run the tills themselves. |
 
+- A wrong manager PIN is a refusal like any other: 401 "Invalid override PIN" with `safeToRetry: true`. The warning event
+  it writes counted as something booked, so the request stayed `pending` on the server. The same holds for every money
+  route that checks a manager's PIN before its own transaction.
+- The window says why a handover did not go through: also when an earlier one on this device still waits for its answer
+  (it read "Handover failed"), and when the server gave no answer.
 - `approvedById` and `managerPin` of `POST /pos/shift/handover` are optional in the request; without them the answer is 400
   "A manager must approve the handover" unless `handoverNeedsManager` is off. A manager who is named proves it with the PIN
   whatever the settings say.
