@@ -16,7 +16,7 @@ import {
 import { currencyDecimals, date, money as plainMoney, useOrgCurrency } from '@/lib/format';
 
 import { useReceipt } from '@/pages/pos/api';
-import { ccyAmount, rateText } from '@/features/pos/till-currency';
+import { ccyAmount, rateText, shownRate } from '@/features/pos/till-currency';
 import { ViewFootageButton } from '@/pages/loss-prevention/FootageDialog';
 import { tx } from '@/lib/i18n/tx';
 import { FiscalStatusPanel } from './FiscalStatusPanel';
@@ -59,7 +59,7 @@ export function ReceiptDetailPage() {
     changeLines?: { currency: string; amount: number | string; rate?: number | string }[];
   };
   const atRate = (l: { currency: string; amount: number | string; rate?: number | string }) =>
-    `${ccyAmount(l.amount, l.currency, 6)}${l.rate == null ? '' : ` @ ${rateText(l.rate)}`}`;
+    `${ccyAmount(l.amount, l.currency, 6)}${l.rate == null ? '' : ` @ ${rateText(shownRate(l.rate))}`}`;
   const extras = [
     ...(Number(serviceCharge?.amount ?? 0) !== 0 ? [{ label: serviceCharge!.label, amount: serviceCharge!.amount }] : []),
     ...(Number(rounding ?? 0) !== 0 ? [{ label: tx('Rounding'), amount: rounding! }] : []),

@@ -95,6 +95,15 @@ describe('till rates on the Currency page', () => {
     expect(card(MANAGER, setup([currency('USD')]))).not.toContain('text-amber-700');
   });
 
+  it('writes a currency worth less than the company\'s the other way round', () => {
+    const html = card(MANAGER, setup([currency('SSP', {
+      buy: { rateId: 'b', rate: '0.00013158', inForceSince: hoursAgo(1) }, sell: { rateId: 's', rate: '0.00013333', inForceSince: hoursAgo(1) },
+    })], { baseCurrency: { currencyCode: 'USD', decimals: 2, denominations: [] } }));
+    expect(html).toContain('1 USD = 7,600 SSP');
+    expect(html).toContain('7,500');
+    expect(html).not.toContain('0.000');
+  });
+
   it('says why the tills do not offer a currency yet', () => {
     const none = { buy: null, sell: null, ready: false };
     expect(card(MANAGER, setup([currency('USD', none)]))).toContain('No rate yet.');

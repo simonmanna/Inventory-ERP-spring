@@ -1,6 +1,6 @@
 /**
  * ADR-S106: the other currencies a company's tills take — which currencies, their rates, notes and coins, and how a
- * refund is paid out. Every change here saves on its own; nothing waits for the page's Save button.
+ * refund is paid out. The page Exchange Rates of the POS (`ExchangeRatesPage`). Every change here saves on its own.
  *
  * Whoever sets the rates without the right to change every setting does it on the Currency page (`TillRatesCard`).
  */
