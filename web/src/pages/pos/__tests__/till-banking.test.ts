@@ -26,10 +26,10 @@ import { useTillCashActions } from '../cash/TillCashDialogs';
 import { FinancialAccountCounts } from '../FinancialAccountCounts';
 
 /** What `element` shows in a company with these POS settings; without any while they are still being read. */
-function shown(element: ReactElement, settings?: { tillBanking?: boolean }): string {
+function shown(element: ReactElement, settings?: { tillBanking?: boolean }, methods: unknown[] = []): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   if (settings) client.setQueryData(['pos-settings'], settings);
-  client.setQueryData(['pos-payment-methods'], []);
+  client.setQueryData(['pos-payment-methods', 'org'], methods);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
@@ -71,5 +71,15 @@ describe('a company whose tills keep no bank', () => {
     const counts = createElement(FinancialAccountCounts, { value: {}, onChange: () => {}, stage: 'opening' });
     expect(shown(counts, { tillBanking: false })).toContain('Opening mobile money and card balances');
     expect(shown(counts, {})).toContain('Opening bank and wallet balances');
+  });
+
+  it('keeps the wallet and card balances of an opening folded, and says on the folded line what is filled in', () => {
+    const method = { id: 'm', code: 'mtn', label: 'MTN', kind: 'mobile_money', accountId: 'a', accountName: 'MTN wallet', trackInShift: true, isActive: true };
+    const folded = (value: Record<string, number>) =>
+      shown(createElement(FinancialAccountCounts, { value, onChange: () => {}, stage: 'opening' }), {}, [method]);
+    expect(folded({})).toContain('aria-expanded="false"');
+    expect(folded({})).toContain('Optional');
+    expect(folded({})).not.toContain('Record the balances shown by each provider');
+    expect(folded({ a: 0 })).toContain('1 filled in');
   });
 });
