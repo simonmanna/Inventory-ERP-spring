@@ -11,6 +11,7 @@ import { paperTime } from './bill-text';
 const W = 44;
 
 import { orgCur } from '@/features/pos/currency';
+import { differenceKind } from '@/features/pos/currency-drawers';
 const orgName = () => useAuthStore.getState().organization?.name ?? '';
 // 'en-US' as on the receipts: a browser that writes Arabic digits would send the printer signs it cannot print.
 const money = (n: number | string | null | undefined) => Number(n || 0).toLocaleString('en-US');
@@ -39,6 +40,8 @@ export interface ClosingStatementInput {
   counted?: number | string | null;
   expected?: number | string | null;
   difference?: number | string | null;
+  /** Why the drawer was over or short, as the cashier wrote it. */
+  varianceReason?: string | null;
   /** ADR-S106: the shift's drawers of other currencies, each in its own currency. */
   currencies?: ClosingStatementCurrency[];
 }
@@ -102,6 +105,13 @@ function ownDrawer(p: ClosingStatementInput): ClosingStatementCurrency | null {
   };
 }
 
+/** How the count ended: "Shortage" or "Overage" with the amount, or a difference of nothing. */
+const outcome = (difference: number | string | null | undefined, amount: (n: number) => string): string => {
+  const kind = differenceKind(difference);
+  if (kind === null) return two('Difference', amount(0));
+  return two(kind === 'shortage' ? tx('Shortage') : tx('Overage'), amount(Math.abs(Number(difference))));
+};
+
 export function buildClosingStatementText(p: ClosingStatementInput): string {
   const out: string[] = [];
   const totals = p.totals ?? {};
@@ -146,8 +156,7 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
     out.push('-'.repeat(W));
     out.push(two(tx('Cash Expected'), cur(p.expected)));
     out.push(two(tx('Cash Counted'), cur(p.counted)));
-    const diff = Number(p.difference ?? 0);
-    out.push(two('Difference', (diff > 0 ? '+' : '') + cur(diff)));
+    out.push(outcome(p.difference, cur));
   }
   for (const c of [...(own ? [own] : []), ...(p.currencies ?? [])]) {
     const amt = (n: number | string | null | undefined) => `${c.currency} ${money(n)}`;
@@ -162,12 +171,12 @@ export function buildClosingStatementText(p: ClosingStatementInput): string {
     if (c.expected != null) out.push(two(tx('Cash Expected'), amt(c.expected)));
     if (c.counted != null) {
       out.push(two(tx('Cash Counted'), amt(c.counted)));
-      const d = Number(c.difference ?? 0);
-      out.push(two('Difference', (d > 0 ? '+' : '') + amt(d)));
+      out.push(outcome(c.difference, amt));
     } else {
       out.push(two(tx('Cash Counted'), '—'));
     }
   }
+  if (p.varianceReason?.trim()) out.push('-'.repeat(W), ...wrap(`${tx('Reason')}: ${p.varianceReason}`));
   out.push('-'.repeat(W));
   out.push(two('Printed', when(new Date().toISOString())));
   out.push(center(tx('Thank you!')));
