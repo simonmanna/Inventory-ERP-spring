@@ -21,7 +21,6 @@ import {
   useDecideTillRate, useEnterTillRate, useTillRateHistory, type TillCurrencySetupRow, type TillRateHistoryRow,
 } from '@/features/pos/till-currency-api';
 import { apiErrorMessage } from '@/lib/api-error';
-import { companyInstant } from '@/lib/dates';
 import { dateTime } from '@/lib/format';
 import { tx } from '@/lib/i18n/tx';
 import { notify } from '@/lib/notify';
@@ -104,7 +103,6 @@ export function NewRateDialog({ currency, base, needsApproval, limitPct, onClose
   /** The rate is typed as "1 `one` = … `other`". */
   const [one, other] = perBase ? [base, code] : [code, base];
   const [reason, setReason] = useState('');
-  const [startsAt, setStartsAt] = useState('');
   const [err, setErr] = useState<string | null>(null);
   // The server refused the rate as far from the one in force: the next press says it is right. Another rate asks again.
   const [large, setLarge] = useState<LargeRateChange[]>([]);
@@ -136,18 +134,14 @@ export function NewRateDialog({ currency, base, needsApproval, limitPct, onClose
     const sellRate = two ? storedRate(sell, perBase) : undefined;
     if (!(buyRate > 0) || (two && !(sellRate! > 0))) { setErr(tx('This rate is too large. Check it.')); return; }
     if (reason.trim().length < 3) { setErr(tx('Say why the rate changes.')); return; }
-    const at = startsAt ? new Date(startsAt) : null;
-    if (at && Number.isNaN(at.getTime())) { setErr(tx('Check the start time.')); return; }
     try {
       const res: any = await enter.mutateAsync({
         currencyCode: code, buyRate, sellRate, reason: reason.trim(),
-        // ADR-S105: the start time is typed on the company's clock, wherever this device is
-        effectiveAt: at ? companyInstant(startsAt) : undefined,
         ...(large.length > 0 ? { confirmLargeChange: true } : {}),
       });
       notify.success(res?.status === 'pending'
         ? tx('Rate entered. It takes effect once another person approves it.')
-        : tx('Rate entered. The tills use it from its start time.'));
+        : tx('Rate entered. It is active now, and the rates before it are inactive.'));
       onClose();
     } catch (e) {
       const changes = largeRateChanges(e);
@@ -192,10 +186,6 @@ export function NewRateDialog({ currency, base, needsApproval, limitPct, onClose
             <Label htmlFor="till-rate-reason">{tx('Reason')}</Label>
             <Input id="till-rate-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={tx('e.g. Market rate this morning')} />
           </div>
-          <div>
-            <Label htmlFor="till-rate-start">{tx('Starts at')} <span className="font-normal text-muted-foreground">{tx('(empty = now)')}</span></Label>
-            <Input id="till-rate-start" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
-          </div>
           {needsApproval ? (
             <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
               {tx('This rate waits for another person\'s approval. The tills keep the present rate until then.')}
@@ -234,13 +224,14 @@ export function NewRateDialog({ currency, base, needsApproval, limitPct, onClose
 
 /* ------------------------------------------------------------------ rate history */
 
-export function RateStatus({ status, inUse }: { status: string; inUse?: boolean }) {
-  return (
-    <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${status === 'approved' ? 'bg-emerald-100 text-emerald-800'
-      : status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
-      {inUse ? tx('In use now') : status === 'approved' ? tx('Approved') : status === 'pending' ? tx('Waits for approval') : tx('Rejected')}
-    </span>
-  );
+/** Of all approved rates of a currency one is active: the one entered last. */
+export function RateStatus({ row }: { row: Pick<TillRateHistoryRow, 'status' | 'use'> }) {
+  const [text, look] = row.status === 'pending' ? [tx('Waits for approval'), 'bg-amber-100 text-amber-800']
+    : row.status === 'rejected' ? [tx('Rejected'), 'bg-slate-100 text-slate-600']
+      : row.use === 'inactive' ? [tx('Inactive'), 'bg-slate-100 text-slate-600']
+        : row.use === 'planned' ? [tx('Starts later'), 'bg-sky-100 text-sky-800']
+          : row.use === 'active' ? [tx('Active'), 'bg-emerald-100 text-emerald-800'] : [tx('Approved'), 'bg-emerald-100 text-emerald-800'];
+  return <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${look}`}>{text}</span>;
 }
 
 /** Approve or reject a rate that waits, for a second person with the right to. */
@@ -303,7 +294,7 @@ export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: str
                       {e.sell ? <span className="font-normal text-muted-foreground"> · {tx('change at')} </span> : null}
                       {e.sell ? rateText(show(e.sell.rate)) : null}
                     </span>
-                    <RateStatus status={row.status} />
+                    <RateStatus row={row} />
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {e.buy?.previousRate != null ? (

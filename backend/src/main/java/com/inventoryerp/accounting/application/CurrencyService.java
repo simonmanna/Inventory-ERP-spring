@@ -227,7 +227,7 @@ public class CurrencyService {
         LocalDate day = AccountingDay.of(at, zone);
         BigDecimal rate = jdbc.sql("SELECT rate FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND \"fromCode\" = ?"
                         + " AND \"toCode\" = ? AND \"rateType\" = ? AND status = 'approved' AND"
-                        + " greatest(\"asOf\", coalesce(\"approvedAt\", \"asOf\")) < ? ORDER BY \"asOf\" DESC LIMIT 1")
+                        + " greatest(\"asOf\", coalesce(\"approvedAt\", \"asOf\")) < ?" + TillRateService.NEWEST)
                 .params(org, code, base, TillRateService.BUY, AccountingDay.endExclusiveTs(day, zone))
                 .query(BigDecimal.class).optional().orElse(null);
         if (rate == null) {
