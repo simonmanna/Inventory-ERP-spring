@@ -185,6 +185,17 @@ export function TillCurrenciesCard() {
         ) : null}
 
         <div className="space-y-2 border-t border-slate-100 pt-3">
+          {/* Absent on an older server, which would refuse the field. */}
+          {setup.applyToBooks != null ? (
+            <label className="flex cursor-pointer items-start gap-2 text-sm" data-testid="rate-everywhere">
+              <input type="checkbox" className="mt-0.5 rounded" checked={setup.applyToBooks} disabled={!canPolicy || savePolicy.isPending}
+                onChange={(e) => run(savePolicy.mutateAsync({ requireApproval: setup.requireRateApproval, applyToBooks: e.target.checked }), tx('Saved'))} />
+              <span>
+                {tx('Use this rate in the whole system')}
+                <span className="block text-xs text-muted-foreground">{tx('A new rate for taking payment then also becomes the exchange rate of the day for sales, purchases, expenses, bank and accounting. Documents already made keep their rate.')}</span>
+              </span>
+            </label>
+          ) : null}
           <label className="flex cursor-pointer items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5 rounded" checked={setup.requireRateApproval} disabled={!canPolicy || savePolicy.isPending}
               onChange={(e) => run(savePolicy.mutateAsync({ requireApproval: e.target.checked }), tx('Saved'))} />

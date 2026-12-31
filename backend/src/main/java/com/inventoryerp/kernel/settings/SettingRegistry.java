@@ -240,6 +240,11 @@ public final class SettingRegistry {
                 "DEPRECATED — the posting engine never read this key. Account determination uses the product category expenseAccountId, then the AccountMapping key `default_expense`.");
         def("accounting.allCurrencyCodes", "accounting", "json", "Enabled Currencies",
                 "List of currency codes enabled for this organization.", List.of(), null, false, ORG_ONLY);
+        // ADR-S106 section 25: whether the rate of the tills is also the exchange rate of everything else.
+        def("accounting.tillRateForBooks", "accounting", "enum", "Till Rate as the Company's Exchange Rate",
+                "off = the tills and the rest of the system have separate exchange rates (default); apply = a till rate"
+                        + " that takes effect is also stored as the official exchange rate of its day.",
+                "off", List.of("off", "apply"), false, ORG_ONLY);
         // ADR-S094 §8.3 (OD-3): customer invoices from a Sale or a module source only, per organization.
         def("invoicing.manualCustomerInvoices", "accounting", "enum", "Manual Customer Invoices",
                 "allowed = invoices can be created by hand (New invoice) and credit notes without naming an invoice"
