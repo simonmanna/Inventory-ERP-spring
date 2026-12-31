@@ -169,7 +169,7 @@ import { APP_NAME } from '@/lib/brand';
 import { useOrgFeatures, useSidebarTagline } from '@/lib/use-org-features';
 import { OPENING_ENTRY_PERMISSIONS, useOpeningEntriesOn } from '@/features/opening-balances/api';
 import { useModuleCatalog } from '@/lib/use-module-catalog';
-import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable } from '@/lib/features';
+import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable, featureLicensed, switchesOf, type CatalogModule } from '@/lib/features';
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { LicenseBanner } from '@/components/license/LicenseBanner';
 import { OfflineDataBanner } from '@/components/offline/OfflineDataBanner';
@@ -199,6 +199,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { tx } from '@/lib/i18n/tx';
 import { AI_OPS_PATH, AI_OPS_PERMISSIONS } from '@/pages/ai-operations/access';
+import { ALWAYS_SHOWN, menuKey, takenOut, type MenuBand, type MenuPage } from '@/lib/menu-visibility';
 
 interface BranchOption {
   id: string;
@@ -1158,6 +1159,31 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+/** The whole side menu as Developer Settings lists it: what this installation, POS mode and server can show at all. */
+export function menuBands(
+  t: (k: string) => string, licensed?: string[] | null, posMode?: string, catalog?: CatalogModule[] | null,
+): MenuBand[] {
+  const bands: MenuBand[] = [];
+  for (const section of VISIBLE_SECTIONS) {
+    if (!sectionEnabled({}, section.title, null, posMode, catalog)) continue;
+    const pages = section.items
+      .filter((i) => flagEnabled(i.flag) && posModeAllows(i.posModes, posMode) && (!i.feature || serverModuleAvailable(catalog, i.feature)))
+      .map((i): MenuPage => {
+        const switches = switchesOf(section.title, i.feature);
+        return {
+          key: menuKey(section.title, i.to), label: i.label, switches, posSwitch: i.posVisibility,
+          licensed: switches.every((s) => featureLicensed(licensed, s)), locked: i.to === ALWAYS_SHOWN,
+        };
+      });
+    if (pages.length === 0) continue;
+    const zone = section.zone ?? '';
+    let band = bands.find((b) => b.key === zone);
+    if (!band) bands.push(band = { key: zone, label: tx(zone), modules: [] });
+    band.modules.push({ key: section.title ?? pages[0].key, label: section.title && sectionTitle(section.title, t), pages });
+  }
+  return bands;
+}
+
 /** Parent routes that are also nav items: highlight them only on the exact path, not on their children. */
 const EXACT_MATCH_ROUTES = new Set(
   NAV_SECTIONS.flatMap((s) => s.items.map((i) => i.to)).filter(
@@ -1404,6 +1430,7 @@ export function AppShell() {
           const items = section.items.filter(
                       (i) =>
                         flagEnabled(i.flag) &&
+                        !takenOut(orgFeatures, section.title, i.to) &&
                         (!i.feature ||
                           (featureAvailable(orgFeatures, license?.features, i.feature) &&
                             serverModuleAvailable(moduleCatalog, i.feature))) &&

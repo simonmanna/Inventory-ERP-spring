@@ -5,7 +5,7 @@
  * Whoever sets the rates without the right to change every setting does it on the Currency page (`TillRatesCard`).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Coins, History, Plus, Trash2 } from 'lucide-react';
+import { Coins, Plus, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,7 +22,8 @@ import {
   useDenominations, useSaveDenominations, useSaveMultiCurrency, useSaveTillCurrency, useSaveTillRatePolicy,
   useTillCurrencySetup, type RefundPolicy, type TillCurrencySetupRow,
 } from '@/features/pos/till-currency-api';
-import { NewRateDialog, RateHistoryDialog, RateInForce } from './TillRateDialogs';
+import { RateChangesCard } from './RateChangesCard';
+import { NewRateDialog, RateInForce } from './TillRateDialogs';
 
 const selectCls = 'h-9 rounded-md border border-slate-200 bg-white px-2 text-sm';
 
@@ -72,7 +73,6 @@ export function TillCurrenciesCard() {
   const saveMulti = useSaveMultiCurrency();
   const [adding, setAdding] = useState('');
   const [rateFor, setRateFor] = useState<TillCurrencySetupRow | null>(null);
-  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [notesFor, setNotesFor] = useState<string | null>(null);
 
   const base = setup?.baseCurrency.currencyCode ?? '';
@@ -99,6 +99,7 @@ export function TillCurrenciesCard() {
   if (isLoading || !setup) return null;
 
   return (
+    <>
     <Card data-testid="till-currencies-card">
       <CardHeader>
         <CardTitle className="text-base">{tx('Till currencies')}</CardTitle>
@@ -121,23 +122,18 @@ export function TillCurrenciesCard() {
               <div key={c.currencyCode} className="space-y-2 p-3" data-testid={`till-currency-${c.currencyCode}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="font-bold">{c.currencyCode}</span>{' '}
-                    <span className="text-sm text-muted-foreground">{c.name}</span>
+                    {c.buy ? null : (
+                      <p><span className="font-bold">{c.currencyCode}</span>{' '}<span className="text-sm text-muted-foreground">{c.name}</span></p>
+                    )}
+                    <RateInForce currency={c} base={base} heading />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canEnterRate ? (
                       <Button size="sm" variant="outline" onClick={() => setRateFor(c)}><Plus className="me-1 h-3.5 w-3.5" />{tx('New rate')}</Button>
                     ) : null}
-                    {canReadRates ? (
-                      <Button size="sm" variant="ghost" onClick={() => setHistoryFor(c.currencyCode)}>
-                        <History className="me-1 h-3.5 w-3.5" />{tx('Rate history')}
-                        {c.pendingRates > 0 ? <span className="ms-1 rounded-full bg-amber-100 px-1.5 text-[11px] font-bold text-amber-800">{c.pendingRates}</span> : null}
-                      </Button>
-                    ) : null}
                     <Button size="sm" variant="ghost" onClick={() => setNotesFor(c.currencyCode)}><Coins className="me-1 h-3.5 w-3.5" />{tx('Notes and coins')}</Button>
                   </div>
                 </div>
-                <RateInForce currency={c} base={base} />
                 {c.drawerAccounts === 0 ? (
                   <p className="text-xs font-semibold text-amber-700">
                     {tx('No register has a {{ccy}} drawer account yet. Name one under Settings → Registers to take {{ccy}} cash.', { ccy: c.currencyCode })}
@@ -184,7 +180,15 @@ export function TillCurrenciesCard() {
           </div>
         ) : null}
 
-        <div className="space-y-2 border-t border-slate-100 pt-3">
+      </CardContent>
+    </Card>
+
+    {canReadRates && setup.currencies.length > 0 ? <RateChangesCard setup={setup} /> : null}
+
+    <Card>
+      <CardHeader><CardTitle className="text-base">{tx('Rules for rates and refunds')}</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        <div className="space-y-2">
           {/* Absent on an older server, which would refuse the field. */}
           {setup.applyToBooks != null ? (
             <label className="flex cursor-pointer items-start gap-2 text-sm" data-testid="rate-everywhere">
@@ -248,9 +252,9 @@ export function TillCurrenciesCard() {
         <NewRateDialog currency={rateFor} base={base} needsApproval={setup.requireRateApproval} limitPct={Number(setup.largeChangePct ?? 10)}
           onClose={() => setRateFor(null)} />
       ) : null}
-      {historyFor ? <RateHistoryDialog code={historyFor} base={base} limitPct={Number(setup.largeChangePct ?? 10)} onClose={() => setHistoryFor(null)} /> : null}
       {notesFor ? <DenominationsDialog code={notesFor} canSave={canConfigure} onClose={() => setNotesFor(null)} /> : null}
     </Card>
+    </>
   );
 }
 

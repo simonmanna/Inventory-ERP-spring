@@ -28,9 +28,9 @@ import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
 
 /** One entry of the rate history: its buy row and, when the currency has two rates, its sell row. */
-interface RateEntry { key: string; buy?: TillRateHistoryRow; sell?: TillRateHistoryRow }
+export interface RateEntry { key: string; buy?: TillRateHistoryRow; sell?: TillRateHistoryRow }
 
-function rateEntries(rows: TillRateHistoryRow[]): RateEntry[] {
+export function rateEntries(rows: TillRateHistoryRow[]): RateEntry[] {
   const out = new Map<string, RateEntry>();
   for (const r of rows) {
     const key = `${r.currencyCode}|${r.effectiveAt}`;
@@ -42,11 +42,11 @@ function rateEntries(rows: TillRateHistoryRow[]): RateEntry[] {
 }
 
 /** Whether `now` is further from `before` than a rate may be without being confirmed. */
-const farApart = (before: number | string | null | undefined, now: number | string | null | undefined, limitPct: number) =>
+export const farApart = (before: number | string | null | undefined, now: number | string | null | undefined, limitPct: number) =>
   Math.abs(rateChangePct(before, now) ?? 0) > limitPct;
 
-/** The rate a currency is taken at and the one for change, or why the tills do not offer it yet. */
-export function RateInForce({ currency, base }: { currency: TillCurrencySetupRow; base: string }) {
+/** The rate a currency is taken at and the one for change, or why the tills do not offer it yet. `heading`: as the title of its currency. */
+export function RateInForce({ currency, base, heading }: { currency: TillCurrencySetupRow; base: string; heading?: boolean }) {
   if (!currency.buy) {
     return (
       <p className="text-sm font-semibold text-amber-700">
@@ -57,7 +57,8 @@ export function RateInForce({ currency, base }: { currency: TillCurrencySetupRow
   const perBase = perBaseUnit(currency.buy.rate);
   const buy = quotedRate(currency.buy.rate, currency.currencyCode, base, perBase);
   return (
-    <p className="text-sm">
+    <p className={heading ? 'text-base' : 'text-sm'}>
+      {heading ? <span className="font-bold">{tx('Exchange Rate:')} </span> : null}
       <span dir="ltr">
         <span className="font-mono font-bold">1 {buy.one} = {buy.rate} {buy.other}</span>
         {currency.rateMode === 'buy_sell' && currency.sell ? (
@@ -233,16 +234,26 @@ export function NewRateDialog({ currency, base, needsApproval, limitPct, onClose
 
 /* ------------------------------------------------------------------ rate history */
 
-export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: string; base: string; limitPct: number; onClose: () => void }) {
-  const { data: rows = [], isLoading } = useTillRateHistory(code);
+export function RateStatus({ status, inUse }: { status: string; inUse?: boolean }) {
+  return (
+    <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${status === 'approved' ? 'bg-emerald-100 text-emerald-800'
+      : status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
+      {inUse ? tx('In use now') : status === 'approved' ? tx('Approved') : status === 'pending' ? tx('Waits for approval') : tx('Rejected')}
+    </span>
+  );
+}
+
+/** Approve or reject a rate that waits, for a second person with the right to. */
+export function RateDecision({ entry }: { entry: RateEntry }) {
   const decide = useDecideTillRate();
   const canApprove = useAuthStore((s) => s.hasPermission(PERMISSIONS.currency.approve));
   const me = useAuthStore((s) => s.user?.id);
-  const entries = useMemo(() => rateEntries(rows), [rows]);
-
-  const act = async (entry: RateEntry, approve: boolean) => {
-    const row = entry.buy ?? entry.sell;
-    if (!row) return;
+  const row = (entry.buy ?? entry.sell)!;
+  if (row.status !== 'pending' || !canApprove) return null;
+  if (me && row.enteredBy === me) {
+    return <p className="text-xs text-amber-700">{tx('You entered this rate. Another person must approve it.')}</p>;
+  }
+  const act = async (approve: boolean) => {
     try {
       await decide.mutateAsync({ id: row.id, approve });
       notify.success(approve ? tx('Rate approved') : tx('Rate rejected'));
@@ -250,6 +261,17 @@ export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: str
       notify.error(apiErrorMessage(e, tx('Could not save')));
     }
   };
+  return (
+    <div className="flex gap-2 pt-1">
+      <Button size="sm" onClick={() => act(true)} disabled={decide.isPending}>{tx('Approve')}</Button>
+      <Button size="sm" variant="outline" onClick={() => act(false)} disabled={decide.isPending}>{tx('Reject')}</Button>
+    </div>
+  );
+}
+
+export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: string; base: string; limitPct: number; onClose: () => void }) {
+  const { data: rows = [], isLoading } = useTillRateHistory(code);
+  const entries = useMemo(() => rateEntries(rows), [rows]);
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -264,7 +286,6 @@ export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: str
           <ul className="divide-y divide-slate-100" data-testid="till-rate-history">
             {entries.map((e) => {
               const row = (e.buy ?? e.sell)!;
-              const mine = !!me && row.enteredBy === me;
               // One way round for the whole entry, also for the rate it replaced.
               const perBase = perBaseUnit(row.rate);
               const quote = quotedRate(row.rate, code, base, perBase);
@@ -282,10 +303,7 @@ export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: str
                       {e.sell ? <span className="font-normal text-muted-foreground"> · {tx('change at')} </span> : null}
                       {e.sell ? rateText(show(e.sell.rate)) : null}
                     </span>
-                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${row.status === 'approved' ? 'bg-emerald-100 text-emerald-800'
-                      : row.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
-                      {row.status === 'approved' ? tx('Approved') : row.status === 'pending' ? tx('Waits for approval') : tx('Rejected')}
-                    </span>
+                    <RateStatus status={row.status} />
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {e.buy?.previousRate != null ? (
@@ -299,16 +317,7 @@ export function RateHistoryDialog({ code, base, limitPct, onClose }: { code: str
                     {row.approvedByName ? <> · {row.status === 'rejected' ? tx('Rejected by') : tx('Approved by')} {row.approvedByName}</> : null}
                   </div>
                   {row.reason ? <div className="text-xs text-slate-700">{row.reason}</div> : null}
-                  {row.status === 'pending' && canApprove ? (
-                    mine ? (
-                      <p className="text-xs text-amber-700">{tx('You entered this rate. Another person must approve it.')}</p>
-                    ) : (
-                      <div className="flex gap-2 pt-1">
-                        <Button size="sm" onClick={() => act(e, true)} disabled={decide.isPending}>{tx('Approve')}</Button>
-                        <Button size="sm" variant="outline" onClick={() => act(e, false)} disabled={decide.isPending}>{tx('Reject')}</Button>
-                      </div>
-                    )
-                  ) : null}
+                  <RateDecision entry={e} />
                 </li>
               );
             })}

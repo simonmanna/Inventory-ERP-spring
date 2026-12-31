@@ -116,13 +116,13 @@ export interface TillRateHistoryRow {
 }
 
 /** Every till rate ever entered, newest first; a rate is never overwritten. */
-export function useTillRateHistory(currencyCode?: string, enabled = true) {
+export function useTillRateHistory(currencyCode?: string, enabled = true, limit = 60) {
   return useQuery({
-    queryKey: ['pos-till-rates', currencyCode ?? null],
+    queryKey: ['pos-till-rates', currencyCode ?? null, limit],
     enabled,
     staleTime: 0,
     queryFn: async () => (await api.get<TillRateHistoryRow[]>('/pos/till-rates/history', {
-      params: { currencyCode: currencyCode || undefined, limit: 60 },
+      params: { currencyCode: currencyCode || undefined, limit },
     })).data,
   });
 }

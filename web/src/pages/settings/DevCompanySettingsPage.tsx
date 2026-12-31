@@ -1,21 +1,20 @@
 import { useEffect, useState, useRef } from 'react';
 import { posModeOptions } from '@/features/pos/capabilities';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Save, Loader2, Upload, Building2, Puzzle, Blocks } from 'lucide-react';
+import { Save, Loader2, Upload, Building2, Puzzle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { usePosSettings, useUpdatePosSettings } from '@/features/pos/api';
+import { usePosSettings, useUpdatePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { api } from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
-import { MODULE_FEATURES, featureEnabled, featureLicensed } from '@/lib/features';
-import { useLicense } from '@/features/license/api';
 import { ORG_FEATURES_QUERY_KEY } from '@/lib/use-org-features';
 import { tx } from '@/lib/i18n/tx';
+import { SidebarMenuCard } from './SidebarMenuCard';
 
 interface DeveloperSettings {
   logoUrl: string | null;
@@ -26,7 +25,7 @@ interface DeveloperSettings {
 
 /**
  * Feature switches that do not gate a sidebar section. Modules that DO gate
- * navigation live in MODULE_FEATURES so the sidebar and this page cannot drift.
+ * navigation are in the tree of SidebarMenuCard, built from the sidebar itself.
  */
 const KNOWN_FEATURES: Array<{ key: string; label: string; description: string }> = [
   { key: 'inventory', label: tx('Inventory'), description: tx('Stock tracking, batches, serial numbers') },
@@ -46,6 +45,7 @@ export function DevCompanySettingsPage() {
   const [sidebarTagline, setSidebarTagline] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [features, setFeatures] = useState<Record<string, boolean>>({});
+  const [posPages, setPosPages] = useState<PosNavVisibility>({});
   const [uploading, setUploading] = useState(false);
 
   // POS Mode
@@ -58,10 +58,6 @@ export function DevCompanySettingsPage() {
     queryKey: ['settings-developer'],
     queryFn: async () => (await api.get<DeveloperSettings>('/settings/developer')).data,
   });
-
-  // What the licence covers. While it is loading nothing is treated as unlicensed, so the page
-  // does not briefly grey out toggles that are in fact paid for.
-  const { data: license } = useLicense();
 
   useEffect(() => {
     if (q.data) {
@@ -81,10 +77,14 @@ export function DevCompanySettingsPage() {
     mutationFn: async () => {
       const payload: Record<string, unknown> = { name, features, sidebarTagline: sidebarTagline.trim() || null };
       if (logoUrl !== undefined) payload.logoUrl = logoUrl;
-      return (await api.put('/settings/developer', payload)).data;
+      const saved = (await api.put('/settings/developer', payload)).data;
+      const changed = Object.entries(posPages).filter(([k, on]) => on !== (posSettings?.[k as keyof PosNavVisibility] !== false));
+      if (posSettings && changed.length > 0) await updatePos.mutateAsync(Object.fromEntries(changed));
+      return saved;
     },
     onSuccess: (data: DeveloperSettings) => {
       notify.success(tx('Developer settings saved'));
+      setPosPages({});
       const org = auth.organization;
       if (org) {
         auth.setOrganization({ ...org, name: data.name });
@@ -129,12 +129,6 @@ export function DevCompanySettingsPage() {
 
   const toggleFeature = (key: string) => {
     setFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  // Module features default to enabled when the key was never written, so the
-  // toggle flips against the resolved value rather than the raw map.
-  const toggleModule = (key: string) => {
-    setFeatures((prev) => ({ ...prev, [key]: !featureEnabled(prev, key) }));
   };
 
   return (
@@ -305,64 +299,12 @@ export function DevCompanySettingsPage() {
 
       {/* Modules & Features side by side, each a vertical list */}
       <div className="grid gap-6 lg:grid-cols-2">
-        {/* Modules — these gate the left sidebar navigation */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Blocks className="h-4 w-4 text-muted-foreground" />
-              <div>
-                <CardTitle>{tx('Modules')}</CardTitle>
-                <CardDescription>
-                  {tx('Turn a module off to hide its group from the left sidebar navigation.')}
-                </CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {q.isLoading ? (
-              <Skeleton className="h-48 w-full" />
-            ) : (
-              <div className="space-y-3">
-                {MODULE_FEATURES.map((feat) => {
-                  // The licence is the ceiling: a module it does not include cannot be switched
-                  // on here, so the toggle is disabled and says why rather than appearing to work
-                  // and then being refused by the server.
-                  const licensed = featureLicensed(license?.features, feat.key);
-                  const on = licensed && featureEnabled(features, feat.key);
-                  return (
-                    <label
-                      key={feat.key}
-                      className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${
-                        licensed ? 'cursor-pointer hover:bg-muted/50' : 'cursor-not-allowed opacity-60'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-0.5 rounded"
-                        checked={on}
-                        disabled={!licensed}
-                        onChange={() => toggleModule(feat.key)}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-sm font-medium">
-                          {feat.label}
-                          <Badge variant={on ? 'secondary' : 'outline'} className="text-[10px]">
-                            {!licensed ? 'not in your plan' : on ? 'visible' : 'hidden'}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {licensed
-                            ? feat.description
-                            : tx('Not included in your licence. See Settings → Licence to upgrade.')}
-                        </p>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <SidebarMenuCard features={features} onChange={setFeatures} posPages={posPages} onPosPages={setPosPages}
+          action={(
+            <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending || !q.data}>
+              <Save className="me-2 h-4 w-4" />{tx('Save')}
+            </Button>
+          )} />
 
         {/* Feature Toggles */}
         <Card>
