@@ -6,6 +6,8 @@ describe('which way round a rate is written', () => {
   it('per 1 unit of the stronger currency', () => {
     expect(quotedRate('0.00013158', 'SSP', 'USD')).toEqual({ one: 'USD', other: 'SSP', rate: '7,600' });
     expect(quotedRate('3750.00000000', 'USD', 'UGX')).toEqual({ one: 'USD', other: 'UGX', rate: '3,750' });
+    // the rate for receipts may come with more decimals than a till rate
+    expect(quotedRate(1 / 7600, 'SSP', 'USD').rate).toBe('7,600');
     expect(perBaseUnit(1)).toBe(false);
     expect(perBaseUnit(null)).toBe(false);
   });

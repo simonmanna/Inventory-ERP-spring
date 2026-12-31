@@ -14,6 +14,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { api } from '@/lib/api';
+import { quotedRate } from '@/features/pos/till-currency';
 import { usePosSettings } from '@/features/pos/api';
 import { notify } from '@/lib/notify';
 import { useAuthStore } from '@/stores/auth.store';
@@ -508,6 +509,8 @@ export function CompanySettingsPage() {
   // The rate the receipts use now, as the tills read it.
   const posSettings = usePosSettings();
   const equivalent = posSettings.data?.receipt?.equivalent;
+  // Per 1 unit of the stronger currency, as on the page Exchange Rates: "1 USD = SSP 7,600".
+  const receiptRate = equivalent ? quotedRate(equivalent.rate, equivalent.currency, baseCurrencyCode) : null;
   const savedReceiptCurrency = companyQ.data?.receiptCurrencyCode;
 
   // -- Init form state from query data --
@@ -736,7 +739,7 @@ export function CompanySettingsPage() {
                     {savedReceiptCurrency && savedReceiptCurrency === receiptCurrencyCode && posSettings.isSuccess && !posSettings.isFetching && (
                       equivalent?.currency === savedReceiptCurrency ? (
                         <p className="text-xs text-muted-foreground">
-                          {tx('Rate in use: 1 {{currency}} = {{base}} {{rate}}', { currency: equivalent.currency, base: baseCurrencyCode, rate: Number(equivalent.rate).toLocaleString('en-US', { maximumSignificantDigits: 8 }) })}
+                          {tx('Rate in use: 1 {{currency}} = {{base}} {{rate}}', { currency: receiptRate!.one, base: receiptRate!.other, rate: receiptRate!.rate })}
                         </p>
                       ) : (
                         <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
