@@ -59,7 +59,8 @@ import { localDay, localDayOf } from '@/lib/dates';
 import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
 import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
 import {
-  closingCounts, countedOf, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
+  cashDifferences, closingCounts, countedOf, differenceKind, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS,
+  type DrawerCountState,
 } from '@/features/pos/currency-drawers';
 import { ccyAmount, faces } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
@@ -111,6 +112,13 @@ const Notice: React.FC<{ tone: Tone; title: string; children?: React.ReactNode }
     </div>
   );
 };
+
+/** The box around the reason: every drawer that is off is short, every one is over, or some are each. */
+const DIFFERENCE_BOX = {
+  shortage: 'border-rose-300 bg-rose-50 text-rose-900',
+  overage: 'border-blue-300 bg-blue-50 text-blue-900',
+  mixed: 'border-amber-300 bg-amber-50 text-amber-900',
+} as const;
 
 /* ------------------------------------------------- device-queue resolution */
 
@@ -389,8 +397,6 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const [approverId, setApproverId] = useState('');
   const [approverEmail, setApproverEmail] = useState('');
   const [managerPin, setManagerPin] = useState('');
-  /** When accepted, a counted-short / counted-over drawer difference is booked as a withdrawal / cash-in movement. */
-  const [autoAdjustCash, setAutoAdjustCash] = useState(false);
   /** ADR-S106: the count of each drawer of another currency. */
   const [ccyCounts, setCcyCounts] = useState<DrawerCountState>(EMPTY_DRAWER_COUNTS);
   const [problem, setProblem] = useState<Decoded | null>(null);
@@ -477,7 +483,6 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       setUncounted({});
       setByDenom(false); setDenom({});
       setShowManager(false); setApproverEmail(''); setManagerPin('');
-      setAutoAdjustCash(false);
       setCcyCounts(EMPTY_DRAWER_COUNTS);
       setProblem(null); setResult(null);
       setDeviceOps([]); setDeviceOpsLoaded(false); setBusyOp(null); setConfirmDiscard(null);
@@ -696,6 +701,16 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       setStep('count');
       return;
     }
+    // A difference the till can see needs its reason before anything is sent (the server refuses it without one).
+    if (differences.length > 0 && !varianceReason.trim()) {
+      setProblem({
+        tone: 'warn',
+        title: tx('Write the reason for the difference'),
+        detail: tx('The cash counted is not what the drawer should hold. Write why, then close the shift.'),
+        focusReason: true,
+      });
+      return;
+    }
     const closingDenomination = byDenom
       ? Object.fromEntries(
           DENOMS.map((f) => [String(f), parseInt(denom[f] || '0', 10) || 0]).filter(([, c]) => (c as number) > 0),
@@ -706,7 +721,6 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
         closingCounted: countedNum,
         notes: notes.trim() || undefined,
         varianceReason: varianceReason.trim() || undefined,
-        autoAdjustCash: autoAdjustCash && cashVariance != null && Math.abs(cashVariance) > 0.005 ? true : undefined,
         approvedById: needsManager ? approverId || undefined : undefined,
         approverEmail: needsManager && !approverId ? approverEmail.trim() || undefined : undefined,
         managerPin: needsManager ? managerPin.trim() || undefined : undefined,
@@ -763,6 +777,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       counted: (result as any)?.closingCounted,
       expected: (result as any)?.closingExpected,
       difference: (result as any)?.closingDifference,
+      varianceReason: result?.varianceReason,
       currencies: statementCurrencies(report.currencies, (result as any)?.currencies),
     });
   };
@@ -782,7 +797,16 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const caps = resolveCapabilities(posSettings as any);
   const showClosingAmounts = !recon?.blind && !caps.blindClose;
   const shiftSales = showClosingAmounts || !caps.blindSales ? visibleCash(recon?.report?.totals?.salesTotal) : null;
-  const cashVariance = expectedCash != null && countedValid ? countedNum - expectedCash : null;
+  const placesOf = (currency: string) => currencyDrawers.find((d) => d.currency === currency)?.decimals ?? currencyDecimals(currency);
+  const cashVariance = expectedCash != null && countedValid
+    ? Number((countedNum - expectedCash).toFixed(currencyDecimals(orgCur()))) : null;
+  /** The drawers that are short or over, the company's own first; none on a blind close. */
+  const differences = showClosingAmounts ? cashDifferences([
+    { currency: orgCur(), difference: cashVariance },
+    ...currencyDrawers.map((d) => ({ currency: d.currency, difference: drawerDifference(d, ccyCounts) })),
+  ]) : [];
+  const differenceTone = differences.every((d) => d.kind === 'shortage') ? 'shortage'
+    : differences.every((d) => d.kind === 'overage') ? 'overage' : 'mixed';
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && (step === 'done' ? finish() : onClose())}>
@@ -1245,44 +1269,34 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 </div>
               ) : null}
 
-              {cashVariance != null && Math.abs(cashVariance) > 0.005 ? (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700">{tx('Drawer difference')}</p>
-                  <p className="mt-1 text-sm text-amber-900">
-                    {tx('You counted')} <span className="font-mono font-bold">{fmt(countedNum)}</span> —{' '}
-                    {cashVariance < 0
-                      ? <>{orgCur()} {plain(Math.abs(cashVariance))} <b>{tx('short')}</b>{tx('. If accepted, this is recorded as a')} <b>{tx('withdrawal')}</b>.</>
-                      : <>{orgCur()} {plain(cashVariance)} <b>{tx('over')}</b>{tx('. If accepted, this is recorded as a')} <b>{tx('cash-in')}</b>.</>}
-                  </p>
-                  <label className="mt-2 flex items-start gap-2 text-sm font-semibold text-amber-900 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoAdjustCash}
-                      onChange={(e) => setAutoAdjustCash(e.target.checked)}
-                      className="mt-0.5"
-                    />
-                    {tx('Accept — record the difference as a drawer movement')}
-                  </label>
-                  <p className="mt-1 text-xs text-amber-800">
-                    {tx('Either way, write below why the drawer does not balance (a manager is asked for a big difference).')}
-                  </p>
-                </div>
-              ) : null}
-
               {problem?.focusReason ? notice : null}
-              <div>
-                <Label className="text-sm font-bold">
-                  {tx('If the drawer or a wallet doesn’t balance, why?')}{' '}
-                  <span className="font-normal text-slate-400">{tx('(only needed if it does not balance)')}</span>
+              {/* A close is marked as a shortage or an overage, and the reason is kept with the shift. A blind close
+                  does not say which before the shift is closed: the plain field asks for the reason then. */}
+              <div className={differences.length > 0 ? `rounded-lg border px-3 py-2.5 ${DIFFERENCE_BOX[differenceTone]}` : undefined}
+                data-testid="cash-difference">
+                {differences.map((d) => (
+                  <p key={d.currency} className="flex items-center justify-between text-sm font-bold" data-testid={`difference-${d.currency}`}>
+                    <span>{d.kind === 'shortage' ? tx('Shortage') : tx('Overage')}</span>
+                    <span className="font-mono text-base tabular-nums" dir="ltr">{ccyAmount(d.amount, d.currency, placesOf(d.currency))}</span>
+                  </p>
+                ))}
+                <Label htmlFor="variance-reason" className={`text-sm font-bold ${differences.length > 0 ? 'mt-2 block' : ''}`}>
+                  {differences.length > 0 ? tx('Why? Write the reason (required)') : (
+                    <>
+                      {tx('If the drawer or a wallet doesn’t balance, why?')}{' '}
+                      <span className="font-normal text-slate-400">{tx('(only needed if it does not balance)')}</span>
+                    </>
+                  )}
                 </Label>
                 <Textarea
+                  id="variance-reason"
                   ref={reasonRef}
                   rows={2}
                   value={varianceReason}
                   onChange={(e) => setVarianceReason(e.target.value)}
                   placeholder={shop ? tx('e.g. {{v1}} 5,000 short — gave wrong change', { v1: orgCur() })
                     : tx('e.g. {{v1}} 5,000 short — gave wrong change on table 4', { v1: orgCur() })}
-                  className="mt-1 resize-none"
+                  className="mt-1 resize-none bg-white"
                 />
               </div>
 
@@ -1366,7 +1380,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                   {/* ADR-S106: with another currency over or short, say which cash it is that balanced. */}
                   {variance === 0
                     ? (currencyOff ? tx('{{ccy}} cash balanced', { ccy: orgCur() }) : tx('The drawer balanced'))
-                    : variance > 0 ? tx('Drawer was over') : tx('Drawer was short')}
+                    : variance > 0 ? tx('Overage') : tx('Shortage')}
                 </p>
                 <p
                   className={
@@ -1374,8 +1388,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                     (variance === 0 ? (currencyOff ? 'text-amber-700' : 'text-emerald-700') : variance > 0 ? 'text-blue-700' : 'text-rose-700')
                   }
                 >
-                  {variance > 0 ? '+' : ''}
-                  {fmt(variance)}
+                  {fmt(Math.abs(variance))}
                 </p>
               </div>
 
@@ -1403,8 +1416,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                         <span className="font-mono font-bold">
                           {ccyAmount(c.counted ?? 0, c.currency, places)}
                           {Math.abs(diff) > 1e-9 ? (
-                            <span className={`ms-2 text-xs ${diff < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
-                              {diff > 0 ? '+' : ''}{ccyAmount(diff, '', places)}
+                            <span className={`ms-2 text-xs ${diff < 0 ? 'text-rose-600' : 'text-blue-700'}`}>
+                              {differenceKind(diff) === 'shortage' ? tx('Shortage') : tx('Overage')} {ccyAmount(Math.abs(diff), '', places)}
                             </span>
                           ) : null}
                         </span>
@@ -1412,6 +1425,12 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                     );
                   })}
                 </div>
+              ) : null}
+
+              {result.varianceReason ? (
+                <p className="rounded-lg border border-slate-200 p-3 text-sm break-words" data-testid="close-reason">
+                  <span className="text-slate-500">{tx('Reason')}:</span> <span className="font-semibold">{result.varianceReason}</span>
+                </p>
               ) : null}
 
               {result.varianceStatus === 'pending_review' ? (

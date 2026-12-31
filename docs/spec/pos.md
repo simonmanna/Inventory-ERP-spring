@@ -458,6 +458,10 @@ labelled, each a deliberate change from Nest):
   clearing account silently (the DEMO review moved 107,500 that way with a 0 float).
 - **Auto-adjusted close keeps the variance review.** `autoAdjustCash` at close still books the difference as a drawer
   movement but no longer skips the reason / approval threshold or clears `varianceStatus`.
+  The route never handed `autoAdjustCash` on, so the web's tick box for it did nothing. Since 2026-12-31 (owner request)
+  the web close has no such box: it marks each drawer that is off as a **Shortage** or an **Overage**, asks for the reason
+  before it sends the close, and shows both on the result and on the closing summary. The difference is posted to Cash
+  Short/Over as before. The body field stays accepted (a till with the old page open may still send it).
 - **Variance threshold per organization.** Setting `cash.varianceApprovalThreshold` overrides the
   `CASH_VARIANCE_APPROVAL_THRESHOLD` env value (default 20000).
 - **Ambiguous shift.** Close / cash movement without a session id, for a user with open shifts on more than one
