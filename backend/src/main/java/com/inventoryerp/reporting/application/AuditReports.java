@@ -148,11 +148,13 @@ public class AuditReports implements ReportProvider {
 
     /**
      * {@code e."postingDate"} inside fiscal period {@code fp}: its stored bounds are org-local wall clock (ADR-S070),
-     * converted on the period side so {@code postingDate} stays unwrapped. Unchanged SQL semantics for UTC.
+     * converted on the period side so {@code postingDate} stays unwrapped. The end is stored as 23:59:59.999 (older rows:
+     * midnight of the last day), so it is cut to its day first: the day after belongs to the next period.
      */
     private static String inPeriod(ReportContext ctx) {
         return " AND e.\"postingDate\" >= " + AccountingDay.sqlFromWallClock("fp.\"startDate\"", ctx.zone())
-                + " AND e.\"postingDate\" < " + AccountingDay.sqlFromWallClock("(fp.\"endDate\" + interval '1 day')",
+                + " AND e.\"postingDate\" < " + AccountingDay.sqlFromWallClock("(date_trunc('day', fp.\"endDate\")"
+                        + " + interval '1 day')",
                         ctx.zone());
     }
 

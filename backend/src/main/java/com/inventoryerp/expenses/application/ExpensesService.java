@@ -614,7 +614,8 @@ public class ExpensesService {
     private String[] insertExpense(CreateInput dto, String actorId, boolean isCash, String approvedById,
             Map<String, Object> category) {
         int year = BusinessZone.date(dto.expenseDate()).getYear();
-        String code = sequence.next("expense:" + year, "EXP-", 5);
+        // The counter restarts every year, so the number carries the year (Nest left it out: numbers repeated).
+        String code = sequence.next("expense:" + year, "EXP-" + year + "-", 5);
         String id = UUID.randomUUID().toString();
         jdbc.sql("INSERT INTO \"Expense\" (id, \"organizationId\", \"expenseCode\", title, description, amount, status,"
                         + " \"paymentStatus\", \"paymentType\", \"expenseDate\", notes, \"categoryId\", \"categoryName\","

@@ -75,7 +75,8 @@ class Acc0FinancialReportingIT extends AccountingFixtures {
         String ccy = testCurrency();
         rate(b, ccy, base, LocalDate.now().minusDays(10).toString(), "2");
         Coa c = coa(b);
-        int y = LocalDate.now().getYear();
+        // the year of the entries below, which are of yesterday
+        int y = LocalDate.now().minusDays(1).getYear();
         String fyId = okAs(b, 201, "POST", "/fiscal-years", Map.of("startDate", y + "-01-01", "periodicity",
                 "monthly")).get("id").asString();
         String day = LocalDate.now().minusDays(1).toString();

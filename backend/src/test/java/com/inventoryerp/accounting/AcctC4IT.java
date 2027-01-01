@@ -57,7 +57,8 @@ class AcctC4IT extends AccountingFixtures {
                 + " \"sourceType\" = 'deferral_release' ORDER BY \"entryNumber\"").param(b.org())
                 .query((rs, i) -> rs.getTimestamp(1).toLocalDateTime().toLocalDate()).list();
         // The fresh organisation's zone is UTC: postingDate is the UTC instant.
-        assertThat(days).containsExactly(LocalDate.now(ZoneOffset.UTC), m1End);
+        // Entry numbers carry the year, so their order is not the order of the slices when the two days differ in it.
+        assertThat(days).containsExactlyInAnyOrder(LocalDate.now(ZoneOffset.UTC), m1End);
 
         // A slice the engine refuses (manual posting off on its revenue account) keeps the reason.
         jdbc.sql("UPDATE \"Account\" SET \"allowManualPosting\" = false WHERE id = ?").param(revenue).update();

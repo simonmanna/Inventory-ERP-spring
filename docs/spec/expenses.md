@@ -56,6 +56,10 @@ Error messages: copy verbatim from the "Error messages" table in the generated s
 
 ## Deviations
 
+- **Expense number with its year (2027-01-01, owner approved):** `EXP-{year}-00001` instead of `EXP-00001`. The counter
+  `expense:{year}` restarts every year as in Nest, but the number left the year out, so the first expenses of a new year got
+  numbers of the year before and were refused. Existing numbers stay. A custom format must contain `{YYYY}` or `{YY}`.
+
 - **Company time zone ([ADR-S105](../adr/ADR-S105-company-time-zone.md), awaiting owner approval).** Expense periods,
   schedules and the pipeline's ages use the company's day.
 - **ADR-S051 (EX-0, owner-approved 2026-11-02): accrual recognition + partial payments.** An approved CREDIT
