@@ -187,9 +187,15 @@ public class PeriodCloseChecklistService {
                         org)));
         // FX-7 (ADR-S082): foreign-currency monetary balances open at period end should be revalued for the period
         // (advisory: the run is a period-end step, not a lock). Found = open (account, currency) balances when no
-        // revaluation was recorded for this period.
-        long revalued = count("SELECT count(*) FROM \"FxRevaluation\" WHERE \"organizationId\" = ? AND \"fiscalPeriodId\" = ?",
-                org, periodId);
+        // revaluation was made as of the period's last day: one of an earlier month does not close a longer period.
+        // The recorded row keeps only the latest run of a period, so the posted entries of that day count as well.
+        LocalDate lastDay = AccountingDay.of(endAt.toLocalDateTime().toInstant(ZoneOffset.UTC), zone);
+        Timestamp from = AccountingDay.startTs(lastDay, zone);
+        Timestamp until = FiscalPeriodControl.ts(AccountingDay.endExclusive(lastDay, zone));
+        long revalued = count("SELECT (SELECT count(*) FROM \"FxRevaluation\" WHERE \"organizationId\" = ? AND \"asOf\""
+                        + " >= ? AND \"asOf\" < ?) + (SELECT count(*) FROM \"JournalEntry\" WHERE \"organizationId\" = ?"
+                        + " AND \"sourceType\" = 'fx_revaluation' AND \"postingDate\" >= ? AND \"postingDate\" < ?)",
+                org, from, until, org, from, until);
         long foreignOpen = revalued > 0 ? 0 : count("SELECT count(*) FROM (SELECT 1 FROM \"JournalLine\" l JOIN"
                 + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"Account\" a ON a.id = l.\"accountId\" JOIN"
                 + " \"AccountCategory\" c ON c.id = a.\"categoryId\" JOIN \"Organization\" o ON o.id = l.\"organizationId\""

@@ -371,8 +371,8 @@ class FxTreasuryIT extends AccountingFixtures {
         String c1 = testCurrency();
         String c2 = testCurrency();
         String day = LocalDate.now().minusDays(1).toString();
-        rate(b, c1, base, LocalDate.now().minusDays(10).toString(), "3700");
-        rate(b, c2, base, LocalDate.now().minusDays(10).toString(), "4000");
+        rate(b, c1, base, LocalDate.now().minusDays(3).toString(), "3700");
+        rate(b, c2, base, LocalDate.now().minusDays(3).toString(), "4000");
         String ar = mappedCode(b.org(), "accounts_receivable");
         String revenue = accountCodeOfSection(b.org(), "revenue");
         // FX-2 C: foreign receivable lines name their partner.

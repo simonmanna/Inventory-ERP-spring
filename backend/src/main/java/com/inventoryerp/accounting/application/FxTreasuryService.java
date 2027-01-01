@@ -33,11 +33,13 @@ public class FxTreasuryService {
     private final JdbcClient jdbc;
     private final PostingService posting;
     private final AuditService audit;
+    private final SubledgerSources sources;
 
-    public FxTreasuryService(JdbcClient jdbc, PostingService posting, AuditService audit) {
+    public FxTreasuryService(JdbcClient jdbc, PostingService posting, AuditService audit, SubledgerSources sources) {
         this.jdbc = jdbc;
         this.posting = posting;
         this.audit = audit;
+        this.sources = sources;
     }
 
     /** Input of {@code POST /fx-treasury/designations}. */
@@ -181,7 +183,8 @@ public class FxTreasuryService {
         };
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT " + key + " AS key, sum(CASE WHEN " + UNREALISED
                         + " THEN 0 ELSE l.\"baseCredit\" - l.\"baseDebit\" END) AS realised, sum(CASE WHEN " + UNREALISED
-                        + " THEN l.\"baseCredit\" - l.\"baseDebit\" ELSE 0 END) AS unrealised, count(DISTINCT e.id) AS entries"
+                        + " THEN l.\"baseCredit\" - l.\"baseDebit\" ELSE 0 END) AS unrealised, count(DISTINCT e.id) AS entries,"
+                        + " min(coalesce(o.\"entryNumber\", e.\"entryNumber\")) AS \"entryNumber\""
                         + FX_FROM + " GROUP BY 1 ORDER BY abs(sum(l.\"baseCredit\" - l.\"baseDebit\")) DESC, 1")
                 .params(org, Timestamp.from(range[0]), Timestamp.from(range[1])));
         Map<String, String> labels = labels(groupBy == null || groupBy.isBlank() ? "partner" : groupBy, rows, org);
@@ -297,6 +300,18 @@ public class FxTreasuryService {
             case "partner" -> "SELECT id, name FROM \"Partner\" WHERE \"organizationId\" = ? AND id = ANY(?::text[])";
             case "account" -> "SELECT id, code || ' ' || name FROM \"Account\" WHERE \"organizationId\" = ? AND"
                     + " id = ANY(?::text[])";
+            case "document" -> {
+                for (Map<String, Object> r : rows) {
+                    String k = String.valueOf(r.get("key"));
+                    int at = k.indexOf(':');
+                    String number = at < 0 ? null : sources.documentNumber(k.substring(0, at), k.substring(at + 1));
+                    String label = number != null ? number : (String) r.get("entryNumber");
+                    if (label != null) {
+                        out.put(k, label);
+                    }
+                }
+                yield null;
+            }
             default -> null;
         };
         if (sql != null) {

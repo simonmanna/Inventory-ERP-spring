@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -65,10 +66,16 @@ public class RevaluationService {
     /** Result of one run: number of (account, currency) balances revalued and the net unrealized gain. */
     public record Result(int revalued, String totalGain) {}
 
-    /** One (account, currency) line of a revaluation: foreign balance, carrying base, revalued base, adjustment. */
+    /** A closing rate more than this many days older than the revaluation date is a warning ({@code stale_rate}). */
+    static final int STALE_RATE_DAYS = 7;
+
+    /**
+     * One (account, currency) line of a revaluation: foreign balance, carrying base, revalued base, adjustment;
+     * {@code rateAsOf} = the moment the closing rate applies from.
+     */
     public record Line(String accountId, String accountCode, String currencyCode, BigDecimal foreignBalance,
             BigDecimal carryingBase, BigDecimal rate, BigDecimal revaluedBase, BigDecimal adjustment,
-            BigDecimal alreadyBooked, BigDecimal toPost, String partnerId, String partnerName) {}
+            BigDecimal alreadyBooked, BigDecimal toPost, String partnerId, String partnerName, Instant rateAsOf) {}
 
     /** FX-2 C: a condition the run refuses on unless acknowledged ({@code acknowledgeWarnings}). */
     public record Warning(String code, String message, String accountId, String accountCode) {}
@@ -120,7 +127,8 @@ public class RevaluationService {
 
     /**
      * FX-2 C: conditions to resolve before revaluing: foreign lines on receivable / payable accounts without a partner
-     * (they cannot be revalued per partner), and accounts set monetary that hold no foreign lines.
+     * (they cannot be revalued per partner), accounts set monetary that hold no foreign lines, and closing rates more
+     * than {@link #STALE_RATE_DAYS} days older than {@code asOf}.
      */
     @Transactional(readOnly = true)
     public List<Warning> warnings(Instant asOf) {
@@ -154,7 +162,31 @@ public class RevaluationService {
                         + " is set monetary but holds no foreign-currency lines", rs.getString("id"),
                         rs.getString("code"))))
                 .list();
+        // The table answers with its latest rate however old it is: an open balance must not close at it unnoticed.
+        ZoneId zone = AccountingDay.zone(jdbc, org);
+        LocalDate closing = AccountingDay.of(asOf, zone);
+        for (String ccy : openCurrencies(org, base, asOf)) {
+            CurrencyService.DatedRate rate = currency.policyDatedRate(ccy, base, asOf, "revaluation");
+            LocalDate from = rate == null ? null : AccountingDay.of(rate.asOf(), zone);
+            if (from != null && from.plusDays(STALE_RATE_DAYS).isBefore(closing)) {
+                out.add(new Warning("stale_rate", "The " + ccy + " to " + base + " rate is from " + from + ", "
+                        + ChronoUnit.DAYS.between(from, closing) + " days before " + closing
+                        + ": enter the rate of the closing day first", null, null));
+            }
+        }
         return out;
+    }
+
+    /** Foreign currencies with an open monetary balance at {@code asOf}. */
+    private List<String> openCurrencies(String org, String base, Instant asOf) {
+        return jdbc.sql("SELECT DISTINCT b.ccy FROM (SELECT " + LINE_CCY + " AS ccy FROM \"JournalLine\" l JOIN"
+                        + " \"JournalEntry\" e ON e.id = l.\"journalEntryId\" JOIN \"Account\" a ON a.id ="
+                        + " l.\"accountId\" JOIN \"AccountCategory\" c ON c.id = a.\"categoryId\" WHERE"
+                        + " l.\"organizationId\" = ? AND e.status::text IN ('posted', 'reversed') AND"
+                        + " e.\"postingDate\" <= ? AND " + MONETARY + " AND l.\"currencyId\" IS NOT NULL AND "
+                        + LINE_CCY + " <> ? GROUP BY l.\"accountId\", 1, l.\"partnerId\" HAVING"
+                        + " sum(l.debit - l.credit) <> 0) b ORDER BY 1")
+                .params(org, FiscalPeriodControl.ts(asOf), base).query(String.class).list();
     }
 
     /** FX-2 C: set how an account's foreign balances are treated ({@code inherit|monetary|non_monetary}). */
@@ -303,6 +335,7 @@ public class RevaluationService {
         // monetary accounts (FX-2 C: account setting, else category default). Revaluation adjustments and their
         // reversals post in base (no currency) and so never enter the basis.
         Map<String, BigDecimal> rates = new LinkedHashMap<>();
+        Map<String, Instant> rateDates = new LinkedHashMap<>();
         List<Line> out = new ArrayList<>();
         for (Map<String, Object> l : SqlRows.list(jdbc.sql("SELECT l.\"accountId\", a.code, " + LINE_CCY + " AS \"currencyId\","
                         + " l.\"partnerId\", p.name AS \"partnerName\","
@@ -325,10 +358,12 @@ public class RevaluationService {
                 continue;
             }
             BigDecimal rate = rates.computeIfAbsent(ccy, k -> currency.policyRate(k, baseCode, asOf, "revaluation"));
+            Instant rateAsOf = rateDates.computeIfAbsent(ccy,
+                    k -> currency.policyDatedRate(k, baseCode, asOf, "revaluation").asOf());
             BigDecimal revaluedBase = foreign.multiply(rate).setScale(6, RoundingMode.HALF_UP);
             BigDecimal adjustment = revaluedBase.subtract(base);
             out.add(new Line(account, (String) l.get("code"), ccy, foreign, base, rate, revaluedBase, adjustment, booked,
-                    adjustment.subtract(booked), partner, (String) l.get("partnerName")));
+                    adjustment.subtract(booked), partner, (String) l.get("partnerName"), rateAsOf));
         }
         return out;
     }

@@ -27,6 +27,7 @@ import { useBaseCurrencyDecimals } from '@/features/accounting/api';
 import { useAuthStore } from '@/stores/auth.store';
 import { PERMISSIONS } from '@erp/shared';
 import { money, date } from '@/lib/format';
+import { apiMessage } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { firstOfMonth, localDay } from '@/lib/dates';
 
@@ -90,7 +91,7 @@ function FxRevaluationCard() {
         </div>
         {warningList.length > 0 && (
           <div className="rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-1 text-sm">
-            {warningList.map((w) => <p key={w.code + w.accountId}>{w.message}</p>)}
+            {warningList.map((w) => <p key={w.code + (w.accountId ?? w.message)}>{w.message}</p>)}
             <label className="flex items-center gap-2 pt-1 text-xs font-medium">
               <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
               {tx('I have reviewed these warnings; revalue anyway')}
@@ -98,7 +99,9 @@ function FxRevaluationCard() {
           </div>
         )}
         {preview.isError ? (
-          <p className="text-sm text-destructive">{tx('Could not compute the revaluation (check the closing rates).')}</p>
+          <p className="text-sm text-destructive">
+            {apiMessage(preview.error, tx('Could not compute the revaluation (check the closing rates).'))}
+          </p>
         ) : (
           <div className="rounded-md border">
             <Table>
@@ -133,7 +136,10 @@ function FxRevaluationCard() {
                       <TableCell>{l.partnerName ?? '—'}</TableCell>
                       <TableCell className="text-right">{money(l.foreignBalance)}</TableCell>
                       <TableCell className="text-right">{money(l.carryingBase, undefined, decimals)}</TableCell>
-                      <TableCell className="text-right">{String(l.rate)}</TableCell>
+                      <TableCell className="text-right">
+                        {String(l.rate)}
+                        {l.rateAsOf && <span className="block text-xs text-muted-foreground">{date(l.rateAsOf)}</span>}
+                      </TableCell>
                       <TableCell className="text-right">{money(l.revaluedBase, undefined, decimals)}</TableCell>
                       <TableCell className="text-right font-medium">{money(l.toPost, undefined, decimals)}</TableCell>
                     </TableRow>

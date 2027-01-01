@@ -537,6 +537,12 @@ public class SubledgerSources {
                 + ADJUSTING_JOURNAL, null, null);
     }
 
+    /** The number of the document that posts under {@code sourceType}, or {@code null} when it has none. */
+    public String documentNumber(String sourceType, String sourceId) {
+        String org = TenantContext.organizationId();
+        return document(kindFor(sourceType, sourceId, org), sourceType, sourceId, org, false).documentNumber();
+    }
+
     /** The opening balance entry whose line posted this, or null: also for a batch of the older page, which has none. */
     private String openingBalanceEntry(String sourceType, String sourceId, String org) {
         return !"opening_balance".equals(sourceType) || sourceId == null ? null : jdbc.sql("SELECT \"batchId\" FROM"

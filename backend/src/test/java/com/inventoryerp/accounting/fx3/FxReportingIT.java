@@ -80,6 +80,20 @@ class FxReportingIT extends AccountingFixtures {
         assertThat(new BigDecimal(row.get("realised").asString())).isEqualByComparingTo("10000");
         JsonNode byCurrency = okAs(b, 200, "GET", "/fx-treasury/report?groupBy=currency", null);
         assertThat(byCurrency.get("rows").get(0).get("key").asString()).isEqualTo(ccy);
+        JsonNode byDocument = okAs(b, 200, "GET", "/fx-treasury/report?groupBy=document", null).get("rows").get(0);
+        String payment = pay.body().get("id").asString();
+        assertThat(byDocument.get("key").asString()).isEqualTo("payment:" + payment);
+        assertThat(byDocument.get("label").asString()).isEqualTo(jdbc.sql("SELECT \"paymentNumber\" FROM \"Payment\""
+                + " WHERE id = ?").param(payment).query(String.class).single());
+        // a revaluation has no document: its journal number, the same for the entry and its reversal
+        rate(b, ccy, base, today(), "3900");
+        okAs(b, 200, "POST", "/fx-revaluations", Map.of("asOf", today()));
+        String entry = jdbc.sql("SELECT min(\"entryNumber\") FROM \"JournalEntry\" WHERE \"organizationId\" = ? AND"
+                + " \"sourceType\" = 'fx_revaluation'").param(b.org()).query(String.class).single();
+        List<String> labels = new java.util.ArrayList<>();
+        okAs(b, 200, "GET", "/fx-treasury/report?groupBy=document", null).get("rows")
+                .forEach(r -> labels.add(r.get("label").asString()));
+        assertThat(labels).contains(entry).noneMatch(l -> l.startsWith("fx_revaluation:"));
         assertThat(asAnyStatus(b, "/fx-treasury/report?groupBy=colour")).isEqualTo(400);
 
         JsonNode lines = okAs(b, 200, "GET", "/fx-treasury/report/lines?kind=realised&partnerId=" + customer, null);
