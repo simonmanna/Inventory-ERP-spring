@@ -128,6 +128,8 @@ FX-2 ([ADR-S082](../adr/ADR-S082-fx2-functional-currency-rate-policies.md), owne
 
 FX gain/loss correctness (FX-1, [ADR-S081](../adr/ADR-S081-fx-gain-loss-correctness.md), owner-approved 2026-11-20):
 
+- `GET /currencies` lists only the currencies ticked under Settings > Company > Currencies (`accounting.allCurrencyCodes`)
+  plus the base currency; with none ticked it lists the whole catalogue as before (owner request 2026-12-30).
 - `POST /currencies/rates` refuses a rate ≤ 0: "rate must be greater than zero" (Nest accepted 0).
 - `POST /journal-entries/{id}/reverse` refuses the automatic reversal of an FX revaluation.
 - Refunding an open foreign-currency credit (`/sales/credit-notes/{id}/refund`, sales return with refund) is refused

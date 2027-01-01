@@ -2,6 +2,8 @@ package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.domain.Currency;
 import com.inventoryerp.kernel.common.Money;
+import com.inventoryerp.kernel.settings.SettingResolverService;
+import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
@@ -60,6 +62,7 @@ public class CurrencyService {
 
     private final EntityManager em;
     private final JdbcClient jdbc;
+    private final SettingResolverService settings;
 
     /** Wave C (C5): currency rates, rate policies and rate overrides are audited (optional for unit tests). */
     private com.inventoryerp.kernel.audit.AuditService audit;
@@ -76,15 +79,27 @@ public class CurrencyService {
         }
     }
 
-    public CurrencyService(EntityManager em, JdbcClient jdbc) {
+    public CurrencyService(EntityManager em, JdbcClient jdbc, SettingResolverService settings) {
         this.em = em;
         this.jdbc = jdbc;
+        this.settings = settings;
     }
 
+    /**
+     * The currencies the company works in: the ones ticked under "Enabled Currencies" of its settings plus its base
+     * currency. A company that ticked none gets the whole catalogue, which all companies share.
+     */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listCurrencies() {
-        return EntityJson.list(em.createQuery("select c from Currency c order by c.code asc", Currency.class)
-                .getResultList());
+        List<Currency> all = em.createQuery("select c from Currency c order by c.code asc", Currency.class)
+                .getResultList();
+        String org = TenantContext.optionalOrganizationId();
+        if (org != null && settings.resolve("accounting.allCurrencyCodes", SettingContext.EMPTY) instanceof List<?> on
+                && !on.isEmpty()) {
+            String base = ForeignCash.functional(jdbc, org);
+            all = all.stream().filter(c -> on.contains(c.getCode()) || c.getCode().equals(base)).toList();
+        }
+        return EntityJson.list(all);
     }
 
     /** Idempotent currency upsert. */
