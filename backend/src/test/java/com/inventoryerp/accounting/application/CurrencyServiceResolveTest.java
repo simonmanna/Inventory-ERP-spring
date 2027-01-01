@@ -18,7 +18,7 @@ class CurrencyServiceResolveTest {
 
     /** No database: the table always answers 3,700. */
     static CurrencyService withTable() {
-        return new CurrencyService(null, null) {
+        return new CurrencyService(null, null, null) {
             @Override
             public BigDecimal findRate(String fromCode, String toCode, Instant asOf) {
                 return new BigDecimal("3700");
