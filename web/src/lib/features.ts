@@ -56,6 +56,19 @@ const SECTION_FEATURE_KEY: Record<string, string> = Object.fromEntries(
   MODULE_FEATURES.flatMap((f) => f.sections.map((s) => [s, f.key] as const)),
 );
 
+/** The module switches a menu entry depends on: its section's, its own, and those they build on. */
+export const switchesOf = (section?: string, feature?: string): string[] => {
+  const out = new Set<string>();
+  const add = (key?: string) => {
+    if (!key || out.has(key)) return;
+    out.add(key);
+    FEATURES_BY_KEY[key]?.requires?.forEach(add);
+  };
+  add(section && SECTION_FEATURE_KEY[section]);
+  add(feature);
+  return [...out];
+};
+
 const CORE_FEATURE_KEYS = new Set(MODULE_FEATURES.filter((f) => f.core).map((f) => f.key));
 
 const FEATURES_BY_KEY: Record<string, ModuleFeature> = Object.fromEntries(MODULE_FEATURES.map((f) => [f.key, f]));

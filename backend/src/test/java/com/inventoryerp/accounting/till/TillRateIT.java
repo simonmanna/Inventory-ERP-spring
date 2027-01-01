@@ -240,6 +240,55 @@ class TillRateIT extends AccountingFixtures {
         assertThat(refused(s, 400, garbled)).contains("effectiveAt must be a valid ISO 8601 date string");
     }
 
+    /** What the history says of the use of each buy rate, newest entry first. */
+    List<String> uses(Shop s) {
+        List<String> out = new java.util.ArrayList<>();
+        for (JsonNode h : okAs(s.b(), 200, "GET", "/pos/till-rates/history?currencyCode=" + s.ccy(), null)) {
+            if ("buy".equals(h.get("side").asString())) {
+                out.add(dec(h.get("rate")).stripTrailingZeros().toPlainString() + " "
+                        + (h.get("use").isNull() ? h.get("status") : h.get("use")).asString());
+            }
+        }
+        return out;
+    }
+
+    @Test
+    @DisplayName("one rate is active, the one entered last: every rate entered before it is out of use, a planned one too")
+    void newestEntryWins() {
+        Shop s = shop(false);
+        enter(s, 4500, 4600, "Opening rate");
+        Instant later = Instant.now().plusSeconds(3600);
+        Map<String, Object> planned = rate(s, 4550, 4650, "Typed with a start time an hour ahead");
+        planned.put("effectiveAt", later.toString());
+        okAs(s.b(), 201, "POST", "/pos/till-rates", planned);
+        assertThat(uses(s)).as("the present rate stays until the planned one starts").containsExactly("4550 planned",
+                "4500 active");
+
+        enter(s, 4700, 4800, "Market moved");
+        assertThat(uses(s)).containsExactly("4700 active", "4550 inactive", "4500 inactive");
+        TillRateService.Pair after = inTenant(s.b().org(), s.b().ownerId(),
+                () -> tillRates.inForce(s.ccy(), later.plusSeconds(60), false));
+        assertThat(after.buy().rate()).as("the older entry does not come back at its start time")
+                .isEqualByComparingTo("4700");
+        assertThat(after.sell().rate()).isEqualByComparingTo("4800");
+    }
+
+    @Test
+    @DisplayName("a rate that waits is not active; once a newer one is approved it can never be, whenever it was to start")
+    void pendingAndPlanned() {
+        Shop s = shop(true);
+        String checker = secondAdmin(s.b());
+        Map<String, Object> planned = rate(s, 4550, 4650, "For the evening");
+        planned.put("effectiveAt", Instant.now().plusSeconds(3600).toString());
+        String older = okAs(s.b(), 201, "POST", "/pos/till-rates", planned).get("buy").get("id").asString();
+        String newer = enter(s, 4700, 4800, "Market moved").get("buy").get("id").asString();
+        assertThat(uses(s)).containsExactly("4700 pending", "4550 pending");
+        assertThat(call("POST", "/currencies/rates/" + newer + "/approve", null, checker).status()).isEqualTo(200);
+        Res late = call("POST", "/currencies/rates/" + older + "/approve", null, checker);
+        assertThat(late.status()).as(late.raw().body()).isEqualTo(409);
+        assertThat(uses(s)).containsExactly("4700 active", "4550 pending");
+    }
+
     @Test
     @DisplayName("refused: a sell rate below the buy rate, no reason, a zero rate, the company's own currency, an unknown one")
     void validation() {
@@ -392,5 +441,89 @@ class TillRateIT extends AccountingFixtures {
         okAs(b.b(), 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false));
         assertThat(okAs(a.b(), 200, "GET", "/pos/till-rates/policy", null).get("requireApproval").asBoolean())
                 .as("another company's policy never applies").isTrue();
+    }
+
+    // ------------------------------------------------------------------ section 25: the rate of the whole system
+
+    void useEverywhere(Shop s, boolean secondPerson, boolean on) {
+        JsonNode saved = okAs(s.b(), 200, "PUT", "/pos/till-rates/policy",
+                Map.of("requireApproval", secondPerson, "applyToBooks", on));
+        assertThat(saved.get("applyToBooks").asBoolean()).isEqualTo(on);
+    }
+
+    /** The company's official rates of the currency, newest day first. */
+    List<BigDecimal> official(Shop s) {
+        return inTenant(s.b().org(), s.b().ownerId(), () -> jdbc.sql("SELECT rate FROM \"CurrencyRate\" WHERE"
+                + " \"organizationId\" = ? AND \"fromCode\" = ? AND \"toCode\" = ? AND \"rateType\" = 'official'"
+                + " ORDER BY \"asOf\" DESC").params(s.b().org(), s.ccy(), s.base()).query(BigDecimal.class).list());
+    }
+
+    BigDecimal usedNow(Shop s) {
+        JsonNode r = okAs(s.b(), 200, "GET", "/currencies/rate?fromCode=" + s.ccy() + "&toCode=" + s.base()
+                + "&asOf=" + Instant.now(), null);
+        return new BigDecimal(r.get("rate").asString());
+    }
+
+    @Test
+    @DisplayName("the till rate stays with the tills until the company switches it on; then each new one is used everywhere")
+    void tillRateForTheWholeSystem() {
+        Shop s = shop(false);
+        enter(s, 3750, 3800, "Opening rate");
+        assertThat(okAs(s.b(), 200, "GET", "/pos/till-currencies/setup", null).get("applyToBooks").asBoolean()).isFalse();
+        assertThat(official(s)).as("off by default").isEmpty();
+
+        useEverywhere(s, false, true);
+        assertThat(official(s)).as("the rate in force, taken over at once").singleElement().satisfies(r ->
+                assertThat(r).isEqualByComparingTo("3750"));
+
+        enter(s, 3900, 3950, "Market moved");
+        assertThat(official(s)).as("one rate for the day: the last one").singleElement().satisfies(r ->
+                assertThat(r).isEqualByComparingTo("3900"));
+        assertThat(usedNow(s)).isEqualByComparingTo("3900");
+
+        // saving another part of the policy leaves the switch alone
+        assertThat(okAs(s.b(), 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false)).get("applyToBooks")
+                .asBoolean()).isTrue();
+
+        useEverywhere(s, false, false);
+        enter(s, 4000, 4050, "Market moved again");
+        assertThat(usedNow(s)).as("switched off: the books keep theirs").isEqualByComparingTo("3900");
+    }
+
+    @Test
+    @DisplayName("a rate that waits for a second person is used nowhere before it is approved, and never when rejected")
+    void tillRateForTheWholeSystemAfterApproval() {
+        Shop s = shop(true);
+        useEverywhere(s, true, true);
+        String checker = secondAdmin(s.b());
+        enter(s, 3750, 3800, "Opening rate");
+        assertThat(official(s)).isEmpty();
+        String id = okAs(s.b(), 200, "GET", "/pos/till-rates/history?currencyCode=" + s.ccy(), null).get(0).get("id")
+                .asString();
+        assertThat(call("POST", "/currencies/rates/" + id + "/approve", null, checker).status()).isEqualTo(200);
+        assertThat(usedNow(s)).isEqualByComparingTo("3750");
+
+        enter(s, 3800, 3850, "Wrong");
+        String wrong = okAs(s.b(), 200, "GET", "/pos/till-rates/history?currencyCode=" + s.ccy(), null).get(0).get("id")
+                .asString();
+        assertThat(call("POST", "/currencies/rates/" + wrong + "/reject", null, checker).status()).isEqualTo(200);
+        assertThat(usedNow(s)).isEqualByComparingTo("3750");
+    }
+
+    @Test
+    @DisplayName("a rate planned for a later day changes nothing today")
+    void plannedRateForTheWholeSystem() {
+        Shop s = shop(false);
+        useEverywhere(s, false, true);
+        enter(s, 3750, 3800, "Opening rate");
+        Map<String, Object> planned = rate(s, 3800, 3850, "From the day after tomorrow");
+        planned.put("effectiveAt", Instant.now().plus(java.time.Duration.ofDays(2)).toString());
+        okAs(s.b(), 201, "POST", "/pos/till-rates", planned);
+        assertThat(usedNow(s)).isEqualByComparingTo("3750");
+        assertThat(official(s)).hasSize(2).first().satisfies(r -> assertThat(r).isEqualByComparingTo("3800"));
+
+        enter(s, 3760, 3810, "Today again");
+        assertThat(usedNow(s)).isEqualByComparingTo("3760");
+        assertThat(official(s)).first().satisfies(r -> assertThat(r).isEqualByComparingTo("3800"));
     }
 }

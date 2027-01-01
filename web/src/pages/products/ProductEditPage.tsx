@@ -84,6 +84,7 @@ const UOM_DEFAULTS = {
   allowFractionalSale: true,
   minSaleQty: '',
   maxSaleQty: '',
+  askUnitAtTill: false,
 } as const;
 
 const schema = z.object({
@@ -109,6 +110,7 @@ const schema = z.object({
   allowFractionalSale: z.boolean(),
   minSaleQty: z.string().optional().or(z.literal('')),
   maxSaleQty: z.string().optional().or(z.literal('')),
+  askUnitAtTill: z.boolean(),
   batchTracking: z.boolean(),
   canBeSold: z.boolean(),
   stockPolicy: z.string(),
@@ -337,6 +339,7 @@ export function ProductEditPage() {
       allowFractionalSale: p.allowFractionalSale ?? true,
       minSaleQty: toStr(p.minSaleQty),
       maxSaleQty: toStr(p.maxSaleQty),
+      askUnitAtTill: p.askUnitAtTill ?? false,
       batchTracking: p.batchTracking ?? false,
       canBeSold: p.canBeSold ?? true,
       stockPolicy: p.stockPolicy ?? 'warn',
@@ -453,6 +456,7 @@ export function ProductEditPage() {
         allowFractionalSale: values.allowFractionalSale,
         minSaleQty: numOrUndef(values.minSaleQty),
         maxSaleQty: numOrUndef(values.maxSaleQty),
+        askUnitAtTill: values.askUnitAtTill,
         packagings: packagingRows
           .filter((r) => r.name.trim())
           .map((r) => ({ name: r.name.trim(), quantity: Number(r.quantity) || 0, barcode: r.barcode.trim() || undefined })),
@@ -886,6 +890,17 @@ export function ProductEditPage() {
                       </div>
                     );
                   })}
+                  {(unitRows.length > 0 || form.watch('askUnitAtTill')) && (
+                    <label className="flex items-start gap-2 border-t pt-3 text-sm cursor-pointer">
+                      <input type="checkbox" className="mt-0.5 rounded" checked={form.watch('askUnitAtTill')} onChange={(e) => form.setValue('askUnitAtTill', e.target.checked, { shouldDirty: true })} />
+                      <span>
+                        {tx('Ask at the till which unit is sold')}
+                        <span className="block text-[11px] text-muted-foreground">
+                          {tx('A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.')}
+                        </span>
+                      </span>
+                    </label>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>

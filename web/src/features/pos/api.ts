@@ -22,6 +22,7 @@ import { api } from '@/lib/api';
 import { useCartStore } from './cart.store';
 import type { RefundPolicy } from './till-currency-api';
 import type { AutomaticLists, TillPriceList } from './till-price-lists';
+import { withSyncedUnits } from './unit-choice';
 import type {
   CartLine,
   CheckoutResult,
@@ -41,8 +42,8 @@ export interface PosProductsParams {
 
 /** The pulled `products` scope as the catalog (offline, registered device). */
 async function productsFromScopes(engine: import('@/lib/offline/engine').SyncEngine): Promise<PosProduct[] | undefined> {
-  const rows = await engine.store.getRows('products');
-  const live = rows.filter((r) => !r.deletedAt && r.isActive !== false);
+  const [rows, units] = await Promise.all([engine.store.getRows('products'), engine.store.getRows('uomConversions')]);
+  const live = withSyncedUnits(rows.filter((r) => !r.deletedAt && r.isActive !== false), units);
   return live.length ? (live as unknown as PosProduct[]) : undefined;
 }
 
@@ -406,6 +407,10 @@ export function usePosSettings() {
       sharedDrawer?: boolean;
       /** False: the cash of the tills never goes to a bank, so no till screen offers one (absent on an older API: true). */
       tillBanking?: boolean;
+      /** A manager approves a shift handover with a PIN (absent on an older API: true). */
+      handoverNeedsManager?: boolean;
+      /** That manager may be the one who hands over or takes over the till (absent: no). */
+      handoverCashierMayApprove?: boolean;
       /** offline = local-only install, no connectivity checks; online = monitor the server link. */
       connectionMode?: 'offline' | 'online';
       /** Show expected closing amounts while closing/handing over a shift.
@@ -440,7 +445,7 @@ export function useTillBanking(): boolean | undefined {
 export function useUpdatePosSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { posMode?: string; sharedDrawer?: boolean; tillBanking?: boolean; connectionMode?: 'offline' | 'online'; showClosingAmounts?: boolean } & PosNavVisibility) =>
+    mutationFn: async (data: { posMode?: string; sharedDrawer?: boolean; tillBanking?: boolean; handoverNeedsManager?: boolean; handoverCashierMayApprove?: boolean; connectionMode?: 'offline' | 'online'; showClosingAmounts?: boolean } & PosNavVisibility) =>
       (await api.patch('/pos/settings', data)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pos-settings'] }),
   });

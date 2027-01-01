@@ -2,8 +2,10 @@ package com.inventoryerp.accounting.application;
 
 import com.inventoryerp.accounting.domain.Currency;
 import com.inventoryerp.kernel.common.Money;
+import com.inventoryerp.kernel.crud.EntityPatch;
 import com.inventoryerp.kernel.settings.SettingResolverService;
 import com.inventoryerp.kernel.settings.SettingResolverService.SettingContext;
+import com.inventoryerp.kernel.settings.SettingsService;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.shared.web.ApiException;
 import com.inventoryerp.shared.web.EntityJson;
@@ -11,7 +13,10 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,7 +67,7 @@ public class CurrencyService {
 
     private final EntityManager em;
     private final JdbcClient jdbc;
-    private final SettingResolverService settings;
+    private final SettingResolverService settingResolver;
 
     /** Wave C (C5): currency rates, rate policies and rate overrides are audited (optional for unit tests). */
     private com.inventoryerp.kernel.audit.AuditService audit;
@@ -72,6 +77,17 @@ public class CurrencyService {
         this.audit = audit;
     }
 
+    /** ADR-S106 section 25: {@code apply} = a till rate that takes effect is the official rate of its day as well. */
+    public static final String TILL_RATE_FOR_BOOKS = "accounting.tillRateForBooks";
+
+    private SettingsService settings;
+
+    /** The company's settings (setter: the constructor stays as unit tests build it). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettings(SettingsService settings) {
+        this.settings = settings;
+    }
+
     private void audited(String entity, String entityId, String action, Map<String, Object> values) {
         if (audit != null && TenantContext.optionalOrganizationId() != null) {
             audit.recordWithCommand(com.inventoryerp.kernel.audit.AuditService.AuditInput.of(entity, entityId, action,
@@ -79,10 +95,10 @@ public class CurrencyService {
         }
     }
 
-    public CurrencyService(EntityManager em, JdbcClient jdbc, SettingResolverService settings) {
+    public CurrencyService(EntityManager em, JdbcClient jdbc, SettingResolverService settingResolver) {
         this.em = em;
         this.jdbc = jdbc;
-        this.settings = settings;
+        this.settingResolver = settingResolver;
     }
 
     /**
@@ -94,7 +110,7 @@ public class CurrencyService {
         List<Currency> all = em.createQuery("select c from Currency c order by c.code asc", Currency.class)
                 .getResultList();
         String org = TenantContext.optionalOrganizationId();
-        if (org != null && settings.resolve("accounting.allCurrencyCodes", SettingContext.EMPTY) instanceof List<?> on
+        if (org != null && settingResolver.resolve("accounting.allCurrencyCodes", SettingContext.EMPTY) instanceof List<?> on
                 && !on.isEmpty()) {
             String base = ForeignCash.functional(jdbc, org);
             all = all.stream().filter(c -> on.contains(c.getCode()) || c.getCode().equals(base)).toList();
@@ -190,6 +206,11 @@ public class CurrencyService {
                             Map.of("status", approve ? "approved" : "rejected", "decidedWith", id));
                 }
             }
+            if (approve) {
+                Instant from = TillRateService.instant((Timestamp) row.get("asOf"));
+                Instant now = Instant.now();
+                takeOverTillRate((String) row.get("fromCode"), (String) row.get("toCode"), from.isAfter(now) ? from : now);
+            }
         } else {
             jdbc.sql("UPDATE \"CurrencyRate\" SET status = ?, \"approvedBy\" = ?, \"approvedAt\" = now() WHERE id = ?")
                     .params(approve ? "approved" : "rejected", me, id).update();
@@ -199,6 +220,37 @@ public class CurrencyService {
         out.put("id", id);
         out.put("status", approve ? "approved" : "rejected");
         return out;
+    }
+
+    /** Whether the company uses the rate of its tills as its exchange rate everywhere (ADR-S106 section 25). */
+    public boolean tillRateForBooks() {
+        return settings != null && "apply".equals(settings.getValue(TILL_RATE_FOR_BOOKS));
+    }
+
+    /**
+     * ADR-S106 section 25: stores the rate at which the tills take {@code code} as the official rate of the company's day
+     * of {@code at}, when the company has switched that on. One official rate per day, like one typed by hand: the last
+     * till rate of the day replaces the one before. Documents and entries keep the rate they were made at. A policy that
+     * wants official rates approved applies here too.
+     */
+    void takeOverTillRate(String code, String base, Instant at) {
+        if (!tillRateForBooks()) {
+            return;
+        }
+        String org = tenant();
+        ZoneId zone = AccountingDay.zone(jdbc, org);
+        LocalDate day = AccountingDay.of(at, zone);
+        BigDecimal rate = jdbc.sql("SELECT rate FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND \"fromCode\" = ?"
+                        + " AND \"toCode\" = ? AND \"rateType\" = ? AND status = 'approved' AND"
+                        + " greatest(\"asOf\", coalesce(\"approvedAt\", \"asOf\")) < ?" + TillRateService.NEWEST)
+                .params(org, code, base, TillRateService.BUY, AccountingDay.endExclusiveTs(day, zone))
+                .query(BigDecimal.class).optional().orElse(null);
+        if (rate == null) {
+            return;
+        }
+        // The day as a typed or fetched rate has it; east of Greenwich that moment is still to come just after midnight.
+        Instant start = EntityPatch.toInstant(day.toString());
+        upsertRate(code, base, start.isAfter(at) ? at : start, rate, "till");
     }
 
     /** FX-2 B: the company's policy for {@code context} (defaults when none is stored or the context is general). */

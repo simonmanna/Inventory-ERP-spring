@@ -2,7 +2,7 @@ import { resolveCapabilities } from '@/features/pos/capabilities';
 import { orgCur } from '@/features/pos/currency';
 // Shift-handover dialog (module 8). Hands the register from the outgoing cashier
 // to the incoming one without closing the day: blind cash count + variance, the
-// incoming cashier's PIN, and a manager PIN approval. Backend closes the
+// incoming cashier's PIN, and a manager PIN approval unless POS Settings switch it off. Backend closes the
 // outgoing session and opens a new one on the same register atomically.
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, AlertTriangle, Check } from 'lucide-react';
@@ -14,7 +14,6 @@ import { useShiftHandover, useExpectedCash } from './api';
 import { usePosSettings, useTillStaff, type TillStaff } from '@/features/pos/api';
 import { shiftTrackedAccounts, usePosPaymentMethods } from '@/features/pos/payment-accounts';
 import { useSessionReconciliation } from '@/features/pos/session-reconciliation';
-import { apiErrorMessage } from '@/lib/api-error';
 import type { CashSession } from './types';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
@@ -24,7 +23,7 @@ import {
   closingCounts, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS, type DrawerCountState,
 } from '@/features/pos/currency-drawers';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
-import { handoverStart } from '@/features/pos/handover-start';
+import { handoverApprovers, handoverProblem, handoverRules, handoverStart } from '@/features/pos/handover-start';
 import type { HandoverSlipInput } from './closing-statement';
 import { HandoverDone } from './HandoverSlip';
 
@@ -47,6 +46,8 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   const [incomingPin, setIncomingPin] = useState('');
   const [approverChoice, setApproverChoice] = useState<string | null>(null);
   const [managerPin, setManagerPin] = useState('');
+  /** The company needs no approval, but the server asked for a manager: money is missing or a wallet was not checked. */
+  const [managerAsked, setManagerAsked] = useState(false);
   const [varianceReason, setVarianceReason] = useState('');
   const [accountCounts, setAccountCounts] = useState<Record<string, string>>({});
   const [uncounted, setUncounted] = useState<Record<string, string>>({});
@@ -83,6 +84,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       setIncomingPin('');
       setApproverChoice(null);
       setManagerPin('');
+      setManagerAsked(false);
       setVarianceReason('');
       setAccountCounts({});
       setUncounted({});
@@ -92,13 +94,15 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
   }, [open]);
 
   const staff = users ?? [];
-  const start = handoverStart(staff.find((u) => u.id === currentUserId), outgoingId);
+  const rules = handoverRules(posSettings);
+  const askManager = rules.needsManager || managerAsked;
+  const start = handoverStart(staff.find((u) => u.id === currentUserId), outgoingId, rules);
   const incomingUserId = incomingChoice ?? start.incoming;
-  // Nobody approves their own takeover: who comes in is no longer the approver.
+  // Unless the company allows it, nobody approves their own takeover: who comes in is no longer the approver.
   const chosenApprover = approverChoice ?? start.approver;
-  const approvedById = chosenApprover === incomingUserId ? '' : chosenApprover;
+  const approvedById = chosenApprover === incomingUserId && !rules.cashierMayApprove ? '' : chosenApprover;
   const incoming = staff.filter((u) => u.id !== outgoingId && u.canSell !== false);
-  const approvers = staff.filter((u) => u.id !== outgoingId && u.id !== incomingUserId && u.canApproveShift !== false);
+  const { choices: approvers, leftOut } = handoverApprovers(staff, outgoingId, incomingUserId, rules);
 
   if (slip) return <HandoverDone slip={slip} onClose={() => { setSlip(null); onDone(); onClose(); }} />;
   if (!session) return null;
@@ -124,9 +128,9 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
     if (!incomingUserId) { setErr(tx('Select the incoming cashier')); return; }
     if (incomingUserId === outgoingId) { setErr(tx('Incoming cashier must be different from the current one')); return; }
     if (!incomingPin) { setErr(tx('Enter the incoming cashier\'s PIN')); return; }
-    if (!approvedById) { setErr(tx('Select the approving manager')); return; }
-    if (!managerPin) { setErr(tx('Enter the manager\'s PIN')); return; }
-    if (approvedById === session.userId || approvedById === incomingUserId) { setErr(tx('The approving manager must be neither the outgoing nor the incoming cashier')); return; }
+    if (askManager && !approvedById) { setErr(tx('Select the approving manager')); return; }
+    if (askManager && !managerPin) { setErr(tx('Enter the manager\'s PIN')); return; }
+    if (askManager && !rules.cashierMayApprove && (approvedById === session.userId || approvedById === incomingUserId)) { setErr(tx('The approving manager must be neither the outgoing nor the incoming cashier')); return; }
     if (needsReason && !varianceReason.trim()) { setErr(tx('A variance reason is required when the drawer is off')); return; }
     const drawerCounts = closingCounts(currencyDrawers, ccyCounts);
     if (drawerCounts.missing.length > 0) {
@@ -156,8 +160,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
         closingCounted: countedNum,
         incomingUserId,
         incomingPin,
-        approvedById,
-        managerPin,
+        ...(askManager ? { approvedById, managerPin } : {}),
         varianceReason: varianceReason.trim() || undefined,
         closingAccounts: Object.keys(closingAccounts).length ? closingAccounts : undefined,
         uncountedAccounts: Object.keys(uncountedAccounts).length ? uncountedAccounts : undefined,
@@ -168,15 +171,22 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
       setSlip({
         outgoingSessionId: done?.outgoingSessionId ?? session.id,
         registerName: session.cashRegister?.name ?? null, shiftOpenedAt: session.openedAt, handedOverAt: new Date().toISOString(),
-        outgoingCashierName: nameOf(outgoingId), incomingCashierName: nameOf(incomingUserId), approvedByName: nameOf(approvedById),
+        outgoingCashierName: nameOf(outgoingId), incomingCashierName: nameOf(incomingUserId), approvedByName: askManager ? nameOf(approvedById) : null,
         openingFloat: session.openingFloat, counted: countedNum, varianceReason: varianceReason.trim() || null,
         // A till that hides what was expected hides it on this paper too; the managers' report has it.
         ...(showClosingAmounts ? { expected: done?.expected, difference: done?.variance } : {}),
         currencies: (done?.currencies ?? []).map((c: any) => (showClosingAmounts ? c : { currency: c.currency, counted: c.counted })),
       });
     } catch (e: any) {
+      if (e?.response?.data?.code === 'MANAGER_APPROVAL_REQUIRED') {
+        // Missing money or an unchecked wallet: never approved by whoever hands over their own till.
+        setManagerAsked(true);
+        if (chosenApprover === outgoingId) { setApproverChoice(''); setManagerPin(''); }
+        setErr(tx('The difference is large, or a wallet was not checked. A manager other than the one who hands over must approve it: choose their name and enter their PIN, then hand over again.'));
+        return;
+      }
       const refused = e?.response?.data?.code ? decodeError(e.response.data) : null;
-      setErr(refused ? `${refused.title}. ${refused.detail}` : apiErrorMessage(e, tx('Handover failed')));
+      setErr(refused ? `${refused.title}. ${refused.detail}` : handoverProblem(e));
     }
   };
 
@@ -270,6 +280,7 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
               <Label>{tx('Their PIN')}</Label>
               <Input type="password" autoComplete="one-time-code" inputMode="numeric" value={incomingPin} onChange={(e) => setIncomingPin(e.target.value)} placeholder="••••" />
             </div>
+            {askManager ? (<>
             <div>
               <Label>{tx('Approving manager')}</Label>
               <select className={selectCls} value={approvedById} onChange={(e) => { setApproverChoice(e.target.value); setManagerPin(''); }}>
@@ -281,7 +292,16 @@ export const HandoverDialog: React.FC<Props> = ({ open, session, currentUserId, 
               <Label>{tx('Manager PIN')}</Label>
               <Input type="password" autoComplete="one-time-code" inputMode="numeric" value={managerPin} onChange={(e) => setManagerPin(e.target.value)} placeholder="••••" />
             </div>
+            </>) : null}
           </div>
+          {askManager && approvers.length === 0 && staff.length > 0 ? (
+            <p className="text-xs text-amber-700">{tx('Nobody in this list: only managers who have set a PIN can approve. A PIN is set on the Staff page.')}</p>
+          ) : null}
+          {askManager && leftOut.length > 0 ? (
+            <p className="text-xs text-slate-500">
+              {tx('{{names}} cannot approve: they hand over or take over this till. POS Settings → "Approval of a shift handover" can allow it.', { names: leftOut.map(fullName).join(', ') })}
+            </p>
+          ) : null}
 
         {trackedAccounts.length ? (
           <div className="space-y-2 rounded-lg border border-slate-200 p-3">

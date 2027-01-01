@@ -1,6 +1,6 @@
 /**
  * ADR-S106: the rates the tills use now, for whoever sets them. On the Currency page, where another person approves them:
- * POS Settings has the same windows, but opens only with the right to change every setting, and the rate of the day is a
+ * Exchange Rates in the POS has the same windows, but opens only with the right to change every setting, and the rate of the day is a
  * manager's task. Shows nothing in a company whose tills take no other currency.
  */
 import { useState } from 'react';

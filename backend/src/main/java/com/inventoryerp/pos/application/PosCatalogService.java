@@ -6,6 +6,7 @@ import com.inventoryerp.core.application.ProductVariantService;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.shared.web.PageQuery;
 import com.inventoryerp.shared.web.PageResult;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,11 +34,17 @@ public class PosCatalogService {
             "taxId", "tax", "salesPrice", "trackInventory", "batchTracking", "expiryTracking", "serialTracking",
             "hasVariants", "station", "stockPolicy", "taxInclusive", "measurementMethod", "containerVolumeMl",
             "standardPourMl", "doublePourMl", "allowPartialBottle", "weight", "volume", "isRentable", "isActive",
-            "packagings", "units", "createdAt", "updatedAt", "deletedAt");
+            "packagings", "units", "askUnitAtTill", "createdAt", "updatedAt", "deletedAt");
 
     /** Fields of one extra selling unit ({@code units[]}); the purchase price and purchase flag are left out. */
     static final Set<String> UNIT_FIELDS = Set.of("id", "productId", "uomId", "uom", "factor", "isSales", "salePrice",
             "isActive");
+
+    /**
+     * On each of {@code units[]}: full ones of it have the pack price, because the company switched that on (ADR-S115).
+     * The key and its meaning are those of the synced units ({@code SyncPullService}, scope {@code uomConversions}).
+     */
+    public static final String PACK = "pack";
 
     private static final Set<String> CATEGORY_FIELDS = Set.of("id", "name");
 
@@ -69,6 +76,7 @@ public class PosCatalogService {
     public PageResult<Map<String, Object>> products(PageQuery query, String categoryId) {
         PageResult<Map<String, Object>> page = products.list(query, categoryId, null);
         List<Map<String, Object>> rows = page.data().stream().map(PosCatalogService::tillProduct).toList();
+        markPacks(rows);
         markSaleBlocked(rows);
         return new PageResult<>(rows, page.meta());
     }
@@ -93,6 +101,7 @@ public class PosCatalogService {
         Map<String, Object> out = new LinkedHashMap<>(hit);
         if (hit.get("product") instanceof Map<?, ?> product) {
             Map<String, Object> row = tillProduct(product);
+            markPacks(List.of(row));
             markSaleBlocked(List.of(row));
             out.put("product", row);
         }
@@ -107,6 +116,24 @@ public class PosCatalogService {
         }
         return variants.search(Map.of("productId", productId, "limit", "500")).stream()
                 .map(v -> pick(v, VARIANT_FIELDS)).toList();
+    }
+
+    /** Says of each selling unit whether full ones of it have the pack price ({@link #PACK}). */
+    private void markPacks(List<Map<String, Object>> rows) {
+        if (rows.stream().allMatch(r -> !(r.get("units") instanceof List<?> units) || units.isEmpty())) {
+            return;
+        }
+        boolean on = jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"PricingPolicy\" WHERE \"organizationId\" = ?"
+                + " AND \"packPricing\")").param(PosSql.org()).query(Boolean.class).single();
+        for (Map<String, Object> row : rows) {
+            if (row.get("units") instanceof List<?> units) {
+                for (Object u : units) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> unit = (Map<String, Object>) u;
+                    unit.put(PACK, on && PosSql.dec(unit.get("factor")).compareTo(BigDecimal.ONE) > 0);
+                }
+            }
+        }
     }
 
     /** Flags the rows the lifecycle policy blocks for the till; without PLM nothing is flagged. */

@@ -417,3 +417,45 @@ export function rateText(rate: number | string | null | undefined): string {
   const n = Number(rate);
   return Number.isFinite(n) ? n.toLocaleString(undefined, { maximumFractionDigits: RATE_SCALE }) : '';
 }
+
+/**
+ * Which way round a rate is written. Stored it is always company-currency units per 1 unit of the other currency; people
+ * read it per 1 unit of the stronger one: "1 USD = 3,750 UGX" where the books are in UGX, "1 USD = 7,600 SSP" and not
+ * "1 SSP = 0.00013158 USD" where they are in USD. The reports do the same (`rateLine`).
+ */
+export function perBaseUnit(rate: number | string | null | undefined): boolean {
+  const n = Number(rate);
+  return n > 0 && n < 1;
+}
+
+/** The rate to store for `perOne` units of the other currency per 1 unit of the company's, at the 8 decimals it is kept with. */
+export function storedFromPerBase(perOne: number | string): number {
+  const n = Number(perOne);
+  return n > 0 ? unscaled(scaled(1 / n, RATE_SCALE), RATE_SCALE) : 0;
+}
+
+/**
+ * A stored rate as units of the other currency per 1 unit of the company's: the shortest number that is stored as this
+ * very rate. So 7,600, stored as 0.00013158, is 7,600 again and not 7,599.9392.
+ */
+export function perBaseFromStored(rate: number | string): number {
+  const n = Number(rate);
+  if (!(n > 0)) return 0;
+  const kept = scaled(n, RATE_SCALE);
+  for (let digits = 1; digits <= 15; digits++) {
+    const short = Number((1 / n).toPrecision(digits));
+    if (scaled(1 / short, RATE_SCALE) === kept) return short;
+  }
+  return 1 / n;
+}
+
+/** A stored rate as it is written: turned round when `perBase`. */
+export function shownRate(rate: number | string | null | undefined, perBase = perBaseUnit(rate)): number | string | null {
+  if (rate === null || rate === undefined || rate === '') return null;
+  return perBase ? perBaseFromStored(rate) : rate;
+}
+
+/** The two sides of "1 `one` = `rate` `other`" for a stored rate of `code`. */
+export function quotedRate(rate: number | string, code: string, base: string, perBase = perBaseUnit(rate)): { one: string; other: string; rate: string } {
+  return { one: perBase ? base : code, other: perBase ? code : base, rate: rateText(shownRate(rate, perBase)) };
+}

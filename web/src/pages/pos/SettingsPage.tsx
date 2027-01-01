@@ -7,10 +7,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { usePosSettings, useUpdatePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { serviceChargeForm, type ServiceChargeSettings } from '@/features/pos/service-charge';
 import { useTaxes } from '@/features/accounting/api';
+import { handoverRules, type HandoverRules } from '@/features/pos/handover-start';
 import { notify } from '@/lib/notify';
 import { tx } from '@/lib/i18n/tx';
 import { RetailSettingsCard } from './RetailSettingsCard';
-import { TillCurrenciesCard } from './TillCurrenciesCard';
 import { retailSettingsError, retailSettingsForm, retailSettingsPatch, type RetailSettingsForm } from '@/features/pos/retail-extras';
 
 
@@ -20,6 +20,7 @@ export function PosSettingsPage() {
   const [posMode, setPosMode] = useState('cafe');
   const [sharedDrawer, setSharedDrawer] = useState(false);
   const [tillBanking, setTillBanking] = useState(true);
+  const [handover, setHandover] = useState<HandoverRules>(handoverRules(undefined));
   const [showClosingAmounts, setShowClosingAmounts] = useState(true);
   /** ADR-S098: organisation overrides of the mode's capabilities (absent = mode default). */
   const [capOverrides, setCapOverrides] = useState<Partial<PosCapabilities>>({});
@@ -38,6 +39,7 @@ export function PosSettingsPage() {
     if (settings?.posMode) setPosMode(settings.posMode);
     setSharedDrawer(settings?.sharedDrawer === true);
     setTillBanking(settings?.tillBanking !== false);
+    setHandover(handoverRules(settings));
     setShowClosingAmounts(settings?.showClosingAmounts !== false);
     setCapOverrides(((settings as any)?.capabilityOverrides ?? {}) as Partial<PosCapabilities>);
     setServiceCharge(serviceChargeForm((settings as any)?.serviceCharge));
@@ -53,7 +55,8 @@ export function PosSettingsPage() {
     const retailError = retailSettingsError(retail);
     if (retailError) { notify.error(retailError); return; }
     try {
-      await update.mutateAsync({ posMode, sharedDrawer, tillBanking, showClosingAmounts, ...nav, capabilities: capOverrides,
+      await update.mutateAsync({ posMode, sharedDrawer, tillBanking, showClosingAmounts,
+        handoverNeedsManager: handover.needsManager, handoverCashierMayApprove: handover.cashierMayApprove, ...nav, capabilities: capOverrides,
         serviceCharge: { enabled: serviceCharge.enabled, percent: serviceCharge.percent, taxable: serviceCharge.taxable,
           label: serviceCharge.label, appliesTo: serviceCharge.appliesTo, taxId: serviceCharge.taxId ?? '' },
         retail: retailSettingsPatch(retail) } as any);
@@ -249,6 +252,37 @@ export function PosSettingsPage() {
         </Card>
         <Card>
           <CardHeader>
+            <CardTitle className="text-base">{tx('Approval of a shift handover')}</CardTitle>
+            <CardDescription>
+              {tx('When a cashier hands the till to the next one, a manager approves it with their PIN. The next cashier always enters their own PIN.')}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                className="rounded"
+                checked={handover.needsManager}
+                onChange={(e) => setHandover({ ...handover, needsManager: e.target.checked })}
+              />
+              {tx('A manager approves every handover with their PIN')}
+            </label>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                className="rounded"
+                checked={handover.cashierMayApprove}
+                onChange={(e) => setHandover({ ...handover, cashierMayApprove: e.target.checked })}
+              />
+              {tx('The manager may be the one who hands over or takes over the till')}
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {tx('A large cash difference, or a wallet that was not checked, always needs a manager other than the one who hands over.')}
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
             <CardTitle className="text-base">{tx('Point of Sale navigation')}</CardTitle>
             <CardDescription>
               {tx('Choose which optional pages appear under Point of Sale in the sidebar. Hidden pages stay reachable by URL for users with permission.')}
@@ -275,8 +309,6 @@ export function PosSettingsPage() {
         <Button onClick={handleSave} disabled={update.isPending}>
           {update.isPending ? tx('Saving...') : tx('Save')}
         </Button>
-        {/* ADR-S106: saves on its own, so it sits below the page's Save button. */}
-        <TillCurrenciesCard />
         </>
       )}
     </div>

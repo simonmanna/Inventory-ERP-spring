@@ -167,6 +167,11 @@ Idempotency lease and fencing (owner-approved deviation OD-14, 2026-11-28, [ADR-
 
 Owner-requested extension (2026-11-13), no Nest counterpart:
 
+- **Sidebar menu.** Developer Settings (`/settings/developer`, card "Sidebar menu") lists the side menu as a tree of boxes: heading, module,
+  page. A heading or module stands for everything below it. Kept in the `features` map of `PUT /settings/developer`: a page
+  taken out has the key `menu:<module>:<address>` = `false`; a module's own switch goes off with its last page and on with its first
+  (`web/src/lib/menu-visibility.ts`). The three POS pages with a switch in the POS settings keep using that one. Developer
+  Settings itself cannot be taken out. This is about the menu, not about rights: a page left out still opens by its address.
 - **Sidebar tagline.** `PUT /settings/developer` accepts `sidebarTagline` (string, at most 60 characters after
   trimming; blank or `null` clears it), stored in `Organization.settings.sidebarTagline`. `GET /settings/developer` and
   `GET /settings/features` return it (`null` when unset). The web sidebar shows it under the organization name and

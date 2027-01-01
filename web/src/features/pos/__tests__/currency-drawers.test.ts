@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  closingCounts, counterpartsOf, countedOf, drawerDifference, drawersOffline, drawersOfRegister, drawersOfShift,
+  cashDifferences, closingCounts, counterpartsOf, differenceKind, countedOf, drawerDifference, drawersOffline, drawersOfRegister, drawersOfShift,
   openingFloats,
   piecesTotal, type CurrencyDrawer, type DrawerCountState,
 } from '../currency-drawers';
@@ -24,6 +24,17 @@ const till: TillCurrencies = {
 } as TillCurrencies;
 
 const state = (totals: Record<string, string>, pieces: DrawerCountState['pieces'] = {}): DrawerCountState => ({ totals, pieces });
+
+describe('the drawers that are off at a close', () => {
+  it('names each one a shortage or an overage and leaves out the exact and the unknown', () => {
+    expect(cashDifferences([
+      { currency: 'SSP', difference: -5000 }, { currency: 'USD', difference: 0.5 },
+      { currency: 'UGX', difference: 0 }, { currency: 'KES', difference: null },
+    ])).toEqual([{ currency: 'SSP', amount: 5000, kind: 'shortage' }, { currency: 'USD', amount: 0.5, kind: 'overage' }]);
+    expect(differenceKind('-0.000000')).toBeNull();
+    expect(differenceKind(undefined)).toBeNull();
+  });
+});
 
 describe('the drawers a shift counts', () => {
   it('reads them from the shift reconciliation with the notes of each currency', () => {
@@ -239,9 +250,29 @@ describe('the closing statement', () => {
     });
     expect(text).toContain('USD DRAWER');
     expect(text).toMatch(/Change given\s+-USD 76/);
-    expect(text).toMatch(/Difference\s+USD -1/);
+    expect(text).toMatch(/Shortage\s+USD 1\n/);
     const plain = buildClosingStatementText({ openingFloat: 0, counted: 1, expected: 1, difference: 0 });
     expect(plain).not.toContain('DRAWER');
+  });
+
+  it('says shortage or overage with a plain amount, and why', () => {
+    useAuthStore.setState({ organization: { id: 'o', name: 'Corner Shop', currencyCode: 'SSP' } as any });
+    const short = buildClosingStatementText({
+      openingFloat: 0, counted: 95000, expected: 100000, difference: '-5000',
+      varianceReason: 'Gave wrong change to a customer late in the evening, noticed at the count',
+    });
+    expect(short).toMatch(/Shortage\s+SSP 5,000\n/);
+    expect(short).not.toMatch(/Difference|Overage/);
+    expect(short.replace(/\s+/g, ' ')).toContain('Reason: Gave wrong change to a customer late in the evening, noticed at the count');
+    expect(Math.max(...short.split('\n').map((l) => l.length))).toBeLessThanOrEqual(44);
+
+    const over = buildClosingStatementText({ openingFloat: 0, counted: 105000, expected: 100000, difference: '5000' });
+    expect(over).toMatch(/Overage\s+SSP 5,000\n/);
+    expect(over).not.toMatch(/Difference|Shortage|Reason/);
+
+    const exact = buildClosingStatementText({ openingFloat: 0, counted: 100000, expected: 100000, difference: '0.000000' });
+    expect(exact).toMatch(/Difference\s+SSP 0\n/);
+    expect(exact).not.toMatch(/Shortage|Overage|Reason/);
   });
 
   it('shows how the drawer of the company adds up when other money was taken', () => {

@@ -62,7 +62,10 @@ describe('a money request the server turned down', () => {
     await expect(submitCashOperation(HANDOVER, { closingCounted: 100 })).rejects.toThrow('Network Error');
     post.mockRejectedValueOnce(refused(401));
     await expect(submitCashOperation(HANDOVER, { closingCounted: 100 })).rejects.toThrow('HTTP 401');
-    await expect(submitCashOperation(HANDOVER, { closingCounted: 120 })).rejects.toThrow(/awaiting confirmation/);
+    // the windows of the till show `response.data.message`: a reason kept elsewhere read as "Handover failed"
+    await expect(submitCashOperation(HANDOVER, { closingCounted: 120 })).rejects.toMatchObject({
+      response: { data: { message: expect.stringMatching(/awaiting confirmation/) } },
+    });
     expect(pendingCashOperations()).toHaveLength(1);
     post.mockResolvedValueOnce({ data: { ok: true } });
     expect(await recoverCashOperation(pendingCashOperations()[0].slot)).toEqual({ ok: true });

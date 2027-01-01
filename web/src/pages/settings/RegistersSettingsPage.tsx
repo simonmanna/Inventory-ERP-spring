@@ -179,7 +179,7 @@ function CurrencyDrawersDialog({ register, canEdit, onClose }: { register: Regis
           <div className="flex h-20 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label={tx('Loading')} /></div>
         ) : setup.currencies.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {tx('The tills take no other currency yet. Add one under')} <Link className="font-medium text-primary underline" to="/pos/settings">{tx('POS Settings')}</Link>.
+            {tx('The tills take no other currency yet. Add one under')} <Link className="font-medium text-primary underline" to="/pos/settings/exchange-rates">{tx('Exchange Rates')}</Link>.
           </p>
         ) : (
           <div className="space-y-3" data-testid="currency-drawers-setup">

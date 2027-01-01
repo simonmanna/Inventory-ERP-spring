@@ -106,6 +106,13 @@ whole bill due at its cash total).
 - A pending rate cannot be approved once a rate entered after it is approved; it would take over from the newer one.
   It can be rejected.
 - A rate is in force from its stated time or its approval, whichever is later. A rate cannot start in the past.
+- **One rate per currency is active: the one entered last** (owner, 2026-12-31: "always use the latest active exchange rate; if
+  a new rate is created, deactivate all the others"). Once it has started, every rate entered before it is out of use for good.
+  Before, the start time decided: an older entry that was to start later took over from the newer one. The rows stay as
+  evidence; the history calls them inactive.
+- The window for a new rate asks for no start time any more: a rate is active as soon as it is saved or approved. The time was typed from a
+  clock an hour ahead of the company's, so each new rate came an hour late. The route still takes `effectiveAt`. Planned rates get
+  a screen of their own with section 23.
 - **A till rate is never overwritten.** Every change is a new row. The general rate route replaces a row that has the
   same pair, time and type; the till-rate path does not use it. A database guard, like the evidence guards of V826,
   allows one change only, pending to approved or rejected, and no delete.
@@ -533,6 +540,15 @@ In some markets the rate changes several times a day. Sections 22 to 28 say what
   or rejects; `apply`: it is taken over at once, for a company whose accountant has confirmed that in writing.
 - A rate of the books that a posted entry has used is never overwritten; a later one is a new row.
 - The Currency page says when the rate of the books is missing, older than the till's, or more than 10 % away from it.
+
+**Built 2026-12-31 on the owner's word: `off` and `apply`** (setting `accounting.tillRateForBooks`, the box "Use this rate in the whole system" on the page Exchange Rates, right `currency:policy`).
+
+- A till rate that takes effect (entered without approval, or approved) is stored as the `official` rate of its day, source `till`. Switching on takes over the rates in force at once. Only the rate for taking payment is used.
+- **One official rate per day,** as with a rate typed by hand: the last till rate of the day replaces the one before, and also one typed or fetched for that day. This differs from the third point above: many documents carry
+  a date without a time, so a second rate on the same day would not be found. Every document and entry keeps the rate it was made at, and each change is audited.
+- A planned rate goes to the day it starts, and holds for that whole day.
+- A company whose policies name another rate type (bank, cash, market) for a purpose keeps that for the purpose. A policy that wants official rates approved applies: such a rate then waits once more.
+- Off by default. Whether a company may switch it on is for its accountant to confirm. `propose` and the notice on the Currency page are not built.
 
 ### 26. Changing money at the drawer (FR-5)
 

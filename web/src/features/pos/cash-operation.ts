@@ -1,7 +1,7 @@
 import { api } from '@/lib/api';
 import { operationIdentity } from './offline-queue';
 import { tx } from '@/lib/i18n/tx';
-import { nothingBooked } from './refusal';
+import { nothingBooked, refusedHere } from './refusal';
 import { isRecordedOffline } from './pos-ops';
 import { routePosWrite } from './pos-sync';
 
@@ -43,7 +43,7 @@ export async function submitCashOperation(endpoint: string, body: any) {
   }
   const { managerPin, incomingPin, ...financialPayload } = body;
   const saved = previous ? JSON.parse(previous) : { key: crypto.randomUUID(), payload: financialPayload };
-  if (JSON.stringify(saved.payload) !== JSON.stringify(financialPayload)) throw new Error(tx('A previous drawer operation is awaiting confirmation. Retry its original amount, register and reason before recording a different operation.'));
+  if (JSON.stringify(saved.payload) !== JSON.stringify(financialPayload)) throw refusedHere(tx('A previous drawer operation is awaiting confirmation. Retry its original amount, register and reason before recording a different operation.'));
   localStorage.setItem(slot, JSON.stringify(saved));
   try {
     const result = await api.post(endpoint, { ...saved.payload, ...(managerPin ? { managerPin } : {}), ...(incomingPin ? { incomingPin } : {}) }, { headers: { 'Idempotency-Key': saved.key } });

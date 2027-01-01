@@ -458,6 +458,10 @@ labelled, each a deliberate change from Nest):
   clearing account silently (the DEMO review moved 107,500 that way with a 0 float).
 - **Auto-adjusted close keeps the variance review.** `autoAdjustCash` at close still books the difference as a drawer
   movement but no longer skips the reason / approval threshold or clears `varianceStatus`.
+  The route never handed `autoAdjustCash` on, so the web's tick box for it did nothing. Since 2026-12-31 (owner request)
+  the web close has no such box: it marks each drawer that is off as a **Shortage** or an **Overage**, asks for the reason
+  before it sends the close, and shows both on the result and on the closing summary. The difference is posted to Cash
+  Short/Over as before. The body field stays accepted (a till with the old page open may still send it).
 - **Variance threshold per organization.** Setting `cash.varianceApprovalThreshold` overrides the
   `CASH_VARIANCE_APPROVAL_THRESHOLD` env value (default 20000).
 - **Ambiguous shift.** Close / cash movement without a session id, for a user with open shifts on more than one
@@ -1399,8 +1403,8 @@ writes marked ⏻ answer 409 "Taking payment in other currencies is not switched
 | `PUT /pos/till-currencies/{code}` ⏻ | `setting:update` | Add a currency or change `isActive`, `sortOrder`, `rateMode` (`single` \| `buy_sell`, default `buy_sell`), `allowChange`; a field left out keeps its value. The first save stores the starter notes of the currency and of the company's own currency |
 | `GET /pos/till-currencies/drawers[?cashRegisterId=]` | `cash_register:read` | The drawer account of each register per till currency |
 | `PUT /pos/till-currencies/{code}/drawers/{cashRegisterId}` ⏻ | `cash_register:update` | Name the drawer account (`accountId`): an active cash or petty-cash account held in that currency (ADR-S076) |
-| `POST /pos/till-rates` ⏻ (201) | `currency:update` | Enter a rate: `currencyCode`, `buyRate`, `sellRate` (left out with one rate), `effectiveAt` (left out = now), `reason`, `confirmLargeChange`. Always new rows; `pending` when the policy asks for a second person |
-| `GET /pos/till-rates/history[?currencyCode=&limit=]` | `currency:read` | Every till rate, newest first: side, rate, the rate it replaced, effective time, in force since, status, reason, who entered and who approved it, when |
+| `POST /pos/till-rates` ⏻ (201) | `currency:update` | Enter a rate: `currencyCode`, `buyRate`, `sellRate` (left out with one rate), `effectiveAt` (left out = now), `reason`, `confirmLargeChange`. Always new rows; the rate entered last is the active one, and every rate entered before it is out of use, also one that was to start later; `pending` when the policy asks for a second person |
+| `GET /pos/till-rates/history[?currencyCode=&limit=]` | `currency:read` | Every till rate, newest first: side, rate, the rate it replaced, effective time, in force since, status, `use` of an approved one (`active`, `planned`, `inactive`), reason, who entered and who approved it, when |
 | `GET /pos/till-rates/policy` | `currency:read` | `requireApproval` (default `true`), `largeChangePct` (default 10) |
 | `PUT /pos/till-rates/policy` | `currency:policy` | Switch the second person on or off; `largeChangePct` (0 to 1000, left out: as it is) |
 | `GET /pos/denominations/{code}` | `pos:read` | Notes and coins of a currency, largest first; `starter: true` while the company has stored none |
@@ -1669,7 +1673,8 @@ Screens (`web/src`):
 | X and Z report (`ReportsPage.tsx`) | A row per drawer of another currency, in that currency: float, cash collected, change given, refunds, cash in, cash out, expected (and counted and difference on the Z report). The card "Change for other currencies" says what the company's own drawer gave out for them (`totals.changeForOtherCurrencies`) |
 | Shift handovers (`ReportsPage.tsx`) | A column "Other currencies" with the count and the difference of each, when a handover had any; "short" and "over" count every drawer |
 | Register page (`cash/PaymentAccountsPanel.tsx`, `cash/CashRegistersPage.tsx`) | A drawer of another currency is stated in its own currency in the accounts table. Since 2026-12-27 each drawer has a card, and one list has every transaction with in, out and balance per currency (see "The cash book of a till" below) |
-| POS settings (`TillCurrenciesCard.tsx`) | "Till currencies": add a currency, offered at the tills or not, one rate or two, change allowed, new rate (rate for taking payment, rate for giving change, reason, start time), rate history with approve and reject, notes and coins per currency (the company's too), whether a new rate needs a second person, the refund policies. Saves on its own, by the permissions of each route |
+| POS > Configuration > POS Settings > Exchange Rates (`ExchangeRatesPage.tsx`, `/pos/settings/exchange-rates`; a page of its own since 2026-12-31, for whoever may change settings) | "Till currencies": add a currency, offered at the tills or not, one rate or two, change allowed, new rate (rate for taking payment, rate for giving change, reason; active as soon as it is saved), the rate in force as "Exchange Rate: 1 USD = 7,600 SSP", every rate change in a table with pages (one is Active, the others Inactive), with approve and reject (`RateChangesCard.tsx`), notes and coins per currency (the company's too), whether a new rate needs a second person, whether it is the exchange rate of the whole system ("Use this rate in the whole system", `applyToBooks` of `PUT /pos/till-rates/policy`, off by default; ADR-S106 section 25), the refund policies. Saves on its own, by the permissions of each route |
+| Every web screen that names a till rate, and "Rate in use" in Company Settings | Written per 1 unit of the stronger currency: "1 USD = 3,750 UGX" with books in UGX, "1 USD = 7,600 SSP" with books in USD (`quotedRate`). It is typed the same way round, and a link in the form turns it round. The API and the table keep the value of 1 unit of the other currency with 8 decimals (7,600 is sent as 0.00013158); of two typed rates the one for change is then the lower one. The approval notice, the server's refusals and the Android till still say "1 SSP = 0.00013158 USD" |
 | Registers (`pages/settings/RegistersSettingsPage.tsx`) | "Other currencies": the drawer account of the register per till currency, among the cash accounts held in that currency and not in use |
 | Payment modes (`components/money/PosPaymentMethodsPanel.tsx`) | A badge with the account's currency |
 
@@ -1941,6 +1946,7 @@ hidden (a blind count). The other currencies come first, the company's own last.
 | `GET /cash-registers/{id}/drawer-balance` | `drawers[]`: `currency`, `decimals`, `own`, `accountId`, `accountCode`, `accountName`, `ledger` |
 | `GET /pos/receipts/{invoiceId}` | `cashLines[]`: `at`, `kind` (`received`, `change`, `refund`, `cash_in`, `cash_out`), `currency`, `amount`, `rate` and `value` (another currency only), `drawer`, `label` (when `drawer` is false). `cashTotals[]`: `currency`, `decimals`, `in`, `out`, `net` |
 | `GET /pos/settings`, `PATCH /pos/settings` | `tillBanking` (default true). False: `GET /cash-sessions/{id}/drop-targets` answers `banks: []` |
+| `GET /pos/settings`, `PATCH /pos/settings` | `handoverNeedsManager` (default true), `handoverCashierMayApprove` (default false): `docs/spec/pos-retail.md` "Shift handovers" |
 
 One answer changes: the `currencies[].openingFloat` of an open shift (`GET /cash-sessions/{id}`, `/{id}/reconciliation` and the
 X report) is no longer hidden from a cashier who closes blind. The opening of the company's own drawer never was, and the

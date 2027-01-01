@@ -30,6 +30,13 @@ describe('the handover slip', () => {
     expect(text.match(/_{44}/g)).toHaveLength(3);
   });
 
+  it('has no manager on it when the company hands over without an approval', () => {
+    const alone = buildHandoverSlipText({ ...slip, approvedByName: null });
+    expect(alone).not.toContain('Approved by');
+    expect(alone).not.toContain('Manager');
+    expect(alone.match(/_{44}/g)).toHaveLength(2);
+  });
+
   it('keeps a blind count blind', () => {
     const blind = buildHandoverSlipText({ ...slip, expected: undefined, difference: undefined, carriedOpenOrders: 0 });
     expect(blind).not.toContain('Cash Expected');
