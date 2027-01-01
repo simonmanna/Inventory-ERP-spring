@@ -36,6 +36,10 @@ import { PriceListNote, PriceListSwitch } from './PriceListSwitch';
 import { HandoverDialog } from './HandoverDialog';
 import { CustomerProfileDialog } from './CustomerProfileDialog';
 import { ProductVariantDialog } from './ProductVariantDialog';
+import { UnitChoiceDialog } from './UnitChoiceDialog';
+import { choicePrice, inUnits, unitChoices, type UnitChoice } from '@/features/pos/unit-choice';
+import { ccyAmount, notesCovering, takesCurrency, tillCurrenciesOn } from '@/features/pos/till-currency';
+import { useTillCurrencies } from '@/features/pos/till-currency-api';
 import { CameraScanPanel } from './CameraScanPanel';
 import { ScannerMenu, type LastScan } from './ScannerMenu';
 import { useSerialScanner } from './use-serial-scanner';
@@ -71,7 +75,7 @@ import {
 } from '@/features/pos/retail-scan';
 import { isProductCode, matchNames, rankByName } from '@/features/pos/name-search';
 import { usePricedCart } from '@/features/pos/use-priced-cart';
-import { offlineCredit, offlineQuote } from '@/features/pos/offline-quote';
+import { offlineCredit, catalogueTill, offlineQuote } from '@/features/pos/offline-quote';
 import { useOfflineTill } from '@/features/pos/use-offline-till';
 import { orgCur } from '@/features/pos/currency';
 import { creditProblem } from '@/features/pos/payment-rules';
@@ -249,6 +253,10 @@ const RetailTerminal: React.FC = () => {
   );
 
   const catalogItems = useMemo(() => products.map(gridItem), [products]);
+  /** Every product the till knows, with those a name search found on the server. */
+  const catalogue = useMemo(() => new Map([...(products as any[]), ...(allProducts as any[])].map((p) => [p.id, p])), [products, allProducts]);
+  const catalogueRef = useRef(catalogue);
+  catalogueRef.current = catalogue;
 
   // Combo bundles (GET /pos/modifiers/combos) — span categories, so shown only
   // in the "All" view. The backend expands the `comboId` line at checkout.
@@ -409,8 +417,14 @@ const RetailTerminal: React.FC = () => {
     limit: { percent: discountTier1, amount: discountTier1Amount, mayDiscount }, decimals: currencyDecimals(orgCur()),
   })), [connected, offlineTill, lines, customer?.id, caps.pricelists, chosenListId, transactionDiscountType, transactionDiscountPercent,
     transactionDiscountAmount, discountTier1, discountTier1Amount, mayDiscount]);
+  /* A browser that is no registered till has only its product list: full packs have their price all the same. */
+  const productsOnly = useMemo(() => (connected || offlineTill ? null : catalogueTill(allProducts as any[])), [connected, offlineTill, allProducts]);
+  const packQuote = useMemo(() => (!productsOnly || lines.length === 0 ? undefined : offlineQuote({
+    lines, data: productsOnly, pricelists: false, today: localDay(), decimals: currencyDecimals(orgCur()),
+    orderDiscount: { type: transactionDiscountType, percent: transactionDiscountPercent, amount: transactionDiscountAmount },
+  })), [productsOnly, lines, transactionDiscountType, transactionDiscountPercent, transactionDiscountAmount]);
   /** The server's price of this very cart, else the device's own while there is no connection. */
-  const cartQuote = saleQuote.data ?? deviceQuote;
+  const cartQuote = saleQuote.data ?? deviceQuote ?? packQuote;
   const total = cartQuote?.total ?? estimatedTotal;
   /** For the payment without a connection: what the till shows now, and what this device has synced (nothing, when it is no registered till). */
   const offlineRef = useRef({ total, till: offlineTill });
@@ -526,6 +540,21 @@ const RetailTerminal: React.FC = () => {
       return listPrice == null ? tile : { ...tile, listPrice, listName };
     });
   }, [onList, gridItems, products, tillLists, listId]);
+
+  /** What goods in the unit window cost: in the company's currency, then as cash in each other currency of the till. */
+  const { data: tillMoney } = useTillCurrencies(session?.cashRegisterId, session?.id, !!session);
+  const unitPrices = (product: any, quantity: number): string[] => {
+    const cost = choicePrice({ product, quantity, priceLists: tillLists, inForce: listId, customerId: customer?.id, today: localDay() });
+    const decimals = currencyDecimals(orgCur());
+    const due = Number(cost.toFixed(decimals));
+    return [fmt(due), ...(tillCurrenciesOn(tillMoney) ? tillMoney.currencies : []).filter((c) => takesCurrency(tillMoney, 'cash', c.currencyCode))
+      .map((c) => ccyAmount(notesCovering(due, c, decimals), c.currencyCode, c.decimals))];
+  };
+  /** A line of such a product as it was handed over: "1 × Packet of 20 + 3 × Piece". */
+  const unitsText = useCallback((l: CartLine) => {
+    const product = l.productId && !l.variantId && !l.comboId ? catalogue.get(l.productId) : undefined;
+    return product?.askUnitAtTill ? inUnits(product, l.quantity) : '';
+  }, [catalogue]);
 
   /* ============== Mutations ============== */
   const checkout = useCheckout();
@@ -956,9 +985,33 @@ const RetailTerminal: React.FC = () => {
     setSerialRequest(null);
   };
 
-  /** Put a resolved product on the sale: variant pick, expiry rule, serial capture, then the line. */
-  const addHit = useCallback(async (hit: ScanHit) => {
+  /* A product marked "Ask at the till which unit is sold": the window answers with how many go on the sale. One question
+   * at a time, and a scan waits for its answer: a second one would take the place of the first, and its item be lost. */
+  const [unitAsk, setUnitAsk] = useState<{ product: any; name: string; choices: UnitChoice[] } | null>(null);
+  const unitResolver = useRef<((quantity: number | null) => void) | null>(null);
+  const unitTurn = useRef<Promise<unknown>>(Promise.resolve());
+  const askUnit = useCallback((ask: { product: any; name: string; choices: UnitChoice[] }): Promise<number | null> => {
+    const answer = unitTurn.current.then(() => new Promise<number | null>((resolve) => { unitResolver.current = resolve; setUnitAsk(ask); }));
+    unitTurn.current = answer;
+    return answer;
+  }, []);
+  const closeUnitAsk = (quantity: number | null) => {
+    setUnitAsk(null);
+    unitResolver.current?.(quantity);
+    unitResolver.current = null;
+  };
+
+  /** Put a resolved product on the sale: unit and variant pick, expiry rule, serial capture, then the line. */
+  const addHit = useCallback(async (picked: ScanHit) => {
     if (locked) return;
+    let hit = picked;
+    const product = hit.productId && !hit.variantId && !hit.saysHowMany ? catalogueRef.current.get(hit.productId) : undefined;
+    const choices = product?.askUnitAtTill ? unitChoices(product) : [];
+    if (choices.length > 1) {
+      const quantity = await askUnit({ product, name: hit.name, choices });
+      if (!quantity) return;
+      hit = { ...hit, quantity };
+    }
     if (hit.needsVariant && hit.productId) {
       setVariantProduct({ id: hit.productId, name: hit.name, sku: hit.sku, quantity: hit.quantity, serialTracking: hit.serialTracking });
       return;
@@ -993,7 +1046,7 @@ const RetailTerminal: React.FC = () => {
       const target = [...st.lines].reverse().find((l) => l.productId === hit.productId && (l.variantId ?? undefined) === hit.variantId);
       if (target) st.patchLine(target.lineId, { serialNumbers: [...(target.serialNumbers ?? []), ...serials] });
     }
-  }, [locked, retail?.expiredStock, retail?.serialCapture, requestSerials, addLine]);
+  }, [locked, retail?.expiredStock, retail?.serialCapture, requestSerials, askUnit, addLine]);
 
   const onPickVariant = useCallback((v: TillVariantOption) => {
     const product = variantProduct;
@@ -1994,6 +2047,7 @@ const RetailTerminal: React.FC = () => {
             payPending={payPending}
             lookingUp={lookingUp}
             shortOf={shortOf}
+            unitsText={unitsText}
             canOverridePrice={caps.priceOverride}
             onPriceOverride={caps.priceOverride ? (line) => setPriceLine(atChargedPrice(line)) : undefined}
             onQuantityEdit={noteQtyEdit}
@@ -2095,6 +2149,8 @@ const RetailTerminal: React.FC = () => {
           const product = (allProducts as any[]).find((p) => p.id === variantProduct?.id);
           return product ? onList(product, { id: v.id, price: Number(v.salesPrice ?? 0) }) : null;
         } : undefined} />
+      <UnitChoiceDialog ask={unitAsk} priceOf={(quantity) => (unitAsk ? unitPrices(unitAsk.product, quantity) : [])}
+        onPick={(quantity) => closeUnitAsk(quantity)} onClose={() => closeUnitAsk(null)} />
       <CustomerProfileDialog open={showCustomerProfile} partnerId={customer?.id ?? null} partnerName={customer?.name} onClose={() => setShowCustomerProfile(false)} />
 
       {lastCompleted?.invoiceId ? (

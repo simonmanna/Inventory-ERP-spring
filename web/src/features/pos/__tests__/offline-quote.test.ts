@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SyncOp } from '@/lib/offline/types';
 import type { CustomerCredit, PriceItem, PriceList } from '@/features/sales-field/offline-sales';
-import { offlineCredit, offlineQuote, offlineUnitPrice, unsentCredit, type DiscountLimit, type OfflineTillData } from '../offline-quote';
+import { catalogueTill, offlineCredit, offlineQuote, offlineUnitPrice, unsentCredit, type DiscountLimit, type OfflineTillData } from '../offline-quote';
 import type { CartLine } from '../types';
 
 const today = '2026-12-24';
@@ -171,5 +171,30 @@ describe('credit without a connection', () => {
 
   it('never exceeds the limit, also when the customer has paid ahead', () => {
     expect(offlineCredit(data({ limit: 1000, exposure: -500, headroom: 1500 }), 'shop')).toMatchObject({ available: 1000, outstanding: 0 });
+  });
+});
+
+describe('a browser that is no registered till, without a connection', () => {
+  const pack = (uomId: string, factor: string, salePrice: string | null, over = {}) => ({ uomId, factor, salePrice, isSales: true, isActive: true, pack: true, ...over });
+  const products = [
+    { id: 'cig', uomId: 'pcs', salesPrice: '1100', units: [pack('carton', '200', '195100'), pack('packet', '20', '20500')] },
+    { id: 'beer', uomId: 'pcs', salesPrice: '9000', units: [pack('crate', '25', '200000', { pack: false })] },
+    { id: 'rum', uomId: 'pcs', salesPrice: '5000' },
+  ];
+  const quote = (lines: Partial<CartLine>[]) => offlineQuote({
+    lines: lines.map((l, i) => line({ lineId: `l${i}`, ...l })), data: catalogueTill(products), pricelists: false, today, decimals: 2,
+  });
+
+  it('charges full packs what the window said, out of the products it has', () => {
+    expect(quote([{ productId: 'cig', quantity: 20, unitPrice: 1100 }]).total).toBe(20500);
+    expect(quote([{ productId: 'cig', quantity: 223, unitPrice: 1100 }]).total).toBe(195100 + 20500 + 3300);
+  });
+
+  it('keeps every other price: no pack prices in the company, no units, a size, a changed price, an unknown product', () => {
+    expect(quote([{ productId: 'beer', quantity: 25, unitPrice: 9000 }]).total).toBe(225000);
+    expect(quote([{ productId: 'rum', quantity: 2, unitPrice: 5000 }]).total).toBe(10000);
+    expect(quote([{ productId: 'cig', variantId: 'long', quantity: 20, unitPrice: 1200 }]).total).toBe(24000);
+    expect(quote([{ productId: 'cig', quantity: 20, unitPrice: 900, overridePrice: 900 }]).total).toBe(18000);
+    expect(quote([{ productId: 'new', quantity: 3, unitPrice: 700 }]).total).toBe(2100);
   });
 });

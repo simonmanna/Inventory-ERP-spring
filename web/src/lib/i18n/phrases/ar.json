@@ -1,4 +1,6 @@
 {
+  "Starts later": "يبدأ لاحقاً",
+  "Rate entered. It is active now, and the rates before it are inactive.": "تم إدخال السعر. هو النشط الآن، والأسعار التي قبله غير نشطة.",
   "Overage": "زيادة",
   "Why? Write the reason (required)": "لماذا؟ اكتب السبب (مطلوب)",
   "Write the reason for the difference": "اكتب سبب الفرق",
@@ -7,7 +9,6 @@
   "Exchange rate changes": "تغييرات سعر الصرف",
   "In force from": "ساري من",
   "Rate before": "السعر السابق",
-  "In use now": "مستخدم الآن",
   "Only the newest {{n}} changes are listed.": "تظهر أحدث {{n}} تغييرات فقط.",
   "Rules for rates and refunds": "قواعد الأسعار والمبالغ المستردة",
   "Sidebar menu": "القائمة الجانبية",
@@ -735,7 +736,6 @@
   "(currency unavailable)": "",
   "(default: full remaining)": "(افتراضيًا: كامل المتبقي)",
   "(depth limit)": "",
-  "(empty = now)": "(فارغ = الآن)",
   "(empty)": "(فارغ)",
   "(estimate — {{problem}})": "",
   "(estimate — save to recalculate)": "",
@@ -3946,7 +3946,6 @@
   "Check the kitchen before printing again": "تحقق من المطبخ قبل الطباعة مرة أخرى",
   "Check the plan, then add the first delivery.": "راجع الخطة ثم أضف أول تسليم.",
   "Check the rental window": "تحقق من فترة الإيجار",
-  "Check the start time.": "تحقّق من وقت البدء.",
   "Check the tax authority portal, then record what it shows for this document.": "تحقق من بوابة مصلحة الضرائب، ثم سجّل ما تظهره لهذا المستند.",
   "Check the totals": "",
   "Check the window": "",
@@ -15406,7 +15405,6 @@
   "Rate contract": "",
   "Rate contract (agreed prices)": "",
   "Rate entered. It takes effect once another person approves it.": "تم إدخال السعر. يسري بعد موافقة شخص آخر عليه.",
-  "Rate entered. The tills use it from its start time.": "تم إدخال السعر. نقاط البيع تستخدمه من وقت بدئه.",
   "Rate history": "سجل الأسعار",
   "Rate in force": "السعر الساري",
   "Rate in use: 1 {{currency}} = {{base}} {{rate}}": "السعر المستخدم: 1 {{currency}} = {{base}} {{rate}}",
@@ -18136,7 +18134,6 @@
   "Started repair": "",
   "Starting the camera…": "جارٍ تشغيل الكاميرا…",
   "Starting…": "",
-  "Starts at": "يبدأ في",
   "Starts from the latest version. The draft replaces the approved budget once approved.": "",
   "Starts on {{day}}.": "يبدأ في {{day}}.",
   "Starts when the change is applied.": "",
@@ -22516,5 +22513,8 @@
   "They are listed under Point of Sale → Rejected offline sales. Book them there first, or let a manager close the shift with a reason below.": "هي مدرجة ضمن Point of Sale → Rejected offline sales. سجّلها هناك أولًا، أو دع مديرًا يغلق الوردية مع كتابة السبب أدناه.",
   "This needs a connection: the sale stays until giving it up is on record.": "هذا يحتاج إلى اتصال: يبقى البيع حتى يُسجل التخلي عنه.",
   "Use this once what the server complained about is solved. The operation runs once under its original number.": "استخدم هذا بعد حل ما اعترض عليه الخادم. تُنفذ العملية مرة واحدة برقمها الأصلي.",
-  "Without a touch the till asks for the PIN again. Empty = never.": "إذا لم يُلمس الصندوق يطلب رمز PIN من جديد. فارغ = أبدًا."
+  "Without a touch the till asks for the PIN again. Empty = never.": "إذا لم يُلمس الصندوق يطلب رمز PIN من جديد. فارغ = أبدًا.",
+  "How is it sold? Choose the unit.": "كيف يُباع؟ اختر الوحدة.",
+  "Ask at the till which unit is sold": "اسأل عند البيع عن الوحدة المباعة",
+  "A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.": "عند لمس المنتج في نقطة البيع تُفتح نافذة بكل الوحدات المحددة للبيع، مثل قطعة واحدة أو علبة أو كرتونة. تعمل في نقطة بيع المتجر."
 }

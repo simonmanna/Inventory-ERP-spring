@@ -1,3 +1,5 @@
+import { apiErrorMessage } from '@/lib/api-error';
+import { tx } from '@/lib/i18n/tx';
 import type { TillStaff } from './api';
 
 /** POS Settings: whether a manager approves a handover, and whether that may be one of the two cashiers. */
@@ -37,4 +39,18 @@ export function handoverStart(me: TillStaff | undefined, outgoingId?: string | n
   if (me.id === outgoingId) return { incoming: '', approver: rules.cashierMayApprove && me.canApproveShift && hasPin(me) ? me.id : '' };
   if (me.canApproveShift) return { incoming: '', approver: hasPin(me) ? me.id : '' };
   return { incoming: me.canSell === false ? '' : me.id, approver: '' };
+}
+
+/**
+ * Why a handover did not go through, for the window. A request without an answer (no connection, or the server is
+ * starting) may have been carried out: the same amounts again are safe. Everything else says its own reason.
+ */
+export function handoverProblem(error: any): string {
+  const said = apiErrorMessage(error, '');
+  if (said) return said;
+  const status = Number(error?.response?.status ?? 0);
+  if (error?.isAxiosError && (!status || status >= 500)) {
+    return tx('The server has not answered, so this may already be saved. Try again with the same amounts: it is never booked twice.');
+  }
+  return (!error?.isAxiosError && error?.message) || tx('Handover failed');
 }

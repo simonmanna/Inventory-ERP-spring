@@ -145,6 +145,7 @@ class SyncDeviceIntegrityIT extends ApiTestSupport {
         assertThat(byId.get(big).get("price").decimalValue()).as("product price + extra").isEqualByComparingTo("115");
         assertThat(byId.get(big).get("productId").asString()).isEqualTo(shirt);
         for (JsonNode p : body.get("data").get("products")) {
+            assertThat(p.has("askUnitAtTill")).as("a till without a connection asks for the unit too").isTrue();
             if (p.get("tax") != null && !p.get("tax").isNull()) {
                 assertThat(p.get("tax").has("isInclusive")).isTrue();
             }

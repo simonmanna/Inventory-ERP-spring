@@ -34,6 +34,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>A till rate is never overwritten: every change is a new row that keeps the rate it replaced, who entered it and
  * why. {@link CurrencyService#upsertRate}, which replaces a row with the same pair, time and type, refuses these types.
  *
+ * <p>One rate per currency is active: the one entered last, once it has started. Every rate entered before it is out of
+ * use for good, also one that was to start later ({@link #NEWEST}).
+ *
  * <p>A rate far from the one it replaces is most often a typing error (37,500 for 3,750), and the first note taken at it
  * is lost money: such an entry is refused until it is confirmed ({@link #largeChangePct()}).
  */
@@ -45,6 +48,9 @@ public class TillRateService {
 
     /** Rate type of the rate for giving change or a refund. */
     public static final String SELL = "till_sell";
+
+    /** The order in which the first rate that has started is the one in force: the last one entered. */
+    static final String NEWEST = " ORDER BY \"createdAt\" DESC, \"asOf\" DESC LIMIT 1";
 
     /** Rate policy context of the till. */
     public static final String CONTEXT = "pos";
@@ -158,9 +164,10 @@ public class TillRateService {
     }
 
     /**
-     * Enter a new rate for {@code e.currencyCode()}. It replaces nothing: the rows before it stay as they were. The
-     * rate waits as {@code pending} when the company's policy asks for a second person, who is told so, and is in force
-     * from its stated time or its approval, whichever is later. A rate far from the one in force has to be confirmed.
+     * Enter a new rate for {@code e.currencyCode()}. The rows before it stay as they were, and none of them is used again
+     * once this one has started. The rate waits as {@code pending} when the company's policy asks for a second person,
+     * who is told so, and is in force from its stated time or its approval, whichever is later. A rate far from the one
+     * in force has to be confirmed.
      */
     @Transactional
     public Map<String, Object> enter(Entry e, boolean singleRate) {
@@ -315,8 +322,9 @@ public class TillRateService {
 
     /**
      * The rates in force for {@code currencyCode} at {@code at}, or {@code null} when the company has no approved rate
-     * yet. The sell rate is the one entered with the buy rate in force; without one, or with {@code singleRate}, the
-     * buy rate serves both directions. Opens no transaction of its own.
+     * yet: of the rates that had started by then, the one entered last. The sell rate is the one entered with the buy
+     * rate in force; without one, or with {@code singleRate}, the buy rate serves both directions. Opens no transaction
+     * of its own.
      */
     public Pair inForce(String currencyCode, Instant at, boolean singleRate) {
         String org = org();
@@ -325,7 +333,7 @@ public class TillRateService {
         Row buy = jdbc.sql("SELECT id, rate, \"asOf\", greatest(\"asOf\", coalesce(\"approvedAt\", \"asOf\")) AS since"
                         + " FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND \"fromCode\" = ? AND \"toCode\" = ? AND"
                         + " \"rateType\" = ? AND status = 'approved' AND greatest(\"asOf\", coalesce(\"approvedAt\","
-                        + " \"asOf\")) <= ? ORDER BY \"asOf\" DESC LIMIT 1")
+                        + " \"asOf\")) <= ?" + NEWEST)
                 .params(org, currencyCode, base, BUY, ts(at))
                 .query((rs, n) -> new Row(rs.getString("id"), rs.getBigDecimal("rate"), rs.getTimestamp("asOf"),
                         instant(rs.getTimestamp("since"))))
@@ -348,23 +356,31 @@ public class TillRateService {
 
     /**
      * Every till rate the company entered, newest first; for one currency when {@code currencyCode} is given. Each row
-     * says which rate it replaced, who entered and who approved it, when, and why.
+     * says which rate it replaced, who entered and who approved it, when, and why; and, for an approved one, its
+     * {@code use}: {@code active}, {@code planned} (it starts later) or {@code inactive} (a rate entered after it applies).
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> history(String currencyCode, int limit) {
         StringBuilder sql = new StringBuilder("SELECT r.id, r.\"fromCode\", r.\"rateType\", r.rate, r.\"previousRate\","
                 + " r.\"asOf\", r.status, r.reason, r.\"createdBy\", r.\"createdAt\", r.\"approvedBy\", r.\"approvedAt\","
                 + " nullif(btrim(concat_ws(' ', cu.\"firstName\", cu.\"lastName\")), '') AS \"createdByName\","
-                + " nullif(btrim(concat_ws(' ', au.\"firstName\", au.\"lastName\")), '') AS \"approvedByName\""
+                + " nullif(btrim(concat_ws(' ', au.\"firstName\", au.\"lastName\")), '') AS \"approvedByName\","
+                + " CASE WHEN r.status <> 'approved' THEN NULL WHEN r.\"toCode\" <> ? OR EXISTS (SELECT 1 FROM"
+                + " \"CurrencyRate\" x WHERE x.\"organizationId\" = r.\"organizationId\" AND x.\"fromCode\" = r.\"fromCode\""
+                + " AND x.\"toCode\" = r.\"toCode\" AND x.\"rateType\" = ? AND x.status = 'approved' AND"
+                + " greatest(x.\"asOf\", coalesce(x.\"approvedAt\", x.\"asOf\")) <= ? AND (x.\"createdAt\", x.\"asOf\") >"
+                + " (r.\"createdAt\", r.\"asOf\")) THEN 'inactive' WHEN greatest(r.\"asOf\", coalesce(r.\"approvedAt\","
+                + " r.\"asOf\")) <= ? THEN 'active' ELSE 'planned' END AS use"
                 + " FROM \"CurrencyRate\" r LEFT JOIN \"User\" cu ON cu.id = r.\"createdBy\""
                 + " LEFT JOIN \"User\" au ON au.id = r.\"approvedBy\""
                 + " WHERE r.\"organizationId\" = ? AND r.\"rateType\" IN (?, ?)");
-        List<Object> params = new ArrayList<>(List.of(org(), BUY, SELL));
+        Timestamp now = ts(Instant.now());
+        List<Object> params = new ArrayList<>(List.of(ForeignCash.functional(jdbc, org()), BUY, now, now, org(), BUY, SELL));
         if (currencyCode != null && !currencyCode.isBlank()) {
             sql.append(" AND r.\"fromCode\" = ?");
             params.add(currencyCode.trim().toUpperCase());
         }
-        sql.append(" ORDER BY r.\"asOf\" DESC, r.\"rateType\" ASC LIMIT ?");
+        sql.append(" ORDER BY r.\"createdAt\" DESC, r.\"asOf\" DESC, r.\"rateType\" ASC LIMIT ?");
         params.add(Math.max(1, Math.min(limit, 500)));
         return jdbc.sql(sql.toString()).params(params).query((rs, n) -> {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -380,6 +396,7 @@ public class TillRateService {
             m.put("inForceSince", !"approved".equals(status) ? null
                     : approvedAt != null && approvedAt.isAfter(asOf) ? approvedAt : asOf);
             m.put("status", status);
+            m.put("use", rs.getString("use"));
             m.put("reason", rs.getString("reason"));
             m.put("enteredBy", rs.getString("createdBy"));
             m.put("enteredByName", rs.getString("createdByName"));
@@ -395,7 +412,7 @@ public class TillRateService {
      * The decision on a pending till rate ({@link CurrencyService#decideRate} has already checked that it is pending
      * and that the caller did not enter it). The rate entered with it, the other direction of the same moment, gets
      * the same decision, so the two rates of a currency never come from different entries. An approval is refused
-     * while a rate entered later is already approved: the older one would take over from it. Returns the ids of the
+     * while a rate entered later is already approved: the older one would never be used. Returns the ids of the
      * rows decided.
      */
     static List<String> decide(JdbcClient jdbc, String org, Map<String, Object> row, boolean approve, String me) {
@@ -405,8 +422,8 @@ public class TillRateService {
         if (approve) {
             boolean newer = jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"CurrencyRate\" WHERE \"organizationId\" = ? AND"
                             + " \"fromCode\" = ? AND \"toCode\" = ? AND \"rateType\" IN (?, ?) AND status = 'approved'"
-                            + " AND \"asOf\" > ?)")
-                    .params(org, from, to, BUY, SELL, asOf).query(Boolean.class).single();
+                            + " AND \"createdAt\" > (SELECT \"createdAt\" FROM \"CurrencyRate\" WHERE id = ?))")
+                    .params(org, from, to, BUY, SELL, row.get("id")).query(Boolean.class).single();
             if (newer) {
                 throw ApiException.conflict("A newer rate for " + from + " is already approved; reject this one");
             }

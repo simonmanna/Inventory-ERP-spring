@@ -1,4 +1,6 @@
 {
+  "Starts later": "በኋላ ይጀምራል",
+  "Rate entered. It is active now, and the rates before it are inactive.": "ተመኑ ገብቷል። አሁን ንቁ ነው፤ ከእሱ በፊት የነበሩት ተመኖች ንቁ አይደሉም።",
   "Overage": "ትርፍ",
   "Why? Write the reason (required)": "ለምን? ምክንያቱን ይጻፉ (የግድ ነው)",
   "Write the reason for the difference": "የልዩነቱን ምክንያት ይጻፉ",
@@ -7,7 +9,6 @@
   "Exchange rate changes": "የምንዛሬ ተመን ለውጦች",
   "In force from": "ተፈጻሚ ከ",
   "Rate before": "የቀድሞ ተመን",
-  "In use now": "አሁን በሥራ ላይ",
   "Only the newest {{n}} changes are listed.": "የተዘረዘሩት የቅርብ {{n}} ለውጦች ብቻ ናቸው።",
   "Rules for rates and refunds": "የተመን እና የተመላሽ ደንቦች",
   "Sidebar menu": "የጎን ምናሌ",
@@ -735,7 +736,6 @@
   "(currency unavailable)": "",
   "(default: full remaining)": "(ነባሪ፦ ሙሉው ቀሪ)",
   "(depth limit)": "",
-  "(empty = now)": "(ባዶ = አሁን)",
   "(empty)": "(ባዶ)",
   "(estimate — {{problem}})": "",
   "(estimate — save to recalculate)": "",
@@ -3946,7 +3946,6 @@
   "Check the kitchen before printing again": "እንደገና ከማተምዎ በፊት ወጥ ቤቱን ያረጋግጡ",
   "Check the plan, then add the first delivery.": "ዕቅዱን ይመልከቱ፣ ከዚያ የመጀመሪያውን ማድረሻ ይጨምሩ።",
   "Check the rental window": "የኪራይ ጊዜውን ያረጋግጡ",
-  "Check the start time.": "የመጀመሪያ ሰዓቱን ያረጋግጡ።",
   "Check the tax authority portal, then record what it shows for this document.": "የግብር ባለሥልጣኑን ፖርታል ያረጋግጡ፣ ከዚያ ለዚህ ሰነድ የሚያሳየውን ይመዝግቡ።",
   "Check the totals": "",
   "Check the window": "",
@@ -15406,7 +15405,6 @@
   "Rate contract": "",
   "Rate contract (agreed prices)": "",
   "Rate entered. It takes effect once another person approves it.": "ተመኑ ገብቷል። ሌላ ሰው ሲያጸድቀው ሥራ ላይ ይውላል።",
-  "Rate entered. The tills use it from its start time.": "ተመኑ ገብቷል። መመዝገቢያዎች ከመጀመሪያ ሰዓቱ ጀምሮ ይጠቀሙበታል።",
   "Rate history": "የተመን ታሪክ",
   "Rate in force": "ይሠራ የነበረው ተመን",
   "Rate in use: 1 {{currency}} = {{base}} {{rate}}": "በጥቅም ላይ ያለው ተመን፦ 1 {{currency}} = {{base}} {{rate}}",
@@ -18136,7 +18134,6 @@
   "Started repair": "",
   "Starting the camera…": "ካሜራውን በማስጀመር ላይ…",
   "Starting…": "",
-  "Starts at": "የሚጀምረው",
   "Starts from the latest version. The draft replaces the approved budget once approved.": "",
   "Starts on {{day}}.": "በ{{day}} ይጀምራል።",
   "Starts when the change is applied.": "",
@@ -22516,5 +22513,8 @@
   "They are listed under Point of Sale → Rejected offline sales. Book them there first, or let a manager close the shift with a reason below.": "በPoint of Sale → Rejected offline sales ስር ተዘርዝረዋል። መጀመሪያ እዚያ ይመዝግቧቸው፣ ወይም አስተዳዳሪ ከታች ምክንያት ጽፎ ፈረቃውን ይዝጋ።",
   "This needs a connection: the sale stays until giving it up is on record.": "ይህ ግንኙነት ያስፈልገዋል፦ መተዉ እስኪመዘገብ ድረስ ሽያጩ ይቆያል።",
   "Use this once what the server complained about is solved. The operation runs once under its original number.": "ሰርቨሩ የጠቀሰው ችግር ከተፈታ በኋላ ይህን ይጠቀሙ። ሥራው በመጀመሪያ ቁጥሩ አንድ ጊዜ ይከናወናል።",
-  "Without a touch the till asks for the PIN again. Empty = never.": "ካልተነካ ሽያጭ ማሽኑ ፒን እንደገና ይጠይቃል። ባዶ = በጭራሽ።"
+  "Without a touch the till asks for the PIN again. Empty = never.": "ካልተነካ ሽያጭ ማሽኑ ፒን እንደገና ይጠይቃል። ባዶ = በጭራሽ።",
+  "How is it sold? Choose the unit.": "እንዴት ይሸጣል? መለኪያውን ይምረጡ።",
+  "Ask at the till which unit is sold": "በሽያጭ ጊዜ የትኛው መለኪያ እንደሚሸጥ ይጠይቅ",
+  "A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.": "በሽያጭ ማሽኑ ላይ ምርቱ ሲነካ ለሽያጭ የተመረጡትን መለኪያዎች ሁሉ የያዘ መስኮት ይከፈታል፤ ለምሳሌ አንድ ፍሬ፣ ፓኬት ወይም ካርቶን። በሱቅ ሽያጭ ማሽን ላይ ይሰራል።"
 }

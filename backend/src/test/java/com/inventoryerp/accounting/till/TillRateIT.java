@@ -240,6 +240,55 @@ class TillRateIT extends AccountingFixtures {
         assertThat(refused(s, 400, garbled)).contains("effectiveAt must be a valid ISO 8601 date string");
     }
 
+    /** What the history says of the use of each buy rate, newest entry first. */
+    List<String> uses(Shop s) {
+        List<String> out = new java.util.ArrayList<>();
+        for (JsonNode h : okAs(s.b(), 200, "GET", "/pos/till-rates/history?currencyCode=" + s.ccy(), null)) {
+            if ("buy".equals(h.get("side").asString())) {
+                out.add(dec(h.get("rate")).stripTrailingZeros().toPlainString() + " "
+                        + (h.get("use").isNull() ? h.get("status") : h.get("use")).asString());
+            }
+        }
+        return out;
+    }
+
+    @Test
+    @DisplayName("one rate is active, the one entered last: every rate entered before it is out of use, a planned one too")
+    void newestEntryWins() {
+        Shop s = shop(false);
+        enter(s, 4500, 4600, "Opening rate");
+        Instant later = Instant.now().plusSeconds(3600);
+        Map<String, Object> planned = rate(s, 4550, 4650, "Typed with a start time an hour ahead");
+        planned.put("effectiveAt", later.toString());
+        okAs(s.b(), 201, "POST", "/pos/till-rates", planned);
+        assertThat(uses(s)).as("the present rate stays until the planned one starts").containsExactly("4550 planned",
+                "4500 active");
+
+        enter(s, 4700, 4800, "Market moved");
+        assertThat(uses(s)).containsExactly("4700 active", "4550 inactive", "4500 inactive");
+        TillRateService.Pair after = inTenant(s.b().org(), s.b().ownerId(),
+                () -> tillRates.inForce(s.ccy(), later.plusSeconds(60), false));
+        assertThat(after.buy().rate()).as("the older entry does not come back at its start time")
+                .isEqualByComparingTo("4700");
+        assertThat(after.sell().rate()).isEqualByComparingTo("4800");
+    }
+
+    @Test
+    @DisplayName("a rate that waits is not active; once a newer one is approved it can never be, whenever it was to start")
+    void pendingAndPlanned() {
+        Shop s = shop(true);
+        String checker = secondAdmin(s.b());
+        Map<String, Object> planned = rate(s, 4550, 4650, "For the evening");
+        planned.put("effectiveAt", Instant.now().plusSeconds(3600).toString());
+        String older = okAs(s.b(), 201, "POST", "/pos/till-rates", planned).get("buy").get("id").asString();
+        String newer = enter(s, 4700, 4800, "Market moved").get("buy").get("id").asString();
+        assertThat(uses(s)).containsExactly("4700 pending", "4550 pending");
+        assertThat(call("POST", "/currencies/rates/" + newer + "/approve", null, checker).status()).isEqualTo(200);
+        Res late = call("POST", "/currencies/rates/" + older + "/approve", null, checker);
+        assertThat(late.status()).as(late.raw().body()).isEqualTo(409);
+        assertThat(uses(s)).containsExactly("4700 active", "4550 pending");
+    }
+
     @Test
     @DisplayName("refused: a sell rate below the buy rate, no reason, a zero rate, the company's own currency, an unknown one")
     void validation() {

@@ -31,6 +31,20 @@ export interface OfflineTillData {
   ops: SyncOp[];
 }
 
+/**
+ * What a browser that is no registered till knows for its prices: the products of the till and their units, so that full
+ * packs have the pack price without a connection too. No price lists and no credit: those come with the registration.
+ */
+export function catalogueTill(products: readonly Row[]): OfflineTillData {
+  const units = new Map(products.map((p) => [String(p.id), (Array.isArray(p.units) ? (p.units as Row[]) : [])
+    .filter((u) => u.isSales !== false && u.isActive !== false)]));
+  return {
+    products: new Map(products.map((p) => [String(p.id), p])), variantPrices: new Map(), units,
+    unitFactors: new Map([...units].flatMap(([id, own]) => own.map((u): [string, number] => [`${id}:${u.uomId}`, Number(u.factor)]))),
+    priceLists: [], credit: new Map(), ops: [],
+  };
+}
+
 export interface OfflineQuote {
   /** The price charged, and for one the cashier changed the one before, where the device knows it. */
   baseLines: Array<{ unitPrice: number; originalUnitPrice: number | null }>;

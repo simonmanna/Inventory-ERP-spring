@@ -220,6 +220,10 @@ public class Product {
     @Column(name = "viewOrder")
     private Integer viewOrder;
 
+    /** The till asks which unit is sold (one piece, a packet, a carton) when the product is tapped. */
+    @Column(name = "askUnitAtTill", nullable = false)
+    private Boolean askUnitAtTill = false;
+
     @Column(name = "rentalIsPooled", nullable = false)
     private Boolean rentalIsPooled;
 
@@ -775,6 +779,14 @@ public class Product {
 
     public void setViewOrder(Integer viewOrder) {
         this.viewOrder = viewOrder;
+    }
+
+    public Boolean getAskUnitAtTill() {
+        return askUnitAtTill;
+    }
+
+    public void setAskUnitAtTill(Boolean askUnitAtTill) {
+        this.askUnitAtTill = askUnitAtTill;
     }
 
     public Boolean getCanBeSold() {

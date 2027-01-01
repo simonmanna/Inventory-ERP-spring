@@ -153,6 +153,8 @@ export interface ScanHit {
   expiry?: { nearest?: string | null; expiredOnHand?: number; sellableOnHand?: number } | null;
   taxInclusive?: boolean;
   match?: string;
+  /** The code itself says how much is sold: a pack barcode, or a label of the scale. */
+  saysHowMany?: boolean;
 }
 
 /** How long a scan waits for the server before a product the till knows itself goes on the sale. */
@@ -241,6 +243,7 @@ export function lookupRowToHit(row: Record<string, any>): ScanHit {
     expiry: row.expiry ?? null,
     taxInclusive: row.taxInclusive ?? undefined,
     match: row.match,
+    saysHowMany: !!(row.packaging || row.scale) || undefined,
   };
 }
 
@@ -260,6 +263,7 @@ export function resolveBarcodeToHit(hit: Record<string, any> | null | undefined)
     variantName: variant?.name ?? undefined,
     needsVariant: !hit.variantId && !!product.hasVariants,
     serialTracking: !!product.serialTracking,
+    saysHowMany: !!hit.packaging || undefined,
   };
 }
 
@@ -290,7 +294,7 @@ export function matchOffline(code: string, cat: OfflineCatalog): ScanHit | null 
   }
   const pack = (cat.packagings ?? []).filter(live).find((p) => p.barcode === code);
   const packProduct = pack ? byId.get(pack.productId) : undefined;
-  if (pack && packProduct) return asHit(packProduct, Number(pack.quantity) > 0 ? Number(pack.quantity) : 1);
+  if (pack && packProduct) return { ...asHit(packProduct, Number(pack.quantity) > 0 ? Number(pack.quantity) : 1), saysHowMany: true };
   return null;
 }
 

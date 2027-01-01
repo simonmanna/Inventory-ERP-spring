@@ -106,6 +106,8 @@ export interface TillRateHistoryRow {
   effectiveAt: string;
   inForceSince: string | null;
   status: 'pending' | 'approved' | 'rejected' | string;
+  /** Of an approved rate: one per currency is active, the one entered last; `planned` starts later. */
+  use?: 'active' | 'inactive' | 'planned' | null;
   reason: string | null;
   enteredBy: string | null;
   enteredByName: string | null;
@@ -135,7 +137,7 @@ export function useEnterTillRate() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (body: {
-      currencyCode: string; buyRate: number; sellRate?: number; reason: string; effectiveAt?: string; confirmLargeChange?: boolean;
+      currencyCode: string; buyRate: number; sellRate?: number; reason: string; confirmLargeChange?: boolean;
     }) => (await api.post('/pos/till-rates', body)).data,
     onSuccess: () => {
       refreshSetup(qc);

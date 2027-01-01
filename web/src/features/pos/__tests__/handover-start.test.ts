@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TillStaff } from '../api';
-import { handoverApprovers, handoverRules, handoverStart } from '../handover-start';
+import { handoverApprovers, handoverProblem, handoverRules, handoverStart } from '../handover-start';
 
 const person = (id: string, rights: Partial<TillStaff> = {}): TillStaff =>
   ({ id, firstName: id, lastName: null, email: `${id}@shop.test`, hasPin: true, roles: [], canSell: true, ...rights });
@@ -66,5 +66,21 @@ describe('who may approve a shift handover', () => {
     expect(ids(leftOut)).toEqual(['karl']);
     expect(handoverStart(office, 'nora')).toEqual({ incoming: '', approver: '' });
     expect(handoverStart(office, 'office', handoverRules({ handoverCashierMayApprove: true }))).toEqual({ incoming: '', approver: '' });
+  });
+});
+
+describe('why a shift handover did not go through', () => {
+  it('is said in the words of the server or of the device', () => {
+    expect(handoverProblem({ isAxiosError: true, response: { status: 401, data: { message: 'Invalid override PIN' } } })).toBe('Invalid override PIN');
+    expect(handoverProblem(new Error('Sign in before recording a payment'))).toBe('Sign in before recording a payment');
+  });
+
+  it('is that nobody answered when the connection was lost or the server is starting', () => {
+    expect(handoverProblem({ isAxiosError: true, message: 'Network Error' })).toMatch(/has not answered/);
+    expect(handoverProblem({ isAxiosError: true, message: 'x', response: { status: 502, data: '<html>' } })).toMatch(/has not answered/);
+  });
+
+  it('never shows a technical text', () => {
+    expect(handoverProblem({ isAxiosError: true, message: 'Request failed with status code 404', response: { status: 404 } })).toBe('Handover failed');
   });
 });

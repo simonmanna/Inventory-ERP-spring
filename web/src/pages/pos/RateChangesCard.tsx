@@ -27,7 +27,6 @@ export function RateChangesCard({ setup }: { setup: TillCurrencySetup }) {
     // The oldest entry may have lost its second rate to the limit.
     return full && list.length > 1 ? list.slice(0, -1) : list;
   }, [rows, full]);
-  const inUse = useMemo(() => new Set(setup.currencies.map((c) => c.buy?.rateId)), [setup]);
   const totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
   const at = Math.min(page, totalPages);
 
@@ -70,7 +69,7 @@ export function RateChangesCard({ setup }: { setup: TillCurrencySetup }) {
         const r = (e.buy ?? e.sell)!;
         return (
           <div className="space-y-1">
-            <RateStatus status={r.status} inUse={!!e.buy && inUse.has(e.buy.id)} />
+            <RateStatus row={r} />
             {r.approvedByName ? <div className="text-xs text-muted-foreground">{r.status === 'rejected' ? tx('Rejected by') : tx('Approved by')} {r.approvedByName}</div> : null}
             <RateDecision entry={e} />
           </div>
