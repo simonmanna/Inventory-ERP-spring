@@ -25,6 +25,7 @@ const TILL_SCREENS = [
   'pages/pos/PaymentDialog.tsx',
   'pages/pos/CustomerDialog.tsx',
   'pages/pos/cash/TillCashDialogs.tsx',
+  'pages/pos/cash/SafeAndBankDialogs.tsx',
 ];
 
 /** Hooks that read a back-office list. */
