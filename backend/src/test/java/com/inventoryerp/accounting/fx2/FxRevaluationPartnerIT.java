@@ -63,6 +63,7 @@ class FxRevaluationPartnerIT extends AccountingFixtures {
         String ccy = testCurrency();
         LocalDate d0 = LocalDate.now().minusDays(20);
         LocalDate d1 = LocalDate.now().minusDays(5);
+        booksFrom(b, d0);
         rate(b, ccy, base, d0.toString(), "100");
         String ar = mappedCode(b.org(), "accounts_receivable");
         String arId = account(b.org(), ar);
@@ -162,6 +163,7 @@ class FxRevaluationPartnerIT extends AccountingFixtures {
         String ccy = testCurrency();
         LocalDate d0 = LocalDate.now().minusDays(20);
         LocalDate d1 = LocalDate.now().minusDays(5);
+        booksFrom(b, d0);
         rate(b, ccy, base, d0.toString(), "100");
         String ar = mappedCode(b.org(), "accounts_receivable");
         String revenue = accountCodeOfSection(b.org(), "revenue");

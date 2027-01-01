@@ -242,6 +242,20 @@ public abstract class AccountingFixtures extends ApiTestSupport {
         return ids;
     }
 
+    /**
+     * The books hold the year of {@code first} too. A new company starts with the current year only, so in January the
+     * days a test looks back on can lie before its first period; the rest of the year this does nothing.
+     */
+    protected void booksFrom(Books b, LocalDate first) {
+        if (jdbc.sql("SELECT count(*) FROM \"FiscalPeriod\" WHERE \"organizationId\" = ? AND \"deletedAt\" IS NULL AND"
+                + " ?::date BETWEEN \"startDate\"::date AND \"endDate\"::date").params(b.org(), first.toString())
+                .query(Long.class).single() == 0) {
+            int year = first.getYear();
+            okAs(b, 201, "POST", "/fiscal-periods", Map.of("name", "FY" + year, "startDate", year + "-01-01", "endDate",
+                    year + "-12-31"));
+        }
+    }
+
     /** First day of the previous and of the current month. */
     protected static LocalDate[] lastAndThisMonth() {
         LocalDate now = LocalDate.now().withDayOfMonth(1);

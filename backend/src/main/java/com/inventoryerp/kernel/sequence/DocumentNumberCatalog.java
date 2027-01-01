@@ -28,7 +28,7 @@ public final class DocumentNumberCatalog {
                 new Entry("sales_measurement", "Site measurement", "Sales", "MS-{YYYY}-", 5, true),
                 new Entry("fleet_delivery_order", "Delivery order", "Sales", "DO-", 6, false),
                 new Entry("fleet_delivery_note", "Delivery note", "Sales", "DN-", 6, false),
-                new Entry("expense", "Expense", "Finance", "EXP-", 5, true),
+                new Entry("expense", "Expense", "Finance", "EXP-{YYYY}-", 5, true),
                 new Entry("stock_adj", "Stock adjustment", "Inventory", "ADJ-", 5, false),
                 new Entry("stock_out", "Stock out", "Inventory", "SO-", 5, false),
                 new Entry("stock_transfer", "Stock transfer", "Inventory", "TRF-", 5, false),
