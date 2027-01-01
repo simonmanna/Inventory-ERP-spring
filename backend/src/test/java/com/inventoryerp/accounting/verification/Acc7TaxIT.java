@@ -79,7 +79,7 @@ class Acc7TaxIT extends AccountingFixtures {
                 "vatCategory", "standard")).get("id").asString();
         String item = product(b, vat);
         String yesterday = LocalDate.now().minusDays(1).toString();
-        String from = LocalDate.now().withDayOfYear(1).toString();
+        String from = LocalDate.now().minusDays(1).withDayOfYear(1).toString();
         // Sale 200 + 36 VAT, purchase 100 + 18 VAT.
         String inv = okAs(b, 200, "POST", "/invoices", Map.of("partnerId", partner(b, false), "issueDate", yesterday,
                 "lines", List.of(Map.of("productId", item, "quantity", 2, "unitPrice", 100)))).get("id").asString();

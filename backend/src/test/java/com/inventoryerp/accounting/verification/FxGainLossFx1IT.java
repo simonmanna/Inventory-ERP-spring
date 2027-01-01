@@ -203,6 +203,7 @@ class FxGainLossFx1IT extends AccountingFixtures {
         LocalDate d1 = LocalDate.now().minusDays(15);
         LocalDate d2 = LocalDate.now().minusDays(10);
         LocalDate d3 = LocalDate.now().minusDays(5);
+        booksFrom(b, d0);
         rate(b, ccy, base, d0.toString(), "3800");
         String supplier = okAs(b, 201, "POST", "/partners", Map.of("code", "FX1-" + UUID.randomUUID().toString()
                 .substring(0, 6), "name", "FX1 reval supplier", "isSupplier", true)).get("id").asString();
