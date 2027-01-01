@@ -104,6 +104,9 @@ FX-2 ([ADR-S082](../adr/ADR-S082-fx2-functional-currency-rate-policies.md), owne
   are now revalued. AR/AP are revalued per partner, with `partnerId` on revaluation lines and rows.
 - The run refuses while warnings exist unless sent with `acknowledgeWarnings: true` (additive field). Additive routes:
   `POST /fx-revaluations/warnings`, `GET /fx-revaluations/accounts` and `PUT /fx-revaluations/accounts/{id}`.
+  A closing rate more than 7 days older than the revaluation date is such a warning (`stale_rate`, 2027-01-01);
+  preview lines carry `rateAsOf`. The close checklist item `fx_revaluation` is met by a revaluation as of the period's
+  last day, not by one of an earlier month. The FX report by document is labelled with the document or journal number.
 - The posting engine refuses a foreign-currency line on a functional cash, bank or mobile-money account, and a foreign
   receivable or payable line without a partner.
 - Customer deposits have a kind: `advance` (default) or `refundable` (account 2176, revalued). A refundable deposit

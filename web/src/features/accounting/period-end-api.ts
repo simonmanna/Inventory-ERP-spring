@@ -18,14 +18,16 @@ export interface FxRevaluationLine {
   toPost: string | number;
   partnerId?: string | null;
   partnerName?: string | null;
+  /** The moment the closing rate applies from. */
+  rateAsOf?: string | null;
 }
 
 /** FX-2 C: a condition the revaluation run refuses on unless acknowledged. */
 export interface FxRevaluationWarning {
   code: string;
   message: string;
-  accountId: string;
-  accountCode: string;
+  accountId: string | null;
+  accountCode: string | null;
 }
 
 export function useFxRevaluationWarnings(asOf: string) {

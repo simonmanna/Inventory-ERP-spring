@@ -356,12 +356,22 @@ public class CurrencyService {
         if (fromCode.equals(toCode)) {
             return BigDecimal.ONE;
         }
-        BigDecimal direct = lookupRate(fromCode, toCode, asOf, rateType, approvedOnly);
-        if (direct != null && direct.signum() > 0) {
+        DatedRate found = findDatedRate(fromCode, toCode, asOf, rateType, approvedOnly);
+        return found == null ? null : found.rate();
+    }
+
+    /** A rate of the table with the moment it applies from. */
+    public record DatedRate(BigDecimal rate, Instant asOf) {}
+
+    private DatedRate findDatedRate(String fromCode, String toCode, Instant asOf, String rateType,
+            boolean approvedOnly) {
+        DatedRate direct = lookupRate(fromCode, toCode, asOf, rateType, approvedOnly);
+        if (direct != null && direct.rate().signum() > 0) {
             return direct;
         }
-        BigDecimal inverse = lookupRate(toCode, fromCode, asOf, rateType, approvedOnly);
-        return inverse != null && inverse.signum() > 0 ? BigDecimal.ONE.divide(inverse, DECIMAL_JS) : null;
+        DatedRate inverse = lookupRate(toCode, fromCode, asOf, rateType, approvedOnly);
+        return inverse != null && inverse.rate().signum() > 0
+                ? new DatedRate(BigDecimal.ONE.divide(inverse.rate(), DECIMAL_JS), inverse.asOf()) : null;
     }
 
     /**
@@ -388,6 +398,12 @@ public class CurrencyService {
     /** FX-2 B: the policy rate (no stated rate) for {@code context} at {@code date}, refused when there is none. */
     public BigDecimal policyRate(String fromCode, String toCode, Instant date, String context) {
         return resolve(fromCode, toCode, null, date, true, context).rate();
+    }
+
+    /** The rate {@link #policyRate} answers, with the moment it applies from; {@code null} when there is none. */
+    public DatedRate policyDatedRate(String fromCode, String toCode, Instant date, String context) {
+        Policy p = policy(context);
+        return findDatedRate(fromCode, toCode, date, p.rateType(), p.requireApprovedRate());
     }
 
     /**
@@ -556,14 +572,16 @@ public class CurrencyService {
      * Latest rate at or before {@code asOf}: the organization's own rate when it has any for the pair, else the shared
      * rate (ACC-2, B4). An organization that keeps its own rates is never mixed with someone else's.
      */
-    private BigDecimal lookupRate(String fromCode, String toCode, Instant asOf, String rateType,
+    private DatedRate lookupRate(String fromCode, String toCode, Instant asOf, String rateType,
             boolean approvedOnly) {
-        return jdbc.sql("SELECT rate FROM \"CurrencyRate\" WHERE \"fromCode\" = ? AND \"toCode\" = ? AND \"asOf\" <= ?"
+        return jdbc.sql("SELECT rate, \"asOf\" FROM \"CurrencyRate\" WHERE \"fromCode\" = ? AND \"toCode\" = ? AND \"asOf\" <= ?"
                         + " AND (\"organizationId\" IS NULL OR \"organizationId\" = ?) AND \"rateType\" = ?"
                         + (approvedOnly ? " AND status = 'approved'" : " AND status <> 'rejected'")
                         + " ORDER BY (\"organizationId\" IS NULL) ASC, \"asOf\" DESC LIMIT 1")
                 .params(fromCode, toCode, FiscalPeriodControl.ts(asOf), tenant(),
                         rateType == null ? "official" : rateType)
-                .query(BigDecimal.class).optional().orElse(null);
+                .query((rs, n) -> new DatedRate(rs.getBigDecimal(1),
+                        rs.getTimestamp(2).toLocalDateTime().toInstant(java.time.ZoneOffset.UTC)))
+                .optional().orElse(null);
     }
 }

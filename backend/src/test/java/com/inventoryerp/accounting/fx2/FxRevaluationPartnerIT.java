@@ -198,4 +198,82 @@ class FxRevaluationPartnerIT extends AccountingFixtures {
         assertThat(ok.status()).as(ok.raw().body()).isEqualTo(200);
         assertThat(revalued(b.org(), account(b.org(), ar), null, d1)).isEqualByComparingTo("200");
     }
+
+    JsonNode warnings(Books b, LocalDate asOf) {
+        return okAs(b, 200, "POST", "/fx-revaluations/warnings", Map.of("asOf", asOf.toString()));
+    }
+
+    @Test
+    @DisplayName("a closing rate more than 7 days old blocks the run until acknowledged, a fresh one does not")
+    void staleRateWarns() {
+        Books b = freshBooks();
+        String base = baseCurrency(b.org());
+        String ccy = testCurrency();
+        LocalDate d0 = LocalDate.now().minusDays(20);
+        LocalDate week = d0.plusDays(7);
+        LocalDate late = d0.plusDays(8);
+        booksFrom(b, d0);
+        // on file as base -> foreign, as the shop enters it: the date must come from the reciprocal pair too
+        rate(b, base, ccy, d0.toString(), "8000");
+        String bank = fxBank(b, ccy);
+        assertThat(warnings(b, late)).as("no open foreign balance, nothing to warn about").isEmpty();
+        postJe(b, "GEN", d0.toString(), ccy, "0.0001", null, null, List.of(dr(bank, 800000),
+                cr(accountCodeOfSection(b.org(), "revenue"), 800000)));
+
+        assertThat(warnings(b, week)).as("7 days old").isEmpty();
+
+        JsonNode w = warnings(b, late);
+        assertThat(w).hasSize(1);
+        assertThat(w.get(0).get("code").asString()).isEqualTo("stale_rate");
+        assertThat(w.get(0).get("message").asString()).isEqualTo("The " + ccy + " to " + base + " rate is from " + d0
+                + ", 8 days before " + late + ": enter the rate of the closing day first");
+        Res refused = moneyAs(b, "POST", "/fx-revaluations", Map.of("asOf", late.toString()));
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(refused.raw().body()).contains("8 days before");
+        assertThat(moneyAs(b, "POST", "/fx-revaluations", Map.of("asOf", late.toString(), "acknowledgeWarnings", true))
+                .status()).isEqualTo(200);
+
+        JsonNode line = okAs(b, 200, "POST", "/fx-revaluations/preview", Map.of("asOf", week.toString())).get(0);
+        assertThat(line.get("rateAsOf").asString()).startsWith(d0.toString());
+        assertThat(new BigDecimal(line.get("revaluedBase").asString())).isEqualByComparingTo("100");
+        rate(b, base, ccy, late.toString(), "10000");
+        assertThat(warnings(b, late)).as("rate of the closing day").isEmpty();
+        okAs(b, 200, "POST", "/fx-revaluations", Map.of("asOf", late.toString()));
+        assertThat(revalued(b.org(), account(b.org(), bank), null, late)).as("800,000 / 10,000 - 80")
+                .isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("checklist: a revaluation of an earlier month does not tick a yearly period, one of its last day does")
+    void checklistNeedsTheLastDay() {
+        Books b = freshBooks();
+        String base = baseCurrency(b.org());
+        String ccy = testCurrency();
+        int year = LocalDate.now().getYear() - 1;
+        booksFrom(b, LocalDate.of(year, 1, 1));
+        String period = jdbc.sql("SELECT id FROM \"FiscalPeriod\" WHERE \"organizationId\" = ? AND \"startDate\"::date ="
+                + " ?::date").params(b.org(), year + "-01-01").query(String.class).single();
+        rate(b, ccy, base, year + "-01-31", "2");
+        rate(b, ccy, base, year + "-12-31", "3");
+        postJe(b, "GEN", year + "-01-10", ccy, "1.5", null, null, List.of(dr(fxBank(b, ccy), 10),
+                cr(accountCodeOfSection(b.org(), "revenue"), 10)));
+
+        assertThat(revaluationCheck(b, period)).isFalse();
+        okAs(b, 200, "POST", "/fx-revaluations", Map.of("asOf", year + "-01-31"));
+        assertThat(revaluationCheck(b, period)).as("January only").isFalse();
+        okAs(b, 200, "POST", "/fx-revaluations", Map.of("asOf", year + "-12-31"));
+        assertThat(revaluationCheck(b, period)).as("31 December").isTrue();
+        okAs(b, 200, "POST", "/fx-revaluations", Map.of("asOf", year + "-01-31"));
+        assertThat(revaluationCheck(b, period)).as("January run again afterwards").isTrue();
+    }
+
+    boolean revaluationCheck(Books b, String period) {
+        for (JsonNode c : okAs(b, 200, "GET", "/fiscal-periods/" + period + "/close-checklist", null).get("checks")) {
+            if ("fx_revaluation".equals(c.get("key").asString())) {
+                assertThat(c.get("blocking").asBoolean()).isFalse();
+                return c.get("ok").asBoolean();
+            }
+        }
+        throw new AssertionError("no fx_revaluation check");
+    }
 }
