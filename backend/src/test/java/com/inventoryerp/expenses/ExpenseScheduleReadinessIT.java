@@ -57,6 +57,19 @@ class ExpenseScheduleReadinessIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("an expense number carries the year of the expense: the counter restarts, the numbers do not repeat")
+    void numbersCarryTheirYear() {
+        int year = LocalDate.now().getYear();
+        for (int y : new int[] {year, year - 1, year}) {
+            Res r = call("POST", "/expenses", Map.of("title", "Numbered " + sfx(), "amount", 10, "expenseDate",
+                    y + "-01-01", "paymentType", "CREDIT", "categoryId", category),
+                    Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", UUID.randomUUID().toString()));
+            assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+            assertThat(r.body().get("expenseCode").asString()).matches("EXP-" + y + "-\\d{5}");
+        }
+    }
+
+    @Test
     @DisplayName("two overlapping runs raise a due recurring occurrence once")
     void overlappingRunsRaiseOnce() {
         String id = ok(201, "POST", "/expense-recurrences", Map.of("name", "Lease " + sfx(), "title", "Yard lease",

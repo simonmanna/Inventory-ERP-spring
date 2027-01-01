@@ -574,6 +574,9 @@ export function CompanySettingsPage() {
       if (data.baseCurrencyCode && o) auth.setOrganization({ ...o, currencyCode: data.baseCurrencyCode });
       qc.invalidateQueries({ queryKey: ['settings-company'] });
       qc.invalidateQueries({ queryKey: ['pos-settings'] });
+      // The currency lists of the other screens follow "Enabled Currencies".
+      qc.invalidateQueries({ queryKey: ['currencies'] });
+      qc.invalidateQueries({ queryKey: ['header-options', 'currencies'] });
     },
     onError: (e: any) => notify.error(e?.response?.data?.message ?? tx('Failed')),
   });

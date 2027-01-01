@@ -96,6 +96,8 @@ export function OrderHeaderFields({ value, customerRef, disabled, onChange, onCu
   const o = useHeaderOptions();
   const set = (p: Partial<OrderHeader>) => onChange({ ...value, ...p });
   const currencies = o.currencies.map((c) => ({ id: c.code ?? c.id, name: c.code ?? c.name }));
+  // A document in a currency that is not enabled any more still shows it.
+  if (value.currencyCode && !currencies.some((c) => c.id === value.currencyCode)) currencies.push({ id: value.currencyCode, name: value.currencyCode });
   const rows: Record<OrderHeaderKey, ReactNode> = {
     customerRef: <InlineField label={tx('Customer PO')}><Input disabled={disabled} value={customerRef} onChange={(e) => onCustomerRef(e.target.value)} /></InlineField>,
     branch: <InlineField label={tx('Branch')}><HeaderSelect value={value.branchId} options={o.branches} disabled={disabled} none={tx('From my scope')} onChange={(branchId) => set({ branchId })} /></InlineField>,

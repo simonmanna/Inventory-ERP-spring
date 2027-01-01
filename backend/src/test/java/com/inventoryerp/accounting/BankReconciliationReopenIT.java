@@ -72,6 +72,7 @@ class BankReconciliationReopenIT extends AccountingFixtures {
 
     Locked locked() {
         Books b = freshBooks();
+        booksFrom(b, LocalDate.now().minusDays(9));
         postJe(b, daysAgo(9), List.of(JeLine.dr(bankCode(b), 1000), JeLine.cr("3100", 1000)));
         okAs(b, 200, "POST", "/bank-reconciliation/import", Map.of("bankAccountId", bank(b), "currencyCode",
                 baseCurrency(b.org()), "lines", List.of(Map.of("postedAt", daysAgo(9), "externalRef", "IN", "description",

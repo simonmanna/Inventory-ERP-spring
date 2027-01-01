@@ -8,6 +8,7 @@ import com.inventoryerp.pos.application.PosInvoiceService;
 import com.inventoryerp.pos.application.PosService;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -87,6 +88,7 @@ public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
     }
 
     Till till(Books b, Instant openedAt) {
+        booksFrom(b, LocalDate.now().minusDays(1));
         String usd = testCurrency();
         String ugx = testCurrency();
         okAs(b, 200, "PUT", "/pos/till-rates/policy", Map.of("requireApproval", false));

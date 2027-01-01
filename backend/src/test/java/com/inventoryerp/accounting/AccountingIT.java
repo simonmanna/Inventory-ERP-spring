@@ -250,6 +250,28 @@ class AccountingIT extends ApiTestSupport {
     }
 
     @Test
+    @DisplayName("/currencies lists the enabled currencies of the company and its base; none ticked = the whole catalogue")
+    void onlyEnabledCurrencies() {
+        List<String> all = currencyCodes();
+        String base = ok(200, "GET", "/settings/company", null).get("baseCurrencyCode").asString();
+        assertThat(all).contains(base, "USD", "EUR").hasSizeGreaterThan(2);
+        String other = all.stream().filter(c -> !c.equals(base)).findFirst().orElseThrow();
+        try {
+            ok(200, "PUT", "/settings/company", Map.of("allCurrencyCodes", List.of(other)));
+            assertThat(currencyCodes()).containsExactlyInAnyOrder(base, other);
+        } finally {
+            ok(200, "PUT", "/settings/company", Map.of("allCurrencyCodes", List.of()));
+        }
+        assertThat(currencyCodes()).isEqualTo(all);
+    }
+
+    private List<String> currencyCodes() {
+        List<String> codes = new ArrayList<>();
+        ok(200, "GET", "/currencies", null).forEach(c -> codes.add(c.get("code").asString()));
+        return codes;
+    }
+
+    @Test
     @DisplayName("authorization matrix: every accounting route → 401 without a token, 403 without its permission")
     void authorizationMatrix() {
         assertThat(assertAuthorizationMatrix("com.inventoryerp.accounting")).isGreaterThan(30);

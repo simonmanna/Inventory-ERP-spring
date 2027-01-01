@@ -65,6 +65,7 @@ class Acc0FxIT extends AccountingFixtures {
         String base = baseCurrency(b.org());
         String ccy = testCurrency();
         LocalDate d0 = LocalDate.now().minusDays(20);
+        booksFrom(b, d0);
         rate(b, ccy, base, d0.toString(), "1.08");
         String asset = monetary(b, "asset");
         String revenue = accountCodeOfSection(b.org(), "revenue");
@@ -99,6 +100,7 @@ class Acc0FxIT extends AccountingFixtures {
         String base = baseCurrency(b.org());
         String ccy = testCurrency();
         LocalDate d0 = LocalDate.now().minusDays(20);
+        booksFrom(b, d0);
         rate(b, ccy, base, d0.toString(), "1.08");
         String liability = monetary(b, "liability");
         assertThat(liability).as("a monetary (revaluable) liability account exists in the template").isNotNull();

@@ -4,6 +4,7 @@
  * lists every drawer, the company's own too: they are stated side by side.
  */
 import React from 'react';
+import { Calculator } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { tx } from '@/lib/i18n/tx';
 import { ccyAmount } from '@/features/pos/till-currency';
@@ -23,6 +24,23 @@ interface Props {
   autoFocus?: boolean;
 }
 
+/** One currency to count: its code, what it is called, a way to switch how it is counted, and the boxes below. */
+export const CurrencyCard: React.FC<{
+  currency: string; title?: string; action?: React.ReactNode; children: React.ReactNode; testId?: string;
+}> = ({ currency, title, action, children, testId }) => (
+  <div className="rounded-lg border border-slate-200 bg-white p-3" data-testid={testId}>
+    <div className="mb-2 flex min-h-7 items-center gap-2">
+      <span className="rounded-md bg-slate-900 px-2 py-0.5 text-xs font-extrabold text-white" dir="ltr">{currency}</span>
+      {title ? <span className="min-w-0 text-sm font-semibold text-slate-700">{title}</span> : null}
+      {action ? <span className="ms-auto shrink-0">{action}</span> : null}
+    </div>
+    {children}
+  </div>
+);
+
+/** The small button of a card that switches between one total and a count note by note. */
+export const COUNT_SWITCH = 'flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50';
+
 export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange, stage, hideExpected = false, autoFocus = false }) => {
   if (drawers.length === 0) return null;
   const setTotal = (currency: string, text: string) => onChange({ ...value, totals: { ...value.totals, [currency]: text } });
@@ -37,7 +55,7 @@ export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange
   });
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3" data-testid="currency-drawers">
+    <div className="space-y-2" data-testid="currency-drawers">
       <div>
         <div className="text-sm font-bold text-slate-800">{stage === 'opening' ? tx('Opening balance') : tx('Other currencies in the drawer')}</div>
         <p className="text-xs text-slate-500">
@@ -51,34 +69,31 @@ export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange
         const counted = countedOf(d, value);
         const difference = hideExpected ? null : drawerDifference(d, value);
         return (
-          <div key={d.currency} className="space-y-1.5" data-testid={`currency-drawer-${d.currency}`}>
-            <div className="flex items-center gap-2">
-              <span className="w-12 text-sm font-extrabold text-slate-700">{d.currency}</span>
-              {byPieces ? (
-                <span className="flex-1 text-right font-mono text-lg font-bold text-slate-800" dir="ltr">
-                  {ccyAmount(piecesTotal(value.pieces[d.currency], d.decimals), d.currency, d.decimals)}
-                </span>
-              ) : (
-                <Input
-                  type="number" min={0} inputMode="decimal" placeholder="0" autoFocus={autoFocus && i === 0}
-                  className="flex-1 h-10 text-right font-mono text-lg font-bold"
-                  aria-label={tx('{{ccy}} counted', { ccy: d.currency })}
-                  value={value.totals[d.currency] ?? ''}
-                  onChange={(e) => setTotal(d.currency, e.target.value)}
-                />
-              )}
-              {d.faces.length > 0 ? (
-                <button
-                  type="button"
-                  className="rounded-md border border-slate-200 px-2 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
-                  onClick={() => togglePieces(d)}
-                >
-                  {byPieces ? tx('Type the total') : tx('Count notes')}
-                </button>
-              ) : null}
-            </div>
+          <CurrencyCard
+            key={d.currency}
+            currency={d.currency}
+            testId={`currency-drawer-${d.currency}`}
+            action={d.faces.length > 0 ? (
+              <button type="button" className={COUNT_SWITCH} onClick={() => togglePieces(d)}>
+                <Calculator className="h-3 w-3" /> {byPieces ? tx('Type the total') : tx('Count notes')}
+              </button>
+            ) : null}
+          >
             {byPieces ? (
-              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+              <div className="mb-2 text-right font-mono text-xl font-bold text-slate-800" dir="ltr">
+                {ccyAmount(piecesTotal(value.pieces[d.currency], d.decimals), d.currency, d.decimals)}
+              </div>
+            ) : (
+              <Input
+                type="number" min={0} inputMode="decimal" placeholder="0" autoFocus={autoFocus && i === 0}
+                className="h-12 text-right font-mono text-xl font-bold"
+                aria-label={tx('{{ccy}} counted', { ccy: d.currency })}
+                value={value.totals[d.currency] ?? ''}
+                onChange={(e) => setTotal(d.currency, e.target.value)}
+              />
+            )}
+            {byPieces ? (
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {d.faces.map((face) => (
                   <label key={face} className="flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-1 text-xs">
                     <span className="flex-1 font-mono font-bold text-slate-700" dir="ltr">{face.toLocaleString()}</span>
@@ -95,11 +110,11 @@ export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange
               </div>
             ) : null}
             {!hideExpected && d.expected !== null ? (
-              <p className="text-xs text-slate-500" dir="ltr">
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                 {stage === 'opening' ? tx('The drawer holds') : tx('Should hold')}{' '}
-                <span className="font-mono font-bold text-slate-700">{ccyAmount(d.expected, d.currency, d.decimals)}</span>
+                <span className="font-mono font-bold text-slate-700" dir="ltr">{ccyAmount(d.expected, d.currency, d.decimals)}</span>
                 {counted !== null && difference !== null && Math.abs(difference) > 1e-9 ? (
-                  <span className={`ms-2 font-bold ${difference < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+                  <span className={`ms-auto font-bold ${difference < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
                     {difference < 0
                       ? tx('{{amount}} short', { amount: ccyAmount(Math.abs(difference), d.currency, d.decimals) })
                       : tx('{{amount}} over', { amount: ccyAmount(difference, d.currency, d.decimals) })}
@@ -107,7 +122,7 @@ export const CurrencyDrawerCounts: React.FC<Props> = ({ drawers, value, onChange
                 ) : null}
               </p>
             ) : null}
-          </div>
+          </CurrencyCard>
         );
       })}
     </div>
