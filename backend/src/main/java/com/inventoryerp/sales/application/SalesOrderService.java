@@ -856,35 +856,12 @@ public class SalesOrderService {
         }
     }
 
-    /** Company currency per 1 of the order's, or null for an order in the company's currency or without a rate. */
     private BigDecimal foreignRate(PriceScope scope) {
-        String ccy = scope.currencyCode();
-        BigDecimal rate = scope.exchangeRate();
-        return blank(ccy) || ccy.equalsIgnoreCase(orgCurrency()) || rate == null || rate.signum() <= 0
-                || rate.compareTo(BigDecimal.ONE) == 0 ? null : rate;
+        return engine.foreignRate(scope.currencyCode(), scope.exchangeRate());
     }
 
-    /**
-     * SF-14: the price engine's list and unit prices are in the company currency (the product's sales price, and a
-     * price rule of a pricelist without a currency); on a foreign-currency order they are converted at the order's rate,
-     * so a line priced in USD is compared with a list price in USD (not "discount 99.8 %"). A rule of a pricelist in the
-     * order's own currency is already in it.
-     */
     private QuotationPricingPort.Price inOrderCurrency(QuotationPricingPort.Price p, PriceScope scope) {
-        String ccy = scope.currencyCode();
-        BigDecimal rate = foreignRate(scope);
-        if (p == null || rate == null) {
-            return p;
-        }
-        if (p.ruleId() != null && db.count("SELECT count(*) FROM \"PricelistItem\" i JOIN \"Pricelist\" pl ON pl.id ="
-                + " i.\"pricelistId\" WHERE i.id = ? AND i.\"organizationId\" = ? AND upper(pl.\"currencyCode\") = upper(?)",
-                List.of(p.ruleId(), org(), ccy)) > 0) {
-            return p;
-        }
-        java.math.MathContext mc = new java.math.MathContext(20, java.math.RoundingMode.HALF_UP);
-        return new QuotationPricingPort.Price(p.listPrice().divide(rate, mc).setScale(6, java.math.RoundingMode.HALF_UP),
-                p.unitPrice().divide(rate, mc).setScale(6, java.math.RoundingMode.HALF_UP), p.discountPercent(), p.source(),
-                p.ruleId(), p.taxId(), p.taxInclusive(), p.description());
+        return engine.inDocumentCurrency(p, scope.currencyCode(), scope.exchangeRate());
     }
 
     /**
@@ -893,6 +870,11 @@ public class SalesOrderService {
      * always has rate 1.
      */
     void fillRate(Map<String, Object> h) {
+        fillRate(h, "order");
+    }
+
+    /** {@code document}: where the refusal asks for the rate, "order" or "quotation". */
+    void fillRate(Map<String, Object> h, String document) {
         String ccy = str(h.get("currencyCode"));
         if (blank(ccy)) {
             return;
@@ -912,7 +894,7 @@ public class SalesOrderService {
                     "sales"));
         } catch (ApiException e) {
             throw ApiException.badRequest("There is no exchange rate for " + ccy + " to " + base
-                    + ": enter the rate on the order");
+                    + ": enter the rate on the " + document);
         }
     }
 

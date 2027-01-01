@@ -951,6 +951,37 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
         return out;
     }
 
+    /** Company currency per 1 of the document's, or null for one in the company's currency or without a rate. */
+    BigDecimal foreignRate(String currency, BigDecimal rate) {
+        return blank(currency) || rate == null || rate.signum() <= 0 || rate.compareTo(BigDecimal.ONE) == 0
+                || currency.equalsIgnoreCase(orgCurrency()) ? null : rate;
+    }
+
+    /**
+     * SF-14: list and unit prices are in the company currency (the product's sales price, and a price rule of a pricelist
+     * without a currency); on an order or quotation in another currency they are converted at its rate, so a line priced
+     * in USD is compared with a list price in USD (not "discount 99.8 %"). A rule of a pricelist in the document's own
+     * currency is already in it.
+     */
+    QuotationPricingPort.Price inDocumentCurrency(QuotationPricingPort.Price p, String currency, BigDecimal exchangeRate) {
+        BigDecimal rate = foreignRate(currency, exchangeRate);
+        if (p == null || rate == null) {
+            return p;
+        }
+        if (p.ruleId() != null && db.count("SELECT count(*) FROM \"PricelistItem\" i JOIN \"Pricelist\" pl ON pl.id ="
+                + " i.\"pricelistId\" WHERE i.id = ? AND i.\"organizationId\" = ? AND upper(pl.\"currencyCode\") = upper(?)",
+                List.of(p.ruleId(), org(), currency)) > 0) {
+            return p;
+        }
+        return new QuotationPricingPort.Price(inDocument(p.listPrice(), rate), inDocument(p.unitPrice(), rate),
+                p.discountPercent(), p.source(), p.ruleId(), p.taxId(), p.taxInclusive(), p.description());
+    }
+
+    private String orgCurrency() {
+        Map<String, Object> o = db.row("SELECT \"currencyCode\" FROM \"Organization\" WHERE id = ?", org());
+        return o == null || o.get("currencyCode") == null ? "USD" : str(o.get("currencyCode"));
+    }
+
     /** A company-currency amount in the currency of a document at {@code rate} (null: the same currency). */
     static BigDecimal inDocument(BigDecimal amount, BigDecimal rate) {
         return rate == null ? amount : amount.divide(rate, 6, RoundingMode.HALF_UP);

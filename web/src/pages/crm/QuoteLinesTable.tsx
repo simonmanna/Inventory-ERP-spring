@@ -16,6 +16,7 @@ import type { ProductOption, QuoteLine as ApiQuoteLine } from '@/features/crm/su
 
 /** A quotation line with its typed size (ADR-S066: sold by length / area / volume). */
 export type QuoteLine = ApiQuoteLine & { size?: LineSize };
+import { useAuthStore } from '@/stores/auth.store';
 import { money } from '@/lib/format';
 import { resolveAssetUrl } from '@/lib/api';
 import { tx } from '@/lib/i18n/tx';
@@ -350,7 +351,7 @@ export function QuoteLinesTable(p: Props) {
         </tbody>
       </table>
       {editable && (
-        <CatalogDialog open={catalog} onOpenChange={setCatalog} products={p.products} lines={lines} currency={currency} onAdd={p.onCatalogAdd} />
+        <CatalogDialog open={catalog} onOpenChange={setCatalog} products={p.products} lines={lines} onAdd={p.onCatalogAdd} />
       )}
     </div>
   );
@@ -361,10 +362,12 @@ function LinkButton({ onClick, children, tour }: { onClick: () => void; children
 }
 
 /** Product catalog: search the catalog and set quantities straight onto the quotation. */
-function CatalogDialog({ open, onOpenChange, products, lines, currency, onAdd }: {
-  open: boolean; onOpenChange: (v: boolean) => void; products: ProductOption[]; lines: QuoteLine[]; currency?: string;
+function CatalogDialog({ open, onOpenChange, products, lines, onAdd }: {
+  open: boolean; onOpenChange: (v: boolean) => void; products: ProductOption[]; lines: QuoteLine[];
   onAdd: (productId: string, delta: number) => void;
 }) {
+  // product prices are in the company's currency, whatever the quotation's
+  const orgCurrency = useAuthStore((st) => st.organization?.currencyCode ?? undefined);
   const [q, setQ] = useState('');
   const inQuote = useMemo(() => {
     const out = new Map<string, number>();
@@ -391,7 +394,7 @@ function CatalogDialog({ open, onOpenChange, products, lines, currency, onAdd }:
                 <div>
                   <p className="font-medium leading-tight">{x.name}</p>
                   {x.code && <p className="text-xs text-muted-foreground">{x.code}</p>}
-                  <p className="mt-1 text-sm tabular-nums">{money(Number(x.salesPrice ?? 0), currency)}</p>
+                  <p className="mt-1 text-sm tabular-nums">{money(Number(x.salesPrice ?? 0), orgCurrency)}</p>
                 </div>
                 <div className="mt-3 flex items-center justify-end gap-2">
                   {qty > 0

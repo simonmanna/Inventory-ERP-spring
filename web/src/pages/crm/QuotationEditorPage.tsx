@@ -40,6 +40,8 @@ import { useAsk } from '@/components/ask-dialog';
 import { QuoteAcceptDialog, QuoteEmailDialog, QuoteRevisionsDialog, SaveTemplateDialog } from './quote-dialogs';
 
 const blankLine = (taxInclusive?: boolean): QuoteLine => ({ productId: null, description: '', quantity: 1, unitPrice: 0, discountPercent: 0, taxId: null, size: EMPTY_SIZE, ...(taxInclusive !== undefined ? { taxInclusive } : {}) });
+/** A rate of 1 on another currency means none was entered yet: the server takes the rate table's. */
+const rateStated = (rate: number) => rate > 0 && rate !== 1;
 const layoutLine = (displayType: 'line_section' | 'line_note'): QuoteLine => ({ displayType, productId: null, description: '', quantity: 1, unitPrice: 0, discountPercent: 0, taxId: null });
 
 /** Create / edit / process a quotation (ADR-S010). Editable while draft or rejected. */
@@ -77,6 +79,9 @@ export function QuotationEditorPage() {
   const [measure, setMeasure] = useState({ name: '', printSizes: true });
   const { ask, dialog: askDialog } = useAsk();
   const orgCurrency = useAuthStore((s) => s.organization?.currencyCode ?? 'IDR');
+  const currency = currencyCode || q?.currencyCode || deal?.currencyCode;
+  const fxNow = useRef({ currency: '', rate: 1 });
+  fxNow.current = { currency: currency ?? orgCurrency, rate: exchangeRate };
   const base = useLocation().pathname.startsWith('/sales') ? '/sales/quotations' : '/crm/quotations';
   const [internalNotes, setInternalNotes] = useState('');
   const [header, setHeader] = useState({ branchId: '', paymentTermId: '', deliveryAddress: '', commitmentDate: '' });
@@ -135,10 +140,12 @@ export function QuotationEditorPage() {
       setInternalNotes(q.internalNotes ?? ''); setHeader({ branchId: q.branchId ?? '', paymentTermId: q.paymentTermId ?? '', deliveryAddress: q.deliveryAddress ?? '', commitmentDate: q.commitmentDate?.slice(0, 10) ?? '' });
       setLines(q.lines?.length ? q.lines.map((l) => ({ ...l, displayType: l.displayType ?? null, size: sizeOf(l as Parameters<typeof sizeOf>[0]) })) : []); setDirty(false); setTaxMode(null);
       setContactId(q.contactId ?? ''); setSiteId(q.siteId ?? ''); setAgreementId(q.agreementId ?? ''); setCurrencyCode(q.currencyCode ?? '');
-      setExchangeRate(Number(q.exchangeRate ?? 1) || 1);
+      const rate = Number(q.exchangeRate ?? 1) || 1;
+      setExchangeRate(q.currencyCode && q.currencyCode !== orgCurrency && !rateStated(rate) ? 0 : rate);
       setOrderDisc(Number(q.orderDiscountAmount ?? 0) > 0 ? { kind: 'amount', value: Number(q.orderDiscountAmount) } : { kind: 'percent', value: Number(q.orderDiscountPercent ?? 0) });
     }
-  }, [q]);
+  }, [q, orgCurrency]);
+  useEffect(() => { if (isNew && deal?.currencyCode && deal.currencyCode !== orgCurrency) setExchangeRate(0); }, [isNew, deal, orgCurrency]);
   useEffect(() => {
     if (isNew && deal?.partner) { setPartnerId(deal.partner.id); setPartnerName(deal.partner.name); }
     else if (isNew && params.get('partnerId')) { setPartnerId(params.get('partnerId')!); setPartnerName(params.get('partnerName')); }
@@ -218,10 +225,12 @@ export function QuotationEditorPage() {
   };
   const qc = useQueryClient();
   const productById = (pid: string | null) => (pid ? products.data?.find((x) => x.id === pid) : undefined);
+  /** A product's own price, in the quotation's currency, until the server answers with the customer's (0 without a rate). */
+  const ownPrice = (price: number) => (!currency || currency === orgCurrency ? price : rateStated(exchangeRate) ? Number((price / exchangeRate).toFixed(6)) : 0);
   const setProduct = (i: number, pid: string | null) => {
     const prod = productById(pid);
     const next = lines.map((x, j) => (j === i ? { ...x, productId: pid, variantId: null, size: EMPTY_SIZE, uomId: defaultUnitId(prod, 'sales') ?? null, priceSource: undefined,
-      description: canWrite ? '' : prod?.name ?? '', unitPrice: prod ? Number(prod.salesPrice ?? 0) : x.unitPrice, taxId: prod?.taxId ?? x.taxId,
+      description: canWrite ? '' : prod?.name ?? '', unitPrice: prod ? ownPrice(Number(prod.salesPrice ?? 0)) : x.unitPrice, taxId: prod?.taxId ?? x.taxId,
       ...(taxMode ? { taxInclusive: taxMode === 'incl' } : {}) } : x));
     setLines(next); setDirty(true); void priceLines(i, next);
   };
@@ -230,7 +239,7 @@ export function QuotationEditorPage() {
     const variant = cachedVariantOption(qc, lines[i].productId, lines[i].variantId);
     const price = priceForUnit(withVariantPrices(productById(lines[i].productId), variant), uomId, 'sales');
     // The server reprices the line in its new unit on save.
-    setLines((ls) => ls.map((l, j) => (j === i ? { ...l, uomId, priceSource: undefined, ...(price !== null ? { unitPrice: Number(price.toFixed(6)) } : {}) } : l)));
+    setLines((ls) => ls.map((l, j) => (j === i ? { ...l, uomId, priceSource: undefined, ...(price !== null ? { unitPrice: ownPrice(Number(price.toFixed(6))) } : {}) } : l)));
     setDirty(true);
   };
   const addRow = (kind: 'line' | 'section' | 'note' | 'charge') => {
@@ -255,7 +264,7 @@ export function QuotationEditorPage() {
     if (delta <= 0) return;
     const prod = productById(pid);
     const row: QuoteLine = { ...blankLine(taxMode ? taxMode === 'incl' : undefined), productId: pid, uomId: defaultUnitId(prod, 'sales') ?? null,
-      description: canWrite ? '' : prod?.name ?? '', unitPrice: Number(prod?.salesPrice ?? 0), taxId: prod?.taxId ?? null };
+      description: canWrite ? '' : prod?.name ?? '', unitPrice: ownPrice(Number(prod?.salesPrice ?? 0)), taxId: prod?.taxId ?? null };
     // Replace a trailing empty line instead of leaving it behind.
     const base = lines.length && !isLayout(lines[lines.length - 1]) && !lines[lines.length - 1].productId && !lines[lines.length - 1].description ? lines.slice(0, -1) : lines;
     const next = [...base, row];
@@ -266,16 +275,23 @@ export function QuotationEditorPage() {
    * Audit fix 5: price lines as saving will (customer, date, branch, site, currency and agreement of the header).
    * `ctx` carries a header value just picked (state updates later); `skipManual` leaves typed prices alone.
    */
-  const priceLines = async (idx?: number, current: QuoteLine[] = lines, ctx: Partial<{ partnerId: string; agreementId: string; currencyCode: string; branchId: string; siteId: string; issueDate: string }> = {}, skipManual = false) => {
+  const priceLines = async (idx?: number, current: QuoteLine[] = lines, ctx: Partial<{ partnerId: string; agreementId: string; currencyCode: string; exchangeRate: number; branchId: string; siteId: string; issueDate: string }> = {}, skipManual = false) => {
     if (!canWrite) return;
     const targets = current.map((l, i) => ({ l, i })).filter(({ l, i }) => !isLayout(l) && l.productId && (idx === undefined || i === idx) && !(skipManual && l.priceSource === 'manual'));
     if (!targets.length) return;
-    const c = { partnerId, agreementId, currencyCode, branchId: header.branchId, siteId, issueDate, ...ctx };
+    const c = { partnerId, agreementId, currencyCode: currency ?? orgCurrency, exchangeRate, branchId: header.branchId, siteId, issueDate, ...ctx };
     try {
       const res = await crmApi.resolveQuotePrices({ partnerId: c.partnerId || undefined, issueDate: c.issueDate || undefined, branchId: c.branchId || undefined,
-        siteId: c.siteId || undefined, currencyCode: c.currencyCode || undefined, agreementId: c.agreementId || undefined, lines: targets.map(({ l }) => ({
+        siteId: c.siteId || undefined, currencyCode: c.currencyCode || undefined, exchangeRate: c.exchangeRate > 0 ? c.exchangeRate : undefined, agreementId: c.agreementId || undefined, lines: targets.map(({ l }) => ({
         productId: l.productId!, quantity: Number(l.quantity || 1), variantId: l.variantId || undefined, uomId: l.uomId || undefined,
       })) });
+      // An answer for another currency, or at another rate than the one now on the page, is stale.
+      const now = fxNow.current;
+      if (c.currencyCode !== now.currency) return;
+      if (c.currencyCode !== orgCurrency) {
+        if (rateStated(now.rate) && now.rate !== Number(res.exchangeRate)) return;
+        setExchangeRate(Number(res.exchangeRate));
+      }
       setLines((ls) => ls.map((l, i) => {
         const k = targets.findIndex((t) => t.i === i);
         if (k < 0) return l;
@@ -301,7 +317,7 @@ export function QuotationEditorPage() {
       branchId: header.branchId || null, paymentTermId: header.paymentTermId || null, deliveryAddress: header.deliveryAddress || null,
       commitmentDate: header.commitmentDate || null,
       contactId: contactId || null, siteId: siteId || null, ...(agreementId ? { agreementId } : isNew ? {} : { agreementId: null }),
-      ...(currencyCode ? { currencyCode } : {}), exchangeRate: exchangeRate > 0 ? exchangeRate : 1,
+      ...(currencyCode ? { currencyCode } : {}), ...(exchangeRate > 0 ? { exchangeRate } : {}),
       orderDiscountPercent: orderDisc.kind === 'percent' && orderDisc.value > 0 ? orderDisc.value : null,
       orderDiscountAmount: orderDisc.kind === 'amount' && orderDisc.value > 0 ? orderDisc.value : null,
       // Audit fix 13: each line goes back with its id, so line ids stay stable across saves.
@@ -373,7 +389,6 @@ export function QuotationEditorPage() {
   if (!isNew && isLoading) return <Skeleton className="h-96 w-full" />;
   if (!isNew && !q) return <p className="text-sm text-muted-foreground">{tx('Quotation not found.')}</p>;
   const status = q?.status ?? 'draft';
-  const currency = currencyCode || q?.currencyCode || deal?.currencyCode;
   // Audit fix 9: an offer past its date (the server expires it on the next list read or nightly) is shown as expired.
   const daysLeft = q?.validityDaysLeft ?? null;
   const overdue = !!q && ['approved', 'sent'].includes(status) && daysLeft !== null && daysLeft < 0;
@@ -603,13 +618,13 @@ export function QuotationEditorPage() {
                 <InlineField label={tx('Branch')}><HeaderSelect value={header.branchId} options={opts.branches} disabled={!editable} none={tx('From my scope')} onChange={(branchId) => { setHeader((h) => ({ ...h, branchId })); setDirty(true); }} /></InlineField>
                 <InlineField label={tx('Currency')}>
                   {editable && opts.currencies.length > 0
-                    ? <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={currencyCode || currency || orgCurrency} onChange={(e) => { setCurrencyCode(e.target.value); if (e.target.value === orgCurrency) setExchangeRate(1); setDirty(true); void priceLines(undefined, lines, { currencyCode: e.target.value }, true); }}>
+                    ? <select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={currencyCode || currency || orgCurrency} onChange={(e) => { const rate = e.target.value === orgCurrency ? 1 : 0; setCurrencyCode(e.target.value); setExchangeRate(rate); setDirty(true); void priceLines(undefined, lines, { currencyCode: e.target.value, exchangeRate: rate }, true); }}>
                         {opts.currencies.map((c) => <option key={c.id} value={c.code ?? c.id}>{c.code ?? c.name}</option>)}
                       </select>
                     : <span className="text-sm">{currency ?? orgCurrency}</span>}
                 </InlineField>
                 {(currency ?? orgCurrency) !== orgCurrency && (
-                  <InlineField label={tx('Exchange rate')}><Input type="number" min={0} step="any" disabled={!editable} value={exchangeRate} title={`1 ${currency} = ? ${orgCurrency}`} onChange={(e) => { setExchangeRate(Number(e.target.value)); setDirty(true); }} /></InlineField>
+                  <InlineField label={tx('Exchange rate')}><Input type="number" min={0} step="any" disabled={!editable} placeholder={tx('Rate table')} value={exchangeRate > 0 ? exchangeRate : ''} title={`1 ${currency} = ? ${orgCurrency}`} onChange={(e) => { setExchangeRate(Number(e.target.value)); setDirty(true); }} onBlur={() => void priceLines(undefined, lines, {}, true)} /></InlineField>
                 )}
                 {opportunityId && <InlineField label={tx('Opportunity')}><Link to={`/crm/opportunities/${opportunityId}`} className="text-primary hover:underline">{q?.dealName ?? deal?.name ?? tx('Open')}</Link></InlineField>}
                 {q && (
@@ -626,10 +641,10 @@ export function QuotationEditorPage() {
                 {q?.credit ? (
                   <div className="text-sm">
                     {q.credit.creditHold && <p className="mb-2 flex items-center gap-1.5 text-destructive"><AlertTriangle className="h-4 w-4" />{tx('On credit hold')}</p>}
-                    <Row label={tx('Credit limit')} value={Number(q.credit.creditLimit) > 0 ? money(q.credit.creditLimit, currency) : tx('None')} />
-                    <Row label={tx('Open receivables')} value={money(q.credit.openReceivables, currency)} />
-                    <Row label={tx('Overdue')} value={<span className={Number(q.credit.overdueReceivables) > 0 ? 'text-destructive' : ''}>{money(q.credit.overdueReceivables, currency)}</span>} />
-                    {q.credit.headroom != null && <Row label={tx('Headroom')} value={money(q.credit.headroom, currency)} />}
+                    <Row label={tx('Credit limit')} value={Number(q.credit.creditLimit) > 0 ? money(q.credit.creditLimit, orgCurrency) : tx('None')} />
+                    <Row label={tx('Open receivables')} value={money(q.credit.openReceivables, orgCurrency)} />
+                    <Row label={tx('Overdue')} value={<span className={Number(q.credit.overdueReceivables) > 0 ? 'text-destructive' : ''}>{money(q.credit.overdueReceivables, orgCurrency)}</span>} />
+                    {q.credit.headroom != null && <Row label={tx('Headroom')} value={money(q.credit.headroom, orgCurrency)} />}
                     <OldDebtsNote amount={q.credit.oldDebts} className="mt-1" />
                     <Link to={`/crm/customers/${q.partnerId}`} className="mt-2 inline-block text-xs text-primary hover:underline">{tx('Customer 360')} →</Link>
                   </div>
@@ -674,8 +689,8 @@ export function QuotationEditorPage() {
               <span><strong>{tx('Sales order')}</strong><span className="block text-xs text-muted-foreground">{tx('Creates a B2B sales order with the agreed prices: delivery, invoicing and changes are tracked on it.')}</span></span></label>
             <label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'direct_sale'} onChange={() => setTarget('direct_sale')} />
               <span><strong>{tx('Direct sale')}</strong><span className="block text-xs text-muted-foreground">{tx('Sells the quoted items now: you enter the payment and delivery details and confirm.')}</span></span></label>
-            <label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'order'} onChange={() => setTarget('order')} />
-              <span><strong>{tx('Counter order')}</strong><span className="block text-xs text-muted-foreground">{tx('Creates an order; stock is checked and the order is invoiced from Orders.')}</span></span></label>
+            {(currency ?? orgCurrency) === orgCurrency && (<label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'order'} onChange={() => setTarget('order')} />
+              <span><strong>{tx('Counter order')}</strong><span className="block text-xs text-muted-foreground">{tx('Creates an order; stock is checked and the order is invoiced from Orders.')}</span></span></label>)}
             <label className="flex items-start gap-2 rounded-lg border p-3"><input type="radio" className="mt-1" checked={target === 'proforma'} onChange={() => setTarget('proforma')} />
               <span><strong>{tx('Proforma invoice')}</strong><span className="block text-xs text-muted-foreground">{tx('Creates a draft proforma invoice for advance payment.')}</span></span></label>
             {shortages && (

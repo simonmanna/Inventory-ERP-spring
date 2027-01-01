@@ -1337,7 +1337,11 @@ Third round (same programme, V793–V797, owner request "fix all of the above an
   converts rows that held the Currency id; reports join on either). A foreign order takes its rate from the rate table
   (sales policy) when none is entered, and is refused without one ("There is no exchange rate for X to Y: enter the rate
   on the order"); an order in the company currency is always at rate 1; list prices are converted into the order currency. Credit exposure and collection aging are in the
-  company currency. The invoice page shows and receives in the invoice currency. Journal lines posted before V797
+  company currency. Quotations follow the same rule: priced at the quotation's rate (the stated one, else the rate table's; a stored 1 means
+  "not stated"), refused without one ("… enter the rate on the quotation"), and their discount, approval amount, credit
+  limit, price limits and margin floors are judged in one currency. `POST /sales/quotations/resolve-prices` takes and
+  answers `exchangeRate`. A foreign quotation converts into a sales order, a direct sale or a proforma, not into a counter
+  order, which has no currency (400). The invoice page shows and receives in the invoice currency. Journal lines posted before V797
   keep the Currency id as their label (posted lines are immutable; amounts and rates are right); FX revaluation reads
   that label as its code, so those lines are revalued instead of refusing the run.
 
