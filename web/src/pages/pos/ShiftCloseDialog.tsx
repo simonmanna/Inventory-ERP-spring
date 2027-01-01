@@ -24,7 +24,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { counterShop, resolveCapabilities } from '@/features/pos/capabilities';
 import {
   PowerOff, AlertTriangle, Check, ShieldCheck, Calculator, RefreshCw,
-  CircleCheck, Info, ArrowLeft, ArrowRight, Loader2, Trash2, Printer, CloudUpload,
+  CircleCheck, Info, ArrowLeft, ArrowRight, ChevronDown, Loader2, Trash2, Printer, CloudUpload,
 } from 'lucide-react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -57,7 +57,7 @@ import { currencyDecimals, dateAs } from '@/lib/format';
 import { localDay, localDayOf } from '@/lib/dates';
 
 import { orgCur, cashDenominations, denominationTotal } from '@/features/pos/currency';
-import { CurrencyDrawerCounts } from './CurrencyDrawerCounts';
+import { COUNT_SWITCH, CurrencyCard, CurrencyDrawerCounts } from './CurrencyDrawerCounts';
 import {
   cashDifferences, closingCounts, countedOf, differenceKind, drawerDifference, drawersOfShift, EMPTY_DRAWER_COUNTS,
   type DrawerCountState,
@@ -66,7 +66,7 @@ import { ccyAmount, faces } from '@/features/pos/till-currency';
 import { useTillCurrencies } from '@/features/pos/till-currency-api';
 import { perCurrency } from '@/features/pos/till-cash-book';
 import { PerCurrency } from './cash/TillCashBook';
-const fmt = (n: number | string | null | undefined) => `${orgCur()} ${Number(n || 0).toLocaleString()}`;
+const fmt = (n: number | string | null | undefined) => ccyAmount(Number(n || 0), orgCur(), currencyDecimals(orgCur()));
 const plain = (n: number | string | null | undefined) => Number(n || 0).toLocaleString();
 
 
@@ -810,72 +810,84 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && (step === 'done' ? finish() : onClose())}>
-      <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1000px,96vw)]">
-        <DialogHeader className="border-b border-slate-100 px-6 pb-4 pt-6">
-          <DialogTitle className="flex items-center gap-2">
-            <PowerOff className="h-4 w-4 text-rose-600" />
-            {step === 'done' ? tx('Shift closed') : tx('Close shift')}
-          </DialogTitle>
-          <DialogDescription>
-            {step === 'check' && tx('First, a quick look for anything still open on this shift.')}
-            {step === 'count' && tx('Count the cash in the drawer and enter what you find.')}
-            {step === 'confirm' && tx('Last look before the drawer is sealed for the day.')}
-            {step === 'done' && tx('The drawer is sealed and the Z-report is stored.')}
-          </DialogDescription>
+      <DialogContent className={`flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 ${accountRows.length > 0 ? 'sm:max-w-[min(1000px,96vw)]' : 'sm:max-w-[min(780px,96vw)]'}`}>
+        <DialogHeader className="border-b border-slate-100 px-6 pb-4 pt-5">
+          <div className="flex items-center gap-3">
+            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${step === 'done' ? 'bg-emerald-50' : 'bg-rose-50'}`}>
+              {step === 'done' ? <Check className="h-5 w-5 text-emerald-600" /> : <PowerOff className="h-5 w-5 text-rose-600" />}
+            </span>
+            <div className="min-w-0 space-y-1 text-start">
+              <DialogTitle>
+                {step === 'done' ? tx('Shift closed') : tx('Close shift')}
+                {session.cashRegister?.name ? <span className="font-normal text-slate-500"> · {session.cashRegister.name}</span> : null}
+              </DialogTitle>
+              <DialogDescription>
+                {step === 'check' && tx('First, a quick look for anything still open on this shift.')}
+                {step === 'count' && tx('Count the cash in the drawer and enter what you find.')}
+                {step === 'confirm' && tx('Last look before the drawer is sealed for the day.')}
+                {step === 'done' && tx('The drawer is sealed and the Z-report is stored.')}
+              </DialogDescription>
+            </div>
+          </div>
 
           {/* Step rail */}
           {step !== 'done' ? (
-            <div className="mt-3 flex items-center gap-2">
+            <ol className="!mt-4 grid grid-cols-3 gap-2">
               {STEPS.map((s, i) => (
-                <React.Fragment key={s.key}>
+                <li
+                  key={s.key}
+                  aria-current={i === stepIndex ? 'step' : undefined}
+                  className={
+                    'flex items-center gap-2 border-t-4 pt-2 text-sm font-semibold ' +
+                    (i < stepIndex ? 'border-emerald-500 text-emerald-700'
+                      : i === stepIndex ? 'border-slate-900 text-slate-900' : 'border-slate-200 text-slate-400')
+                  }
+                >
                   <span
                     className={
-                      'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ' +
-                      (i < stepIndex
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : i === stepIndex
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-100 text-slate-400')
+                      'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ' +
+                      (i < stepIndex ? 'bg-emerald-500' : i === stepIndex ? 'bg-slate-900' : 'bg-slate-300')
                     }
                   >
-                    {i < stepIndex ? <Check className="h-3 w-3" /> : <span>{i + 1}</span>}
-                    {s.label}
+                    {i < stepIndex ? <Check className="h-3 w-3" /> : i + 1}
                   </span>
-                  {i < STEPS.length - 1 ? <span className="h-px flex-1 bg-slate-200" /> : null}
-                </React.Fragment>
+                  {s.label}
+                </li>
               ))}
-            </div>
+            </ol>
           ) : null}
         </DialogHeader>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
           {/* Shift facts — always visible so the cashier knows what they are sealing */}
           {step !== 'done' ? (
-            <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
+            <div className="grid grid-cols-1 gap-y-2 rounded-lg bg-slate-100 px-4 py-3 sm:grid-cols-3 sm:divide-x sm:divide-slate-200 rtl:sm:divide-x-reverse [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 sm:[&>div]:block sm:[&>div:not(:first-child)]:ps-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                <p className="text-xs text-slate-500">
                   {currencyDrawers.length > 0 ? tx('Opening balance') : tx('Opening float')}
                 </p>
                 {/* ADR-S106: each drawer opened with its own money; a till with one drawer shows its float as always. */}
                 <div className="font-mono text-sm font-bold text-slate-900">
-                  {currencyDrawers.length > 0 ? <PerCurrency figures={openingBalances} /> : fmt(session.openingFloat)}
+                  {currencyDrawers.length > 0 ? <PerCurrency figures={openingBalances} className="w-fit" /> : fmt(session.openingFloat)}
                 </div>
               </div>
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Sales this shift')}</p>
+                <p className="text-xs text-slate-500">{tx('Sales this shift')}</p>
                 {/* On a cash-only shift the takings plus the float are the expected cash: hidden on a blind close,
                     unless POS Settings show them. */}
-                <p className="font-mono text-sm font-bold text-slate-900">
+                <div className="text-end sm:text-start">
+                <p className={`text-sm font-bold text-slate-900 ${shiftSales == null ? '' : 'font-mono'}`}>
                   {!recon ? '—' : shiftSales == null ? tx('Hidden until the count') : fmt(shiftSales)}
                 </p>
                 {recon ? (
-                  <p className="text-[10px] text-slate-500">
+                  <p className="text-xs text-slate-500">
                     {plain(recon.report?.totals?.saleCount)} {tx('sale')}{Number(recon.report?.totals?.saleCount) === 1 ? '' : 's'} {tx('· all payment methods')}
                   </p>
                 ) : null}
+                </div>
               </div>
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('Open since')}</p>
+                <p className="text-xs text-slate-500">{tx('Open since')}</p>
                 <p className="text-sm font-bold text-slate-900">
                   {!session.openedAt ? '—' : localDayOf(session.openedAt) === localDay()
                     ? dateAs(session.openedAt, { timeStyle: 'medium' })
@@ -905,26 +917,24 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 />
               ) : null}
               {recon && showClosingAmounts ? (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                    {tx('Closing amounts')}
-                  </p>
-                  <div className="mt-1.5 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-slate-700">{tx('Cash (drawer)')}</span>
-                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
-                        {fmt(recon.report?.totals?.expectedCash)}
-                      </span>
-                    </div>
-                    {accountRows.map((row) => (
-                      <div key={row.accountId} className="flex items-center justify-between">
-                        <span className="truncate text-sm text-slate-700">{row.label}</span>
-                        <span className="font-mono text-sm font-bold tabular-nums text-slate-900">
-                          {fmt(row.expected)}
-                        </span>
+                <div className="rounded-lg border border-slate-200 bg-white" data-testid="closing-amounts">
+                  <p className="border-b border-slate-100 px-4 py-2.5 text-sm font-bold text-slate-800">{tx('Closing amounts')}</p>
+                  <dl className="divide-y divide-slate-100 px-4">
+                    {[
+                      { key: 'cash', label: currencyDrawers.length > 0 ? `${tx('Cash (drawer)')} · ${orgCur()}` : tx('Cash (drawer)'), amount: fmt(recon.report?.totals?.expectedCash) },
+                      // Each drawer of another currency is counted in the next step, so what it should hold is said here too.
+                      ...currencyDrawers.map((d) => ({
+                        key: d.currency, label: `${tx('Cash (drawer)')} · ${d.currency}`,
+                        amount: d.expected === null ? '—' : ccyAmount(d.expected, d.currency, d.decimals),
+                      })),
+                      ...accountRows.map((row) => ({ key: row.accountId, label: row.label, amount: fmt(row.expected) })),
+                    ].map((line) => (
+                      <div key={line.key} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <dt className="min-w-0 truncate text-slate-600">{line.label}</dt>
+                        <dd className="whitespace-nowrap font-mono font-bold tabular-nums text-slate-900" dir="ltr">{line.amount}</dd>
                       </div>
                     ))}
-                  </div>
+                  </dl>
                 </div>
               ) : null}
 
@@ -1034,77 +1044,79 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 </Notice>
               )}
 
-              <div className="flex items-center justify-between">
-                <Label className="text-sm font-bold">{tx('Cash in the drawer (')}{orgCur()})</Label>
-                <button
-                  type="button"
-                  className="flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900"
-                  onClick={() => setByDenom((v) => !v)}
-                >
-                  <Calculator className="h-3 w-3" /> {byDenom ? tx('Type one total instead') : tx('Count note by note')}
-                </button>
-              </div>
-
-              {byDenom ? (
-                <div className="space-y-1.5">
-                  {DENOMS.map((face) => {
-                    const count = parseInt(denom[face] || '0', 10) || 0;
-                    return (
-                      <div key={face} className="flex items-center gap-2">
-                        <span className="w-16 shrink-0 text-right font-mono text-xs font-bold text-slate-500">
-                          {face.toLocaleString()}
-                        </span>
-                        <span className="text-slate-300">×</span>
-                        <Input
-                          type="number"
-                          min={0}
-                          inputMode="numeric"
-                          value={denom[face] ?? ''}
-                          onChange={(e) => setDenom((d) => ({ ...d, [face]: e.target.value }))}
-                          placeholder="0"
-                          className="h-9 w-24 text-right font-mono"
-                        />
-                        <span className="flex-1 text-right font-mono text-sm tabular-nums text-slate-500">
-                          {count > 0 ? plain(face * count) : <span className="text-slate-300">—</span>}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  <div className="flex items-center justify-between rounded-lg bg-slate-900 px-3 py-2.5 text-white">
-                    <span className="text-sm font-semibold">
-                      {tx('Counted total')}
-                      <span className="ml-2 text-xs font-normal opacity-70">
-                        {denomPieces} {tx('note')}{denomPieces === 1 ? '' : 's'}{tx('/coin')}{denomPieces === 1 ? '' : 's'}
-                      </span>
-                    </span>
-                    <span className="font-mono text-lg font-extrabold tabular-nums">{fmt(denomTotal)}</span>
-                  </div>
-                  {denomPieces > 0 ? (
-                    <button
-                      type="button"
-                      className="flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-rose-600"
-                      onClick={() => setDenom({})}
-                    >
-                      <Trash2 className="h-3 w-3" /> {tx('Start the count over')}
-                    </button>
-                  ) : null}
-                </div>
-              ) : (
+              <div className="space-y-2">
                 <div>
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    value={counted}
-                    onChange={(e) => setCounted(e.target.value)}
-                    placeholder="0"
-                    className="h-14 text-right font-mono text-2xl font-bold"
-                    autoFocus
-                  />
-                  <p className="mt-1 text-xs text-slate-500">
+                  <Label htmlFor="closing-counted" className="block text-sm font-bold leading-5 text-slate-800">{tx('Cash in the drawer (')}{orgCur()})</Label>
+                  <p className="text-xs text-slate-500">
                     {tx('Everything in the drawer, including the opening float.')}
                   </p>
                 </div>
-              )}
+                <CurrencyCard
+                  currency={orgCur()}
+                  action={(
+                    <button type="button" className={COUNT_SWITCH} onClick={() => setByDenom((v) => !v)}>
+                      <Calculator className="h-3 w-3" /> {byDenom ? tx('Type one total instead') : tx('Count note by note')}
+                    </button>
+                  )}
+                >
+                  {byDenom ? (
+                    <div className="mx-auto max-w-md space-y-1.5">
+                      {DENOMS.map((face) => {
+                        const count = parseInt(denom[face] || '0', 10) || 0;
+                        return (
+                          <div key={face} className="flex items-center gap-2">
+                            <span className="w-16 shrink-0 text-right font-mono text-xs font-bold text-slate-500">
+                              {face.toLocaleString()}
+                            </span>
+                            <span className="text-slate-300">×</span>
+                            <Input
+                              type="number"
+                              min={0}
+                              inputMode="numeric"
+                              value={denom[face] ?? ''}
+                              onChange={(e) => setDenom((d) => ({ ...d, [face]: e.target.value }))}
+                              placeholder="0"
+                              className="h-9 w-24 text-right font-mono"
+                            />
+                            <span className="flex-1 text-right font-mono text-sm tabular-nums text-slate-500">
+                              {count > 0 ? plain(face * count) : <span className="text-slate-300">—</span>}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      <div className="flex items-center justify-between rounded-lg bg-slate-900 px-3 py-2.5 text-white">
+                        <span className="text-sm font-semibold">
+                          {tx('Counted total')}
+                          <span className="ml-2 text-xs font-normal opacity-70">
+                            {denomPieces} {tx('note')}{denomPieces === 1 ? '' : 's'}{tx('/coin')}{denomPieces === 1 ? '' : 's'}
+                          </span>
+                        </span>
+                        <span className="font-mono text-lg font-extrabold tabular-nums">{fmt(denomTotal)}</span>
+                      </div>
+                      {denomPieces > 0 ? (
+                        <button
+                          type="button"
+                          className="flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-rose-600"
+                          onClick={() => setDenom({})}
+                        >
+                          <Trash2 className="h-3 w-3" /> {tx('Start the count over')}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <Input
+                      id="closing-counted"
+                      type="number"
+                      inputMode="decimal"
+                      value={counted}
+                      onChange={(e) => setCounted(e.target.value)}
+                      placeholder="0"
+                      className="h-12 text-right font-mono text-xl font-bold"
+                      autoFocus
+                    />
+                  )}
+                </CurrencyCard>
+              </div>
               <CurrencyDrawerCounts drawers={currencyDrawers} value={ccyCounts} onChange={setCcyCounts} stage="closing"
                 hideExpected={!showClosingAmounts} />
             </>
@@ -1113,103 +1125,119 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
           {/* -------------------------------------------------------- confirm */}
           {step === 'confirm' ? (
             <>
-              <div className="flex items-center justify-between rounded-lg border-2 border-slate-900 px-4 py-3">
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{tx('You counted')}</p>
-                  <p className="text-xs text-slate-500">
-                    {byDenom ? `${denomPieces} notes/coins` : tx('Entered as one total')}
-                  </p>
-                </div>
-                <span className="font-mono text-2xl font-extrabold tabular-nums">{fmt(countedNum)}</span>
-              </div>
-              {currencyDrawers.length > 0 ? (
-                <div className="space-y-1 rounded-lg border border-slate-200 px-4 py-2.5 text-sm" data-testid="currency-counts-summary">
-                  {currencyDrawers.map((d) => {
-                    const counted = countedOf(d, ccyCounts);
-                    const difference = showClosingAmounts ? drawerDifference(d, ccyCounts) : null;
-                    return (
-                      <div key={d.currency} className="flex items-center justify-between" dir="ltr">
-                        <span className="font-bold text-slate-600">{d.currency}</span>
-                        <span className="font-mono font-bold tabular-nums">
-                          {counted === null ? '—' : ccyAmount(counted, d.currency, d.decimals)}
-                          {difference !== null && Math.abs(difference) > 1e-9 ? (
-                            <span className={`ms-2 text-xs ${difference < 0 ? 'text-rose-600' : 'text-amber-600'}`}>
-                              {difference > 0 ? '+' : ''}{ccyAmount(difference, '', d.decimals)}
-                            </span>
+              {/* The cash of every drawer in one list, the company's own first. A blind close shows only the count. */}
+              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white" data-testid="currency-counts-summary">
+                <p className="border-b border-slate-100 px-4 py-2.5 text-sm font-bold text-slate-800">{tx('Cash counted')}</p>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-xs text-slate-500">
+                      <th className="px-4 py-2 text-start font-medium">{tx('Currency')}</th>
+                      {showClosingAmounts ? <th className="px-2 py-2 text-end font-medium">{tx('Should hold')}</th> : null}
+                      <th className={`${showClosingAmounts ? 'px-2' : 'px-4'} py-2 text-end font-medium`}>{tx('You counted')}</th>
+                      {showClosingAmounts ? <th className="px-4 py-2 text-end font-medium">{tx('Difference')}</th> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      { currency: orgCur(), decimals: currencyDecimals(orgCur()), expected: expectedCash, counted: countedNum as number | null, difference: cashVariance },
+                      ...currencyDrawers.map((d) => ({
+                        currency: d.currency, decimals: d.decimals, expected: d.expected,
+                        counted: countedOf(d, ccyCounts), difference: drawerDifference(d, ccyCounts),
+                      })),
+                    ].map((d) => {
+                      const kind = differenceKind(d.difference);
+                      return (
+                        <tr key={d.currency} className="border-t border-slate-100 font-mono tabular-nums">
+                          <td className="px-4 py-2.5 font-sans font-bold text-slate-700">{d.currency}</td>
+                          {showClosingAmounts ? (
+                            <td className="whitespace-nowrap px-2 py-2.5 text-end text-slate-500">
+                              <span dir="ltr">{d.expected === null ? '—' : ccyAmount(d.expected, '', d.decimals)}</span>
+                            </td>
                           ) : null}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
+                          <td className={`whitespace-nowrap ${showClosingAmounts ? 'px-2' : 'px-4'} py-2.5 text-end text-lg font-extrabold text-slate-900`}>
+                            <span dir="ltr">{d.counted === null ? '—' : ccyAmount(d.counted, '', d.decimals)}</span>
+                          </td>
+                          {showClosingAmounts ? (
+                            <td className={`whitespace-nowrap px-4 py-2.5 text-end font-bold ${
+                              kind === 'shortage' ? 'text-rose-600' : kind === 'overage' ? 'text-blue-700' : 'text-emerald-600'}`}>
+                              {d.difference === null ? <span className="text-slate-300">—</span>
+                                : kind === null ? <span className="font-sans">{tx('Balanced')}</span>
+                                  : <span dir="ltr">{d.difference > 0 ? '+' : '−'}{ccyAmount(Math.abs(d.difference), '', d.decimals)}</span>}
+                            </td>
+                          ) : null}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
               {/* Wallet and bank accounts: what the POS took in, and what the
                   provider says it holds. A blind close hides the takings, the
                   expected figure and the variance: any of them gives the answer. */}
               {accountRows.length ? (
-                <div className="rounded-lg border border-slate-200 overflow-x-auto">
-                  <p className="border-b border-slate-100 px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                  <p className="border-b border-slate-100 px-4 py-2.5 text-sm font-bold text-slate-800">
                     {posSettings?.tillBanking === false ? tx('Mobile money and card') : tx('Wallet and bank accounts')}
                   </p>
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-[10px] uppercase tracking-wide text-slate-400">
-                        <th className="px-3 py-1 text-left font-bold">{tx('Account')}</th>
-                        <th className="px-2 py-1 text-right font-bold">{tx('Opening')}</th>
-                        {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Received')}</th> : null}
-                        {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Refunds')}</th> : null}
+                      <tr className="text-xs text-slate-500">
+                        <th className="px-4 py-2 text-start font-medium">{tx('Account')}</th>
+                        <th className="px-2 py-2 text-end font-medium">{tx('Opening')}</th>
+                        {showClosingAmounts ? <th className="px-2 py-2 text-end font-medium">{tx('Received')}</th> : null}
+                        {showClosingAmounts ? <th className="px-2 py-2 text-end font-medium">{tx('Refunds')}</th> : null}
                         {anyOtherMovements ? (
                           <th
-                            className="px-2 py-1 text-right font-bold"
+                            className="px-2 py-2 text-end font-medium"
                             title={tx('Cash banked from the drawer, settlements and transfers during this shift')}
                           >
                             {tx('Banked / moved')}
                           </th>
                         ) : null}
-                        {showClosingAmounts ? <th className="px-2 py-1 text-right font-bold">{tx('Expected')}</th> : null}
-                        <th className="px-2 py-1 text-right font-bold">{tx('Provider shows')}</th>
-                        {showClosingAmounts ? <th className="px-3 py-1 text-right font-bold">{tx('Variance')}</th> : null}
+                        {showClosingAmounts ? <th className="px-2 py-2 text-end font-medium">{tx('Expected')}</th> : null}
+                        <th className="px-2 py-2 text-end font-medium">{tx('Provider shows')}</th>
+                        {showClosingAmounts ? <th className="px-4 py-2 text-end font-medium">{tx('Variance')}</th> : null}
                       </tr>
                     </thead>
                     <tbody>
                       {accountRows.map((row) => (
                         <tr key={row.accountId} className="border-t border-slate-100">
                           <td
-                            className="whitespace-nowrap px-3 py-1 font-semibold text-slate-700"
+                            className="whitespace-nowrap px-4 py-2 font-semibold text-slate-700"
                             title={row.openingKnown ? undefined : tx('No opening balance recorded')}
                           >
                             {row.accountName || row.label}
                           </td>
-                          <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.opening)}</td>
-                          {showClosingAmounts ? <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">{plain(row.received)}</td> : null}
-                          {showClosingAmounts ? <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-500">{plain(row.refunds)}</td> : null}
+                          <td className="px-2 py-2 text-end font-mono tabular-nums text-slate-500">{plain(row.opening)}</td>
+                          {showClosingAmounts ? <td className="px-2 py-2 text-end font-mono tabular-nums text-slate-700">{plain(row.received)}</td> : null}
+                          {showClosingAmounts ? <td className="px-2 py-2 text-end font-mono tabular-nums text-slate-500">{plain(row.refunds)}</td> : null}
                           {anyOtherMovements ? (
-                            <td className="px-2 py-1 text-right font-mono tabular-nums text-slate-700">
+                            <td className="px-2 py-2 text-end font-mono tabular-nums text-slate-700">
                               {row.otherMovements ? `${row.otherMovements > 0 ? '+' : '−'}${plain(Math.abs(row.otherMovements))}` : plain(0)}
                             </td>
                           ) : null}
                           {showClosingAmounts ? (
                             <td
-                              className="px-2 py-1 text-right font-mono tabular-nums font-bold text-slate-900"
+                              className="px-2 py-2 text-end font-mono tabular-nums font-bold text-slate-900"
                               title={tx('Opening {{v1}} + received {{v2}} − refunds {{v3}}{{v4}}', { v1: plain(row.opening), v2: plain(row.received), v3: plain(row.refunds), v4: row.otherMovements ? ` ${row.otherMovements > 0 ? '+' : '−'} settlements/transfers ${plain(Math.abs(row.otherMovements))}` : '' })}
                             >
                               {plain(row.expected)}
                             </td>
                           ) : null}
-                          <td className="px-2 py-1 text-right">
+                          <td className="px-2 py-2 text-end">
                             {row.accountId in uncounted ? (
                               <div className="flex items-center justify-end gap-2">
                                 <input
                                   aria-label={tx('Why {{label}} was not counted', { label: row.label })}
-                                  className="w-36 rounded border border-amber-300 bg-amber-50 p-1 text-xs"
+                                  className="h-8 w-40 rounded-md border border-amber-300 bg-amber-50 px-2 text-sm"
                                   placeholder={tx('Why not counted?')}
                                   value={uncounted[row.accountId]}
                                   onChange={(e) => setUncounted((u) => ({ ...u, [row.accountId]: e.target.value }))}
                                 />
                                 <button
                                   type="button"
-                                  className="whitespace-nowrap text-[10px] font-semibold text-slate-500 hover:text-slate-900"
+                                  className="whitespace-nowrap text-xs font-semibold text-slate-500 hover:text-slate-900"
                                   onClick={() => setUncounted((u) => { const next = { ...u }; delete next[row.accountId]; return next; })}
                                 >
                                   {tx('Enter balance instead')}
@@ -1223,7 +1251,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                                   min="0"
                                   step="any"
                                   placeholder="—"
-                                  className="w-28 rounded border border-slate-200 p-1 text-right font-mono text-xs"
+                                  className="h-8 w-32 rounded-md border border-slate-200 px-2 text-right font-mono text-sm"
                                   value={balances[row.accountId] ?? ''}
                                   onChange={(e) => {
                                     const next = { ...accountCounts };
@@ -1234,7 +1262,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                                 />
                                 <button
                                   type="button"
-                                  className="whitespace-nowrap text-[10px] font-semibold text-slate-500 hover:text-slate-900"
+                                  className="whitespace-nowrap text-xs font-semibold text-slate-500 hover:text-slate-900"
                                   onClick={() => {
                                     setAccountCounts((c) => { const next = { ...c }; delete next[row.accountId]; return next; });
                                     setUncounted((u) => ({ ...u, [row.accountId]: '' }));
@@ -1246,7 +1274,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                               </div>
                             )}
                           </td>
-                          {showClosingAmounts ? <td className="px-3 py-1 text-right font-mono tabular-nums font-bold">
+                          {showClosingAmounts ? <td className="px-4 py-2 text-end font-mono tabular-nums font-bold">
                             {row.variance == null ? (
                               <span className="text-slate-300">—</span>
                             ) : Math.abs(row.variance) < 0.005 ? (
@@ -1259,7 +1287,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                       ))}
                     </tbody>
                   </table>
-                  <p className="px-3 py-1 text-[11px] text-slate-500">
+                  <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">
                     {banking === false ? tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve.')
                       : tx('Enter what each provider shows. If you cannot check an account, choose "Could not check", give the reason and get a manager to approve. Money still sitting with a provider is swept to the bank separately, under Cash and Banks → Settlements.')}{' '}
                     {banking !== false && tillUserCan('cash_session:reconcile') ? (
@@ -1313,17 +1341,19 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 />
               </div>
 
-              <div className="rounded-lg border border-slate-200 p-3">
+              <div className="rounded-lg border border-slate-200 bg-white p-3">
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 text-left text-sm font-semibold text-slate-600 hover:text-slate-900"
+                  aria-expanded={showManager}
+                  className="flex w-full items-center gap-2 text-start text-sm font-semibold text-slate-600 hover:text-slate-900"
                   onClick={() => setShowManager((v) => !v)}
                 >
                   <ShieldCheck className="h-4 w-4 text-slate-400" />
                   {tx('Manager sign-off')}
-                  <span className="ml-auto text-xs font-normal text-slate-400">
+                  <span className="ms-auto text-xs font-normal text-slate-400">
                     {showManager ? tx('Hide') : tx('For a big difference or an unchecked account')}
                   </span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${showManager ? 'rotate-180' : ''}`} />
                 </button>
                 {showManager ? (
                   <div className="mt-2 space-y-2">
@@ -1392,7 +1422,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                 </p>
               </div>
 
-              <div className="space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
+              <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3 text-sm">
                 <div className="flex justify-between">
                   <span className="text-slate-500">{tx('You counted')}</span>
                   <span className="font-mono font-bold">{fmt(result.closingCounted)}</span>
@@ -1404,7 +1434,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
               </div>
               {/* ADR-S106: each other currency as it was counted, with what it should have held. */}
               {Array.isArray((result as any).currencies) && (result as any).currencies.length > 0 ? (
-                <div className="space-y-1 rounded-lg border border-slate-200 p-3 text-sm" data-testid="currency-close-result">
+                <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3 text-sm" data-testid="currency-close-result">
                   {((result as any).currencies as Array<Record<string, any>>).map((c) => {
                     const diff = Number(c.difference ?? 0);
                     const places = currencyDrawers.find((d) => d.currency === c.currency)?.decimals ?? 2;

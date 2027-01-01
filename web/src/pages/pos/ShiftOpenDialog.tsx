@@ -4,7 +4,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { orgCur } from '@/features/pos/currency';
 // Shift-open dialog. Cashier picks a register, enters opening float, opens session.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Power, Calculator, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, Calculator, Power } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,6 +31,8 @@ interface Props {
 
 const QUICK_FLOATS = [0, 50000, 100000, 200000, 500000];
 
+const SELECT = 'mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm';
+
 export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, preselectedRegisterId }) => {
   // W4: the till's own register list; a cashier does not hold the back-office `cash_register:read`.
   const { data: registers = [] } = useTillRegisters();
@@ -52,7 +54,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
   /** When accepted, a count above/below the drawer is auto-recorded as cash-in / withdrawal. */
   const [autoAdjust, setAutoAdjust] = useState(false);
   const openShift = useOpenShift();
-  const { data: drawer } = useDrawerBalance(registerId || undefined, open);
+  const { data: drawer, refetch: rereadDrawer } = useDrawerBalance(registerId || undefined, open);
   const drawerLedger = drawer ? Number(drawer.ledger) : null;
   // ADR-S106: a register with drawers of other currencies asks for each balance side by side, the company's own last.
   // Each box starts at what the ledger holds, so an opening that changes nothing posts nothing.
@@ -78,7 +80,8 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
   const shortageAccepted = autoAdjust
     && ((drawerDiff != null && drawerDiff < -0.005) || ccyOpening.differs.some((d) => d.difference < 0));
   const needsManager = shortageAccepted && !canApproveVariance;
-
+  /** Only added cash comes from somewhere. With the drawer's balance not known, the question stays on screen. */
+  const askSource = drawerLedger == null || (drawerDiff != null && drawerDiff > 0.005);
 
   useEffect(() => {
     if (open) {
@@ -92,6 +95,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
       setFloatTouched(false);
       setNotes('');
       setAccountCounts({});
+      setOpeningSourceAccountId('');
       setCcyCounts(EMPTY_DRAWER_COUNTS);
       setErr(null);
       setAutoAdjust(false);
@@ -124,7 +128,7 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
       await openShift.mutateAsync({
         cashRegisterId: registerId,
         openingFloat: float,
-        openingSourceAccountId: openingSourceAccountId || undefined,
+        openingSourceAccountId: (askSource && openingSourceAccountId) || undefined,
         openingAccounts: accountCounts,
         openingCurrencies: ccyOpening.floats.length > 0 ? ccyOpening.floats : undefined,
         notes: notes.trim() || undefined,
@@ -138,160 +142,192 @@ export const ShiftOpenDialog: React.FC<Props> = ({ open, onClose, onOpened, pres
       onClose();
     } catch (e: any) {
       setErr(e?.response?.data?.message || tx('Failed to open shift'));
+      // The drawer may have moved since it was read: what the form asks depends on its balance.
+      void rereadDrawer();
     }
   };
 
+  const sourceField = (
+    <div>
+      <Label htmlFor="opening-source">{tx('Source of additional float (when adding money)')}</Label>
+      <select id="opening-source" className={SELECT} value={openingSourceAccountId} onChange={(e) => setOpeningSourceAccountId(e.target.value)}>
+        <option value="">{tx('Select…')}</option>
+        {fundingAccounts.filter((a) => sourceTypes.includes(a.accountType) && !a.currencyId).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+      </select>
+      <p className="mt-1 text-xs text-slate-500">{tx('Adding float transfers funds from this account. Enter its reason in Notes.')}</p>
+    </div>
+  );
+  const anyLess = (drawerDiff ?? 0) < 0 || ccyOpening.differs.some((d) => d.difference < 0);
+
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Power className="h-4 w-4 text-emerald-600" /> {tx('Open shift')}
-          </DialogTitle>
-          <DialogDescription>
-            {tx('Pick the cash register you\'re working on today and count the opening float.')}
-          </DialogDescription>
+      <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[600px]">
+        <DialogHeader className="border-b border-slate-100 px-6 pb-4 pt-5">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-50">
+              <Power className="h-5 w-5 text-emerald-600" />
+            </span>
+            <div className="min-w-0 space-y-1 text-start">
+              <DialogTitle>{tx('Open shift')}</DialogTitle>
+              <DialogDescription>
+                {tx('Pick the cash register you\'re working on today and count the opening float.')}
+              </DialogDescription>
+            </div>
+          </div>
         </DialogHeader>
 
-        <div>
-          <Label>{tx('Cash register')}</Label>
-          {registers.length === 0 ? (
-            <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded px-3 py-2 mt-1">
-              {tx('No active cash registers. Ask a manager to create one under Accounting → Cash Registers.')}
-            </div>
-          ) : (
-            <select
-              className="w-full mt-1 px-3 py-2 border border-slate-200 rounded-md text-sm"
-              value={registerId}
-              onChange={(e) => { setRegisterId(e.target.value); setCcyCounts(EMPTY_DRAWER_COUNTS); }}
-            >
-              {registers.map((r: any) => (
-                <option key={r.id} value={r.id}>
-                  {r.code} — {r.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        {several ? <CurrencyDrawerCounts drawers={allDrawers} value={counts} onChange={(next) => { setCcyCounts(next); setErr(null); }} stage="opening" autoFocus /> : <div>
-          <Label className="flex items-center gap-1 mb-2">
-            <Calculator className="h-3 w-3" /> {tx('Opening float (')}{orgCur()})
-          </Label>
-          <Input
-            type="number"
-            value={openingFloat}
-            onChange={(e) => setOpeningFloat(e.target.value)}
-            className="text-right text-lg h-11 font-mono font-bold"
-            autoFocus
-          />
-          <div className="flex gap-1.5 mt-2 flex-wrap">
-            {QUICK_FLOATS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-xs font-bold"
-                onClick={() => setOpeningFloat(String(q))}
-              >
-                {q === 0 ? tx('No float') : q.toLocaleString()}
-              </button>
-            ))}
-          </div>
-          {drawerLedger != null ? (
-            <p className="mt-2 text-xs text-slate-500">
-              {tx('This drawer currently holds')} <span className="font-mono font-bold text-slate-700">{orgCur()} {drawerLedger.toLocaleString()}</span>.
-            </p>
-          ) : null}
-        </div>}
-
-        {(baseDiffers && drawerDiff != null) || ccyOpening.differs.length > 0 ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
-            <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-amber-700">
-              {(drawerDiff ?? 0) < 0 || ccyOpening.differs.some((d) => d.difference < 0)
-                ? <ArrowDownToLine className="h-3.5 w-3.5" /> : <ArrowUpFromLine className="h-3.5 w-3.5" />}
-              {tx('Drawer difference')}
-            </p>
-            {baseDiffers && drawerDiff != null ? (
-              <p className="mt-1 text-sm text-amber-900">
-                {tx('You are entering')} <span className="font-mono font-bold">{orgCur()} {floatNum.toLocaleString()}</span> —{' '}
-                {drawerDiff < 0
-                  ? <>{orgCur()} {Math.abs(drawerDiff).toLocaleString()} <b>{tx('less')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('withdrawal')}</b>.</>
-                  : <>{orgCur()} {drawerDiff.toLocaleString()} <b>{tx('more')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('cash-in')}</b> {tx('(owner adds money).')}</>}
-              </p>
-            ) : null}
-            {ccyOpening.differs.map((d) => {
-              const places = currencyDrawers.find((x) => x.currency === d.currency)?.decimals ?? 2;
-              return (
-                <p key={d.currency} className="mt-1 text-sm text-amber-900" data-testid={`opening-difference-${d.currency}`}>
-                  {d.difference < 0
-                    ? tx('{{amount}} less than the drawer holds. If accepted, it is recorded as missing cash.', { amount: ccyAmount(Math.abs(d.difference), d.currency, places) })
-                    : tx('{{amount}} more than the drawer holds. If accepted, it is recorded as cash added.', { amount: ccyAmount(d.difference, d.currency, places) })}
-                </p>
-              );
-            })}
-            <label className="mt-2 flex items-start gap-2 text-sm font-semibold text-amber-900 cursor-pointer">
-              <input type="checkbox" checked={autoAdjust} onChange={(e) => { setAutoAdjust(e.target.checked); setErr(null); }} className="mt-0.5" />
-              {tx('Accept — record the difference automatically')}
-            </label>
-            {!autoAdjust ? (
-              <p className="mt-1 text-xs text-amber-800">
-                {tx('Without accepting, the count must match the drawer')}{(drawerDiff ?? 0) > 0 ? tx(' (and a funding source is required)') : ''}.
-              </p>
-            ) : null}
-            {shortageAccepted ? (
-              <div className="mt-2 space-y-2">
-                <Input
-                  value={adjustmentReason}
-                  onChange={(e) => setAdjustmentReason(e.target.value)}
-                  placeholder={tx('Why is cash missing? (required)')}
-                />
-                {needsManager ? (
-                  <>
-                    <p className="text-xs text-amber-800">
-                      {tx('Removing cash from the drawer needs a manager. The manager enters their own login below.')}
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        value={approverEmail}
-                        onChange={(e) => setApproverEmail(e.target.value)}
-                        placeholder={tx('Manager email')}
-                        autoComplete="off"
-                      />
-                      <Input
-                        type="password"
-                        value={managerPin}
-                        onChange={(e) => setManagerPin(e.target.value)}
-                        placeholder={tx('Manager PIN')}
-                        autoComplete="one-time-code"
-                      />
-                    </div>
-                  </>
-                ) : null}
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          <div>
+            <Label htmlFor="opening-register" className="font-bold">{tx('Cash register')}</Label>
+            {registers.length === 0 ? (
+              <div className="text-sm text-rose-600 bg-rose-50 border border-rose-200 rounded px-3 py-2 mt-1">
+                {tx('No active cash registers. Ask a manager to create one under Accounting → Cash Registers.')}
               </div>
-            ) : null}
+            ) : (
+              <select
+                id="opening-register"
+                className={SELECT}
+                value={registerId}
+                onChange={(e) => { setRegisterId(e.target.value); setCcyCounts(EMPTY_DRAWER_COUNTS); }}
+              >
+                {registers.map((r: any) => (
+                  <option key={r.id} value={r.id}>
+                    {r.code} — {r.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
-        ) : null}
 
-        <div>
-          <Label>{tx('Notes (optional)')}</Label>
-          <Input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder={tx('e.g. Morning shift')}
-          />
+          {several ? <CurrencyDrawerCounts drawers={allDrawers} value={counts} onChange={(next) => { setCcyCounts(next); setErr(null); }} stage="opening" autoFocus /> : <div>
+            <Label htmlFor="opening-float" className="flex items-center gap-1.5 font-bold">
+              <Calculator className="h-3.5 w-3.5 text-slate-400" /> {tx('Opening float (')}{orgCur()})
+            </Label>
+            <Input
+              id="opening-float"
+              type="number"
+              value={openingFloat}
+              onChange={(e) => setOpeningFloat(e.target.value)}
+              className="mt-2 h-12 text-right font-mono text-xl font-bold"
+              autoFocus
+            />
+            {drawerLedger != null ? (
+              <p className="mt-1.5 text-xs text-slate-500">
+                {tx('This drawer currently holds')} <span className="font-mono font-bold text-slate-700">{ccyAmount(drawerLedger, own, ownDrawer.decimals)}</span>.
+              </p>
+            ) : null}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {QUICK_FLOATS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  onClick={() => setOpeningFloat(String(q))}
+                >
+                  {q === 0 ? tx('No float') : q.toLocaleString()}
+                </button>
+              ))}
+            </div>
+          </div>}
+
+          {/* Asked right under the count, and only when the count is not what the drawer holds. */}
+          {(baseDiffers && drawerDiff != null) || ccyOpening.differs.length > 0 ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-amber-900">
+                {anyLess ? <ArrowDownToLine className="h-4 w-4 text-amber-600" /> : <ArrowUpFromLine className="h-4 w-4 text-amber-600" />}
+                {tx('Drawer difference')}
+              </p>
+              {baseDiffers && drawerDiff != null ? (
+                <p className="mt-1 text-sm text-amber-900">
+                  {tx('You are entering')} <span className="font-mono font-bold">{ccyAmount(floatNum, own, ownDrawer.decimals)}</span> —{' '}
+                  {drawerDiff < 0
+                    ? <>{ccyAmount(Math.abs(drawerDiff), own, ownDrawer.decimals)} <b>{tx('less')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('withdrawal')}</b>.</>
+                    : <>{ccyAmount(drawerDiff, own, ownDrawer.decimals)} <b>{tx('more')}</b> {tx('than the drawer. If accepted, this is recorded as a')} <b>{tx('cash-in')}</b> {tx('(owner adds money).')}</>}
+                </p>
+              ) : null}
+              {ccyOpening.differs.map((d) => {
+                const places = currencyDrawers.find((x) => x.currency === d.currency)?.decimals ?? 2;
+                return (
+                  <p key={d.currency} className="mt-1 text-sm text-amber-900" data-testid={`opening-difference-${d.currency}`}>
+                    {d.difference < 0
+                      ? tx('{{amount}} less than the drawer holds. If accepted, it is recorded as missing cash.', { amount: ccyAmount(Math.abs(d.difference), d.currency, places) })
+                      : tx('{{amount}} more than the drawer holds. If accepted, it is recorded as cash added.', { amount: ccyAmount(d.difference, d.currency, places) })}
+                  </p>
+                );
+              })}
+              <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-md border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800">
+                <input type="checkbox" checked={autoAdjust} onChange={(e) => { setAutoAdjust(e.target.checked); setErr(null); }} className="mt-0.5" />
+                {tx('Accept — record the difference automatically')}
+              </label>
+              {!autoAdjust ? (
+                <p className="mt-1.5 text-xs text-amber-800">
+                  {tx('Without accepting, the count must match the drawer')}{(drawerDiff ?? 0) > 0 ? tx(' (and a funding source is required)') : ''}.
+                </p>
+              ) : null}
+              {drawerLedger != null && askSource ? <div className="mt-3">{sourceField}</div> : null}
+              {shortageAccepted ? (
+                <div className="mt-3 space-y-2">
+                  <Input
+                    value={adjustmentReason}
+                    onChange={(e) => setAdjustmentReason(e.target.value)}
+                    placeholder={tx('Why is cash missing? (required)')}
+                    aria-label={tx('Why is cash missing? (required)')}
+                    className="bg-white"
+                  />
+                  {needsManager ? (
+                    <>
+                      <p className="text-xs text-amber-800">
+                        {tx('Removing cash from the drawer needs a manager. The manager enters their own login below.')}
+                      </p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <Input
+                          value={approverEmail}
+                          onChange={(e) => setApproverEmail(e.target.value)}
+                          placeholder={tx('Manager email')}
+                          aria-label={tx('Manager email')}
+                          autoComplete="off"
+                          className="bg-white"
+                        />
+                        <Input
+                          type="password"
+                          value={managerPin}
+                          onChange={(e) => setManagerPin(e.target.value)}
+                          placeholder={tx('Manager PIN')}
+                          aria-label={tx('Manager PIN')}
+                          autoComplete="one-time-code"
+                          className="bg-white"
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {drawerLedger == null && registerId ? sourceField : null}
+
+          <FinancialAccountCounts stage="opening" value={accountCounts} onChange={setAccountCounts} />
+
+          <div>
+            <Label htmlFor="opening-notes" className="font-bold">{tx('Notes (optional)')}</Label>
+            <Input
+              id="opening-notes"
+              className="mt-1"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={tx('e.g. Morning shift')}
+            />
+          </div>
         </div>
 
-        {err ? <p className="text-sm text-rose-600">{err}</p> : null}
-
-        <label className="text-sm">{tx('Source of additional float (when adding money)')}
-          <select className="w-full border rounded p-2" value={openingSourceAccountId} onChange={(e) => setOpeningSourceAccountId(e.target.value)}>
-            <option value="">{tx('Use cash already recorded in this drawer')}</option>
-            {fundingAccounts.filter((a) => sourceTypes.includes(a.accountType) && !a.currencyId).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
-          </select>
-          <span className="text-xs text-slate-500">{tx('Adding float transfers funds from this account. Enter its reason in Notes.')}</span>
-        </label>
-        <FinancialAccountCounts stage="opening" value={accountCounts} onChange={setAccountCounts} />
-        <DialogFooter>
+        {/* Outside the scrolled part, next to the button: a refusal is seen wherever the form is scrolled to. */}
+        {err ? (
+          <p role="alert" className="flex items-start gap-2 border-t border-rose-200 bg-rose-50 px-6 py-2.5 text-sm font-semibold text-rose-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {err}
+          </p>
+        ) : null}
+        <DialogFooter className="border-t border-slate-100 px-6 py-4">
           <Button variant="ghost" onClick={onClose}>{tx('Cancel')}</Button>
           <Button
             onClick={submit}
