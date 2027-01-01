@@ -132,6 +132,10 @@ public class CashFlowService {
         }
         Set<String> openDrawerIds = new HashSet<>(jdbc.sql("SELECT \"drawerAccountId\" FROM \"CashSession\" WHERE \"organizationId\" = ?"
                 + " AND status = 'open' AND \"drawerAccountId\" IS NOT NULL").param(orgId).query(String.class).list());
+        // ADR-S106: the drawer a register keeps for another currency is a drawer like its own
+        Set<String> currencyDrawerIds = new HashSet<>(jdbc.sql("SELECT m.\"accountId\" FROM"
+                + " \"CashRegisterCurrencyAccount\" m JOIN \"CashRegister\" r ON r.id = m.\"cashRegisterId\""
+                + " WHERE m.\"organizationId\" = ? AND r.\"deletedAt\" IS NULL").param(orgId).query(String.class).list());
         Object baseCurrency = org == null ? null : org.get("currencyCode");
         Map<String, List<Map<String, Object>>> registersOf = new HashMap<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT id, name, code, \"isActive\", \"defaultAccountId\" FROM"
@@ -143,7 +147,8 @@ public class CashFlowService {
         for (Map<String, Object> a : rows) {
             String id = (String) a.get("id");
             List<Map<String, Object>> registers = registersOf.getOrDefault(id, List.of());
-            boolean isDrawer = !registers.isEmpty() || openDrawerIds.contains(id);
+            boolean isDrawer = !registers.isEmpty() || openDrawerIds.contains(id)
+                    || currencyDrawerIds.contains(id);
             BigDecimal[] t = todayMap.get(id);
             BigDecimal bal = balance.get(id);
             // only an account with a currency of its own can be foreign

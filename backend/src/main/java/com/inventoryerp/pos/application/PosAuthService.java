@@ -196,6 +196,7 @@ public class PosAuthService {
         if (currentPin.equals(newPin)) {
             throw ApiException.badRequest("New PIN must be different from the current PIN");
         }
+        com.inventoryerp.kernel.auth.PinRules.refuseWeak(newPin);
         jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ?, \"updatedAt\" = " + NOW + " WHERE id = ?")
                 .params(password.hash(newPin), userId).update();
         audit.record(AuditInput.of("User", userId, "update", null, Obj.of("posPinChanged", true)));

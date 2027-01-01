@@ -532,6 +532,7 @@ function PosStatementView({ partnerId }: { partnerId: string }) {
   const typeBadge: Record<string, string> = {
     credit_issue: 'bg-blue-50 text-blue-700',
     payment: 'bg-emerald-50 text-emerald-700',
+    return: 'bg-amber-50 text-amber-700',
     write_off: 'bg-red-50 text-red-700',
   };
 

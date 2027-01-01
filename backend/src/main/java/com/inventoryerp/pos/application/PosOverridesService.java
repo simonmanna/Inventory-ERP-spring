@@ -4,10 +4,12 @@ import static com.inventoryerp.pos.application.PosSql.NOW;
 import static com.inventoryerp.pos.application.PosSql.org;
 import static com.inventoryerp.pos.application.PosSql.user;
 
+import com.inventoryerp.kernel.approvals.SegregationOfDutiesService;
 import com.inventoryerp.kernel.audit.AuditService;
 import com.inventoryerp.kernel.audit.AuditService.AuditInput;
 import com.inventoryerp.kernel.auth.CredentialGuard;
 import com.inventoryerp.kernel.auth.PasswordService;
+import com.inventoryerp.kernel.auth.PinRules;
 import com.inventoryerp.kernel.common.Obj;
 import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.events.EventBus;
@@ -42,21 +44,23 @@ import org.springframework.stereotype.Service;
 public class PosOverridesService {
 
     /** Approver right per override kind ({@code APPROVER_PERMISSION}). */
-    public static final Map<String, String> APPROVER_PERMISSION = Map.of(
-            "discount", "pos:discount",
-            "price_change", "pos:price_override",
+    public static final Map<String, String> APPROVER_PERMISSION = Map.ofEntries(
+            Map.entry("discount", "pos:discount"),
+            Map.entry("price_change", "pos:price_override"),
             // R-series: a sale below cost (retail.belowCostRequiresApproval), the same authority over prices
-            "below_cost", "pos:price_override",
+            Map.entry("below_cost", "pos:price_override"),
             // ADR-S113: a chosen price list that the customer does not have anyway, the same authority again
-            "price_list", "pos:price_override",
-            "void", "pos:void",
-            "manual_refund", "pos:refund",
-            "write_off", "pos:write_off",
-            "shift_handover", "pos:override",
+            Map.entry("price_list", "pos:price_override"),
+            Map.entry("void", "pos:void"),
+            Map.entry("manual_refund", "pos:refund"),
+            Map.entry("write_off", "pos:write_off"),
+            Map.entry("shift_handover", "pos:override"),
             // R-series: a no-sale drawer opening (retail.noSaleRequiresApproval)
-            "no_sale", "pos:override",
+            Map.entry("no_sale", "pos:override"),
+            // a sale the server refused, given up on the till that still holds it
+            Map.entry("discard_sale", "pos:override"),
             // Cash taken out of the drawer at the till: the right the cash movement itself asks the approver for
-            "cash_out", "cash_session:cash_out");
+            Map.entry("cash_out", "cash_session:cash_out"));
 
     private static final String PIN_ONLY_SENTINEL = "pin-only-override";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -71,6 +75,13 @@ public class PosOverridesService {
     private final EventBus events;
     private final CredentialGuard guard;
     private final com.inventoryerp.kernel.common.DetachedWrites detached;
+    private SegregationOfDutiesService sod;
+
+    /** Setter: keeps the constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSegregation(SegregationOfDutiesService sod) {
+        this.sod = sod;
+    }
 
     public PosOverridesService(JdbcClient jdbc, PasswordService password, AuditService audit, EventBus events,
             CredentialGuard guard, com.inventoryerp.kernel.common.DetachedWrites detached) {
@@ -92,6 +103,7 @@ public class PosOverridesService {
         if (!APPROVER_PERMISSION.containsKey(overrideKind)) {
             throw ApiException.badRequest("Unknown override kind");
         }
+        assertAnotherPerson(managerId, overrideKind, operationKey);
         verifyPinForOverride(managerId, pin, overrideKind);
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
@@ -111,6 +123,7 @@ public class PosOverridesService {
      * it was issued for this kind.
      */
     public Manager verifyOperationApproval(String managerId, String pin, String overrideKind) {
+        assertAnotherPerson(managerId, overrideKind, managerId);
         BusinessOutcome.Operation op = BusinessOutcome.current();
         if (op != null && managerId != null && managerId.equals(op.approvedById())) {
             if (!overrideKind.equals(op.approvedKind())) {
@@ -125,11 +138,30 @@ public class PosOverridesService {
         return verifyPinForOverride(managerId, pin, overrideKind);
     }
 
+    /**
+     * With the {@code pos_refund_approval} pair on, whoever takes goods back at the till does not approve that refund
+     * themselves. A refund made without a connection has been paid out already: it is recorded, not refused.
+     */
+    private void assertAnotherPerson(String managerId, String overrideKind, String entityId) {
+        if (!"manual_refund".equals(overrideKind) || sod == null || managerId == null || !managerId.equals(user())
+                || !sod.enforced(SegregationOfDutiesService.POS_REFUND_APPROVAL)) {
+            return;
+        }
+        if (com.inventoryerp.kernel.common.OfflineReplay.active()) {
+            audit.record(AuditInput.of("User", managerId, "update", null, Obj.of("kind", "own_refund_approved_offline")));
+            return;
+        }
+        sod.recordBlocked(SegregationOfDutiesService.POS_REFUND_APPROVAL, "PosRefund", entityId, user(),
+                List.of(managerId));
+        throw ApiException.forbidden("Another person must approve this refund: you cannot approve your own");
+    }
+
     /** Manager sets (or changes) their override PIN. */
     public Map<String, Object> setPin(String userId, String pin) {
         if (pin == null || pin.length() < 4 || pin.length() > 8 || !pin.matches("\\d+")) {
             throw ApiException.badRequest("PIN must be 4–8 digits");
         }
+        PinRules.refuseWeak(pin);
         String hash = password.hash(pin);
         int n = jdbc.sql("UPDATE \"User\" SET \"pinHash\" = ?, \"pinHashRounds\" = 10, \"updatedAt\" = " + NOW
                         + " WHERE id = ? AND \"organizationId\" = ? AND \"deletedAt\" IS NULL")

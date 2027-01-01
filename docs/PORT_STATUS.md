@@ -1091,6 +1091,7 @@ additions and behaviour changes are listed in `docs/spec/pos.md` "Post-parity ha
 - [x] POST /api/v1/sync/dead-letters/:id/investigate — SyncController.investigateDeadLetter
 - [x] POST /api/v1/sync/dead-letters/:id/retry — SyncController.retryDeadLetter
 - [x] POST /api/v1/sync/dead-letters/:id/recover — SyncController.recoverDeadLetter (O0 correction 2)
+- [x] POST /api/v1/sync/dead-letters/:id/book-into-shift — SyncController (2026-12-30)
 - [x] POST /api/v1/sync/snapshot — SyncController.openSnapshot
 - [x] GET /api/v1/sync/snapshot/:id/page — SyncController.snapshotPage
 - [x] POST /api/v1/sync/snapshot/:id/complete — SyncController.completeSnapshot
@@ -2899,3 +2900,16 @@ and AXEN Site Measure do not change.
 - [x] Product page, "Pricing & UOM": the table, special rules, "Check a price"; the rule window has a unit
 - [ ] Looked at in a browser with DEMO
 - Tests: `ProductPricesIT`; web `price-table-model`
+
+## Controls at the till (2026-12-30; no Nest counterpart, no migration)
+
+Contract in `docs/spec/pos-retail.md`, "Controls at the till". Every switch is off until a company turns it on.
+
+- [x] The cash difference that needs a manager is a setting of the company
+- [x] `removalsRequireApproval`, `idleLockMinutes`, `registeredTillsOnly` on `GET|PATCH /api/v1/pos/settings`
+- [x] `POST /api/v1/pos/override/discard-refused-sale`, `POST /api/v1/sync/dead-letters/:id/book-into-shift`
+- [x] Alerts `pos_sales_refused` and `shift_not_reconciled`; separation-of-duties pair `pos_refund_approval`; rules for new PINs
+- [x] After the licence ends a shift that is open can still be closed
+- [ ] Looked at in a browser as cashier and as manager
+- Tests: `PosTillControlsIT`, `PinRulesTest`, `LicenseFinishWorkRoutesIT`, `SyncCashCloseIT`, `PosCreditLimitIT`; web `till-controls`,
+  `retry`, `retail-extras`, `offline-queue`, `blind-close`, `tender-accounts`

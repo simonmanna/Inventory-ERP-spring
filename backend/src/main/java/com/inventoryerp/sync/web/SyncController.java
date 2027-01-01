@@ -57,6 +57,9 @@ public class SyncController {
     public record RegisterDeviceRequest(@NotNull(message = STR) String name,
             @OneOf({"android", "web", "branch"}) String platform, String branchId) {}
 
+    /** The open shift a refused offline sale is booked into, and why. */
+    public record BookIntoShiftRequest(@NotNull(message = STR) String note, @NotNull(message = STR) String cashSessionId) {}
+
     /** {@code ResolveDeadLetterDto}. */
     public record ResolveDeadLetterRequest(
             @NotNull(message = "must be one of the following values: resolved, discarded")
@@ -224,6 +227,15 @@ public class SyncController {
     @RequirePermissions(Permissions.POS__OVERRIDE)
     public Map<String, Object> redateDeadLetter(@PathVariable String id, @Valid @RequestBody DeadLetterNoteRequest dto) {
         return deadLetters.redate(id, dto.note());
+    }
+
+    /** Spring-only: an offline sale whose shift was closed before it arrived runs in an open shift. */
+    @PostMapping("/dead-letters/{id}/book-into-shift")
+    @ResponseStatus(HttpStatus.CREATED)
+    @RequirePermissions(Permissions.POS__OVERRIDE)
+    public Map<String, Object> bookDeadLetterIntoShift(@PathVariable String id,
+            @Valid @RequestBody BookIntoShiftRequest dto) {
+        return deadLetters.bookIntoShift(id, dto.cashSessionId(), dto.note());
     }
 
     @PostMapping("/dead-letters/{id}/recover")

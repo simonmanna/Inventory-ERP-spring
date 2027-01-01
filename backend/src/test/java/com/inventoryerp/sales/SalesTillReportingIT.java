@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
  */
 class SalesTillReportingIT extends SaleTestBase {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     final LocalDate today = demoToday();
     final List<String> registers = new ArrayList<>();

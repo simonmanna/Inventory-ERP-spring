@@ -316,19 +316,24 @@ public class CashSessionService {
     /**
      * ADR-S083 S5 (O0 correction 3): a shift does not close while a money operation that belongs to it was rejected
      * by sync (dead letter {@code open} or {@code investigating}, legacy and quarantined ones included). It belongs to
-     * the shift when its payload names the shift or it came from the device that opened the shift. A supervisor may
-     * override with a reason and {@code pos:override}; the override is audited with the dead letters it passed.
+     * the shift when its payload names the shift, or when it came from the device that opened the shift, after that, and
+     * names no other shift: what an earlier shift left behind does not hold up the next one. A supervisor may override
+     * with a reason ({@link #supervisor}); the override is audited with the dead letters it passed.
      */
-    private void assertNoUnresolvedSyncMoney(Map<String, Object> s, String overrideReason, String actorId) {
+    private void assertNoUnresolvedSyncMoney(Map<String, Object> s, CloseInput dto, String actorId) {
+        String overrideReason = dto.syncOverrideReason();
         String sessionId = (String) s.get("id");
         Object deviceId = s.get("deviceId");
         List<Map<String, Object>> blocking = SqlRows.list(jdbc.sql("SELECT id, \"opId\", \"opType\", \"failureCode\""
                 + " FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND status IN ('open', 'investigating') AND"
                 + " \"opType\" IN (" + String.join(", ", java.util.Collections.nCopies(SYNC_MONEY_OP_TYPES.size(), "?"))
                 + ") AND (payload->>'cashSessionId' = ? OR payload->>'sessionId' = ? OR (?::text IS NOT NULL AND"
-                + " \"deviceId\" = ?::text)) ORDER BY \"createdAt\"")
+                + " \"deviceId\" = ?::text AND (\"occurredAt\" IS NULL OR \"occurredAt\" >= ?) AND NOT EXISTS (SELECT 1"
+                + " FROM \"CashSession\" other WHERE other.\"organizationId\" = \"SyncOpDeadLetter\".\"organizationId\""
+                + " AND other.id IN (payload->>'cashSessionId', payload->>'sessionId') AND other.id <> ?)))"
+                + " ORDER BY \"createdAt\"")
                 .params(concat(List.of(org()), SYNC_MONEY_OP_TYPES, java.util.Arrays.asList(sessionId, sessionId, deviceId,
-                        deviceId)))); // deviceId is null for a shift not opened from a device
+                        deviceId, openedAt(s), sessionId)))); // deviceId is null for a shift not opened from a device
         if (blocking.isEmpty()) {
             return;
         }
@@ -339,11 +344,10 @@ public class CashSessionService {
                             + " Sync dead letters, or close with a supervisor override and a reason.",
                     "deadLetterIds", ids, "statusCode", 409, "error", "Conflict"));
         }
-        if (!TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__OVERRIDE)) {
-            throw ApiException.forbidden("Closing over rejected sync operations needs a supervisor (pos:override)");
-        }
+        String supervisor = supervisor(s, dto, actorId, "Closing over rejected sync operations needs a supervisor"
+                + " (pos:override)");
         audit.recordInTx(AuditInput.of("CashSession", sessionId, "update", null, Obj.of("kind",
-                "sync_dead_letter_override", "reason", overrideReason.trim(), "approvedById", actorId,
+                "sync_dead_letter_override", "reason", overrideReason.trim(), "approvedById", supervisor,
                 "deadLetters", blocking)));
     }
 
@@ -352,9 +356,10 @@ public class CashSessionService {
      * pushes its pending operations later and the replay knows the shift (ADR-S083), so those still only warn. A
      * browser till has no such channel: a payment it still holds is cash in the drawer the books do not know. Closing
      * showed that cash as "over", and the late payment was then refused against the closed shift. Such a close now
-     * needs a supervisor ({@code pos:override}) and a reason, and is audited with the count.
+     * needs a supervisor ({@link #supervisor}) and a reason, and is audited with the count.
      */
-    private void assertPendingSyncOverride(Map<String, Object> s, long pending, String overrideReason, String actorId) {
+    private void assertPendingSyncOverride(Map<String, Object> s, long pending, CloseInput dto, String actorId) {
+        String overrideReason = dto.syncOverrideReason();
         if (s.get("deviceId") != null) {
             return;
         }
@@ -364,12 +369,31 @@ public class CashSessionService {
                             + " first, or close with a supervisor override and a reason.",
                     "pendingSyncCount", pending, "statusCode", 409, "error", "Conflict"));
         }
-        if (!TenantContext.has(com.inventoryerp.kernel.security.Permissions.POS__OVERRIDE)) {
-            throw ApiException.forbidden("Closing over unconfirmed payments needs a supervisor (pos:override)");
-        }
+        String supervisor = supervisor(s, dto, actorId, "Closing over unconfirmed payments needs a supervisor"
+                + " (pos:override)");
         audit.recordInTx(AuditInput.of("CashSession", (String) s.get("id"), "update", null, Obj.of("kind",
-                "sync_pending_override", "reason", overrideReason.trim(), "approvedById", actorId,
+                "sync_pending_override", "reason", overrideReason.trim(), "approvedById", supervisor,
                 "pendingSyncCount", pending)));
+    }
+
+    /**
+     * Who answers for a close over money the books do not know: whoever closes the shift, when they hold
+     * {@code pos:override}, else the manager they name, with that manager's PIN.
+     */
+    private String supervisor(Map<String, Object> s, CloseInput dto, String actorId, String refusal) {
+        String permission = com.inventoryerp.kernel.security.Permissions.POS__OVERRIDE;
+        if (TenantContext.has(permission)) {
+            return actorId;
+        }
+        if (blank(dto.approvedById()) && blank(dto.approverEmail())) {
+            throw ApiException.forbidden(refusal);
+        }
+        return (String) assertManagerApproval(dto.approvedById(), dto.approverEmail(), dto.managerPin(),
+                (String) s.get("userId"), permission, "Closing over payments the books do not know").get("id");
+    }
+
+    private static java.sql.Timestamp openedAt(Map<String, Object> s) {
+        return s.get("openedAt") instanceof Instant opened ? SqlRows.ts(opened) : null;
     }
 
     private static List<Object> concat(List<?>... parts) {
@@ -606,12 +630,12 @@ public class CashSessionService {
             }
             boolean onBehalf = !force && !actorId.equals(found.get("userId"));
             Map<String, Object> s = lockOpenSession((String) found.get("id"));
-            assertNoUnresolvedSyncMoney(s, dto.syncOverrideReason(), actorId);
+            assertNoUnresolvedSyncMoney(s, dto, actorId);
             // Pending (not yet pushed) operations are not failures: they only warn. Rejected ones block (above).
             double pending = dto.pendingSyncCount() == null ? 0 : dto.pendingSyncCount().doubleValue();
             if (pending > 0) {
                 log.warn("Closing shift {} with {} client-reported pending sync(s)", s.get("id"), pending);
-                assertPendingSyncOverride(s, (long) Math.ceil(pending), dto.syncOverrideReason(), actorId);
+                assertPendingSyncOverride(s, (long) Math.ceil(pending), dto, actorId);
             }
             Closing closing = validateClosing(s, counted, dto.closingAccounts(), dto.uncountedAccounts(),
                     dto.varianceReason(), Boolean.TRUE.equals(dto.autoAdjustCash()),

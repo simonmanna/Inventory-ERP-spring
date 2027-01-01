@@ -1,5 +1,6 @@
 import { Input } from '@/components/ui/input';
 import { useCashAccounts } from '@/features/accounting/api';
+import { outsideTheTills } from '@/features/invoicing/tender-accounts';
 import { tx } from '@/lib/i18n/tx';
 import { Field } from '@/pages/crm/crm-ui';
 import { useBaseCurrency, type DepositCurrency } from '@/features/sales/deposits';
@@ -14,7 +15,8 @@ const selectCls = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
 export function DepositCurrencyFields({ value, onChange, lockCurrency }: { value: DepositCurrency; onChange: (v: DepositCurrency) => void; lockCurrency?: boolean }) {
   const base = useBaseCurrency();
   const { data: accounts = [] } = useCashAccounts();
-  const foreignAccounts = accounts.filter((a) => a.currencyState === 'designated' && a.currencyCode && a.currencyCode !== base);
+  const foreignAccounts = accounts.filter((a) => a.currencyState === 'designated' && a.currencyCode && a.currencyCode !== base
+    && outsideTheTills(a));
   const currencies = [...new Set(foreignAccounts.map((a) => a.currencyCode as string))].sort();
   const cur = value.currency || base;
   const foreign = cur !== base;

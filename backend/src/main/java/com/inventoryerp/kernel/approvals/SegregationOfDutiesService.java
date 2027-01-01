@@ -162,6 +162,9 @@ public class SegregationOfDutiesService {
      */
     public static final String OPENING_BALANCE = "opening_balance";
 
+    /** Whoever takes goods back at the till does not approve that refund with their own PIN. Off until switched on. */
+    public static final String POS_REFUND_APPROVAL = "pos_refund_approval";
+
     /** Pairs that are enforced while a company has no switch row for them, unlike the rest of the catalogue. */
     private static final Set<String> ON_WITHOUT_A_RULE = Set.of(CASH_SESSION_RECONCILE);
 
@@ -178,6 +181,8 @@ public class SegregationOfDutiesService {
                 "Matches or excludes the statement lines", "Signs off (locks) the reconciliation", false));
         PAIRS.put(CASH_SESSION_RECONCILE, new Pair(CASH_SESSION_RECONCILE, "Till shift reconciliation",
                 "Works the shift (its cashier)", "Reconciles it (makes the shift final)", false));
+        PAIRS.put(POS_REFUND_APPROVAL, new Pair(POS_REFUND_APPROVAL, "Refund at the till", "Takes the goods back",
+                "Approves the refund with a PIN", false));
         PAIRS.put(OPENING_BALANCE, new Pair(OPENING_BALANCE, "Opening balance", "Enters or corrects the old balance",
                 "Approves and posts it", false));
     }

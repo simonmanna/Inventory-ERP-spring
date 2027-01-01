@@ -712,6 +712,22 @@ public class SyncPushService {
         return applyWithoutCutoff(device, op);
     }
 
+    /** The shift a supervisor chose for the op this thread runs ({@link #retryInShift}). */
+    private static final ThreadLocal<String> CHOSEN_SHIFT = new ThreadLocal<>();
+
+    /**
+     * Supervisor retry of a sale whose shift was closed before it arrived: it runs in {@code cashSessionId}. The op keeps
+     * its id and its content, so the same sale sent once more by its till is still recognised as this one.
+     */
+    public Map<String, Object> retryInShift(Device device, Op op, String cashSessionId) {
+        CHOSEN_SHIFT.set(cashSessionId);
+        try {
+            return applyWithoutCutoff(device, op);
+        } finally {
+            CHOSEN_SHIFT.remove();
+        }
+    }
+
     /**
      * ADR-S083 S2 supervisor recovery of a quarantined op: the stored op runs once under its original opId, with the
      * actor's current permissions re-checked. The sequence and evidence checks are made by the caller.
@@ -953,12 +969,18 @@ public class SyncPushService {
         if (payload.get(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL) instanceof Map<?, ?> said) {
             out.put(com.inventoryerp.kernel.common.OfflineReplay.TILL_APPROVAL, said);
         }
+        if (CHOSEN_SHIFT.get() != null) {
+            out.put(com.inventoryerp.kernel.common.OfflineReplay.SUPERVISED_SHIFT, CHOSEN_SHIFT.get());
+        }
         return out;
     }
 
     private Map<String, Object> runOpBody(Device device, Op op, Map<String, String> clientIdMap) {
         Map<String, Object> payload = resolveRefsDurable(device, op.payload() == null ? Map.of() : op.payload(),
                 clientIdMap);
+        if (CHOSEN_SHIFT.get() != null) {
+            payload.put("cashSessionId", CHOSEN_SHIFT.get());
+        }
         String occurredAt = op.occurredAt();
         Map<String, Object> m = new LinkedHashMap<>();
         switch (op.type()) {

@@ -11,7 +11,9 @@ import type { QuoteAuthority } from './use-sale-quote';
 /** What a manager approves about a sale (`price_list`: ADR-S113, a list its customer does not have anyway). */
 export type ApprovalKind = 'below_cost' | 'price_list' | 'discount' | 'price_change';
 /** All a manager approves at a till (the server's `APPROVER_PERMISSION` kinds the till asks for). */
-export type OverrideKind = ApprovalKind | 'void' | 'manual_refund' | 'no_sale' | 'cash_out';
+export type OverrideKind = ApprovalKind | 'void' | 'manual_refund' | 'no_sale' | 'cash_out' | 'discard_sale';
+/** What a registered till can check a manager's PIN for by itself, without a connection. */
+export type TillCheckedKind = ApprovalKind | 'void';
 
 /**
  * What a price that is too low is below: the cost of the goods, or only the smallest margin the company wants on them.

@@ -14,6 +14,7 @@ import { saleRef, serverOnThisPc, useOfflineQueue, useFailedSales, type FailedSa
 import { tellOutcome, waitingAmount, waitingLabel } from '@/features/pos/waiting-sale';
 import { usePosSettings } from '@/features/pos/api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { GiveUpSaleDialog } from './GiveUpSaleDialog';
 import { toast } from 'sonner';
 import { tx } from '@/lib/i18n/tx';
 import { dateTime } from '@/lib/format';
@@ -21,9 +22,8 @@ import { dateTime } from '@/lib/format';
 const FailedSaleRow: React.FC<{
   sale: FailedSale;
   onRetry: (sale: FailedSale) => Promise<void>;
-  onDiscard: (key: string) => Promise<void>;
-}> = ({ sale, onRetry, onDiscard }) => {
-  const [confirmingDiscard, setConfirmingDiscard] = React.useState(false);
+  onGiveUp: (sale: FailedSale) => void;
+}> = ({ sale, onRetry, onGiveUp }) => {
   const [busy, setBusy] = React.useState(false);
   const amount = waitingAmount(sale);
 
@@ -35,17 +35,6 @@ const FailedSaleRow: React.FC<{
       setBusy(false);
     }
   };
-  const discard = async () => {
-    setBusy(true);
-    try {
-      await onDiscard(sale.idempotencyKey);
-      toast.warning(tx('Sale discarded permanently.'));
-    } finally {
-      setBusy(false);
-      setConfirmingDiscard(false);
-    }
-  };
-
   return (
     <div className="rounded-md border border-rose-400/30 bg-rose-500/5 p-3 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
@@ -60,27 +49,6 @@ const FailedSaleRow: React.FC<{
         {sale.httpStatus ? tx('HTTP {{httpStatus}} — ', { httpStatus: sale.httpStatus }) : ''}{sale.lastError || tx('Rejected by server')}
       </div>
       <div className="flex justify-end gap-2 pt-1">
-        {confirmingDiscard ? (
-          <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={discard}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-xs text-white hover:bg-rose-500 disabled:opacity-50"
-            >
-              <Trash2 className="h-3 w-3" /> {tx('Discard forever')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmingDiscard(false)}
-              className="rounded-md border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50"
-            >
-              {tx('Keep')}
-            </button>
-          </>
-        ) : (
-          <>
             <button
               type="button"
               disabled={busy}
@@ -92,13 +60,11 @@ const FailedSaleRow: React.FC<{
             <button
               type="button"
               disabled={busy}
-              onClick={() => setConfirmingDiscard(true)}
+              onClick={() => onGiveUp(sale)}
               className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
             >
               <Trash2 className="h-3 w-3" /> {tx('Discard…')}
             </button>
-          </>
-        )}
       </div>
     </div>
   );
@@ -123,6 +89,7 @@ export const OfflineIndicator: React.FC = () => {
   const { online, pending, replaying, replay } = useOfflineQueue({ monitor, onSent });
   const { failed, retry, discard } = useFailedSales();
   const [reviewOpen, setReviewOpen] = React.useState(false);
+  const [givingUp, setGivingUp] = React.useState<FailedSale | null>(null);
   const onRetry = async (sale: FailedSale) => {
     const outcome = await retry(sale);
     if (outcome.status === 'ok') readAgain();
@@ -222,7 +189,7 @@ export const OfflineIndicator: React.FC = () => {
           </p>
           <div className="max-h-[50vh] space-y-2 overflow-y-auto pr-1">
             {failed.map((sale) => (
-              <FailedSaleRow key={sale.idempotencyKey} sale={sale} onRetry={onRetry} onDiscard={discard} />
+              <FailedSaleRow key={sale.idempotencyKey} sale={sale} onRetry={onRetry} onGiveUp={setGivingUp} />
             ))}
             {failed.length === 0 && (
               <p className="py-6 text-center text-sm text-muted-foreground">{tx('Nothing left to review.')}</p>
@@ -230,6 +197,7 @@ export const OfflineIndicator: React.FC = () => {
           </div>
         </DialogContent>
       </Dialog>
+      <GiveUpSaleDialog sale={givingUp} onClose={() => setGivingUp(null)} onGiveUp={discard} />
     </>
   );
 };

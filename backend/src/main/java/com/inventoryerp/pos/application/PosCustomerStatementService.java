@@ -21,8 +21,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
 /**
- * Customer credit statement and open-credit worklist, derived from credit invoices, their allocations and write-off
- * journals (port of {@code PosCustomerStatementService} in {@code billing/pos-customer-statement.controller.ts}).
+ * Customer credit statement and open-credit worklist, derived from credit invoices, their allocations, the goods brought
+ * back and write-off journals (port of {@code PosCustomerStatementService} in {@code billing/pos-customer-statement.controller.ts}).
  */
 @Service
 public class PosCustomerStatementService {
@@ -59,6 +59,7 @@ public class PosCustomerStatementService {
 
         List<Map<String, Object>> allocations = new ArrayList<>();
         List<Map<String, Object>> writeOffs = new ArrayList<>();
+        List<Map<String, Object>> returns = new ArrayList<>();
         if (!ids.isEmpty()) {
             List<Object> params = new ArrayList<>(List.of(orgId));
             params.addAll(ids);
@@ -69,14 +70,22 @@ public class PosCustomerStatementService {
             writeOffs = jdbc.sql("SELECT \"sourceId\", \"postingDate\", \"createdAt\" FROM \"JournalEntry\""
                     + " WHERE \"organizationId\" = ? AND \"sourceType\" = 'pos_invoice_writeoff'"
                     + " AND \"sourceId\" IN (" + PosSql.marks(ids.size()) + ")").params(params).query().listOfRows();
+            // Deviation (additive): a return takes its value off the debt, less what was paid back or kept as store
+            // credit (the refund's own payment links). Nest left it out, so goods brought back still looked owed.
+            returns = jdbc.sql("SELECT r.id, r.\"invoiceId\", r.\"createdAt\", r.amount - coalesce((SELECT"
+                    + " sum((p.value ->> 'amount')::numeric) FROM jsonb_array_elements(CASE WHEN"
+                    + " jsonb_typeof(r.payments) = 'array' THEN r.payments ELSE '[]'::jsonb END) p), 0) AS amount"
+                    + " FROM \"PosRefund\" r WHERE r.\"organizationId\" = ? AND r.\"invoiceId\" IN ("
+                    + PosSql.marks(ids.size()) + ")").params(params).query().listOfRows();
         }
 
-        Map<String, Double> paidByInvoice = new HashMap<>();
+        // what no longer has to be paid: money received and goods brought back
+        Map<String, Double> clearedByInvoice = new HashMap<>();
         for (Map<String, Object> a : allocations) {
             if (!inbound(a)) {
                 continue;
             }
-            paidByInvoice.merge((String) a.get("invoiceId"), PosSql.num(a.get("amount")), Double::sum);
+            clearedByInvoice.merge((String) a.get("invoiceId"), PosSql.num(a.get("amount")), Double::sum);
         }
 
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -95,12 +104,22 @@ public class PosCustomerStatementService {
             rows.add(entry(iso(a.get("paymentDate") != null ? a.get("paymentDate") : a.get("createdAt")), "payment",
                     a.get("paymentNumber") != null ? a.get("paymentNumber") : "—", inv, -PosSql.num(a.get("amount"))));
         }
+        for (Map<String, Object> r : returns) {
+            double back = PosSql.num(r.get("amount"));
+            if (back <= 0.001) {
+                continue;
+            }
+            Map<String, Object> inv = invById.get((String) r.get("invoiceId"));
+            clearedByInvoice.merge((String) inv.get("id"), back, Double::sum);
+            rows.add(entry(iso(r.get("createdAt")), "return", inv.get("invoiceNumber"), inv, -back));
+        }
         for (Map<String, Object> w : writeOffs) {
             Map<String, Object> inv = invById.get((String) w.get("sourceId"));
             if (inv == null) {
                 continue;
             }
-            double written = PosSql.num(inv.get("totalAmount")) - paidByInvoice.getOrDefault((String) inv.get("id"), 0.0);
+            double written = PosSql.num(inv.get("totalAmount")) - clearedByInvoice.getOrDefault((String) inv.get("id"),
+                    0.0);
             if (written <= 0.001) {
                 continue;
             }

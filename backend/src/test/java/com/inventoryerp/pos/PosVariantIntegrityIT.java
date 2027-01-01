@@ -36,7 +36,7 @@ import tools.jackson.databind.JsonNode;
  */
 class PosVariantIntegrityIT extends ApiTestSupport {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     @Autowired
     StockService stock;

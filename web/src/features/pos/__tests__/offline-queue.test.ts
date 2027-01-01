@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCartStore } from '../cart.store';
 import {
-  discardFailed, isBeingPaid, listFailed, listPending, recoverSaleOperation, replayAll, retryAndSyncFailed, retryFailed, saleRef, submitSaleOperation,
+  discardFailed, giveUpFailed, isBeingPaid, listFailed, listPending, recoverSaleOperation, replayAll, retryAndSyncFailed, retryFailed, saleRef, submitSaleOperation,
 } from '../offline-queue';
 import { keptOnDevice } from '../refusal';
 
@@ -346,6 +346,30 @@ describe('sales on their way to the server', () => {
     await expect(fresh.submitSaleOperation('/pos/checkout', { lines: [] }, 'key-14')).rejects.toThrow(/could not keep the payment/);
     post.mockResolvedValueOnce(answer('INV-14'));
     expect(await fresh.submitSaleOperation('/pos/checkout', { lines: [] }, 'key-14')).toEqual({ invoiceNumber: 'INV-14' });
+  });
+
+  it('a refused sale is given up only once the server has it on record, and no PIN of the sale goes along', async () => {
+    const sale: any = { idempotencyKey: 'key-50', endpoint: '/pos/checkout', createdAt: 0, failedAt: 1, lastError: 'Shift is closed',
+      payload: { cashSessionId: 's1', overridePin: '1234', tenders: [{ method: 'cash', amount: 500 }] } };
+    await new Promise<void>((resolve) => {
+      const open = indexedDB.open('pos-offline-queue');
+      open.onsuccess = () => {
+        const t = open.result.transaction('failed-sales', 'readwrite');
+        t.objectStore('failed-sales').put(sale);
+        t.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    });
+    const by = { managerId: 'm1', pin: '4826' };
+    post.mockRejectedValueOnce(new Error('Network Error'));
+    await expect(giveUpFailed(sale, by, 'Test')).rejects.toThrow('Network Error');
+    expect((await stored('failed-sales')).map((s) => s.idempotencyKey)).toContain('key-50');
+    post.mockResolvedValueOnce({ data: {} });
+    await giveUpFailed(sale, by, 'Test');
+    const [url, body] = post.mock.calls.at(-1)!;
+    expect(url).toBe('/pos/override/discard-refused-sale');
+    expect(body).toMatchObject({ operationKey: 'key-50', reason: 'Test', managerId: 'm1', pin: '4826', amount: 500, refusal: 'Shift is closed' });
+    expect(JSON.stringify(body.sale)).not.toContain('1234');
+    expect((await stored('failed-sales')).map((s) => s.idempotencyKey)).not.toContain('key-50');
   });
 
   it('finished sales leave the device after a week', async () => {

@@ -1089,11 +1089,22 @@ public class PosService {
         }
     }
 
+    private RegisteredTills tills;
+
+    /** Setter: keeps the constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTills(RegisteredTills tills) {
+        this.tills = tills;
+    }
+
     /** H1 / F17: an explicitly selected open register, owned by the caller unless the drawer is shared. */
     private String requireCashSession(Map<String, Object> input) {
         String orgId = org();
         String userId = user();
         Object id = input.get("cashSessionId");
+        if (settings.retail().registeredTillsOnly()) {
+            tills.assertThisOne();
+        }
         if (PosSql.truthy(id)) {
             Map<String, Object> session = SqlRows.one(jdbc.sql("SELECT cs.id, cs.status::text AS status, cs.\"userId\","
                     + " cr.\"isActive\", cr.\"deletedAt\", cr.id AS \"registerId\" FROM \"CashSession\" cs LEFT JOIN"
@@ -1108,7 +1119,7 @@ public class PosService {
                 throw ApiException.badRequest("This register is no longer active. Close its session and select another register.");
             }
             if (userId == null || !userId.equals(session.get("userId"))) {
-                if (!settings.sharedDrawer()) {
+                if (!settings.sharedDrawer() && !com.inventoryerp.kernel.common.OfflineReplay.supervisedShift(id)) {
                     throw ApiException.badRequest("This register is open under another cashier. Complete a shift handover"
                             + " before selling on it, or enable the shared-drawer setting.");
                 }

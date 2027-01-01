@@ -173,6 +173,23 @@ export const RetailSettingsCard: React.FC<{
           </section>
 
           <section className="space-y-2">
+            <h3 className="text-sm font-semibold">{tx('Control at the till')}</h3>
+            <Check checked={f.removalsRequireApproval} onChange={(v) => set({ removalsRequireApproval: v })}
+              label={tx('Taking items off a sale, or giving up a parked sale, needs a manager PIN')} />
+            <Check checked={f.registeredTillsOnly} onChange={(v) => set({ registeredTillsOnly: v })}
+              label={tx('Only registered tills may take payments')} />
+            <p className="ps-7 text-xs text-slate-500">
+              {tx('Register every till first, under Point of Sale → Devices. Any other computer can then no longer sell.')}
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Row label={tx('Lock the till after (minutes)')} hint={tx('Without a touch the till asks for the PIN again. Empty = never.')}>
+                <input type="number" min={1} max={240} step={1} className={inp} value={f.idleLockMinutes} placeholder={tx('Never')}
+                  onChange={(e) => set({ idleLockMinutes: e.target.value })} />
+              </Row>
+            </div>
+          </section>
+
+          <section className="space-y-2">
             <h3 className="text-sm font-semibold">{tx('Drawer, receipts and tax')}</h3>
             <Check checked={f.noSaleRequiresApproval} onChange={(v) => set({ noSaleRequiresApproval: v })}
               label={tx('Opening the drawer without a sale needs a manager PIN')} />

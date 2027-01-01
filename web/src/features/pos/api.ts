@@ -377,6 +377,12 @@ export interface RetailSettings {
   taxExemptCustomers?: boolean;
   /** Returns without a receipt: off | refunded to store credit only | cash or store credit. */
   noReceiptReturns?: 'off' | 'store_credit' | 'any';
+  /** Taking items off a sale, or giving up a parked one, needs a manager's PIN. */
+  removalsRequireApproval?: boolean;
+  /** The till asks for the PIN again after this many minutes without a touch; null = never. */
+  idleLockMinutes?: number | null;
+  /** Only a device registered under Point of Sale → Devices takes payments. */
+  registeredTillsOnly?: boolean;
 }
 
 /** `multiCurrency` of the POS settings (ADR-S106). */

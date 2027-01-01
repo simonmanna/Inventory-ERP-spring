@@ -28,6 +28,8 @@
 | `lp_agent_health` | hourly | hours offline or degraded (0) | daily | in-app, e-mail | `LpAgentHealthAlertSource`: active loss-prevention edge agents that are `offline` (critical) or `degraded` (warning) |
 | `pos_print_failed` | hourly | hours failed, unconfirmed or waiting (0; a waiting ticket always gets 10 minutes) | daily | in-app, e-mail | `PosPrintAlertSource`: kitchen print jobs `failed` (critical), `uncertain` or still `queued` (warning), one alert per printer or station and state; recipients default to `pos:override` |
 | `pos_fiscal_failed` | hourly | hours unanswered (1); a failed operation alerts at once | daily | in-app, e-mail | `PosFiscalAlertSource`: POS fiscal operations (`FiscalDocument`, owner kind `pos`) that failed (critical) or are unanswered (warning); recipients default to `pos:override` |
+| `pos_sales_refused` | hourly | hours waiting (0) | daily | in-app, e-mail | `RefusedSalesAlertSource`: offline sales the server refused that nobody has handled; recipients default to `pos:override` |
+| `shift_not_reconciled` | daily | hours after the close (24) | weekly | in-app, e-mail | `ShiftNotReconciledAlertSource`: closed shifts nobody has reconciled; recipients default to `cash_session:reconcile` |
 
 Stock starts on e-mail alone because the replenishment scan already rings the bell when an alert opens.
 

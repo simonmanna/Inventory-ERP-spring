@@ -21,6 +21,9 @@ export const PICKABLE_TENDER_CATEGORIES: Readonly<Record<string, readonly string
   mobile_money: ['mobile_money'],
 };
 
+/** Whether the back office may put money in the account: a till's drawer is filled and emptied through its shift. */
+export const outsideTheTills = (a: TenderAccountCandidate) => !(a.restrictions ?? []).includes('drawer');
+
 /** The accounts the picker offers for {@code method}: the method's categories, the base currency, no register drawers. */
 export function tenderAccountsFor<T extends TenderAccountCandidate>(method: string, accounts: T[], baseCurrency: string): T[] {
   const categories = PICKABLE_TENDER_CATEGORIES[method];
@@ -29,5 +32,14 @@ export function tenderAccountsFor<T extends TenderAccountCandidate>(method: stri
     categories.includes(a.accountType)
     && (a.currencyState == null || a.currencyState === 'functional')
     && (!a.currencyCode || a.currencyCode === baseCurrency)
-    && !(a.restrictions ?? []).includes('drawer'));
+    && outsideTheTills(a));
+}
+
+/** As {@link tenderAccountsFor}, for a receipt in another currency: the accounts held in that currency, no drawers. */
+export function foreignTenderAccountsFor<T extends TenderAccountCandidate>(method: string, accounts: T[], currency: string): T[] {
+  const categories = PICKABLE_TENDER_CATEGORIES[method] ?? [];
+  return accounts.filter((a) =>
+    a.currencyState === 'designated' && a.currencyCode === currency
+    && categories.includes(a.accountType)
+    && outsideTheTills(a));
 }

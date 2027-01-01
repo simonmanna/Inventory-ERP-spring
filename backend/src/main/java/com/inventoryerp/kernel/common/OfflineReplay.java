@@ -41,6 +41,11 @@ public final class OfflineReplay {
      * itself, never what the device wrote into the work.
      */
     public static final String SENT_BY = "sentBy";
+    /**
+     * The open shift a supervisor chose for a sale whose own shift was closed before the sale arrived. Set by the server
+     * for that one run, never read from what the device wrote.
+     */
+    public static final String SUPERVISED_SHIFT = "supervisedShift";
 
     private OfflineReplay() {}
 
@@ -59,6 +64,11 @@ public final class OfflineReplay {
     public static Object stated(String name) {
         Scope s = SCOPE.get();
         return s == null ? null : s.stated().get(name);
+    }
+
+    /** True while running a sale in the shift {@code cashSessionId} that a supervisor chose for it. */
+    public static boolean supervisedShift(Object cashSessionId) {
+        return cashSessionId != null && cashSessionId.equals(stated(SUPERVISED_SHIFT));
     }
 
     /** Run {@code body} as the replay of an offline sale. */

@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
 class PosFlows2IT extends ApiTestSupport {
 
     static final AtomicInteger NUMBER = new AtomicInteger(9400);
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     @Autowired
     StockService stock;

@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
  */
 class PosFlows3IT extends ApiTestSupport {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     String suffix;
     String registerId;

@@ -11,7 +11,7 @@ import { useVerifyOverride } from './api';
 import { tx } from '@/lib/i18n/tx';
 import { useOnline } from '@/lib/offline/reachability';
 import { approveAtTill } from '@/features/pos/pos-sync';
-import type { ApprovalKind, LowPrice, OverrideKind } from '@/features/pos/sale-approval';
+import type { LowPrice, OverrideKind, TillCheckedKind } from '@/features/pos/sale-approval';
 
 export interface OverrideResult {
   managerId: string;
@@ -42,7 +42,7 @@ interface Props {
    * All that is approved, where the till may check the PIN by itself without a connection: for a sale it keeps for later,
    * which then says who approved it. Everything else needs the server.
    */
-  tillChecks?: ApprovalKind[];
+  tillChecks?: TillCheckedKind[];
   onClose: () => void;
   /** Resolves with the verified manager result (id + pin), or null if cancelled/failed. */
   onVerified: (result: OverrideResult | null) => void;
@@ -60,6 +60,7 @@ const kindText = (kind: OverrideKind, low?: LowPrice): string => ({
   price_list: tx('A manager must approve this price list for this customer.'),
   no_sale: tx('A manager must approve opening the drawer without a sale.'),
   cash_out: tx('A manager must approve taking this cash out of the drawer.'),
+  discard_sale: tx('A manager must approve giving up this refused sale. It will not be in the books.'),
 }[kind]);
 
 /** The usual reasons for selling that low, one tap each; anything else is typed. */
@@ -93,7 +94,7 @@ export const OverrideDialog: React.FC<Props> = ({ open, kind, alsoKinds, title, 
     onVerified({ managerId, managerName, pin: sent, ...(wantsReason ? { reason: reason.trim() } : {}) });
 
   /** Without a connection: the till checks the PIN against the staff it has synced. */
-  const askTill = async (kinds: ApprovalKind[]) => {
+  const askTill = async (kinds: TillCheckedKind[]) => {
     const asked = question.current;
     setChecking(true);
     try {

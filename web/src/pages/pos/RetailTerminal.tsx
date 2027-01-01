@@ -91,7 +91,8 @@ import {
   type TillPriceList,
 } from '@/features/pos/till-price-lists';
 import { cashRuleFor, cashTotalFor, dueFor } from '@/features/pos/retail-money';
-import { QtyDropTracker, checkoutLine, lineVoidLine, serialsNeeded, shouldFallbackToCheckout } from '@/features/pos/retail-sale';
+import { QtyDropTracker, checkoutLine, lineVoidLine, putBack, removalRefused, serialsNeeded, shouldFallbackToCheckout } from '@/features/pos/retail-sale';
+import { useIdleLock } from '@/features/pos/idle-lock';
 import { recordLineVoid } from '@/features/pos/line-voids';
 import { removePending } from '@/features/pos/offline-queue';
 import { posEngine } from '@/features/pos/pos-sync';
@@ -177,6 +178,9 @@ const gridItem = (p: any) => ({
 /** Cheap change-detector for the order autosave (dedupes identical saves). */
 const orderSig = (lines: CartLine[]) => cartSignature(lines) + JSON.stringify(draftPricing(useCartStore.getState())) + (useCartStore.getState().customer?.id ?? "")
   + '|' + (useCartStore.getState().pricelistId ?? '');
+type AskedForRemovals = <T>(id: string, send: (by?: OverrideResult) => Promise<T>) => Promise<{ saved: T } | null>;
+/** The manager who agreed that items leave the saved sale, as the server wants it. */
+const removalBy = (by?: OverrideResult) => (by ? { removalApprovedById: by.managerId, removalPin: by.pin } : {});
 function toOrderLines(ls: CartLine[]): OrderLineBody[] { return ls.map(cartLinePayload) as OrderLineBody[]; }
 
 /** Print the receipt as soon as the sale is paid (retail.autoPrintReceipt), the way the receipt window prints it. */
@@ -445,6 +449,17 @@ const RetailTerminal: React.FC = () => {
   const setTabVersion = useCartStore((s) => s.setTabVersion);
 
   const retail = posSettings?.retail;
+  /** Taking items off a sale needs a manager's PIN here (POS Settings → Retail till). */
+  const removalsAsk = retail?.removalsRequireApproval === true;
+  /** The manager's answer for items that left the cart; it goes with the next save of that order, and only with that one. */
+  const removalApproval = useRef<{ orderId: string; by: OverrideResult } | null>(null);
+  /**
+   * Sends a save that may take items off the saved sale. When the server wants a manager for that, one is asked, and it is
+   * sent again with the answer. Null: the manager said no, and the items are back in the cart. Set below, with its parts.
+   */
+  const askedForRemovals = useRef<AskedForRemovals>(async (_id, send) => ({ saved: await send() }));
+  // A lowered quantity (numpad / minus) is recorded once the cashier stops editing; a voided or deleted line at once.
+  const qtyTracker = useRef(new QtyDropTracker());
   /* Cash rounding (R-series): the server's cashTotal, or offline the same rounding from settings. */
   const cashTotal = cashTotalFor(total, saleQuote.data?.rounding, retail?.cashRounding, serverUnreachable());
   const cashRule = cashRuleFor(saleQuote.data?.rounding, retail?.cashRounding, serverUnreachable());
@@ -654,7 +669,12 @@ const RetailTerminal: React.FC = () => {
    */
   const recoverClosedOrder = useCallback(async (id: string): Promise<boolean> => {
     let status = '';
-    try { status = String((await api.get(`/pos/orders/${id}`)).data?.status ?? ''); } catch { return false; }
+    let bill: { invoiceNumber?: string; amountResidual?: number | string } | null = null;
+    try {
+      const { data } = await api.get(`/pos/orders/${id}`);
+      status = String(data?.status ?? '');
+      bill = data?.invoice ?? null;
+    } catch { return false; }
     const st = useCartStore.getState();
     if (st.orderId !== id) return true;
     if (status === 'cancelled') {
@@ -668,7 +688,11 @@ const RetailTerminal: React.FC = () => {
     if (status === 'completed' || status === 'closed') {
       st.clear();
       orderSaveSig.current = '';
-      toast.warning(tx('That order was settled on another terminal. This cart was cleared.'));
+      const owed = Number(bill?.amountResidual ?? 0);
+      if (owed > 0) {
+        toast.error(tx('Bill {{number}} is NOT paid: {{amount}} is still open. The items are on that bill; take its payment there, unless it was sold on credit.',
+          { number: bill?.invoiceNumber ?? '', amount: fmt(owed) }), { duration: 20_000 });
+      } else toast.warning(tx('That order was settled on another terminal. This cart was cleared.'));
       return true;
     }
     return false;
@@ -689,20 +713,27 @@ const RetailTerminal: React.FC = () => {
     }
     if (sig === orderSaveSig.current) return;
     if (refusedSave.current === `${orderId}|${sig}`) return;
+    // A cleared quantity is about to be typed again: a manager is not asked about the moment in between.
+    if (removalsAsk && lines.some((l) => !(l.quantity > 0))) return;
     const save = async () => {
       const st = useCartStore.getState();
       if (st.lines.length === 0) {
-        try { await cancelOrderMut.mutateAsync({ orderId, reason: 'Order emptied' }); } catch { toast.error(tx('Could not save the empty order')); return; }
+        try {
+          if (!await askedForRemovals.current(orderId, (by) => cancelOrderMut.mutateAsync({ orderId, reason: 'Order emptied', overrideById: by?.managerId, overridePin: by?.pin }))) return;
+        } catch { toast.error(tx('Could not save the empty order')); return; }
         if (useCartStore.getState().orderId === orderId) { setOrderId(undefined); setTabVersion(undefined); }
         orderSaveSig.current = '';
         return;
       }
       try {
-        const saved = await saveOrderItems.mutateAsync({
+        const answer = await askedForRemovals.current(orderId, (by) => saveOrderItems.mutateAsync({
           orderId,
           lines: toOrderLines(st.lines),
           expectedVersion: st.tabVersion,
-        });
+          ...removalBy(by),
+        }));
+        if (!answer) return; // the manager said no: the items are back in the cart
+        const { saved } = answer;
         if (useCartStore.getState().orderId === orderId && typeof (saved as any)?.version === 'number') {
           setTabVersion((saved as any).version);
         }
@@ -732,9 +763,9 @@ const RetailTerminal: React.FC = () => {
       if (st.orderId !== orderId || st.operationPending || saveInFlight.current) return;
       const running: Promise<unknown> = save().finally(() => { if (saveInFlight.current === running) saveInFlight.current = null; });
       saveInFlight.current = running;
-    }, 700);
+    }, removalsAsk && qtyTracker.current.size > 0 ? 2000 : 700);
     return () => clearTimeout(t);
-  }, [lines, orderId, saveOrderItems, cancelOrderMut, resumeOrderMut, recoverClosedOrder, setOrderId, setTabVersion, transactionDiscountPercent, transactionDiscountType, transactionDiscountAmount, transactionDiscountReason, customer?.id, chosenListId, saleQuote.data]);
+  }, [lines, orderId, saveOrderItems, cancelOrderMut, resumeOrderMut, recoverClosedOrder, setOrderId, setTabVersion, transactionDiscountPercent, transactionDiscountType, transactionDiscountAmount, transactionDiscountReason, customer?.id, chosenListId, saleQuote.data, removalsAsk]);
 
   /** Flush the current order's latest lines to the server before switching away. */
   const flushCurrentOrder = useCallback(async () => {
@@ -747,7 +778,9 @@ const RetailTerminal: React.FC = () => {
     if (st.orderId && sig !== orderSaveSig.current) {
       const id = st.orderId;
       const running: Promise<unknown> = (async () => {
-        const saved: any = await saveOrderItems.mutateAsync({ orderId: id, lines: toOrderLines(st.lines), expectedVersion: st.tabVersion });
+        const answer = await askedForRemovals.current(id, (by) => saveOrderItems.mutateAsync({ orderId: id, lines: toOrderLines(st.lines), expectedVersion: st.tabVersion, ...removalBy(by) }));
+        if (!answer) throw localRefusal(tx('Manager approval cancelled — the item is still on the order'));
+        const saved: any = answer.saved;
         if (useCartStore.getState().orderId === id) { setTabVersion(saved.version); orderSaveSig.current = sig; }
       })();
       saveInFlight.current = running;
@@ -806,8 +839,6 @@ const RetailTerminal: React.FC = () => {
   }, [flushCurrentOrder, resumeOrderMut, approveParked, clearCart, setOrderId, setTabVersion]);
 
   /* ============== Removed lines: always recorded (R-series P0-5) ============== */
-  // A lowered quantity (numpad / minus) is recorded once the cashier stops editing; a voided or deleted line at once.
-  const qtyTracker = useRef(new QtyDropTracker());
   const qtyFlushTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const sendLineVoid = useCallback(async (entries: Array<{ line: CartLine; quantity: number }>, reason: string, approvedById?: string) => {
@@ -822,16 +853,18 @@ const RetailTerminal: React.FC = () => {
     }
   }, [session?.id]);
 
-  const flushQtyDrops = useCallback((only?: string) => {
+  const flushQtyDrops = useCallback((only?: string, approvedById?: string) => {
     const drops = qtyTracker.current.flush(useCartStore.getState().lines, only);
-    if (drops.length) void sendLineVoid(drops.map((d) => ({ line: d.line, quantity: d.dropped })), 'Quantity reduced at the till');
+    if (drops.length) void sendLineVoid(drops.map((d) => ({ line: d.line, quantity: d.dropped })), 'Quantity reduced at the till', approvedById);
   }, [sendLineVoid]);
 
   const noteQtyEdit = useCallback((line: CartLine) => {
     qtyTracker.current.note(line);
     clearTimeout(qtyFlushTimer.current);
+    // Where a manager is asked, it is recorded with the save they agreed to: they may still say no.
+    if (removalsAsk && useCartStore.getState().orderId && !serverUnreachable()) return;
     qtyFlushTimer.current = setTimeout(() => flushQtyDrops(), 1500);
-  }, [flushQtyDrops]);
+  }, [flushQtyDrops, removalsAsk]);
 
   /** The cart was sold or replaced: nothing pending was "removed". */
   const forgetQtyEdits = useCallback(() => {
@@ -852,6 +885,32 @@ const RetailTerminal: React.FC = () => {
     });
   }, []);
 
+  askedForRemovals.current = async (id, send) => {
+    if (!removalsAsk) return { saved: await send() };
+    let by = removalApproval.current?.orderId === id ? removalApproval.current.by : undefined;
+    removalApproval.current = null;
+    let saved: any;
+    try {
+      saved = await send(by);
+    } catch (e) {
+      if (!removalRefused(e)) throw e;
+      by = await requestOverride('void', tx('Manager approval: items taken off this sale')) ?? undefined;
+      if (!by) {
+        const view: any = await resumeOrderMut.mutateAsync(id);
+        qtyTracker.current.forget();
+        if (useCartStore.getState().orderId === id) {
+          useCartStore.setState((st) => ({ lines: putBack(st.lines, (view?.lines ?? []).map(serverLineToCart)) }));
+          if (typeof view?.version === 'number') setTabVersion(view.version);
+        }
+        toast.info(tx('Manager approval cancelled — the item is still on the order'));
+        return null;
+      }
+      saved = await send(by);
+    }
+    flushQtyDrops(undefined, by?.managerId);
+    return { saved };
+  };
+
   const onOverrideVerified = (result: OverrideResult | null) => {
     if (overrideResolver) overrideResolver(result);
     setOverrideKind(null);
@@ -867,10 +926,20 @@ const RetailTerminal: React.FC = () => {
    * — an unsaved line, or no connection — is recorded through POST /pos/line-voids (a sync op offline).
    */
   const removeWithAudit = useCallback(async (line: CartLine, reason: string, kind: 'void' | 'delete') => {
-    flushQtyDrops(line.lineId);
+    if (!removalsAsk) flushQtyDrops(line.lineId);
     const st = useCartStore.getState();
     const current = st.lines.find((l) => l.lineId === line.lineId) ?? line;
     const serverItemId = st.serverLineIds[line.lineId];
+    let approvedById: string | undefined;
+    let approvedBy: OverrideResult | undefined;
+    if (removalsAsk) {
+      const approval = await requestOverride('void', undefined, [`${Number(current.quantity) || 0} × ${current.name}`], { tillChecks: ['void'] });
+      if (!approval) { toast.error(tx('Manager approval cancelled — the item is still on the order')); return; }
+      approvedById = approval.managerId;
+      // Checked by the till itself there is no PIN to send: once connected, the save asks for it.
+      if (approval.pin) approvedBy = approval;
+      flushQtyDrops(line.lineId, approvedById);
+    }
     const done = kind === 'void' ? tx('Item voided — {{reason}}', { reason }) : tx('Item deleted — {{reason}}', { reason });
     if (serverItemId && st.orderId && !serverUnreachable()) {
       const targetOrderId = st.orderId;
@@ -880,7 +949,7 @@ const RetailTerminal: React.FC = () => {
       try {
         let view: any;
         try {
-          view = await send();
+          view = await send(approvedBy);
         } catch (e: any) {
           if (e?.response?.status !== 403 || !/manager approval/i.test(e?.response?.data?.message || '')) throw e;
           const approval = await requestOverride('void');
@@ -897,10 +966,12 @@ const RetailTerminal: React.FC = () => {
         // No answer: drop it locally and record it as a line void (queued offline).
       }
     }
+    const savedAs = useCartStore.getState().orderId;
+    if (approvedBy && savedAs) removalApproval.current = { orderId: savedAs, by: approvedBy };
     removeLine(line.lineId);
-    void sendLineVoid([{ line: current, quantity: Number(current.quantity) || 0 }], reason);
+    void sendLineVoid([{ line: current, quantity: Number(current.quantity) || 0 }], reason, approvedById);
     toast.success(done);
-  }, [flushQtyDrops, voidItemMut, requestOverride, removeLine, setTabVersion, sendLineVoid]);
+  }, [flushQtyDrops, voidItemMut, requestOverride, removeLine, setTabVersion, sendLineVoid, removalsAsk]);
 
   /* ============== Adding items (tiles, scans, variants) ============== */
   const [variantProduct, setVariantProduct] = useState<{ id: string; name: string; sku?: string; quantity?: number; serialTracking?: boolean } | null>(null);
@@ -1484,7 +1555,8 @@ const RetailTerminal: React.FC = () => {
   /** A business refusal of the first attempt (4xx, not "still in progress") committed nothing: release the cart and its key. */
   const releaseAfterRefusal = async (e: any) => {
     const status = Number(e?.response?.status ?? 0);
-    if (status < 400 || status >= 500 || status === 409 || status === 408) return;
+    // "Nothing was booked", said by the server itself, counts for a conflict too; without it a conflict leaves that open.
+    if (e?.response?.data?.safeToRetry !== true && (status < 400 || status >= 500 || status === 409 || status === 408)) return;
     const key = useCartStore.getState().idempotencyKey;
     await removePending(key).catch(() => undefined);
     if (useCartStore.getState().idempotencyKey === key) useCartStore.setState({ operationPending: false, idempotencyKey: newKey() });
@@ -1749,6 +1821,16 @@ const RetailTerminal: React.FC = () => {
     setShowPosLogin(true);
     refetchSession();
   };
+
+  // The cart stays with its cashier and is there again after the next PIN; an order that was saved is under Orders too.
+  const lockTill = () => {
+    for (const close of [setShowCustomer, setShowDiscount, setShowOrders, setShowReturns, setShowPinConfirm, setShowCustomerProfile,
+      setShowNoSale, setShowCashIn, setShowCashOut, setShowGiftCard, setShowNoReceiptReturn, setShowCancelOrder]) close(false);
+    for (const close of [setLineForDiscount, setVoidLine, setNoteLine, setPriceLine, setVariantProduct, setShowReprint]) close(null);
+    logoffPosSession();
+    toast.info(tx('The till was locked because nobody used it. Enter your PIN: your sale is still here.'));
+  };
+  useIdleLock(retail?.idleLockMinutes, !posUser || payPending || showPayment || !!overrideKind || showCloseShift || showHandover, lockTill);
 
   const handleUserChanged = () => {
     setShowPosLogin(!usePosAuthStore.getState().user);

@@ -76,7 +76,7 @@ export function usePartner(id: string | undefined) {
 
 export interface CustomerStatementEntry {
   date: string;
-  type: 'credit_issue' | 'payment' | 'write_off';
+  type: 'credit_issue' | 'payment' | 'return' | 'write_off';
   reference: string;
   invoiceId: string;
   invoiceNumber: string;

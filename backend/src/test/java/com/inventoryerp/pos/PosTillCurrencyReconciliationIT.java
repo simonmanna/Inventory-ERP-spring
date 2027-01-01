@@ -103,7 +103,7 @@ class PosTillCurrencyReconciliationIT extends PosTillCurrencyFixtures {
         Till t = till();
         allowAllRefundPolicies(t);
         String org = t.b().org();
-        String manager = managerWithPin(t.b(), "5678");
+        String manager = managerWithPin(t.b(), "5937");
         // example A: 10 USD + 20,000 UGX + 40,000 for 100,000 (change 9,000)
         checkout(t, List.of(tender(t, t.usd(), 45000, 10), tender(t, t.ugx(), 24000, 20000),
                 tender(t, null, 31000, 40000)), null);
@@ -117,7 +117,7 @@ class PosTillCurrencyReconciliationIT extends PosTillCurrencyFixtures {
         // a pay-in, a pay-out and a deposit that is an exchange (46,000 received for 10 USD carried at 45,000)
         Res in = movement(t, "pay_in", 50, account(org, "3100"), null, null);
         assertThat(in.status()).as(in.raw().body()).isEqualTo(200);
-        Res payOut = movement(t, "pay_out", 5, account(org, "5200"), manager, "5678");
+        Res payOut = movement(t, "pay_out", 5, account(org, "5200"), manager, "5937");
         assertThat(payOut.status()).as(payOut.raw().body()).isEqualTo(200);
         String baseBank = cashAccount(t.b(), "bank", null);
         Map<String, Object> deposit = new LinkedHashMap<>();

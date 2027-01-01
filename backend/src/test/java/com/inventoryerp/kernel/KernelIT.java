@@ -563,7 +563,7 @@ class KernelIT {
                 .isEqualTo("You cannot delete your own account");
         Res pin = call("POST", "/users/" + boss + "/pin", Map.of("pin", "12"), other);
         assertThat(pin.body().get("message").toString()).contains("PIN must be 4–8 digits");
-        Res pinOk = call("POST", "/users/" + boss + "/pin", Map.of("pin", "4321"), other);
+        Res pinOk = call("POST", "/users/" + boss + "/pin", Map.of("pin", "4826"), other);
         assertThat(pinOk.status()).isEqualTo(200);
         assertThat(pinOk.body().get("hasPin").asBoolean()).isTrue();
     }

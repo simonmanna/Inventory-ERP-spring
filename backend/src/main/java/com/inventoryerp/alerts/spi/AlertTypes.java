@@ -27,6 +27,10 @@ public final class AlertTypes {
     public static final String POS_PRINT_FAILED = "pos_print_failed";
     /** POS readiness W3: POS fiscal operations that failed, or whose outcome has stayed unknown. */
     public static final String POS_FISCAL_FAILED = "pos_fiscal_failed";
+    /** Sales and other money of a till that the server refused and nobody has dealt with. */
+    public static final String POS_SALES_REFUSED = "pos_sales_refused";
+    /** Closed shifts nobody has reconciled. */
+    public static final String SHIFT_NOT_RECONCILED = "shift_not_reconciled";
 
     /** ADR-S107 DC-FC-10: a forecast whose actuals fell outside its 80 % range three months running. */
     public static final String FORECAST_DRIFT = "forecast_drift";
@@ -106,7 +110,13 @@ public final class AlertTypes {
                             + " ticket always gets 10 minutes)", REPEAT_DAILY, BELL_AND_EMAIL),
             new Definition(POS_FISCAL_FAILED, "POS fiscal receipts not issued", HOURLY, new BigDecimal("1"), "hours",
                     "Alert when a fiscal operation has been unanswered this many hours; a failed one alerts at once",
-                    REPEAT_DAILY, BELL_AND_EMAIL));
+                    REPEAT_DAILY, BELL_AND_EMAIL),
+            new Definition(POS_SALES_REFUSED, "Till sales the server refused", HOURLY, BigDecimal.ZERO, "hours",
+                    "Alert when a refused sale, refund, payment or expense of a till has waited this many hours",
+                    REPEAT_DAILY, BELL_AND_EMAIL),
+            new Definition(SHIFT_NOT_RECONCILED, "Shifts not reconciled", DAILY, new BigDecimal("24"), "hours",
+                    "Alert when a closed shift has waited this many hours to be reconciled", REPEAT_WEEKLY,
+                    BELL_AND_EMAIL));
 
     /** Who receives a type until its rule says otherwise. */
     public static final String DEFAULT_RECIPIENT_PERMISSION = Permissions.ALERTS__READ;
@@ -119,6 +129,8 @@ public final class AlertTypes {
             Permissions.INVENTORY_DOC__APPROVE, CYCLE_COUNT_DUE, Permissions.INVENTORY_COUNT__SUBMIT,
             // POS readiness W3: the people who can reprint a ticket or retry a fiscal operation
             POS_PRINT_FAILED, Permissions.POS__OVERRIDE, POS_FISCAL_FAILED, Permissions.POS__OVERRIDE,
+            // the people who can book a refused sale, and those who can reconcile a shift
+            POS_SALES_REFUSED, Permissions.POS__OVERRIDE, SHIFT_NOT_RECONCILED, Permissions.CASH_SESSION__RECONCILE,
             // ADR-S107: the people who read the Decision Center's financial pages
             FORECAST_DRIFT, Permissions.DECISION__FINANCE,
             DECISION_WARNING, Permissions.DECISION__FINANCE, DECISION_REVIEW_DUE, Permissions.DECISION__APPROVE);

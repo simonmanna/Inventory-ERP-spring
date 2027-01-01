@@ -372,7 +372,7 @@ class PosTipsIT extends ApiTestSupport {
         String shift = money(200, "POST", "/cash-sessions/open", Map.of("cashRegisterId", till, "openingFloat", 0))
                 .get("id").asString();
         String adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
-        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4321"));
+        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4826"));
         try {
             // card bill with a card tip, refunded in full: the tip's entry is reversed with it
             Map<String, Object> card = checkoutBody("card", Map.of("amount", 3000, "method", "card", "accountId",
@@ -397,7 +397,7 @@ class PosTipsIT extends ApiTestSupport {
             toVoid.put("cashSessionId", shift);
             String voidInv = checkout(toVoid, UUID.randomUUID().toString()).get("invoiceId").asString();
             JsonNode voided = money(200, "POST", "/pos/sales/" + voidInv + "/void", Map.of("reason", "Wrong table",
-                    "overrideById", adminId, "overridePin", "4321", "stockDisposition", "no_return", "cashSessionId",
+                    "overrideById", adminId, "overridePin", "4826", "stockDisposition", "no_return", "cashSessionId",
                     shift));
             assertThat(voided.get("status").asString()).isEqualTo("refunded");
             assertThat(voided.get("tips").get("reversed")).hasSize(1);
@@ -444,7 +444,7 @@ class PosTipsIT extends ApiTestSupport {
 
     private static Map<String, Object> refund(String adminId, String shift, List<Map<String, Object>> lines) {
         Map<String, Object> body = new LinkedHashMap<>(Map.of("reason", "Customer complaint", "overrideById", adminId,
-                "overridePin", "4321", "stockDisposition", "no_return", "cashSessionId", shift));
+                "overridePin", "4826", "stockDisposition", "no_return", "cashSessionId", shift));
         if (lines != null) {
             body.put("lines", lines);
         }

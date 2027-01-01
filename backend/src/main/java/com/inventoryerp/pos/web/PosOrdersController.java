@@ -169,7 +169,7 @@ public class PosOrdersController {
     @Idempotent(required = true)
     @RequirePermissions(Permissions.POS__CHECKOUT)
     public Map<String, Object> cancel(@PathVariable String id, @Valid @RequestBody CancelOrderRequest dto) {
-        return orders.cancelOrder(id, dto.reason(), null, dto.overrideById(), dto.overridePin());
+        return orders.discardOrder(id, dto.reason(), dto.overrideById(), dto.overridePin());
     }
 
     @PostMapping("/{id}/reopen")

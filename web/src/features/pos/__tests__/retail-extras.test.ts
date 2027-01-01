@@ -51,6 +51,16 @@ describe('retail settings form', () => {
     expect(retailSettingsPatch({ ...retailSettingsForm(undefined), returnWindowDays: ' ' }).returnWindowDays).toBeNull();
   });
 
+  it('the controls at the till are off until the company switches them on', () => {
+    const f = retailSettingsForm(undefined);
+    expect([f.removalsRequireApproval, f.registeredTillsOnly, f.idleLockMinutes]).toEqual([false, false, '']);
+    expect(retailSettingsPatch(f)).toMatchObject({ removalsRequireApproval: false, registeredTillsOnly: false, idleLockMinutes: null });
+    const on = retailSettingsForm({ removalsRequireApproval: true, registeredTillsOnly: true, idleLockMinutes: 5 });
+    expect(retailSettingsPatch(on)).toMatchObject({ removalsRequireApproval: true, registeredTillsOnly: true, idleLockMinutes: 5 });
+    for (const wrong of ['0', '241', '2.5', 'x']) expect(retailSettingsError({ ...f, idleLockMinutes: wrong })).toMatch(/lock/);
+    expect(retailSettingsError({ ...f, idleLockMinutes: '240' })).toBeNull();
+  });
+
   it('parses prefixes and validates the form', () => {
     expect(parsePrefixes('20, 21 22;x 21')).toEqual(['20', '21', '22']);
     const f = retailSettingsForm(undefined);

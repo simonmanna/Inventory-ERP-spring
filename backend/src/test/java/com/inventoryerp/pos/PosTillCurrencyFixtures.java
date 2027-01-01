@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
  */
 public abstract class PosTillCurrencyFixtures extends AccountingFixtures {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     @Autowired
     TillCurrencySwitch gate;

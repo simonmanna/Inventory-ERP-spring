@@ -273,11 +273,34 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         Res alone = close(t, t.sessionId(), 31000, counts, "Mixed-up notes", null);
         assertThat(alone.status()).as(alone.raw().body()).isEqualTo(400);
         assertThat(alone.body().get("code").asString()).isEqualTo("MANAGER_APPROVAL_REQUIRED");
-        Res approved = close(t, t.sessionId(), 31000, counts, "Mixed-up notes", manager(t.b(), "5678"));
+        Res approved = close(t, t.sessionId(), 31000, counts, "Mixed-up notes", manager(t.b(), "5937"));
         assertThat(approved.status()).as(approved.raw().body()).isEqualTo(200);
         assertThat(approved.body().get("varianceStatus").asString()).isEqualTo("approved");
         holds(t, t.usdDrawer(), "7", "31500");
         holds(t, t.ugxDrawer(), "26000", "31200");
+    }
+
+    @Test
+    @DisplayName("the company sets from which cash difference a manager must approve; an amount of 0 is refused")
+    void theCompanySetsTheCashDifferenceLimit() {
+        Till t = till();
+        exampleA(t);
+        String key = "cash.varianceApprovalThreshold";
+        assertThat(okAs(t.b(), 200, "GET", "/settings/effective?group=accounting", null).toString()).contains(key);
+        for (Object wrong : List.of(0, -5, "")) {
+            assertThat(okAs(t.b(), 400, "PUT", "/settings/" + key, Map.of("value", wrong)).get("message").asString())
+                    .isEqualTo("The cash difference that needs a manager must be an amount above 0");
+        }
+        okAs(t.b(), 200, "PUT", "/settings/" + key, Map.of("value", 4000));
+        // 1 USD short = 4,500: below the default of 20,000, above the company's own 4,000
+        List<Map<String, Object>> counts = List.of(count(t.usd(), 9), count(t.ugx(), 20000));
+        Res alone = close(t, t.sessionId(), 31000, counts, "One note short", null);
+        assertThat(alone.status()).as(alone.raw().body()).isEqualTo(400);
+        assertThat(alone.body().get("code").asString()).isEqualTo("MANAGER_APPROVAL_REQUIRED");
+        okAs(t.b(), 200, "PUT", "/settings/" + key, Map.of("value", 5000));
+        Res below = close(t, t.sessionId(), 31000, counts, "One note short", null);
+        assertThat(below.status()).as(below.raw().body()).isEqualTo(200);
+        assertThat(below.body().get("varianceStatus").asString()).isEqualTo("pending_review");
     }
 
     @Test
@@ -290,7 +313,7 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
         assertThat(new BigDecimal(done.body().get("closingDifference").asString())).isEqualByComparingTo("0");
         assertThat(done.body().get("varianceStatus").asString()).isEqualTo("pending_review");
 
-        String email = jdbc.sql("SELECT email FROM \"User\" WHERE id = ?").param(manager(t.b(), "5678").id())
+        String email = jdbc.sql("SELECT email FROM \"User\" WHERE id = ?").param(manager(t.b(), "5937").id())
                 .query(String.class).single();
         String token = login(t.b().code(), email, "Mgr@12345");
         String path = "/cash-sessions/" + t.sessionId();
@@ -368,7 +391,7 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
     @DisplayName("pay-in, pay-out, adjustment and banking of a drawer of another currency")
     void movementsAndBanking() {
         Till t = till();
-        Manager m = manager(t.b(), "5678");
+        Manager m = manager(t.b(), "5937");
         String org = t.b().org();
         String usdSafe = cashAccount(t.b(), "cash", t.usd());
         String usdBank = cashAccount(t.b(), "bank", t.usd());
@@ -531,8 +554,8 @@ class PosTillShiftCurrencyIT extends PosTillCurrencyFixtures {
     void handoverCarriesEveryDrawer() {
         Till t = till();
         exampleA(t);
-        Manager approver = manager(t.b(), "5678");
-        Manager incoming = manager(t.b(), "8765");
+        Manager approver = manager(t.b(), "5937");
+        Manager incoming = manager(t.b(), "8264");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("cashRegisterId", t.registerId());
         body.put("closingCounted", 31000);

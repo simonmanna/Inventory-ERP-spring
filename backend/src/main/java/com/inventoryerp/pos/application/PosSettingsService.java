@@ -344,6 +344,21 @@ public class PosSettingsService {
         return RetailSettings.of(config == null ? null : config.get("retail"));
     }
 
+    /** Whether items leave a sale, and parked sales are given up, only with a manager's approval (a shop's till). */
+    public boolean removalsNeedApproval() {
+        Map<String, Object> config = moduleConfig(org());
+        return config != null && PosCapabilities.counterShop(config.get("posMode"))
+                && RetailSettings.of(config.get("retail")).removalsRequireApproval();
+    }
+
+    private RegisteredTills tills;
+
+    /** Setter: keeps the constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTills(RegisteredTills tills) {
+        this.tills = tills;
+    }
+
     /** ADR-S106: this organisation's settings for tills that take other currencies (defaults when never saved). */
     public MultiCurrencySettings multiCurrency() {
         Map<String, Object> config = moduleConfig(org());
@@ -456,6 +471,10 @@ public class PosSettingsService {
                     .earlierThan(RetailSettings.of(merged).cashRounding());
             if (!earlier.isEmpty()) {
                 merged.put(RetailSettings.EARLIER_CASH_ROUNDING, earlier);
+            }
+            if (Boolean.TRUE.equals(merged.get("registeredTillsOnly"))
+                    && !RetailSettings.of(config.get("retail")).registeredTillsOnly()) {
+                tills.assertOneRegistered();
             }
             patch.put("retail", merged);
         }

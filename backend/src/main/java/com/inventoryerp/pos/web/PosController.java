@@ -87,7 +87,14 @@ public class PosController {
             Boolean minimumMarginRequiresApproval,
             Boolean autoPrintReceipt,
             Boolean taxExemptCustomers,
-            @OneOf({"off", "store_credit", "any"}) String noReceiptReturns) {}
+            @OneOf({"off", "store_credit", "any"}) String noReceiptReturns,
+            // taking items off a sale, or giving up a parked one, needs a manager's PIN
+            Boolean removalsRequireApproval,
+            // the till goes back to its PIN screen after this many minutes without a touch; empty = never
+            @Min(value = 1, message = "retail.idleLockMinutes must not be less than 1")
+            @Max(value = 240, message = "retail.idleLockMinutes must not be greater than 240") Integer idleLockMinutes,
+            // only a device registered under Point of Sale > Devices may take a payment
+            Boolean registeredTillsOnly) {}
 
     /** {@code retail.cashRounding}: increment 0 = off. */
     public record CashRoundingSettings(

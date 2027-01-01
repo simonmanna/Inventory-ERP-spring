@@ -1228,6 +1228,13 @@ step (C1…C8). Behaviour that differs from the NestJS reference is approved by 
   - it only accepts a refusal caused by a closed or locked fiscal period (400 otherwise);
   - other money ops carry their date in the payload and are corrected from the device;
   - web: the Sync dead letters page shows a "Post dated today" button for such sales.
+- **`POST /sync/dead-letters/{id}/book-into-shift`** (Spring-only, `pos:override`, `note` and `cashSessionId` required,
+  audited with both shifts):
+  - it runs a refused `sale.checkout` / `tab.settle` once under its original opId in the open shift the supervisor chose;
+    its cash counts in that drawer;
+  - it accepts a refusal because of the sale's own shift, a failed dependency, or a closed or locked period (then the sale
+    is dated now); every other rule is checked again;
+  - web: "Book into an open shift" on the same page.
 - **Time zones** (deviation: Nest stored any string):
   - `PATCH /organizations/me/settings` and the bootstrap accept only an IANA zone name ("timezone must be an IANA time
     zone name such as Africa/Kampala"). A fixed offset or an unknown name was stored and silently read as UTC, and

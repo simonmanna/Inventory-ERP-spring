@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
  */
 class PosFreeItemIT extends ApiTestSupport {
 
-    static final String PIN = "4321";
+    static final String PIN = "4826";
 
     final List<String> registers = new ArrayList<>();
     String sfx;

@@ -236,6 +236,10 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
   that belongs to the shift (payload names it, or it came from the shift's device) blocks `POST /cash-sessions/close`
   and `/{id}/force-close` with 409 `SYNC_DEAD_LETTERS_OPEN`. Nest only logged a warning. Override: optional
   `syncOverrideReason` with `pos:override`, audited. Client-reported pending ops still only warn.
+  A device's dead letter counts for the shift when it occurred since the shift opened and names no other shift. Whoever
+  closes without `pos:override` names a manager (`approvedById` or `approverEmail`, `managerPin`) who holds it.
+- **Refused "for now" (web client):** after 8 such answers for one op (no answer and `OPERATION_PENDING` do not count) the
+  op is `rejected` on the device, and the ops behind it are sent. The dead letter stays open for a supervisor.
 - **Contract:** `contract-tests/sync-protocol/contract.json`, checked by `SyncProtocolContractIT` (no Nest
   counterpart).
 - **Snapshot page bytes (O1):** `rows` is written into the page response as the exact bytes the checksum was computed

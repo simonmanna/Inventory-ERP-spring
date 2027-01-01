@@ -34,6 +34,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { tillUserCan, useCloseShift } from './api';
+import { GiveUpSaleDialog } from './GiveUpSaleDialog';
 import { TipsPayoutPanel } from './TipsPayoutPanel';
 import {
   buildClosingStatementHtml, buildClosingStatementText, statementCurrencies, type ClosingStatementInput,
@@ -44,7 +45,7 @@ import {
   useSessionReconciliation, closeBlockers, blockerCount, closingBalances, tenderAccountRows, visibleCash } from '@/features/pos/session-reconciliation';
 import { finishPrint, type PrintAnswer } from '@/features/pos/print-ticket';
 import {
-  blockingOperationsForSession, replaySale, retryAndSyncFailed, discardFailed,
+  blockingOperationsForSession, replaySale, retryAndSyncFailed, giveUpFailed,
   type QueuedSale, type FailedSale,
 } from '@/features/pos/offline-queue';
 import { tellOutcome, waitingAmount, waitingLabel } from '@/features/pos/waiting-sale';
@@ -126,13 +127,10 @@ const DIFFERENCE_BOX = {
 const DeviceOpRow: React.FC<{
   op: QueuedSale | FailedSale;
   busy: boolean;
-  confirmingDiscard: boolean;
-  onStartDiscard: () => void;
-  onCancelDiscard: () => void;
   onSync: () => void;
   onRetry: () => void;
   onDiscard: () => void;
-}> = ({ op, busy, confirmingDiscard, onStartDiscard, onCancelDiscard, onSync, onRetry, onDiscard }) => {
+}> = ({ op, busy, onSync, onRetry, onDiscard }) => {
   const failed = !!(op as FailedSale).failedAt;
   const amount = waitingAmount(op);
   return (
@@ -155,26 +153,6 @@ const DeviceOpRow: React.FC<{
       <div className="mt-1.5 flex justify-end gap-2">
         {failed ? (
           <>
-            {confirmingDiscard ? (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onDiscard}
-                  className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3 w-3" /> {tx('Discard forever')}
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancelDiscard}
-                  className="rounded-md border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  {tx('Keep')}
-                </button>
-              </>
-            ) : (
-              <>
                 <button
                   type="button"
                   disabled={busy}
@@ -186,13 +164,11 @@ const DeviceOpRow: React.FC<{
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={onStartDiscard}
+                  onClick={onDiscard}
                   className="rounded-md border border-rose-300 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                 >
                   {tx('Discard…')}
                 </button>
-              </>
-            )}
           </>
         ) : (
           <button
@@ -271,6 +247,13 @@ export function decodeError(body: unknown): Decoded {
         detail: tx('That is fine — it happens. Write one line about why, and we can finish closing.'),
         goTo: 'confirm',
         focusReason: true,
+      };
+    case 'SYNC_DEAD_LETTERS_OPEN':
+      return {
+        tone: 'warn',
+        title: tx('The server refused sales of this shift'),
+        detail: tx('They are listed under Point of Sale → Rejected offline sales. Book them there first, or let a manager close the shift with a reason below.'),
+        goTo: 'check',
       };
     case 'MANAGER_APPROVAL_REQUIRED':
       return {
@@ -423,7 +406,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   const [deviceOps, setDeviceOps] = useState<Array<QueuedSale | FailedSale>>([]);
   const [deviceOpsLoaded, setDeviceOpsLoaded] = useState(false);
   const [busyOp, setBusyOp] = useState<string | null>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
+  const [givingUp, setGivingUp] = useState<FailedSale | null>(null);
+  /** Sales of this shift the server itself holds as refused: it answers with them when the shift is closed. */
+  const [refusedOnServer, setRefusedOnServer] = useState(0);
   const [syncOverrideReason, setSyncOverrideReason] = useState('');
   const sessionId = session?.id;
   // A shift opened from a registered sync device pushes its payments later (ADR-S083); a browser till cannot.
@@ -463,16 +448,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
     }
   };
 
-  const discardOne = async (op: FailedSale) => {
-    setBusyOp(op.idempotencyKey);
-    try {
-      await discardFailed(op.idempotencyKey);
-      toast.warning(tx('Rejected payment discarded permanently'));
-      await refreshDeviceOps();
-    } finally {
-      setBusyOp(null);
-      setConfirmDiscard(null);
-    }
+  const giveUp = async (op: FailedSale, by: { managerId: string; pin: string }, reason: string) => {
+    await giveUpFailed(op, by, reason);
+    await refreshDeviceOps();
   };
 
   useEffect(() => {
@@ -485,8 +463,8 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       setShowManager(false); setApproverEmail(''); setManagerPin('');
       setCcyCounts(EMPTY_DRAWER_COUNTS);
       setProblem(null); setResult(null);
-      setDeviceOps([]); setDeviceOpsLoaded(false); setBusyOp(null); setConfirmDiscard(null);
-      setSyncOverrideReason('');
+      setDeviceOps([]); setDeviceOpsLoaded(false); setBusyOp(null); setGivingUp(null);
+      setSyncOverrideReason(''); setRefusedOnServer(0);
     }
   }, [open]);
 
@@ -535,7 +513,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
   // Unsynced device payments surface for a sync / retry / discard below. On a
   // browser till what is still left needs a supervisor's reason to close over
   // (readiness 2026-12-08, finding 3): its cash is in the drawer, not in the books.
-  const needsSyncOverride = browserTill && deviceOps.length > 0;
+  const needsSyncOverride = (browserTill && deviceOps.length > 0) || refusedOnServer > 0;
   const ready = !!recon && blockers.length === 0 && deviceOpsLoaded
     && (!needsSyncOverride || syncOverrideReason.trim().length > 0);
 
@@ -684,7 +662,19 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       return;
     }
     const uncountedAccounts = Object.fromEntries(Object.entries(uncounted).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
-    const needsManager = showManager || Object.keys(uncountedAccounts).length > 0;
+    // Closing over money the books do not know: whoever may not decide that names a manager who does.
+    const needsManager = showManager || Object.keys(uncountedAccounts).length > 0 || (needsSyncOverride && !tillUserCan('pos:override'));
+    if (needsSyncOverride && !tillUserCan('pos:override') && (!(approverId || approverEmail.trim()) || !managerPin.trim())) {
+      setShowManager(true);
+      setProblem({
+        tone: 'error',
+        title: tx('A manager must approve closing this shift'),
+        detail: tx('Ask a manager to choose their name below and enter their PIN.'),
+        goTo: 'confirm',
+      });
+      setStep('confirm');
+      return;
+    }
     if (Object.keys(uncountedAccounts).length > 0 && (!(approverId || approverEmail.trim()) || !managerPin.trim())) {
       setShowManager(true);
       setProblem({
@@ -738,6 +728,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
       toast.success(tx('Shift closed'));
     } catch (e: any) {
       const decoded = decodeError(e?.response?.data ?? e?.message);
+      if (e?.response?.data?.code === 'SYNC_DEAD_LETTERS_OPEN') setRefusedOnServer(e.response.data.deadLetterIds?.length || 1);
       setProblem(decoded);
       if (decoded.revealManager) setShowManager(true);
       if (decoded.goTo === 'check') { void recheck(); void refreshDeviceOps(); }
@@ -943,12 +934,9 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                         key={op.idempotencyKey}
                         op={op}
                         busy={busyOp === op.idempotencyKey}
-                        confirmingDiscard={confirmDiscard === op.idempotencyKey}
-                        onStartDiscard={() => setConfirmDiscard(op.idempotencyKey)}
-                        onCancelDiscard={() => setConfirmDiscard(null)}
                         onSync={() => void syncOne(op as QueuedSale)}
                         onRetry={() => void retryOne(op as FailedSale)}
-                        onDiscard={() => void discardOne(op as FailedSale)}
+                        onDiscard={() => setGivingUp(op as FailedSale)}
                       />
                     ))}
                   </ul>
@@ -965,6 +953,14 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
                     </div>
                   ) : null}
                 </Notice>
+              ) : null}
+
+              {refusedOnServer > 0 && deviceOps.length === 0 ? (
+                <div>
+                  <Label htmlFor="refused-override-reason">{tx('Supervisor: reason for closing with refused sales left open')}</Label>
+                  <Textarea id="refused-override-reason" rows={2} value={syncOverrideReason}
+                    onChange={(e) => setSyncOverrideReason(e.target.value)} />
+                </div>
               ) : null}
 
               {!recon ? (
@@ -1533,6 +1529,7 @@ const OnlineShiftCloseDialog: React.FC<Props> = ({ open, session: openSession, o
           ) : null}
         </DialogFooter>
       </DialogContent>
+      <GiveUpSaleDialog sale={givingUp} onClose={() => setGivingUp(null)} onGiveUp={giveUp} />
     </Dialog>
   );
 };

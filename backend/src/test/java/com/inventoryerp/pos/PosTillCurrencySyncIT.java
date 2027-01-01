@@ -198,7 +198,7 @@ class PosTillCurrencySyncIT extends PosTillCurrencyRoundingFixtures {
         assertThat(shift.get("status")).isEqualTo("closed");
         assertThat(shift.get("varianceStatus")).isEqualTo("pending_review");
         assertThat(shift.get("approvedById")).as("who approved at the till").isEqualTo(approver);
-        String email = jdbc.sql("SELECT email FROM \"User\" WHERE id = ?").param(manager(t.b(), "5678").id())
+        String email = jdbc.sql("SELECT email FROM \"User\" WHERE id = ?").param(manager(t.b(), "5937").id())
                 .query(String.class).single();
         String token = login(t.b().code(), email, "Mgr@12345");
         String path = "/cash-sessions/" + t.sessionId();
@@ -265,11 +265,11 @@ class PosTillCurrencySyncIT extends PosTillCurrencyRoundingFixtures {
         baseSale(t);
         checkout(t, List.of(mobile(wallet, 100000)), null);
         checkout(t, List.of(tender(t, t.usd(), 90000, 20), tender("cash", 10000)), null);
-        Manager manager = manager(t.b(), "5678");
+        Manager manager = manager(t.b(), "5937");
         // the books expect 110,000 in cash, 20 dollars and 100,000 in the wallet; something is missing of each
         Map<String, Object> close = new LinkedHashMap<>(Map.of("sessionId", t.sessionId(), "closingCounted", 60000,
                 "closingAccounts", Map.of(wallet, 50000), "closingCurrencies", List.of(Map.of("currency", t.usd(),
-                        "counted", 10)), "varianceReason", "Robbed", "approvedById", manager.id(), "managerPin", "5678"));
+                        "counted", 10)), "varianceReason", "Robbed", "approvedById", manager.id(), "managerPin", "5937"));
         close.put("tillExpected", Map.of("cash", "cash".equals(where) ? 80000 : 110000, "currencies", Map.of(t.usd(),
                 "currencies".equals(where) ? 15 : 20), "accounts", Map.of(wallet, "accounts".equals(where) ? 80000
                         : 100000)));
@@ -303,13 +303,13 @@ class PosTillCurrencySyncIT extends PosTillCurrencyRoundingFixtures {
         Till t = till();
         Phone phone = phone(t);
         baseSale(t);
-        Manager manager = manager(t.b(), "5678");
+        Manager manager = manager(t.b(), "5937");
         Map<String, Object> close = new LinkedHashMap<>(Map.of("sessionId", t.sessionId(), "closingCounted", 60000,
                 "varianceReason", "Note lost", "approvedById", manager.id(), "managerPin", "0000"));
         JsonNode refused = pushed(t, phone, "cash_session.close", close);
         assertThat(refused.get("status").asString()).as(refused.toString()).isEqualTo("failed");
         assertThat(refused.toString()).contains("Invalid manager PIN");
-        close.put("managerPin", "5678");
+        close.put("managerPin", "5937");
         close.put("tillExpected", Map.of("cash", 100000)); // as the books do, so that is what the manager approved
         applied(t, phone, "cash_session.close", close);
         assertThat(inTenant(t.b().org(), t.b().ownerId(), () -> jdbc.sql("SELECT \"varianceStatus\" || ' ' ||"

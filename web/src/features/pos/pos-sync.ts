@@ -18,7 +18,7 @@ import {
   NeedsConnectionError, openOfflineShifts, opFor, RecordedOfflineError, recordOffline, resolveForRest, withoutTillApproval,
   type OfflineShift,
 } from './pos-ops';
-import type { ApprovalKind } from './sale-approval';
+import type { TillCheckedKind } from './sale-approval';
 
 /** The sync engine of the current organization when this browser is a registered device, else null. */
 export async function posEngine(): Promise<SyncEngine | null> {
@@ -88,8 +88,9 @@ export async function offlinePinLogin(userId: string, pin: string):
 }
 
 /** What a manager must hold for each kind besides `pos:override`, as the server asks (`APPROVER_PERMISSION`). */
-const APPROVER_RIGHT: Record<ApprovalKind, string> = {
+const APPROVER_RIGHT: Record<TillCheckedKind, string> = {
   below_cost: 'pos:price_override', price_list: 'pos:price_override', discount: 'pos:discount', price_change: 'pos:price_override',
+  void: 'pos:void',
 };
 
 /**
@@ -97,7 +98,7 @@ const APPROVER_RIGHT: Record<ApprovalKind, string> = {
  * connection. The PIN is neither kept nor sent. The sale says who approved it, and the server takes that as the till's
  * word. `message` null = not a registered device: nothing here to check a PIN against.
  */
-export async function approveAtTill(pin: string, kinds: readonly ApprovalKind[]):
+export async function approveAtTill(pin: string, kinds: readonly TillCheckedKind[]):
     Promise<{ ok: true; managerId: string; managerName: string } | { ok: false; message: string | null }> {
   const engine = await posEngine();
   if (!engine) return { ok: false, message: null };

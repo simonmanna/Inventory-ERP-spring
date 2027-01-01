@@ -154,21 +154,21 @@ class PosMenuIT extends ApiTestSupport {
     @Test
     void pinLoginAndOverrides() {
         String adminId = jdbc.sql("SELECT id FROM \"User\" WHERE email = 'admin@demo.test'").query(String.class).single();
-        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4321"));
+        ok(201, "POST", "/pos/override/pin", Map.of("pin", "4826"));
         JsonNode staff = ok(200, "GET", "/pos/auth/staff", null);
         assertThat(staff.toString()).contains(adminId);
         Res bad = as("POST", "/pos/auth/pin-login", Map.of("userId", adminId, "pin", "0000"));
         assertThat(bad.status()).isEqualTo(401);
         assertThat(bad.body().get("message").asString()).isEqualTo("Invalid PIN");
-        JsonNode login = ok(200, "POST", "/pos/auth/pin-login", Map.of("userId", adminId, "pin", "4321"));
+        JsonNode login = ok(200, "POST", "/pos/auth/pin-login", Map.of("userId", adminId, "pin", "4826"));
         assertThat(login.get("posToken").asString()).isNotBlank();
-        JsonNode v = ok(201, "POST", "/pos/override/verify", Map.of("pin", "4321", "overrideKind", "discount"));
+        JsonNode v = ok(201, "POST", "/pos/override/verify", Map.of("pin", "4826", "overrideKind", "discount"));
         assertThat(v.get("managerId").asString()).isEqualTo(adminId);
-        ok(201, "POST", "/pos/override/verify-pin", Map.of("pin", "4321"));
-        JsonNode grant = ok(201, "POST", "/pos/operation-approval", Map.of("managerId", adminId, "pin", "4321",
+        ok(201, "POST", "/pos/override/verify-pin", Map.of("pin", "4826"));
+        JsonNode grant = ok(201, "POST", "/pos/operation-approval", Map.of("managerId", adminId, "pin", "4826",
                 "operationKey", "k-" + UUID.randomUUID(), "endpoint", "/pos/checkout", "payload", Map.of("a", 1)));
         assertThat(grant.get("approvalToken").asString()).hasSize(64);
-        Res noKey = as("POST", "/pos/operation-approval", Map.of("managerId", adminId, "pin", "4321",
+        Res noKey = as("POST", "/pos/operation-approval", Map.of("managerId", adminId, "pin", "4826",
                 "operationKey", "k", "endpoint", "/x", "payload", Map.of()));
         assertThat(noKey.body().get("message").asString()).isEqualTo("A POS operation and key are required");
         assertThat(as("POST", "/pos/auth/change-pin", Map.of("currentPin", "9999", "newPin", "1234"))

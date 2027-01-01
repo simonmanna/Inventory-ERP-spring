@@ -91,7 +91,10 @@ final class PosOrderDtos {
             String overrideById,
             Double transactionDiscountPercent,
             // ADR-S113: the price list the cashier chose; null = none any more, left out = as it was
-            String pricelistId) {}
+            String pricelistId,
+            // the manager who agreed that items leave the sale, where the company asks for one
+            String removalApprovedById,
+            String removalPin) {}
 
     /** {@code AddOrderItemsDto}. */
     public record AddOrderItemsRequest(

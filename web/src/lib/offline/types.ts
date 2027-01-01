@@ -27,6 +27,8 @@ export interface SyncOp {
   supersedesOpId?: string;
   status: OpStatus;
   attempts: number;
+  /** How often the server answered for this op and turned it down "for now"; no answer and "still working" do not count. */
+  refusals?: number;
   /** Epoch ms before which a queued op is not pushed again (backoff). */
   nextAttemptAt: number;
   createdAt: number;

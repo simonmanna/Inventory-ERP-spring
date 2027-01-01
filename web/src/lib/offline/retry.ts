@@ -8,6 +8,7 @@
  * | `applied` / `replayed`                      | `applied` (mapping + finalNumbers kept)  |
  * | `failed`, `retryable: true`                 | back to `queued`, SAME opId, backoff     |
  * | `failed`, `OPERATION_PENDING`               | the same, asked again after 30 s at most |
+ * | the same for the 8th time                   | `rejected`: the ops after it go on       |
  * | `failed`, quarantined (revoked / expired)   | `held` (supervisor recovery only)        |
  * | `failed`, not retryable                     | `rejected` — never retried automatically |
  *
@@ -30,6 +31,12 @@ export const BUSY_WAIT_MS = 30_000;
  * nothing about the server, and once the line is back the till sends with its next pass.
  */
 export const NO_ANSWER_WAIT_MS = 20_000;
+
+/**
+ * So many refusals "for now" are one for good: what the op waits for does not come by itself. It goes to the review, and
+ * the ops behind it (other sales, the close of the shift) are sent.
+ */
+export const MAX_REFUSALS = 8;
 
 /**
  * Exponential backoff with full jitter: attempt 1 → up to 2 s, 2 → 4 s, ... capped at 5 min. `random` is injectable
@@ -61,13 +68,16 @@ export function applyResult(op: SyncOp, r: PushResult, now: number, random?: () 
   if (r.code && HELD_CODES.has(r.code)) {
     return { ...base, status: 'held', lastError: r.error ?? undefined };
   }
-  if (isRetryable(r)) {
+  const busy = r.code === 'OPERATION_PENDING';
+  const refusals = (op.refusals ?? 0) + (busy ? 0 : 1);
+  if (isRetryable(r) && refusals < MAX_REFUSALS) {
     const wait = backoffMs(op.attempts + 1, random);
     return {
       ...base,
       status: 'queued',
       attempts: op.attempts + 1,
-      nextAttemptAt: now + (r.code === 'OPERATION_PENDING' ? Math.min(wait, BUSY_WAIT_MS) : wait),
+      refusals,
+      nextAttemptAt: now + (busy ? Math.min(wait, BUSY_WAIT_MS) : wait),
       lastError: r.error ?? undefined,
     };
   }

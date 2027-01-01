@@ -77,10 +77,19 @@ class SyncCashCloseIT extends ApiTestSupport {
     }
 
     Res close(String sessionId, String overrideReason, String bearer) {
+        return close(sessionId, overrideReason, bearer, true);
+    }
+
+    /** {@code manager}: the close carries a manager's name and PIN, who holds {@code pos:override}. */
+    Res close(String sessionId, String overrideReason, String bearer, boolean manager) {
         Map<String, Object> body = new LinkedHashMap<>(withUncountedTenders(Map.of("sessionId", sessionId,
                 "closingCounted", 0, "pendingSyncCount", 3)));
         if (overrideReason != null) {
             body.put("syncOverrideReason", overrideReason);
+        }
+        if (!manager) {
+            body.remove("approvedById");
+            body.remove("managerPin");
         }
         releaseHeldOrders();
         return call("POST", "/cash-sessions/close", body, Map.of("Authorization", "Bearer " + (bearer == null
@@ -140,7 +149,7 @@ class SyncCashCloseIT extends ApiTestSupport {
         String session = openShift(cashier);
         String dl = deadLetter("sale.refund", "open", Map.of("cashSessionId", session));
 
-        Res noPermission = close(session, "I checked it", cashierToken);
+        Res noPermission = close(session, "I checked it", cashierToken, false);
         assertThat(noPermission.status()).as(noPermission.raw().body()).isEqualTo(403);
         assertThat(status(session)).isEqualTo("open");
 
@@ -154,7 +163,9 @@ class SyncCashCloseIT extends ApiTestSupport {
         String audit = jdbc.sql("SELECT \"newValues\"::text FROM \"AuditLog\" WHERE \"entityId\" = ? AND"
                 + " \"newValues\"::text LIKE '%sync_dead_letter_override%'").param(adminSession).query(String.class)
                 .single();
-        assertThat(audit).contains("Refund paid in cash").contains(dl2).contains(dl);
+        assertThat(audit).contains("Refund paid in cash").contains(dl2);
+        // The other one names a shift of its own, which it keeps from closing; it is no business of this one.
+        assertThat(audit).doesNotContain(dl);
         // The dead letters stay open for follow-up: the override passes the close, it does not resolve them.
         assertThat(jdbc.sql("SELECT status FROM \"SyncOpDeadLetter\" WHERE id = ?").param(dl2).query(String.class)
                 .single()).isEqualTo("open");

@@ -272,6 +272,11 @@ public final class SettingRegistry {
         def("pos.storeCreditIssueLimit", "accounting", "number", "Store Credit Issue Limit",
                 "Maximum amount for a single manual store-credit issue. 0 disables manual issuance entirely.", 0, null,
                 false, ORG_ONLY);
+        def("cash.varianceApprovalThreshold", "accounting", "number", "Cash Difference That Needs a Manager",
+                "When the counted cash of a shift differs from the expected cash by this amount or more, in the"
+                        + " company's own currency, another person must approve the end of the shift. The differences of"
+                        + " all currencies in the drawer are added together. Also on the POS Settings page.",
+                20000, null, false, ORG_ONLY);
 
         // ---- Manufacturing / PLM (Integrity fix 2026-11-24 (ML-4), owner decision: default refuse) ----
         def("plm.allowSelfApproval", "manufacturing", "bool", "PLM: Allow Approving Own Changes",

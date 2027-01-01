@@ -640,6 +640,7 @@ public class PosOrdersService {
             assertVersion(order, dto.get("expectedVersion"));
             assertPricedFor(basis, order);
             requireSellableAtTill(resolved, orderId);
+            approveRemovedItems(orderId, resolved, dto);
             writeItems(orderId, resolved, true, false, dto);
             Object guestCount = dto.get("guestCount");
             boolean otherList = listNamed && !Objects.equals(list, order.get("pricelistId"));
@@ -668,6 +669,48 @@ public class PosOrdersService {
         });
         autoSendRoutedLines(orderId);
         return saved;
+    }
+
+    private RemovalApproval removals;
+
+    /** Setter: keeps the constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRemovals(RemovalApproval removals) {
+        this.removals = removals;
+    }
+
+    /** Retail setting {@code removalsRequireApproval}: a save that leaves items out names the manager who agreed to it. */
+    private void approveRemovedItems(String orderId, List<Resolved> resolved, Map<String, Object> dto) {
+        if (!removals.needed()) {
+            return;
+        }
+        List<Map<String, Object>> gone = RemovalApproval.gone(db.list(OrderItem.class,
+                "\"orderId\" = ? AND cancelled = false ORDER BY \"lineNumber\" ASC", orderId), resolved);
+        if (gone.isEmpty()) {
+            return;
+        }
+        String approver = PosSql.str(dto, "removalApprovedById");
+        removals.require(approver, PosSql.str(dto, "removalPin"), "take items off this sale: "
+                + String.join(", ", gone.stream().map(g -> String.valueOf(g.get("description"))).toList()));
+        audit.recordInTx(AuditInput.of("Order", orderId, "update", null, Obj.of("kind", "items_removed", "items", gone,
+                "approvedById", approver)));
+    }
+
+    /**
+     * Give up a saved sale from the till: {@link #cancelOrder}, with a manager's approval when the company asks one for
+     * removals and the sale still holds items. A sale that was charged another way is cancelled without this question.
+     */
+    public Map<String, Object> discardOrder(String orderId, String reason, String overrideById, String overridePin) {
+        return tx.execute(st -> {
+            Map<String, Object> order = lockOrder(orderId);
+            boolean open = order.get("invoiceId") == null && !"cancelled".equals(order.get("status"))
+                    && !"closed".equals(order.get("status"));
+            if (open && removals.needed() && !db.list(OrderItem.class, "\"orderId\" = ? AND cancelled = false", orderId)
+                    .isEmpty()) {
+                removals.require(overrideById, overridePin, "give up this sale");
+            }
+            return cancelOrder(orderId, reason, null, overrideById, overridePin);
+        });
     }
 
     /**
@@ -829,6 +872,8 @@ public class PosOrdersService {
                             "This item was already sent to the kitchen — a manager approval and PIN are required to void it");
                 }
                 overrides.verifyOperationApproval(overrideById, (String) dto.get("overridePin"), "void");
+            } else if (removals.needed()) {
+                removals.require(overrideById, (String) dto.get("overridePin"), "take this item off the sale");
             }
             BigDecimal remaining = current.subtract(asked);
             BigDecimal voidedBefore = PosSql.dec(row.get("voidedQty"));
