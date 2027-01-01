@@ -61,9 +61,11 @@ class ExpenseScheduleReadinessIT extends ApiTestSupport {
     void numbersCarryTheirYear() {
         int year = LocalDate.now().getYear();
         for (int y : new int[] {year, year - 1, year}) {
-            JsonNode e = ok(201, "POST", "/expenses", Map.of("title", "Numbered " + sfx(), "amount", 10, "expenseDate",
-                    y + "-01-01", "paymentType", "CREDIT", "categoryId", category));
-            assertThat(e.get("expenseCode").asString()).matches("EXP-" + y + "-\\d{5}");
+            Res r = call("POST", "/expenses", Map.of("title", "Numbered " + sfx(), "amount", 10, "expenseDate",
+                    y + "-01-01", "paymentType", "CREDIT", "categoryId", category),
+                    Map.of("Authorization", "Bearer " + adminToken, "Idempotency-Key", UUID.randomUUID().toString()));
+            assertThat(r.status()).as(r.raw().body()).isEqualTo(200);
+            assertThat(r.body().get("expenseCode").asString()).matches("EXP-" + y + "-\\d{5}");
         }
     }
 

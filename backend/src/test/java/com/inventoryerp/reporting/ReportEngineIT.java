@@ -319,7 +319,7 @@ class ReportEngineIT extends ApiTestSupport {
         assertThat(call("PUT", "/user-data-scopes/" + scopedUser, Map.of("branchIds", List.of(branchB),
                 "locationIds", List.of()), token).status()).isEqualTo(200);
         String scopedToken = login(code, "scoped@" + code + ".test", "Scoped@1234");
-        JsonNode scopedPl = call("POST", "/reports/run/fs.profit-and-loss", Map.of("period", "THIS_YEAR"),
+        JsonNode scopedPl = call("POST", "/reports/run/fs.profit-and-loss", Map.of("from", yesterdayDay, "to", day),
                 scopedToken).body();
         assertThat(dec(row(scopedPl, "NP").get("values").get("CURRENT"))).isEqualByComparingTo("300");
         assertThat(call("POST", "/reports/run/fs.profit-and-loss", Map.of("branchIds", List.of(branchA)),
