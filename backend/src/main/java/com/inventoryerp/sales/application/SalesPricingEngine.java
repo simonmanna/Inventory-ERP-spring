@@ -24,6 +24,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -906,6 +907,19 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
     @Transactional(readOnly = true)
     public List<String> breaches(String partnerId, String branchId, LocalDate on, List<Map<String, Object>> lines,
             BigDecimal maxDiscount, boolean marginCheck) {
+        return breaches(partnerId, branchId, on, lines, maxDiscount, marginCheck, null, null, UnaryOperator.identity());
+    }
+
+    /**
+     * The same for a document in {@code currency}: the prices, floors and limits known here are in the company's
+     * currency, so each is turned into the document's before it is compared with the line. {@code inDocument} does that
+     * for a resolved price, as it did when the line was priced; {@code rate}: company currency per 1 {@code currency},
+     * null for a document in the company's currency.
+     */
+    @Transactional(readOnly = true)
+    public List<String> breaches(String partnerId, String branchId, LocalDate on, List<Map<String, Object>> lines,
+            BigDecimal maxDiscount, boolean marginCheck, String currency, BigDecimal rate,
+            UnaryOperator<QuotationPricingPort.Price> inDocument) {
         BigDecimal extra = BigDecimal.ZERO;
         List<String> out = new ArrayList<>();
         for (Map<String, Object> l : lines) {
@@ -913,19 +927,19 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                 continue;
             }
             Result r = resolve(new Context(partnerId, str(l.get("productId")), dec(l.get("quantity")), str(l.get("uomId")),
-                    null, branchId, null, on, null, blank(str(l.get("variantId"))) ? null : str(l.get("variantId"))));
+                    null, branchId, currency, on, null, blank(str(l.get("variantId"))) ? null : str(l.get("variantId"))));
             BigDecimal net = dec(l.get("unitPrice")).multiply(BigDecimal.ONE.subtract(dec(l.get("discountPercent"))
                     .divide(HUNDRED, 10, RoundingMode.HALF_UP)));
-            BigDecimal authorised = r.net();
+            BigDecimal authorised = inDocument.apply(r.price()).net().setScale(6, RoundingMode.HALF_UP);
             if (authorised.signum() > 0 && net.compareTo(authorised) < 0) {
                 extra = extra.max(BigDecimal.ONE.subtract(net.divide(authorised, 10, RoundingMode.HALF_UP)).multiply(HUNDRED));
             }
             String limit = limits.limitBreach(str(l.get("productId")), net, l.get("uomFactor") == null ? BigDecimal.ONE
-                    : dec(l.get("uomFactor")), str(l.get("description")));
+                    : dec(l.get("uomFactor")), str(l.get("description")), currency, rate);
             if (limit != null) {
                 out.add(limit);
             }
-            if (marginCheck && r.floorPrice() != null && net.compareTo(r.floorPrice()) < 0) {
+            if (marginCheck && r.floorPrice() != null && net.compareTo(inDocument(r.floorPrice(), rate)) < 0) {
                 out.add("Price of " + l.get("description") + " is below the " + r.minMarginPercent().stripTrailingZeros()
                         .toPlainString() + "% margin floor");
             }
@@ -935,6 +949,11 @@ public class SalesPricingEngine implements QuotationPricingPort, PricingEngine {
                     + "% exceeds the " + maxDiscount.stripTrailingZeros().toPlainString() + "% limit");
         }
         return out;
+    }
+
+    /** A company-currency amount in the currency of a document at {@code rate} (null: the same currency). */
+    static BigDecimal inDocument(BigDecimal amount, BigDecimal rate) {
+        return rate == null ? amount : amount.divide(rate, 6, RoundingMode.HALF_UP);
     }
 
     /**

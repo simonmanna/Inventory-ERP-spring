@@ -856,6 +856,14 @@ public class SalesOrderService {
         }
     }
 
+    /** Company currency per 1 of the order's, or null for an order in the company's currency or without a rate. */
+    private BigDecimal foreignRate(PriceScope scope) {
+        String ccy = scope.currencyCode();
+        BigDecimal rate = scope.exchangeRate();
+        return blank(ccy) || ccy.equalsIgnoreCase(orgCurrency()) || rate == null || rate.signum() <= 0
+                || rate.compareTo(BigDecimal.ONE) == 0 ? null : rate;
+    }
+
     /**
      * SF-14: the price engine's list and unit prices are in the company currency (the product's sales price, and a
      * price rule of a pricelist without a currency); on a foreign-currency order they are converted at the order's rate,
@@ -864,9 +872,8 @@ public class SalesOrderService {
      */
     private QuotationPricingPort.Price inOrderCurrency(QuotationPricingPort.Price p, PriceScope scope) {
         String ccy = scope.currencyCode();
-        BigDecimal rate = scope.exchangeRate();
-        if (p == null || blank(ccy) || ccy.equalsIgnoreCase(orgCurrency()) || rate == null || rate.signum() <= 0
-                || rate.compareTo(BigDecimal.ONE) == 0) {
+        BigDecimal rate = foreignRate(scope);
+        if (p == null || rate == null) {
             return p;
         }
         if (p.ruleId() != null && db.count("SELECT count(*) FROM \"PricelistItem\" i JOIN \"Pricelist\" pl ON pl.id ="
@@ -1525,15 +1532,20 @@ public class SalesOrderService {
         // D1 (V833): the limit stored at the last save (the saver's roles); none = the company-wide limit
         BigDecimal maxDiscount = o.get("discountLimitPercent") != null ? dec(o.get("discountLimitPercent"))
                 : dec(s.get("orderMaxDiscountPercent"));
+        // Prices, floors, limits and the approval amount are in the company's currency, the order may be in another.
+        PriceScope scope = PriceScope.of(o);
+        BigDecimal rate = foreignRate(scope);
         List<String> reasons = new ArrayList<>(engine.breaches(str(o.get("partnerId")), str(o.get("branchId")),
                 BusinessZone.today(), lines.stream().filter(l -> !exemptPrice(l)).toList(),
-                maxDiscount, Boolean.TRUE.equals(s.get("marginCheck"))));
+                maxDiscount, Boolean.TRUE.equals(s.get("marginCheck")), scope.currencyCode(), rate,
+                p -> inOrderCurrency(p, scope)));
         reasons.addAll(agreements.releaseReasons(o, lines));
         if (Boolean.TRUE.equals(s.get("orderApprovalAlways"))) {
             reasons.add("Every sales order needs approval");
         }
         BigDecimal amount = dec(s.get("orderApprovalAmount"));
-        if (amount.signum() > 0 && dec(o.get("total")).compareTo(amount) > 0) {
+        BigDecimal total = rate == null ? dec(o.get("total")) : dec(o.get("total")).multiply(rate);
+        if (amount.signum() > 0 && total.compareTo(amount) > 0) {
             reasons.add("Total exceeds the approval amount of " + amount.stripTrailingZeros().toPlainString());
         }
         return reasons;

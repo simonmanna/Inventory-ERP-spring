@@ -146,8 +146,12 @@ public class SalesPricingToolsService {
         return Obj.of("ok", true);
     }
 
-    /** Why the given net unit price breaks an absolute limit, or null. */
-    String limitBreach(String productId, BigDecimal net, BigDecimal factor, String description) {
+    /**
+     * Why the given net unit price breaks an absolute limit, or null. The limits are in the company's currency; with a
+     * {@code rate} the price is in {@code currency} and they are compared, and named, in that one.
+     */
+    String limitBreach(String productId, BigDecimal net, BigDecimal factor, String description, String currency,
+            BigDecimal rate) {
         Map<String, Object> l = db.row("SELECT l.\"minPrice\", l.\"maxPrice\" FROM \"SalesPriceLimit\" l JOIN \"Product\" p ON p.id = ? WHERE"
                 + " l.\"organizationId\" = ? AND (l.\"productId\" = p.id OR (l.\"productId\" IS NULL AND l.\"productCategoryId\" = p.\"categoryId\"))"
                 + " ORDER BY l.\"productId\" NULLS LAST LIMIT 1", productId, org());
@@ -155,13 +159,18 @@ public class SalesPricingToolsService {
             return null;
         }
         BigDecimal f = factor == null || factor.signum() <= 0 ? BigDecimal.ONE : factor;
-        if (l.get("minPrice") != null && net.compareTo(dec(l.get("minPrice")).multiply(f)) < 0) {
-            return "Price of " + description + " is below the minimum of " + dec(l.get("minPrice")).multiply(f).stripTrailingZeros()
-                    .toPlainString();
+        String unit = rate == null ? "" : " " + currency;
+        BigDecimal min = l.get("minPrice") == null ? null : SalesPricingEngine.inDocument(dec(l.get("minPrice"))
+                .multiply(f), rate);
+        if (min != null && net.compareTo(min) < 0) {
+            return "Price of " + description + " is below the minimum of " + min.stripTrailingZeros().toPlainString()
+                    + unit;
         }
-        if (l.get("maxPrice") != null && net.compareTo(dec(l.get("maxPrice")).multiply(f)) > 0) {
-            return "Price of " + description + " is above the maximum of " + dec(l.get("maxPrice")).multiply(f).stripTrailingZeros()
-                    .toPlainString();
+        BigDecimal max = l.get("maxPrice") == null ? null : SalesPricingEngine.inDocument(dec(l.get("maxPrice"))
+                .multiply(f), rate);
+        if (max != null && net.compareTo(max) > 0) {
+            return "Price of " + description + " is above the maximum of " + max.stripTrailingZeros().toPlainString()
+                    + unit;
         }
         return null;
     }

@@ -146,6 +146,12 @@ A draft GET also returns `stockWarnings` and the `actions[]` this user may take.
 - `orderApprovalAlways`;
 - total above `orderApprovalAmount`.
 
+An order in another currency: list prices, price limits, margin floors and `orderApprovalAmount` are in the company's
+currency. The first three are turned into the order's currency at the order's rate, as the line prices are (a pricelist in
+the order's own currency is used as it stands); the total is turned into the company's currency. Until 2027-01-01 the
+numbers were compared as they stood, so nearly every USD order showed a discount of 98 % and a large one stayed under
+the approval amount.
+
 **Process:**
 1. **Submit:** the order becomes `pending` and is locked. The approval is bound to a content hash.
 2. **Approve or reject:** the creator, submitter and last editor cannot approve unless `allowSelfApproval` is set and
