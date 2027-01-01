@@ -609,8 +609,8 @@ export const crmApi = {
       { headers: { 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() } })).data,
   deleteQuote: async (id: string) => (await api.delete(`${quoteBase()}/${id}`)).data,
   /** Prices exactly as saving will (customer, date, branch, site, currency, agreement; variant / unit / quantity). */
-  resolveQuotePrices: async (body: { partnerId?: string; issueDate?: string; branchId?: string; siteId?: string; currencyCode?: string; agreementId?: string; lines: Array<{ productId: string; quantity: number; variantId?: string; uomId?: string }> }) =>
-    (await api.post<{ lines: ResolvedPrice[] }>(`${quoteBase()}/resolve-prices`, body)).data,
+  resolveQuotePrices: async (body: { partnerId?: string; issueDate?: string; branchId?: string; siteId?: string; currencyCode?: string; exchangeRate?: number; agreementId?: string; lines: Array<{ productId: string; quantity: number; variantId?: string; uomId?: string }> }) =>
+    (await api.post<{ exchangeRate: number; lines: ResolvedPrice[] }>(`${quoteBase()}/resolve-prices`, body)).data,
   acceptQuote: async ({ id, optionalLineIds }: { id: string; optionalLineIds?: string[] }) =>
     (await api.post<Quotation>(`${quoteBase()}/${id}/accept`, { optionalLineIds: optionalLineIds ?? [] })).data,
   /** `measurementName`: keep the site measurements on the copy, as an alternative of this name (ADR-S111). */

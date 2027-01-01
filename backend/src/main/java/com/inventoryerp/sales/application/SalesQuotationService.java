@@ -390,6 +390,7 @@ public class SalesQuotationService {
             }
         }
         commercial.put("branchId", access.documentBranch(str(commercial.get("branchId"))));
+        commercial.put("exchangeRate", rate(currency, commercial.get("exchangeRate")));
         row = db.patch("SalesQuotation", str(row.get("id")), commercial, true);
         String id = str(row.get("id"));
         writeLines(id, partnerId, issue, in.get("lines"), row);
@@ -434,6 +435,13 @@ public class SalesQuotationService {
         if (d.containsKey("branchId")) {
             d.put("branchId", access.documentBranch(str(d.get("branchId"))));
         }
+        if (in.containsKey("lines") || d.containsKey("currencyCode") || d.containsKey("exchangeRate")) {
+            String currency = str(d.getOrDefault("currencyCode", q.get("currencyCode")));
+            boolean same = currency != null && currency.equalsIgnoreCase(str(q.get("currencyCode")));
+            // a rate belongs to its currency: a new currency without a stated rate takes the table's
+            d.put("exchangeRate", rate(currency, d.containsKey("exchangeRate") ? d.get("exchangeRate") : same
+                    ? q.get("exchangeRate") : null));
+        }
         measurements.onUpdate(q, d, in);
         d.put("status", "draft");
         d.put("approvalReasons", List.of());
@@ -450,6 +458,16 @@ public class SalesQuotationService {
         audit.recordWithCommand(AuditInput.of("SalesQuotation", id, "update", null, Obj.of("fields", d.keySet(), "lines",
                 in.containsKey("lines"))));
         return get(id);
+    }
+
+    /**
+     * The rate a quotation in {@code currency} is priced at: {@code stated}, else the rate table's (a 1 on a foreign
+     * currency means "not stated", as on orders); refused when there is none. 1 in the company's currency.
+     */
+    private BigDecimal rate(String currency, Object stated) {
+        Map<String, Object> h = Obj.of("currencyCode", currency, "exchangeRate", stated);
+        salesOrders.getObject().fillRate(h, "quotation");
+        return h.get("exchangeRate") == null ? BigDecimal.ONE : dec(h.get("exchangeRate"));
     }
 
     /** The quotation's branch, terms and delivery details, which pass on to the order it converts into. */
@@ -538,10 +556,10 @@ public class SalesQuotationService {
             ProductVariantService.VariantRef variant = variants.resolve(blank(productId) ? null : productId,
                     str(l.get("variantId")));
             String uomId = blank(str(l.get("uomId"))) ? null : str(l.get("uomId"));
-            QuotationPricingPort.Price price = blank(productId) ? null : engine.resolve(new SalesPricingEngine.Context(
-                    partnerId, productId, qty, uomId, str(header.get("siteId")), str(header.get("branchId")),
-                    str(header.get("currencyCode")), on, str(header.get("agreementId")), variant == null ? null
-                            : variant.id())).price();
+            QuotationPricingPort.Price price = blank(productId) ? null : inCurrency(engine.resolve(
+                    new SalesPricingEngine.Context(partnerId, productId, qty, uomId, str(header.get("siteId")),
+                            str(header.get("branchId")), str(header.get("currencyCode")), on, str(header.get(
+                                    "agreementId")), variant == null ? null : variant.id())).price(), header);
             BigDecimal list = price == null ? decOr(l.get("unitPrice"), BigDecimal.ZERO) : price.listPrice();
             BigDecimal unit;
             BigDecimal disc;
@@ -756,6 +774,9 @@ public class SalesQuotationService {
         BigDecimal total = dec(q.get("total")).add(dec(db.row("SELECT COALESCE(sum(\"lineTotal\"), 0) AS t FROM"
                 + " \"SalesQuotationLine\" WHERE \"quotationId\" = ? AND \"displayType\" IS NULL AND \"isOptional\"",
                 str(q.get("id"))).get("t")));
+        // The approval amount, the credit limit, the price limits and the margin floors are in the company's currency.
+        BigDecimal rate = engine.foreignRate(str(q.get("currencyCode")), dec(q.get("exchangeRate")));
+        total = rate == null ? total : total.multiply(rate).setScale(2, RoundingMode.HALF_UP);
         if (amount.signum() > 0 && total.compareTo(amount) > 0) {
             reasons.add("Total exceeds the approval amount of " + amount.stripTrailingZeros().toPlainString());
         }
@@ -770,9 +791,14 @@ public class SalesQuotationService {
         if (Boolean.TRUE.equals(s.get("marginCheck"))) {
             reasons.addAll(engine.breaches(str(q.get("partnerId")), str(q.get("branchId")), (LocalDate) q.get(
                     "issueDate"), db.rows("SELECT * FROM \"SalesQuotationLine\" WHERE \"quotationId\" = ? AND \"displayType\""
-                    + " IS NULL", str(q.get("id"))), HUNDRED, true));
+                    + " IS NULL", str(q.get("id"))), HUNDRED, true, str(q.get("currencyCode")), rate, p -> inCurrency(p, q)));
         }
         return reasons;
+    }
+
+    /** A resolved price in the currency of the quotation {@code q}, at its rate. */
+    private QuotationPricingPort.Price inCurrency(QuotationPricingPort.Price p, Map<String, Object> q) {
+        return engine.inDocumentCurrency(p, str(q.get("currencyCode")), dec(q.get("exchangeRate")));
     }
 
     private BigDecimal extraDiscount(Map<String, Object> q) {
@@ -792,10 +818,10 @@ public class SalesQuotationService {
             BigDecimal authorized = l.get("productId") == null ? dec(l.get("unitPrice"))
                     : resolved.computeIfAbsent(java.util.Arrays.asList(str(l.get("productId")), str(l.get("variantId")),
                             str(l.get("uomId")), dec(l.get("quantity")).stripTrailingZeros().toPlainString()),
-                            k -> engine.resolve(new SalesPricingEngine.Context(partnerId, str(l.get("productId")),
+                            k -> inCurrency(engine.resolve(new SalesPricingEngine.Context(partnerId, str(l.get("productId")),
                                     dec(l.get("quantity")), str(l.get("uomId")), str(q.get("siteId")),
                                     str(q.get("branchId")), str(q.get("currencyCode")), on, str(q.get("agreementId")),
-                                    str(l.get("variantId")))).price().net());
+                                    str(l.get("variantId")))).price(), q).net().setScale(6, RoundingMode.HALF_UP));
             if (authorized.signum() > 0 && net.compareTo(authorized) < 0) {
                 max = max.max(BigDecimal.ONE.subtract(net.divide(authorized, 10, RoundingMode.HALF_UP)).multiply(HUNDRED));
             }
@@ -1067,6 +1093,10 @@ public class SalesQuotationService {
         List<Map<String, Object>> lines = db.rows("SELECT l.*, pr.\"trackInventory\" FROM \"SalesQuotationLine\" l LEFT"
                 + " JOIN \"Product\" pr ON pr.id = l.\"productId\" WHERE l.\"quotationId\" = ? AND l.\"displayType\" IS NULL"
                 + " AND NOT l.\"isOptional\" ORDER BY l.\"sortOrder\"", id);
+        if ("order".equals(target) && !orgCurrency().equalsIgnoreCase(str(q.get("currencyCode")))) {
+            throw ApiException.badRequest("This quotation is in " + q.get("currencyCode") + ", an order of this kind is"
+                    + " always in " + orgCurrency() + "; convert it into a sales order");
+        }
         if ("order".equals(target)) {
             List<String> shortages = shortages(lines);
             if (!shortages.isEmpty() && !Boolean.TRUE.equals(in.get("allowBackorder"))) {
@@ -1479,8 +1509,8 @@ public class SalesQuotationService {
     /**
      * Audit fix 5: price lines while the quotation is edited exactly as saving will price them: the customer, the
      * quotation date (business calendar when absent), branch, site, currency and agreement of the header, and each
-     * line's variant, unit and quantity. Answers {@code {lines: [{listPrice, unitPrice, discountPercent, source,
-     * taxId, taxInclusive, description}]}} in input order.
+     * line's variant, unit and quantity. Answers {@code {exchangeRate, lines: [{listPrice, unitPrice, discountPercent,
+     * source, taxId, taxInclusive, description}]}} in input order; the rate is the stated one, else the rate table's.
      */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
@@ -1488,6 +1518,7 @@ public class SalesQuotationService {
         String partnerId = blank(str(in.get("partnerId"))) ? null : str(in.get("partnerId"));
         LocalDate on = blank(str(in.get("issueDate"))) ? today() : SalesDb.date(str(in.get("issueDate")));
         String currency = blank(str(in.get("currencyCode"))) ? orgCurrency() : str(in.get("currencyCode"));
+        BigDecimal rate = rate(currency, in.get("exchangeRate"));
         List<Map<String, Object>> out = new ArrayList<>();
         List<?> lines = in.get("lines") instanceof List<?> l ? l : List.of();
         if (lines.size() > 500) {
@@ -1500,18 +1531,18 @@ public class SalesQuotationService {
                 throw ApiException.badRequest("productId should not be empty");
             }
             BigDecimal qty = l.get("quantity") == null ? BigDecimal.ONE : dec(l.get("quantity"));
-            QuotationPricingPort.Price price = engine.resolve(new SalesPricingEngine.Context(partnerId, productId,
+            QuotationPricingPort.Price price = engine.inDocumentCurrency(engine.resolve(new SalesPricingEngine.Context(partnerId, productId,
                     qty.signum() > 0 ? qty : BigDecimal.ONE, blank(str(l.get("uomId"))) ? null : str(l.get("uomId")),
                     blank(str(in.get("siteId"))) ? null : str(in.get("siteId")), blank(str(in.get("branchId"))) ? null
                             : str(in.get("branchId")), currency, on, blank(str(in.get("agreementId"))) ? null
                                     : str(in.get("agreementId")), blank(str(l.get("variantId"))) ? null
-                                            : str(l.get("variantId")))).price();
+                                            : str(l.get("variantId")))).price(), currency, rate);
             out.add(Obj.of("productId", productId, "listPrice", JsNumbers.js(price.listPrice()), "unitPrice",
                     JsNumbers.js(price.unitPrice()), "discountPercent", JsNumbers.js(price.discountPercent()), "source",
                     price.source(), "taxId", price.taxId(), "taxInclusive", price.taxInclusive(), "description",
                     price.description()));
         }
-        return Obj.of("partnerId", partnerId, "lines", out);
+        return Obj.of("partnerId", partnerId, "exchangeRate", JsNumbers.js(rate), "lines", out);
     }
 
     /**
