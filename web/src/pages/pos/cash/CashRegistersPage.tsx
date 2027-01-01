@@ -40,6 +40,7 @@ import { OverrideDialog } from '../OverrideDialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cashAmountProblem, cashCounterparts, counterpartGroups, type CounterpartKind } from '@/features/pos/till-cash';
 import { DrawerCurrencyChips } from './DrawerCurrencyChips';
+import { SafeAndBankButtons } from './SafeAndBankDialogs';
 import { counterpartsOf } from '@/features/pos/currency-drawers';
 import { dayCurrencies, perCurrency } from '@/features/pos/till-cash-book';
 import { useTillBanking } from '@/features/pos/api';
@@ -242,6 +243,7 @@ const RegisterView: React.FC<RegisterViewProps> = ({ registerId, registerName, o
             {SHOW_CASH_MOVEMENTS && (<>
               <CashInOutButton sessionId={thisSession.id} onDone={onSessionChange} direction="pay_in" />
               <CashInOutButton sessionId={thisSession.id} onDone={onSessionChange} direction="pay_out" />
+              <SafeAndBankButtons sessionId={thisSession.id} onDone={onSessionChange} />
             </>)}
             <NoSaleButton sessionId={thisSession.id} />
             {tillUserCan(PERMISSIONS.pos.closeSession) && (

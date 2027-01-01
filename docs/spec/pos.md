@@ -1232,6 +1232,8 @@ Migration
    every cash-out does. A bank deposit is the existing `POST /cash-sessions/{id}/banking` from the open shift, which
    the shift's cashier may do alone. ⚑ That difference is the server's existing rule, kept as it is. Both need a
    connection. The cafe / restaurant till also gets Cash In, Cash Out and No sale, which only the retail till had.
+   Since 2027-01-01 both are also buttons on the Cash Registers page, beside Cash In and Cash Out, for the shift's own
+   cashier (`cash/SafeAndBankDialogs.tsx`); the deposit is left out where the tills keep no bank (`tillBanking` off).
    The More window (`pages/pos/MoreActions.tsx`, 2026-12-26) has one row per subject: the picked item with its name, the
    sale (cafe: order), the cash drawer, returns, the till. It is up to 58 rem wide and never taller than the screen; what
    does not fit scrolls inside. A card names its row in `MoreAction.row`; without one it stands in the till's row.

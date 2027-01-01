@@ -23,6 +23,7 @@ vi.mock('@/lib/i18n/tx', () => ({
 import { useTillBanking } from '@/features/pos/api';
 import { offersKind } from '@/features/pos/payment-accounts';
 import { useTillCashActions } from '../cash/TillCashDialogs';
+import { SafeAndBankButtons } from '../cash/SafeAndBankDialogs';
 import { FinancialAccountCounts } from '../FinancialAccountCounts';
 
 /** What `element` shows in a company with these POS settings; without any while they are still being read. */
@@ -47,6 +48,18 @@ describe('a company whose tills keep no bank', () => {
   it('is offered a safe drop at the till, and no bank deposit', () => {
     expect(shown(createElement(Actions), { tillBanking: false })).toContain('Cash In, Cash Out, No sale, Safe drop<');
     expect(shown(createElement(Actions), { tillBanking: true })).toContain('Safe drop, Bank deposit<');
+  });
+
+  it('has a safe drop button on the register page, and a bank deposit button only once a bank is known', () => {
+    const buttons = createElement(SafeAndBankButtons, { sessionId: 's1', onDone: () => {} });
+    const withBank = shown(buttons, { tillBanking: true });
+    expect(withBank).toContain('Safe drop<');
+    expect(withBank).toContain('Bank deposit<');
+    for (const settings of [{ tillBanking: false }, undefined]) {
+      const without = shown(buttons, settings);
+      expect(without).toContain('Safe drop<');
+      expect(without).not.toContain('Bank deposit');
+    }
   });
 
   it('offers cash always, and any other way of paying only with an active method behind it', () => {
