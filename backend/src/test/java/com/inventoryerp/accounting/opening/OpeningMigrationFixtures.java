@@ -66,8 +66,11 @@ abstract class OpeningMigrationFixtures extends AccountingFixtures {
                 "Migration " + code, "adminEmail", email, "adminFirstName", "Owner", "adminPassword", "Owner@12345",
                 "timezone", zone, "currencyCode", "UGX"), (String) null);
         assertThat(boot.status()).as(boot.raw().body()).isEqualTo(201);
-        return new Books(boot.body().get("organization").get("id").asString(), code, login(code, email, "Owner@12345"),
-                boot.body().get("adminUser").get("id").asString());
+        Books b = new Books(boot.body().get("organization").get("id").asString(), code, login(code, email,
+                "Owner@12345"), boot.body().get("adminUser").get("id").asString());
+        // these tests book just before the cut-off date, in January that is last year
+        booksFrom(b, cutOffDay().minusDays(1));
+        return b;
     }
 
     /** A company in Kampala whose cut-off date is the first day of this month. */

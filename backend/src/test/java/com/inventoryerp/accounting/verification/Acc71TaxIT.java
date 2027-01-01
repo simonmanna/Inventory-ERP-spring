@@ -201,7 +201,7 @@ class Acc71TaxIT extends AccountingFixtures {
         assertThat(je.get(mappedCode(b.org(), "tax_payable"))).isEqualByComparingTo("-90");
         assertThat(je.get(mappedCode(b.org(), "accounts_payable"))).isEqualByComparingTo("-500");
 
-        String from = LocalDate.now().withDayOfYear(1).toString();
+        String from = LocalDate.now().minusDays(1).withDayOfYear(1).toString();
         JsonNode preview = okAs(b, 200, "GET", "/tax-settlements/preview?from=" + from + "&to=" + yesterday, null);
         assertThat(dec(preview.get("outputTax"))).isEqualByComparingTo("90");
         assertThat(dec(preview.get("inputTax"))).isEqualByComparingTo("90");

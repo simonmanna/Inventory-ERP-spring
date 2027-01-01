@@ -442,17 +442,13 @@ class InventoryIntegrityP0IT extends InventoryAuditSupport {
         fresh();
         String p = product("PS");
         String sid = "ps-" + UUID.randomUUID();
-        Instant lastYear = Instant.now().minus(Duration.ofDays(400));
+        int posted = Year.now().getValue() - 1;
+        Instant lastYear = Instant.parse(posted + "-06-15T10:00:00Z");
         asOrgRun(() -> stock.receiveForDocument(StockMove.of(p, main, new BigDecimal("3")).unitCost(BigDecimal.TEN)
                 .source("audit_seed", sid), new GlReceiptContext("audit_seed", sid, lastYear, null)));
         JsonNode c = integrityCheck(integrityReport(), "period_shifted");
         assertThat(c.get("ok").asBoolean()).isTrue();
         int moved = Year.now().getValue();
-        int posted = lastYear.atZone(com.inventoryerp.kernel.common.BusinessZone.get()).getYear();
-        if (moved == posted) {
-            assertThat(c.get("rows")).as("same fiscal year: not shifted").isEmpty();
-            return;
-        }
         assertThat(c.get("rows").size()).as(c.toString()).isEqualTo(1);
         JsonNode row = c.get("rows").get(0);
         assertThat(row.get("referenceType").asString()).isEqualTo("audit_seed");
