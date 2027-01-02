@@ -1,4 +1,8 @@
 {
+  "Online copy. Data as of {date}.": "نسخة على الإنترنت. البيانات حتى {date}.",
+  "Online copy. It has not received any data yet.": "نسخة على الإنترنت. لم تصلها أي بيانات بعد.",
+  "The shop is not connected. Changes are possible again when it is back.": "المتجر غير متصل. يمكن إجراء التغييرات مجددًا عند عودة الاتصال.",
+  "Nothing can be changed here.": "لا يمكن تغيير أي شيء هنا.",
   "Starts later": "يبدأ لاحقاً",
   "Rate entered. It is active now, and the rates before it are inactive.": "تم إدخال السعر. هو النشط الآن، والأسعار التي قبله غير نشطة.",
   "Overage": "زيادة",

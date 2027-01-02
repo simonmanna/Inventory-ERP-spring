@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.Ordered;
@@ -47,6 +48,9 @@ public class DmsRegistrySeeder implements ApplicationRunner, SeedContributor {
     private final PermissionService permissions;
     private final TransactionTemplate tx;
 
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     public DmsRegistrySeeder(JdbcClient jdbc, JsonMapper mapper, DmsTypeResolver resolver,
             PermissionService permissions, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
@@ -58,6 +62,10 @@ public class DmsRegistrySeeder implements ApplicationRunner, SeedContributor {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (readOnly) {
+            resolver.refresh();
+            return;
+        }
         Map<String, Object> registry = load();
         int[] counts = tx.execute(s -> upsertRegistry(registry));
         int roles = tx.execute(s -> wireRoleKeys(registry));

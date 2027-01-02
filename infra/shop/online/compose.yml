@@ -1,0 +1,93 @@
+# The online side of one shop's own server (ADR-S118). Started and looked after by `axen-online`.
+name: ${ONLINE_PROJECT}
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 20m, max-file: "5" }
+services:
+  gate:
+    image: axen-shop-tunnel:${VERSION}
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    environment:
+      TUNNEL_ADDRESS: ${TUNNEL_ONLINE}/30
+    volumes:
+      - ${ONLINE_DIR}/wg.conf:/tunnel/wg.conf:ro
+      - ${ONLINE_DIR}/gate.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${WG_PORT}:51820/udp"
+      - "127.0.0.1:${HTTP_PORT}:80"
+    logging: *logging
+
+  # Files of the shop and its encrypted backups arrive here through the line.
+  files:
+    image: axen-shop-api:${VERSION}
+    restart: unless-stopped
+    entrypoint: ["rclone", "serve", "webdav", "/data", "--addr", ":8080", "--dir-cache-time", "5s"]
+    volumes:
+      - ${ONLINE_DIR}/files:/data
+    healthcheck: { disable: true }
+    logging: *logging
+
+  copy-db:
+    image: axen-shop-db:${VERSION}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: erp
+      POSTGRES_PASSWORD: ${COPY_DB_PASSWORD}
+      POSTGRES_DB: postgres
+    command:
+      - postgres
+      - -cmax_locks_per_transaction=1024
+      - -cmax_sync_workers_per_subscription=6
+      - -cwal_retrieve_retry_interval=1s
+      - -cmax_logical_replication_workers=12
+      - -cmax_worker_processes=16
+      - -cshared_buffers=${DB_MEMORY}
+    shm_size: 256m
+    stop_grace_period: 90s
+    volumes:
+      - ${ONLINE_DIR}/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U erp -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5m
+    logging: *logging
+
+  copy-api:
+    image: axen-shop-api:${VERSION}
+    restart: unless-stopped
+    depends_on:
+      copy-db: { condition: service_healthy }
+    mem_limit: ${API_MEMORY}
+    # the shop's own settings (sign-in keys, switches), received through the line
+    env_file:
+      - path: ${ONLINE_DIR}/files/shop/settings.env
+        required: false
+    environment:
+      PORT: 3000
+      SPRING_PROFILES_ACTIVE: prod
+      JDBC_DATABASE_URL: jdbc:postgresql://copy-db:5432/${COPY_DB}?stringtype=unspecified
+      DB_USER: erp_copy_app
+      DB_PASSWORD: ${COPY_DB_PASSWORD}
+      SPRING_FLYWAY_ENABLED: "false"
+      READ_ONLY_MODE: "true"
+      APP_JOBS_ENABLED: "false"
+      BACKUP_CRON_ENABLED: "false"
+      APP_CRM_MARKETING_SENDING: "false"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      STORAGE_LOCAL_DIR: /app/var/uploads
+      SUPERSET_URL: ""
+    volumes:
+      - ${ONLINE_DIR}/files/uploads:/app/var/uploads:ro
+    healthcheck:
+      start_period: 10m
+    logging: *logging
+
+  web:
+    image: axen-shop-web:${VERSION}
+    restart: unless-stopped
+    volumes:
+      - ./pages.conf:/etc/nginx/conf.d/default.conf:ro
+    logging: *logging

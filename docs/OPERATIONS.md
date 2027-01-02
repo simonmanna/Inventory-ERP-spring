@@ -8,7 +8,7 @@
 | Hosted (VPS) | same images behind Caddy (TLS, zstd/gzip) — see `docs/legacy/DEPLOYMENT.md` and `deployment/demo` in the legacy repo |
 | Branch relay node (ADR-S083 O7) | same image on a branch mini-PC with its own Postgres, `ERP_SYNC_MODE=branch` (see §1a); the branch's tills sync to it over the LAN; HQ stays the system of record |
 | A shop's own server | installer, tested but not in use: one computer, two disks, https without internet, continuous backup (`infra/shop/`, [runbook](runbooks/shop-server.md), [ADR-S117](adr/ADR-S117-shop-server-package.md)) |
-| Online copy of a shop's own server | proof and tools only, not in use: logical replication of the shop database + API with `READ_ONLY_MODE=true` (`infra/shop/`, [ADR-S116](adr/ADR-S116-shop-server.md)) |
+| Online copy of a shop's own server | tested but not in use: logical replication through an encrypted line, API with `READ_ONLY_MODE=true`, one address for shop and copy (`infra/shop/online/`, [ADR-S118](adr/ADR-S118-online-copy.md)) |
 
 Minimum server: 2 vCPU, 4 GB RAM, SSD. Recommended: 4 vCPU, 8 GB. JVM heap = 75 % of container RAM.
 
@@ -136,6 +136,7 @@ Marketing Settings. Passwords and keys are stored encrypted with a key made from
 
 | Variable | Default | Effect |
 |---|---|---|
+| `ONLINE_COPY_CLOCK` | `false` | `true` on a shop's own server that has an online copy: writes the time and the document counters once a minute (ADR-S118). |
 | `APP_CRM_MARKETING_SENDING` | `true` | `false` stops every marketing message and follow-up of all companies. **Set it on every copy of a live database** (tests, drills, restores), or the copy writes to real customers. |
 | `APP_CRM_MARKETING_ALLOW_PRIVATE_SMTP` | `false` | `true` allows a mail server in the installation's own network. Everybody with `crm:configure` can then make the server open connections there. |
 | `APP_CRM_MARKETING_SEND_CRON` | `*/15 * * * * *` | How often waiting messages are sent (ShedLock `crm-marketing-send`). |

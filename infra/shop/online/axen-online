@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# The online side of shops with a server of their own (docs/runbooks/shop-server.md). One folder per shop below
+# /srv/axen-online (or AXEN_ONLINE). Run it from the unpacked package of the version the shop has.
+#
+#   axen-online new <shop> <address> <udp port> <http port>   prepares a shop; prints the file for `axen-shop connect`
+#   axen-online start <shop>      makes the copy (also again after an update of the shop, when the package is here)
+#   axen-online status [shop]     how old the copy is
+#   axen-online watch             every 5 minutes, by a timer: notices updates and a broken copy
+#   axen-online stop | logs <shop>
+set -euo pipefail
+ROOT=${AXEN_ONLINE:-/srv/axen-online}
+HERE=$(dirname "$(readlink -f "$0")")
+say() { echo "$(date '+%F %T') $*"; }
+die() { say "STOPPED: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run this as root (sudo)"
+shop() {
+  [[ ${1:-} =~ ^[a-z][a-z0-9-]{1,20}$ ]] || die "the name of the shop: small letters, digits, dash"
+  DIR=$ROOT/$1; CONF=$DIR/online.env; SHOP=$1
+}
+known() { shop "$1"; [ -s "$CONF" ] || die "there is no shop $1"; }
+get() { sed -n "s/^$1=//p" "$CONF" | tail -1; }
+put() { { grep -v "^$1=" "$CONF"; echo "$1=$2"; } > "$CONF.part"; chmod 600 "$CONF.part"; mv "$CONF.part" "$CONF"; }
+dc() { docker compose --env-file "$CONF" -f "$DIR/program/compose.yml" "$@"; }
+up() { local said; said=$(dc up -d "$@" 2>&1) || { echo "$said" | tail -5 >&2; die "$SHOP: $* cannot be started"; }; }
+copy() { dc exec -T copy-db psql -XAtq -v ON_ERROR_STOP=1 -U erp "$@"; }
+shop_version() { sed -n 's/^SHOP_VERSION=//p' "$DIR/files/shop/settings.env" 2>/dev/null; }
+mode() { curl -fsS -m 10 "http://127.0.0.1:$(get HTTP_PORT)/api/v1/server/mode" 2>/dev/null; }
+
+new() {
+  shop "${1:-}"; local a=${2:-} w=${3:-} h=${4:-} n v t k1 k2
+  [ -n "$a" ] && [[ $w =~ ^[0-9]+$ && $h =~ ^[0-9]+$ ]] || die "usage: axen-online new <shop> <address> <udp port> <http port>"
+  [ ! -e "$DIR" ] || die "$DIR exists already"
+  v=$(cat "$HERE/../VERSION") || die "run this from the package"
+  docker image inspect "axen-shop-tunnel:$v" >/dev/null 2>&1 || { say "loading version $v"; gzip -dc "$HERE/../images.tar.gz" | docker load >/dev/null; }
+  n=$(( $(cat "$ROOT"/*/online.env 2>/dev/null | sed -n 's/^NUMBER=//p' | sort -n | tail -1 | grep . || echo 0) + 1 ))
+  [ "$n" -lt 250 ] || die "no free number"
+  umask 077; mkdir -p "$DIR"/{pg,files/shop,files/uploads,files/backups}
+  docker run --rm -u root -v "$DIR/files:/f" --entrypoint chown "axen-shop-api:$v" -R app:app /f
+  t="docker run --rm -i --entrypoint wg axen-shop-tunnel:$v"
+  k1=$($t genkey); k2=$($t genkey)
+  cat > "$CONF" <<S
+ONLINE_PROJECT=axen-online-$SHOP
+ONLINE_DIR=$DIR
+NUMBER=$n
+VERSION=$v
+WG_PORT=$w
+HTTP_PORT=$h
+TUNNEL_SHOP=10.77.$n.2
+TUNNEL_ONLINE=10.77.$n.1
+SHOP_PASSWORD=$(openssl rand -hex 24)
+COPY_DB=
+COPY_DB_PASSWORD=$(openssl rand -hex 24)
+DB_MEMORY=${DB_MEMORY:-256MB}
+API_MEMORY=${API_MEMORY:-1800m}
+S
+  printf '[Interface]\nPrivateKey = %s\nListenPort = 51820\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.77.%s.2/32\n' \
+    "$k1" "$(echo "$k2" | $t pubkey)" "$n" > "$DIR/wg.conf"
+  install_program
+  printf '%s\n' "TUNNEL_SHOP=10.77.$n.2" "TUNNEL_ONLINE=10.77.$n.1" "TUNNEL_KEY=$k2" "TUNNEL_PEER=$(echo "$k1" | $t pubkey)" \
+    "TUNNEL_ENDPOINT=$a:$w" "COPY_PASSWORD=$(get SHOP_PASSWORD)" > "$DIR/for-the-shop.conf"
+  up gate files web
+  say "take $DIR/for-the-shop.conf to the shop's computer, run there: axen-shop connect for-the-shop.conf, and delete the file"
+}
+install_program() {
+  rm -rf "$DIR/program"; cp -R "$HERE" "$DIR/program"; chmod -R go+rX "$DIR/program"
+  sed "s/\${TUNNEL_SHOP}/$(get TUNNEL_SHOP)/g; s/\${TUNNEL_ONLINE}/$(get TUNNEL_ONLINE)/g" "$HERE/gate.conf.template" > "$DIR/gate.conf"
+  chmod 644 "$DIR/gate.conf"
+}
+
+# The copy is made new beside the old one, which goes on answering until the new one is complete.
+build() {
+  local v db from i left; v=$(shop_version); [ -n "$v" ] || die "the shop has not sent anything yet"
+  [ "$v" = "$(cat "$HERE/../VERSION" 2>/dev/null)" ] || die "the shop has version $v: run this from the package of that version"
+  docker image inspect "axen-shop-api:$v" >/dev/null 2>&1 || { say "loading version $v"; gzip -dc "$HERE/../images.tar.gz" | docker load >/dev/null; }
+  put VERSION "$v"; install_program
+  up gate files web copy-db
+  for i in $(seq 60); do copy -d postgres -c 'select 1' >/dev/null 2>&1 && break; sleep 2; done
+  from="host=gate port=5432 dbname=erp user=axen_copy password=$(get SHOP_PASSWORD) connect_timeout=10 keepalives_idle=30 keepalives_interval=10 keepalives_count=4"
+  dc exec -T copy-db psql "$from" -Atqc 'select 1' >/dev/null || die "the shop's database cannot be reached"
+  db=erp_$(date -u +%Y%m%d%H%M%S)
+  say "making copy $db"
+  copy -d postgres -c "CREATE DATABASE $db TEMPLATE template0"
+  dc exec -T copy-db sh -c 'set -e; pg_dump -s --no-owner --no-privileges --no-publications --no-subscriptions -f /tmp/shape.sql "$1"
+    pg_dump -a -t flyway_schema_history --no-owner -f /tmp/history.sql "$1"
+    psql -Xq -v ON_ERROR_STOP=1 -U erp -d "$2" -1 -f /tmp/shape.sql -f /tmp/history.sql >/dev/null; rm /tmp/shape.sql /tmp/history.sql' - "$from" "$db"
+  copy -d "$db" -v pw="$(get COPY_DB_PASSWORD)" < "$DIR/program/copy-rights.sql" >/dev/null
+  copy -d "$db" -c "CREATE SUBSCRIPTION $db CONNECTION '$from application_name=erp_copy' PUBLICATION erp_copy WITH (slot_name = 'erp_copy_${db#erp_}')" >/dev/null
+  for i in $(seq "${BUILD_WAIT:-17280}"); do
+    left=$(copy -d "$db" -c "select count(*) from pg_subscription_rel where srsubstate <> 'r'")
+    [ "$left" = 0 ] && break; [ $((i % 12)) != 0 ] || say "$left tables left"; sleep 5
+  done
+  [ "$left" = 0 ] || die "the copy was not complete in time; the old one goes on"
+  put COPY_DB "$db"; up copy-api
+  for i in $(seq 200); do dc exec -T copy-api wget -qO- http://127.0.0.1:3000/api/v1/health/ready >/dev/null 2>&1 && break; sleep 3; done
+  [ "$i" -lt 200 ] || die "the program does not start on the copy; see: axen-online logs $SHOP"
+  drop_others "$db"; say "the copy is in use: $(mode)"
+}
+drop_others() {  # older and unfinished copies, here and their places at the shop
+  local d
+  for d in $(copy -d postgres -c "select datname from pg_database where datname like 'erp\_%' and datname <> '$1'"); do
+    copy -d "$d" -c "ALTER SUBSCRIPTION $d DISABLE" -c "ALTER SUBSCRIPTION $d SET (slot_name = NONE)" -c "DROP SUBSCRIPTION $d" >/dev/null 2>&1 || true
+    dc exec -T copy-db psql "host=gate port=5432 dbname=erp user=axen_copy password=$(get SHOP_PASSWORD) connect_timeout=10" -qAtc \
+      "select pg_drop_replication_slot(slot_name) from pg_replication_slots where slot_name = 'erp_copy_${d#erp_}' and not active" >/dev/null 2>&1 || true
+    copy -d postgres -c "DROP DATABASE $d WITH (FORCE)" >/dev/null 2>&1 || true
+  done
+}
+state() {  # 0 = in order, 1 = needs a person
+  local db v age; db=$(get COPY_DB); v=$(shop_version)
+  [ -n "$db" ] || { echo "BAD $SHOP: no copy yet"; return 1; }
+  age=$(copy -d "$db" -c "select extract(epoch from (now() at time zone 'utc') - at)::bigint from \"ServerClock\" where id = 'clock'" 2>/dev/null || true)
+  [ "$v" = "$(get VERSION)" ] || { echo "BAD $SHOP: the shop has version $v, the copy $(get VERSION); run axen-online start from the package of $v"; return 1; }
+  [ -n "$age" ] || { echo "BAD $SHOP: the copy does not answer or has no clock"; return 1; }
+  [ "$age" -lt 900 ] && { echo "OK  $SHOP: data of $age seconds ago"; return 0; }
+  [ "$age" -lt 259200 ] && { echo "OK  $SHOP: the shop is not connected, data of $((age / 60)) minutes ago"; return 0; }
+  echo "BAD $SHOP: no data for $((age / 86400)) days"; return 1
+}
+watch() {
+  local d r=0
+  for d in "$ROOT"/*/online.env; do
+    [ -e "$d" ] || continue; known "$(basename "$(dirname "$d")")"
+    # A place at the shop that was given up (too much had to wait) cannot be continued: the copy is made again.
+    if [ -n "$(get COPY_DB)" ] && [[ $(dc logs --since 10m copy-db 2>/dev/null) =~ (can\ no\ longer\ get\ changes\ from\ replication\ slot|replication\ slot\ .*does\ not\ exist) ]]; then
+      say "$SHOP: the copy cannot be continued, making a new one"; ( build ) || r=1
+    fi
+    state || r=1
+  done
+  return $r
+}
+mkdir -p "$ROOT"; exec 9> "$ROOT/.lock"
+case "${1:-}" in
+  new) flock 9; shift; new "$@" ;;
+  start) flock 9; known "${2:-}"; build ;;
+  watch) flock -n 9 || exit 0; watch ;;
+  status) r=0; for d in "$ROOT"/*/online.env; do known "$(basename "$(dirname "$d")")"; [ -n "${2:-}" ] && [ "$SHOP" != "$2" ] || state || r=1; done; exit $r ;;
+  stop) known "${2:-}"; dc stop ;;
+  logs) known "${2:-}"; dc logs --tail 200 ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

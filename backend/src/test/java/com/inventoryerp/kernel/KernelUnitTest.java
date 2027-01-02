@@ -139,6 +139,14 @@ class KernelUnitTest {
         var chain = new MockFilterChain();
         filter.doFilter(new MockHttpServletRequest("POST", "/api/v1/auth/login"), ok, chain);
         assertThat(chain.getRequest()).isNotNull();
+        var mfa = new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("POST", "/api/v1/auth/mfa/disable"), mfa, new MockFilterChain());
+        assertThat(mfa.getStatus()).as("it changes the user, which belongs to the main server").isEqualTo(403);
+        for (String question : new String[] {"/api/v1/auth/mfa-login", "/api/v1/files/f-1/signed-url", "/api/v1/sales/atp"}) {
+            var asked = new MockFilterChain();
+            filter.doFilter(new MockHttpServletRequest("POST", question), new MockHttpServletResponse(), asked);
+            assertThat(asked.getRequest()).as(question).isNotNull();
+        }
         var get = new MockFilterChain();
         filter.doFilter(new MockHttpServletRequest("GET", "/api/v1/roles"), new MockHttpServletResponse(), get);
         assertThat(get.getRequest()).isNotNull();

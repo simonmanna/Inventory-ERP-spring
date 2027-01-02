@@ -32,7 +32,7 @@ type Rule = readonly [CacheClass, ReadonlyArray<string | RegExp>];
 export const RULES: readonly Rule[] = [
   ['never', [
     // auth, licence, secrets, admin
-    'license', 'api-clients', 'webhooks', 'webhooks-deliveries', 'settings-developer', 'pos-devices', 'user-data-scope',
+    'license', 'server-mode', 'api-clients', 'webhooks', 'webhooks-deliveries', 'settings-developer', 'pos-devices', 'user-data-scope',
     'hr-access', 'hr-workforce-access', 'sod-rules', 'audit-logs', 'config-changes', 'organization-users',
     'hr-linkable-users', 'crm-users', 'staff',
     /^backup-/, /^sync-dead-letter/, 'sync-status', 'sync-reconciliation', /^auth/, /token/, /password/, /secret/,

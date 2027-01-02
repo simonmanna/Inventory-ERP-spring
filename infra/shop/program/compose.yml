@@ -104,3 +104,18 @@ services:
       - "${BIND}:${HTTP_PORT}:80"
       - "${BIND}:${HTTPS_PORT}:443"
     logging: *logging
+
+  # The encrypted line to the online server (ADR-S118), only after `axen-shop connect`.
+  tunnel:
+    image: axen-shop-tunnel:${VERSION}
+    profiles: [online]
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    environment:
+      TUNNEL_ADDRESS: ${TUNNEL_SHOP:-}/30
+      PEER: ${TUNNEL_PEER:-}
+      ENDPOINT: ${TUNNEL_ENDPOINT:-}
+    volumes:
+      - ${SHOP_DIR}/tunnel/wg.conf:/tunnel/wg.conf:ro
+      - ${SHOP_DIR}/tunnel/nginx.conf:/etc/nginx/nginx.conf:ro
+    logging: *logging

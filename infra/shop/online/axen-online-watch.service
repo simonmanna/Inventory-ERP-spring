@@ -1,0 +1,9 @@
+[Unit]
+Description=AXEN online copies: checks
+After=docker.service network.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@PACKAGE@/online/axen-online watch
+TimeoutStartSec=2h
