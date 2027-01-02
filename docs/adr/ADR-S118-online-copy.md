@@ -40,6 +40,7 @@
 | Line cut | the first request after it takes 3 s, then the copy answers with the time of its data; sign-in works; a change is refused (403) |
 | Sales in the shop during the cut, then the line back | the shop answers outside users again after 19 s; both sides equal |
 | The shop has given up the copy's place in the log | `axen-online watch` makes a new copy by itself |
+| The shop gets a new version | its version number reaches the online server also when it is as long as the old one (the line compares only sizes, so it is always sent); `axen-online start` waits until the line is back |
 | Backups through the line | arrive encrypted, names too |
 
 Not tested: a real line over the internet, a shop with years of data, real days without the line (ADR-S116 tested the

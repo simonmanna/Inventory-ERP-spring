@@ -108,6 +108,31 @@ copy `axen-online-watch.service` (put the folder of the package in place of `@PA
   server and run its `online/axen-online start myshop`. The old copy answers until the new one is complete.
 - The shop's backups and files go to the online server by themselves once the line is there.
 
+## The inbox for phones outside
+
+People outside can sell, take orders and change prices while the shop has no internet. Once, with the shop connected and the
+copy in use:
+
+```bash
+sudo online/axen-online inbox myshop DEMO MAIN      # company code, code of the branch
+```
+
+It asks for an administrator of the shop (without a second step at sign-in) and registers itself there as a branch server.
+It needs about 1.5 GB of memory more. Phones and browsers outside use the address they have: their selling goes to the
+inbox, everything else to the shop or to its copy.
+
+- **Register a phone with the same branch.** A device without a branch, or of another one, is refused at the online address.
+- `axen-online status` says how many operations wait for the shop and when it was last reached.
+- After a power cut of the online server it can take 10 minutes before the inbox sends again: the lock of the run that was
+  cut off has to end first.
+- **What waits exists only on the online server.** A phone does not send an accepted sale again. If this server's disk is lost
+  while operations wait for the shop, they are missing in the books; the phones still show the sales, so they can be
+  entered by hand. Therefore never delete the folder of a shop, or its `pg`, while `status` shows operations waiting, and
+  keep the server on a disk with snapshots or a mirror.
+- After an update of the shop, `axen-online start` brings the inbox to the same version.
+- To replace an inbox: wait until `status` shows nothing waiting, remove the device "Online inbox" in the shop (Settings,
+  Offline Devices), delete `/srv/axen-online/<shop>/inbox.env` and run the command again.
+
 ## The shop's computer and its second disk are both lost
 
 Install a new shop computer with an empty database, then bring back the last encrypted backup from

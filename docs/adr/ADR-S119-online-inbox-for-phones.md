@@ -51,6 +51,14 @@ the other fields are saved and the price stays (rule in sync.md). It is not refu
   id of the sale) cannot find it, and goes to a person.
 - What a phone reads at the inbox is as old as the last contact. Lists of limits and stock are estimates, as on any till without a connection.
 
+## Where it runs
+
+Beside the online copy (ADR-S118), as one more program with a database of its own: `axen-online inbox`. Phones keep one address. The gate sends
+`/sync/pull`, `/sync/push` and `/sync/snapshot` to the inbox, and everything else (sign-in, registration, figures) to the shop, or to its copy while the shop
+cannot be reached. The inbox reaches the shop through the same encrypted line.
+
+What the inbox accepted and the shop does not have yet exists only on the online server: a phone does not send it again.
+
 ## Alternatives rejected
 
 - **A queue of its own for prices.** They would need their own order, retry, review and audit. All that exists for operations.
@@ -64,3 +72,16 @@ the other fields are saved and the price stays (rule in sync.md). It is not refu
 
 `SyncPhoneInboxIT` (main server and inbox in one test: every row of the table), `SyncPriceChangeIT` (each kind of price, rights, refusals, history),
 `SyncBranchRelayIT` (unchanged rules of O7), `SyncOrderTest`.
+
+On 2027-01-02 also on containers, with demo data, a shop's server and the online side (ADR-S118) and a stand-in for the phone:
+
+| Case | Result |
+|---|---|
+| Shop connected | sale and price change are in the shop at once (`hq_posted`) |
+| Line cut | the phone still gets its data, sales and a price change are accepted and wait |
+| The inbox is killed while they wait | nothing lost; it sends again when the lock of the killed run has ended (up to 10 minutes) |
+| Line back | all handed over within 5 seconds of the line; every sale booked once, also when the phone sends it twice |
+| Price changed from an old price | refused and kept for a person |
+| Afterwards | the journal balances, 1,002 tables of shop and copy are equal |
+
+Not tested: a real phone, a real line over the internet.

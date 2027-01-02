@@ -37,6 +37,14 @@ http {
         proxy_set_header X-Forwarded-Port $port;
 
         location ~* ^/api/v1/organizations/bootstrap { return 404; }
+        # Tills and phones outside: their inbox, whether the shop can be reached or not (ADR-S119). It answers from what it
+        # holds and hands everything on. Without an inbox the marked lines are left out.
+        location ~ ^/api/v1/sync/(pull|push|snapshot)(/|$) {  # inbox
+            set $inbox http://inbox-api:3000;  # inbox
+            proxy_pass $inbox;  # inbox
+            proxy_connect_timeout 3s;  # inbox
+            proxy_read_timeout 120s;  # inbox
+        }  # inbox
         location /api/ {
             proxy_pass http://program;
             proxy_connect_timeout 3s;

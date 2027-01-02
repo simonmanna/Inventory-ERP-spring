@@ -85,6 +85,41 @@ services:
       start_period: 10m
     logging: *logging
 
+  # Takes the sales, orders and prices of phones outside and hands them to the shop (ADR-S119), after `axen-online inbox`.
+  inbox-api:
+    image: axen-shop-api:${VERSION}
+    profiles: [inbox]
+    restart: unless-stopped
+    depends_on:
+      copy-db: { condition: service_healthy }
+    mem_limit: ${API_MEMORY}
+    env_file:
+      - path: ${ONLINE_DIR}/files/shop/settings.env
+        required: false
+      - path: ${ONLINE_DIR}/inbox.env
+        required: false
+    environment:
+      PORT: 3000
+      SPRING_PROFILES_ACTIVE: prod
+      JDBC_DATABASE_URL: jdbc:postgresql://copy-db:5432/inbox?stringtype=unspecified
+      FLYWAY_USER: erp
+      FLYWAY_PASSWORD: ${COPY_DB_PASSWORD}
+      DB_USER: erp_inbox_app
+      DB_PASSWORD: ${COPY_DB_PASSWORD}
+      ERP_SYNC_MODE: branch
+      ERP_SYNC_SERVER_ID: inbox-${NUMBER}
+      ERP_SYNC_BRANCH_HQ_URL: http://gate:3000/api/v1
+      READ_ONLY_MODE: "false"
+      APP_JOBS_ENABLED: "false"
+      BACKUP_CRON_ENABLED: "false"
+      APP_CRM_MARKETING_SENDING: "false"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      STORAGE_LOCAL_DIR: /app/var/uploads
+      SUPERSET_URL: ""
+    healthcheck:
+      start_period: 10m
+    logging: *logging
+
   web:
     image: axen-shop-web:${VERSION}
     restart: unless-stopped

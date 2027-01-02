@@ -146,7 +146,8 @@ publish() {  # what the copy receives; again after every update, for new tables
   mv "$DIR/to-online/settings.part" "$DIR/to-online/settings.env"
 }
 push_files() { [ "$(get CONNECTED)" = yes ] || return 0
-  rclone_to copy /shop/to-online line:shop && rclone_to copy /shop/uploads line:uploads && date +%s > "$DIR/last-contact"; }
+  # --ignore-times: the line knows neither times nor checksums, and a new version number is often as long as the old one.
+  rclone_to copy --ignore-times /shop/to-online line:shop && rclone_to copy /shop/uploads line:uploads && date +%s > "$DIR/last-contact"; }
 connect() {
   local f k pw; f=$(readlink -f "${1:-}") && [ -s "$f" ] || die "usage: axen-shop connect <file from axen-online new>"
   for k in TUNNEL_SHOP TUNNEL_ONLINE TUNNEL_PEER TUNNEL_ENDPOINT TUNNEL_KEY COPY_PASSWORD; do
