@@ -139,6 +139,9 @@ app:
   errors:
     expose-detail: ${EXPOSE_ERROR_DETAIL:false}
   read-only: ${READ_ONLY_MODE:false}
+  online-copy:
+    # ADR-S118: on a shop's own server that has an online copy. Writes the time and the document counters once a minute.
+    clock: ${ONLINE_COPY_CLOCK:false}
   # Finance audit A4: in the prod profile the API refuses to start when its database role (DB_USER) is a superuser,
   # has BYPASSRLS or owns the tables, because tenant row-level security does not apply to such a role. `warn` only
   # logs it (emergency start).

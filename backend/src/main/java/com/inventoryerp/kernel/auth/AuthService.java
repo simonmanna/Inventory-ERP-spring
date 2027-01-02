@@ -21,6 +21,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -67,6 +68,10 @@ public class AuthService {
     private final TransactionTemplate tx;
     private final FieldDevices fieldDevices;
 
+    /** ADR-S118: on a read-only copy the "User" row belongs to the main server; only local tables are written. */
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     public AuthService(JdbcClient jdbc, UserAccounts users, JwtTokenService jwt, PasswordService password,
             AuditService audit, EventBus events, MfaService mfa, EncryptionService encryption,
             PermissionService permissions, JsonMapper mapper, PlatformTransactionManager txm, FieldDevices fieldDevices) {
@@ -99,6 +104,9 @@ public class AuthService {
         return TenantContext.run(TenantStore.organization(org.id()), () -> {
             UserWithRoles user = users.byEmail(org.id(), email, true).orElse(null);
             // Lockout check (done even when the user is missing to slow enumeration).
+            if (readOnly && lockedOnThisCopy(org.id(), email)) {
+                throw ApiException.unauthorized("Account temporarily locked; try again later");
+            }
             if (user != null && user.lockedUntil() != null && user.lockedUntil().isAfter(Instant.now())) {
                 recordAttempt(org.id(), email, false, false, req.ip(), req.userAgent(), "account_locked");
                 throw ApiException.unauthorized("Account temporarily locked; try again later");
@@ -166,6 +174,9 @@ public class AuthService {
             UserWithRoles user = users.byId(pending.organizationId(), userId, true).orElse(null);
             if (user == null || user.mfaSecret() == null || user.mfaSecret().isEmpty()) {
                 throw ApiException.unauthorized("MFA not enrolled");
+            }
+            if (readOnly && lockedOnThisCopy(pending.organizationId(), user.email())) {
+                throw ApiException.unauthorized("Account temporarily locked; try again later");
             }
             String secret = readMfaSecret(user.mfaSecret(), user.mfaSecretIv(), user.mfaSecretTag());
             if (secret == null) {
@@ -459,7 +470,7 @@ public class AuthService {
 
     /** Increment the failed-login counter and lock at the threshold. */
     private void recordFailedLogin(UserWithRoles user) {
-        if (user == null) {
+        if (user == null || readOnly) {
             return;
         }
         int next = user.failedLoginCount() + 1;
@@ -476,7 +487,23 @@ public class AuthService {
         }
     }
 
+    /** The counter on the "User" row cannot be used on a copy; the attempts are counted in its own table instead. */
+    private boolean lockedOnThisCopy(String organizationId, String email) {
+        return jdbc.sql("""
+                        SELECT count(*) FROM "LoginAttempt" a
+                         WHERE a."organizationId" = ? AND lower(a.email) = lower(?) AND NOT a.success
+                           AND a.reason IN ('bad_credentials', 'bad_mfa_code') AND a."createdAt" > ?
+                           AND NOT EXISTS (SELECT 1 FROM "LoginAttempt" b WHERE b."organizationId" = a."organizationId"
+                             AND lower(b.email) = lower(a.email) AND b.success AND NOT b."mfaRequired"
+                             AND b."createdAt" > a."createdAt")""")
+                .params(organizationId, email, Timestamp.from(Instant.now().minus(LOCKOUT_DURATION)))
+                .query(Long.class).single() >= MAX_FAILED_ATTEMPTS;
+    }
+
     private void recordSuccessfulLogin(UserWithRoles user) {
+        if (readOnly) {
+            return;
+        }
         jdbc.sql("""
                         UPDATE "User" SET "failedLoginCount" = 0, "lockedUntil" = NULL, "lastLoginAt" = now(), "updatedAt" = now()
                         WHERE id = ? AND "organizationId" = ?""")

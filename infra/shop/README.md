@@ -9,11 +9,10 @@ How to use it: `docs/runbooks/shop-server.md`. Why it is like this: `docs/adr/AD
 
 ## The online copy
 
-Design and proof: `docs/adr/ADR-S116-shop-server.md`. Tools only; no installation uses them yet.
+- `online/axen-online`: on the online server, one folder per shop. `online/copy-rights.sql`: what the program may do there.
+- `tunnel.sh`, `infra/docker/Dockerfile.tunnel`: the encrypted line, the same image on both sides.
+- `program/replica-publish.sql`: what the shop sends. `axen-shop connect` runs it, and every update again.
+- `copy.sh`: compares a copy with the main server, takes over the document counters, and keeps both in step through an
+  update. By hand only; the two commands above do not need it.
 
-- `replica-publish.sql`: on the main server, what the copy receives. Needs `wal_level = logical`.
-- `copy.sh`: compare, update, repair, take over the document counters. `copy.sh` without a word prints the help.
-
-Setting up a copy: the roles and `pg_dump --schema-only` of the main database into the empty copy, the rows of
-`flyway_schema_history`, `replica-publish.sql` on the main server, then on the copy
-`CREATE SUBSCRIPTION erp_copy CONNECTION '... application_name=erp_copy' PUBLICATION erp_copy`.
+Why it is like this: `docs/adr/ADR-S118-online-copy.md`. The first proof: `docs/adr/ADR-S116-shop-server.md`.

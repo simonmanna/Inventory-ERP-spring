@@ -6,6 +6,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -43,6 +44,9 @@ public class LicenseHeartbeatJob {
 
     private volatile Instant nextAttempt = Instant.EPOCH;
 
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     public LicenseHeartbeatJob(LicenseService licenses, LicenseEntitlements entitlements,
             LicenseProperties properties) {
         this.licenses = licenses;
@@ -59,6 +63,9 @@ public class LicenseHeartbeatJob {
         LicenseState state = licenses.current();
         log.info("Licence mode {} ({}); {}", state.mode(), state.reason(),
                 state.expiresAt() == null ? "no expiry" : "expires " + state.expiresAt());
+        if (readOnly) {
+            return;
+        }
         try {
             entitlements.reconcile(state);
         } catch (RuntimeException e) {

@@ -30,7 +30,7 @@ Format: `- [x] METHOD /path — handler`. Regenerate missing rows with `node too
 | [communication](spec/communication.md) | P7 | 22 | 22 |
 | **total** | | **1118** | **1118** |
 
-Health endpoints (`/api/v1/health*`) were completed in P0.
+Health endpoints (`/api/v1/health*`) were completed in P0. `GET /api/v1/server/mode` is new (ADR-S118), not in Nest.
 
 **Extensions beyond Nest (ADR-S005, not counted above):** 21 routes. `/budgets` (9), `/reports/accounting/consolidated`,
 `/opening-balances` (GET, POST), `/reports/tax/summary`, AR / AP statements (JSON, PDF, e-mail; 5), `/invoices/:id/pdf`

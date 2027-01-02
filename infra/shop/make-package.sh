@@ -9,7 +9,8 @@ DB=${DB_IMAGE:-postgres:16-alpine}
 [ ! -e "$OUT" ] || { echo "$OUT exists already"; exit 1; }
 mkdir -p "$OUT"
 docker tag "$DB" "axen-shop-db:$V"; docker tag "$API" "axen-shop-api:$V"; docker tag "$WEB" "axen-shop-web:$V"
-docker save "axen-shop-db:$V" "axen-shop-api:$V" "axen-shop-web:$V" | gzip > "$OUT/images.tar.gz"
-cp -R "$HERE/program" "$HERE/install.sh" "$OUT/"; echo "$V" > "$OUT/VERSION"
-cd "$OUT"; find images.tar.gz program install.sh VERSION -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+docker build -q -t "axen-shop-tunnel:$V" -f "$HERE/../docker/Dockerfile.tunnel" "$HERE/../.." >/dev/null
+docker save "axen-shop-db:$V" "axen-shop-api:$V" "axen-shop-web:$V" "axen-shop-tunnel:$V" | gzip > "$OUT/images.tar.gz"
+cp -R "$HERE/program" "$HERE/online" "$HERE/install.sh" "$OUT/"; echo "$V" > "$OUT/VERSION"
+cd "$OUT"; find images.tar.gz program online install.sh VERSION -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 echo "$OUT: $(du -sh . | cut -f1)"

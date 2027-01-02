@@ -82,7 +82,34 @@ Without the second disk only the last online backup is left: call us.
 `sudo axen-shop restore "2027-01-02 15:04:05"`, in **UTC**. Everything after that moment is gone from the database; the
 present state is kept in `/srv/axen-shop/pg.old-…`. Tills with unsent sales send them again afterwards.
 
-## Online backups
+## The online copy
 
-Put an rclone remote of type `crypt` in `/srv/axen-shop/rclone.conf` with the recovery password as its password, and set
-`ONLINE=<remote>:` in `shop.env`. Every hour with a connection the encrypted backups are copied.
+On the online server: Docker, a name (or fixed address) and one free UDP port per shop. Unpack the package **of the version
+the shop has** and run there:
+
+```bash
+sudo online/axen-online new myshop online.example.com 51821 8101     # UDP port for the line, local port for the pages
+```
+
+It prints the path of `for-the-shop.conf`. That file holds keys: carry it to the shop's computer, use it, delete it.
+
+```bash
+sudo axen-shop connect for-the-shop.conf      # in the shop; restarts the program (2 minutes)
+sudo online/axen-online start myshop          # online, afterwards
+```
+
+Put the web server of the online machine in front of `127.0.0.1:8101` with its certificate (`proxy_pass`, with
+`X-Forwarded-For` and `X-Forwarded-Proto`, `proxy_buffering off`). A timer runs `axen-online watch` every 5 minutes:
+copy `axen-online-watch.service` (put the folder of the package in place of `@PACKAGE@`) and `.timer` from `online/` to
+`/etc/systemd/system/` and enable the timer.
+
+- `axen-online status`: how old the copy is. Every page of the copy says it too.
+- **After an update of the shop** the copy stands still and `status` says so. Bring the same package to the online
+  server and run its `online/axen-online start myshop`. The old copy answers until the new one is complete.
+- The shop's backups and files go to the online server by themselves once the line is there.
+
+## The shop's computer and its second disk are both lost
+
+Install a new shop computer with an empty database, then bring back the last encrypted backup from
+`/srv/axen-online/<shop>/files/backups` (rclone `crypt` with the recovery password, then `docs/OPERATIONS.md` §6). The copy
+is usually newer than that backup: call us before anything is entered, the copy can be used instead.
