@@ -6,6 +6,7 @@ import com.inventoryerp.kernel.events.EventBus;
 import com.inventoryerp.kernel.security.AuthUser;
 import com.inventoryerp.kernel.security.JwtTokenService;
 import com.inventoryerp.kernel.security.PermissionService;
+import com.inventoryerp.kernel.tenancy.CompanyMoved;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.kernel.web.JsonConfig;
@@ -97,6 +98,10 @@ public class AuthService {
                 .query((rs, n) -> new Org(rs.getString("id"), rs.getString("status")))
                 .optional()
                 .orElse(null);
+        if (org != null && jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"CompanyMove\" WHERE id = ?)").param(org.id())
+                .query(Boolean.class).single()) {
+            throw ApiException.forbidden(CompanyMoved.MESSAGE);
+        }
         if (org == null || !"active".equals(org.status())) {
             recordAttempt(null, email, false, false, req.ip(), req.userAgent(), "org_inactive_or_missing");
             throw ApiException.unauthorized("Invalid credentials");

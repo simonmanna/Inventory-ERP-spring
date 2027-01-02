@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Takes ONE company out of a database that several companies share, for a server of its own (ADR-S120).
+# Runs on the shared server, so no row of another company ever leaves it. SHARED and NEW are the commands for the
+# two databases, as the owner of the tables: SHARED="psql service=online" NEW="psql -h … -d erp".
+#
+#   axen-move lock <code>      the company cannot work on the shared server any more; reading it with SQL goes on
+#   axen-move unlock <code>    undoes that (only before the first sale on its own server)
+#   axen-move take <code>      copies the company into the empty database NEW, which has the same version
+#   axen-move compare <code>   every table of the company: same rows on both sides? And the totals of the books.
+#   axen-move back <code>      the other way: the shared server takes the company back from NEW, and unlocks it
+#   axen-move files <code> <shared folder> <new folder>    copies the company's uploaded files
+set -euo pipefail
+: "${SHARED:?command for the shared database}"
+say() { echo "$(date '+%F %T') $*"; }
+die() { say "STOPPED: $*" >&2; exit 1; }
+shared() { $SHARED -XAtq -v ON_ERROR_STOP=1 "$@"; }
+new() { ${NEW:?command for the new database} -XAtq -v ON_ERROR_STOP=1 "$@"; }
+T=$(mktemp -d); chmod 700 "$T"; trap 'rm -rf "$T"' EXIT
+
+CODE=${2:?code of the company}; [[ $CODE =~ ^[A-Za-z0-9_-]+$ ]] || die "the code may hold letters, digits, dash"
+ORG=$(shared -c "SELECT id FROM \"Organization\" WHERE code = '$CODE'"); [ -n "$ORG" ] || die "there is no company $CODE"
+[[ $ORG =~ ^[A-Za-z0-9-]+$ ]] || die "unexpected id"
+
+# Tables without organizationId. One that is on neither list stops everything: somebody has to decide.
+WHOLE="AccountCategory Currency DocumentLifecycle DocumentRelationType DocumentTransition DocumentTypeDef HrStatutoryRate Permission TemplateDefinition"
+PART="Organization|id = '$ORG'
+_UserRoles|\"B\" IN (SELECT id FROM \"User\" WHERE \"organizationId\" = '$ORG')
+_TaskLabelLink|\"A\" IN (SELECT id FROM \"Task\" WHERE \"organizationId\" = '$ORG')
+DmsDocumentTag|\"documentId\" IN (SELECT id FROM \"DmsDocument\" WHERE \"organizationId\" = '$ORG')
+HdTeamMember|\"teamId\" IN (SELECT id FROM \"HdTeam\" WHERE \"organizationId\" = '$ORG')"
+# Of the server, not of a company: licence (bound to the computer), events that are on their way, its own clock.
+SERVER="CompanyGroup CompanyGroupMember CompanyMove LicenseAuditLocal LicenseInstallation ServerClock event_publication event_publication_archive flyway_schema_history shedlock"
+# Everybody signs in again; the keys of the new server are others.
+LOCAL="CredentialThrottle LoginAttempt OneTimeToken RefreshToken"
+# Kept with the key of the shared server. Nobody can read them on the new one, so none may be in use.
+SECRETS='User."mfaSecret" CrmMarketingAccount."secretCiphertext" DcAdvisorSetting."keyCiphertext" LpAssistantSetting."keyCiphertext" SupplierBankAccount."accountNumberEnc" WhatsAppAuthState."valueEnc"'
+
+# Numbers that are unique over all companies: after `back`, what was added meanwhile has other numbers.
+NUMBERED='DomainEventLog.id LpEvent.seq Message.seq ProductionStagePosting.seq SalesPriceHistory.id'
+# Rows without a company in these tables count for everybody.
+SHARED_ROWS="CurrencyRate Setting"
+
+has() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+
+plan() {  # $T/plan: table|condition, in the order of the names
+  shared -F '|' -c "SELECT c.relname, EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'organizationId' AND NOT a.attisdropped)
+    FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' ORDER BY c.relname" > "$T/tables"
+  read_columns; : > "$T/plan"; local t org w
+  while IFS='|' read -r t org; do
+    if has "$t" "$SERVER $LOCAL"; then continue
+    elif has "$t" "$SHARED_ROWS"; then echo "$t|(\"organizationId\" = '$ORG' OR \"organizationId\" IS NULL)" >> "$T/plan"
+    elif [ "$org" = t ]; then echo "$t|\"organizationId\" = '$ORG'" >> "$T/plan"
+    elif has "$t" "$WHOLE"; then echo "$t|true" >> "$T/plan"
+    else w=$(echo "$PART" | sed -n "s/^$t|//p"); [ -n "$w" ] || die "nobody has decided about table $t"; echo "$t|$w" >> "$T/plan"; fi
+  done < "$T/tables"
+}
+declare -A COLUMNS
+columns() {  # of table $1, without column $2
+  if [ -z "${2:-}" ]; then echo "${COLUMNS[$1]}"; else echo "${COLUMNS[$1]}" | sed -E "s/(^|, )\"?$2\"?(,|$)/\\2/; s/^, //"; fi
+}
+read_columns() {
+  shared -F '|' -c "SELECT c.relname, string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND attnum > 0 AND NOT attisdropped AND attgenerated = '' GROUP BY 1" > "$T/columns"
+  local t c; while IFS='|' read -r t c; do COLUMNS[$t]=$c; done < "$T/columns"
+}
+locked() { [ "$(shared -c "SELECT count(*) FROM \"CompanyMove\" WHERE id = '$ORG'")" = 1 ]; }
+# No program may still be in the middle of something for this company.
+quiet() {
+  for _ in $(seq 60); do
+    [ "$(shared -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start < (SELECT \"movedAt\" FROM \"CompanyMove\" WHERE id = '$ORG') AT TIME ZONE 'UTC'")" = 0 ] && return 0; sleep 1
+  done; die "work that began before the lock is still going on"
+}
+
+read_from() {  # shared | new
+  # One read-only transaction writes a script that loads what it read.
+  { echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"
+    while IFS='|' read -r t w; do
+      c=$(columns "$t")
+      printf '%s\n' "\\echo 'COPY public.\"$t\" ($c) FROM stdin;'" "COPY (SELECT $c FROM public.\"$t\" WHERE $w) TO STDOUT;" "\\echo '\\\\.'"
+    done < "$T/plan"
+    echo "COMMIT;"; } > "$T/out.sql"
+  say "reading $(wc -l < "$T/plan") tables"; "$1" < "$T/out.sql" > "$T/rows.sql"
+  # Counters of the company. Those of the whole server go on above the highest number of its rows.
+  "$1" -F '|' -c "SELECT sequencename, start_value, increment_by, last_value FROM pg_sequences WHERE schemaname = 'public' AND sequencename LIKE 'seq\\_${ORG:0:8}\\_%'" > "$T/counters"
+  [ "$(grep -c '^COPY public' "$T/rows.sql")" = "$(wc -l < "$T/plan")" ] || die "not every table was read"
+}
+finish() {  # the company's counters, then the checks
+  local s first step last
+  while IFS='|' read -r s first step last; do
+    echo "CREATE SEQUENCE IF NOT EXISTS public.\"$s\" START $first INCREMENT $step;"; [ -z "$last" ] || echo "SELECT setval('public.\"$s\"', $last);"
+  done < "$T/counters"
+  cat "$(dirname "$(readlink -f "$0")")/after-take.sql"
+}
+
+# Work that the program still does after a sale: once it is stopped or locked, nobody finishes it there.
+finished() {  # shared | new
+  local w; w=$("$1" -c "SELECT (SELECT count(*) FROM \"StockPostingJob\" WHERE \"organizationId\" = '$ORG' AND status::text = 'pending')
+    + (SELECT count(*) FROM event_publication WHERE completion_date IS NULL AND serialized_event LIKE '%$ORG%')")
+  [ "$w" = 0 ] || die "the program still has $w things to finish for $CODE; let it run for a minute, then try again"
+}
+own_rows() {  # only the company's own rows: what belongs to everybody stays as it is on each side
+  local t w
+  while IFS='|' read -r t w; do
+    if has "$t" "$WHOLE"; then continue; fi
+    ! has "$t" "$SHARED_ROWS" || w="\"organizationId\" = '$ORG'"; echo "$t|$w"
+  done < "$T/plan" > "$T/own"; mv "$T/own" "$T/plan"
+}
+
+# The program of NEW must be stopped. Everything of this company on the shared server is replaced; nothing else.
+back() {
+  locked || die "$CODE is not locked here: it has not moved"
+  quiet; plan
+  [ "$(new -c "SELECT id FROM \"Organization\"")" = "$ORG" ] || die "the other database holds another company"
+  finished new
+  [ "$(new -c "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND application_name ~ '^PostgreSQL JDBC'")" = 0 ] ||
+    die "the program on the other server is still running"
+  [ "$(shared -c 'SELECT max(installed_rank), count(*) FROM flyway_schema_history')" = "$(new -c 'SELECT max(installed_rank), count(*) FROM flyway_schema_history')" ] ||
+    die "the two databases have different versions"
+  local t w n; own_rows
+  read_from new
+  { echo "BEGIN; SET LOCAL session_replication_role = replica;"
+    for n in $NUMBERED; do echo "CREATE TEMP TABLE \"last_${n%.*}\" ON COMMIT DROP AS SELECT coalesce(max(${n#*.}), 0) AS n FROM public.\"${n%.*}\" WHERE \"organizationId\" = '$ORG';
+      CREATE TEMP TABLE \"in_${n%.*}\" (LIKE public.\"${n%.*}\") ON COMMIT DROP;"; done
+    while IFS='|' read -r t w; do echo "DELETE FROM public.\"$t\" WHERE $w;"; done < <(tac "$T/plan" | sed '/^User|/d;/^Task|/d;/^DmsDocument|/d;/^HdTeam|/d'; grep -E '^(User|Task|DmsDocument|HdTeam)\|' "$T/plan")
+    sed -E "s/^COPY public\.\"($(echo "$NUMBERED" | sed 's/\.[a-z]*//g; s/ /|/g'))\" /COPY \"in_\1\" /" "$T/rows.sql"
+    for n in $NUMBERED; do t=${n%.*}; echo "UPDATE \"in_$t\" x SET ${n#*.} = y.k FROM (SELECT ${n#*.} AS o, nextval(pg_get_serial_sequence('public.\"$t\"', '${n#*.}')) AS k
+        FROM (SELECT ${n#*.} FROM \"in_$t\" WHERE ${n#*.} > (SELECT n FROM \"last_$t\") ORDER BY 1) z) y WHERE x.${n#*.} = y.o;
+      INSERT INTO public.\"$t\" ($(columns "$t")) OVERRIDING SYSTEM VALUE SELECT $(columns "$t") FROM \"in_$t\";"; done
+    finish
+    echo "DELETE FROM \"CompanyMove\" WHERE id = '$ORG'; UPDATE \"Organization\" SET status = 'active' WHERE id = '$ORG'; COMMIT;"; } > "$T/in.sql"
+  say "writing them"; shared < "$T/in.sql" > /dev/null
+  say "$CODE works on the shared server again. Keep the other program stopped"
+}
+
+take() {
+  locked || die "lock the company first: what is sold meanwhile would be missing"
+  quiet; plan
+  [ "$(new -c "SELECT count(*) FROM \"Organization\"")" = 0 ] || die "the new database already holds a company"
+  [ "$(shared -c 'SELECT max(installed_rank), count(*) FROM flyway_schema_history')" = "$(new -c 'SELECT max(installed_rank), count(*) FROM flyway_schema_history')" ] ||
+    die "the two databases have different versions"
+  local s n t w c bad=""
+  for s in $SECRETS; do
+    t=${s%%.*}; n=$(shared -c "SELECT count(*) FROM \"$t\" WHERE \"organizationId\" = '$ORG' AND ${s#*.} IS NOT NULL")
+    [ "$n" = 0 ] || bad="$bad $t ($n)"
+  done
+  [ -z "$bad" ] || [ "${SECRETS_AGAIN:-}" = yes ] || die "stored secrets that the new server cannot read:$bad. Switch them off first, or set SECRETS_AGAIN=yes and enter them again there"
+  read_from shared
+  { echo "BEGIN; SET LOCAL session_replication_role = replica;"
+    while IFS='|' read -r t w; do
+      ! has "$t" "$WHOLE $SHARED_ROWS" || echo "DELETE FROM public.\"$t\";"
+    done < "$T/plan"
+    cat "$T/rows.sql"
+    echo "UPDATE \"Organization\" SET status = 'active';"; finish; echo "COMMIT;"; } > "$T/in.sql"
+  say "writing them"; new < "$T/in.sql" > /dev/null
+  new -c 'VACUUM ANALYZE' ; say "done"
+}
+
+compare() {
+  plan; local t w c n
+  # What belongs to everybody is not taken back, and each program adds to it when it starts.
+  if [ "${AFTER_BACK:-}" = yes ]; then own_rows; fi
+  { echo "SET timezone = 'UTC'; SET extra_float_digits = 1; BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"
+    while IFS='|' read -r t w; do
+      c=""; [ "$t" != Organization ] || c=status
+      for n in $NUMBERED; do [ "${AFTER_BACK:-}" != yes ] || [ "$t" != "${n%.*}" ] || c=${n#*.}; done
+      echo "SELECT '$t', count(*), coalesce(sum(hashtextextended(row($(columns "$t" "$c"))::text, 0)), 0) FROM public.\"$t\" WHERE $w;"
+    done < "$T/plan"
+    sed "s/:ORG\b/'$ORG'/g" "$(dirname "$(readlink -f "$0")")/totals.sql"; echo "COMMIT;"; } > "$T/compare.sql"
+  shared < "$T/compare.sql" > "$T/a" & local p=$!; new < "$T/compare.sql" > "$T/b"; wait "$p"
+  grep '^total ' "$T/b" || true
+  [ "$(grep -c '^Organization|1|' "$T/a")" = 1 ] && [ "$(grep -vc '^total ' "$T/a")" = "$(wc -l < "$T/plan")" ] || die "the comparison did not read every table"
+  if diff "$T/a" "$T/b" > "$T/d"; then say "the same: $(wc -l < "$T/plan") tables, $(awk -F'|' 'NF==3{n+=$2} END{print n}' "$T/b") rows"
+  else cut -d'|' -f1,2 "$T/d" | grep '^[<>]'; die "the two sides differ"; fi
+  # nothing of anybody else
+  [ "$(new -c 'SELECT count(*) FROM "Organization"')" = 1 ] || die "the new database holds another company"
+}
+
+case "$1" in
+  lock)
+    finished shared
+    shared -c "INSERT INTO \"CompanyMove\" (id) VALUES ('$ORG') ON CONFLICT DO NOTHING" -c "UPDATE \"Organization\" SET status = 'suspended' WHERE id = '$ORG'"
+    say "$CODE is locked on the shared server" ;;
+  unlock)
+    shared -c "DELETE FROM \"CompanyMove\" WHERE id = '$ORG'" -c "UPDATE \"Organization\" SET status = 'active' WHERE id = '$ORG'"
+    say "$CODE works on the shared server again" ;;
+  take) take ;;
+  compare) compare ;;
+  back) back ;;
+  files)
+    [ -d "${3:-}" ] && [ -d "${4:-}" ] || die "usage: axen-move files <code> <shared folder> <new folder>"
+    n=0; missing=0
+    while read -r k; do
+      case "$k" in /*|*..*) die "unexpected file name" ;; esac
+      if [ -f "$3/$k" ]; then mkdir -p "$4/$(dirname "$k")"; cp -p "$3/$k" "$4/$k"; n=$((n + 1)); else missing=$((missing + 1)); fi
+    done < <(shared -c "SELECT \"storageKey\" FROM \"File\" WHERE \"organizationId\" = '$ORG' AND \"deletedAt\" IS NULL")
+    say "$n files copied, $missing were already missing on the shared server" ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

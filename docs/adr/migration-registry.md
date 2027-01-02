@@ -130,5 +130,6 @@ accepts Phase 0. Each IPR migration must leave the trigger `inventory_ledger_app
 | ADR-S117 | The shop server package (`docs/adr/ADR-S117-shop-server-package.md`) | No migration | Written on `feat/shop-server-package`. Checked against every branch on 2027-01-02 |
 | ADR-S118, V887_16 | The online copy of a shop's own server (`docs/adr/ADR-S118-online-copy.md`) | `V887_16__server_clock.sql`: one new table without company data. The version before it runs on the new database | Written on `feat/shop-online-copy`. Checked against every branch on 2027-01-02 |
 | ADR-S119 | The online inbox for phones (`docs/adr/ADR-S119-online-inbox-for-phones.md`) | No migration (V887_17 was kept for it and is free) | Written on `feat/phone-inbox`. Checked against every branch on 2027-01-02 |
+| ADR-S120, V887_18 | Moving one company to a server of its own (`docs/adr/ADR-S120-company-move.md`) | `V887_18__company_move.sql`: one empty table and one function. The version before it runs on the new database | Written on `feat/company-move`, after V887_16. Checked against every branch on 2027-01-02 |
 
 A stream outside IPR that needs a migration takes the next free number **above V722** and records it here.
