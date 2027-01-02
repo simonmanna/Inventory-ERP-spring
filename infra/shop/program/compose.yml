@@ -1,0 +1,106 @@
+# A shop's own main server (ADR-S117). Started and looked after by `axen-shop`; the values come from shop.env.
+name: ${SHOP_PROJECT}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 20m, max-file: "5" }
+
+services:
+  db:
+    image: axen-shop-db:${VERSION}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${FLYWAY_USER}
+      POSTGRES_PASSWORD: ${FLYWAY_PASSWORD}
+      POSTGRES_DB: erp
+      POSTGRES_INITDB_ARGS: --data-checksums
+      LOG_PASSWORD: ${LOG_PASSWORD}
+    # wal_level=logical: the online copy of ADR-S116 needs it, and changing it later needs a restart.
+    # max_slot_wal_keep_size: without the second disk the log waits here, but never fills the main disk.
+    command:
+      - postgres
+      - -cmax_locks_per_transaction=1024
+      - -cwal_level=logical
+      - -cmax_wal_senders=10
+      - -cmax_replication_slots=10
+      - -cmax_slot_wal_keep_size=${LOG_WAIT_LIMIT}
+      - -cshared_buffers=${DB_MEMORY}
+    shm_size: 256m
+    stop_grace_period: 90s
+    volumes:
+      - ${SHOP_DIR}/pg:/var/lib/postgresql/data
+      - ./db-init.sh:/docker-entrypoint-initdb.d/10-shop.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${FLYWAY_USER} -d erp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10m
+    logging: *logging
+
+  # Writes every change to the second disk as it happens. rslave: a disk that is plugged in later appears by itself.
+  log:
+    image: axen-shop-db:${VERSION}
+    restart: unless-stopped
+    user: postgres
+    depends_on: [db]
+    environment: &disk
+      PGHOST: db
+      PGUSER: axen_log
+      PGPASSWORD: ${LOG_PASSWORD}
+      SHOP_ID: ${SHOP_ID}
+      DISK: /backup/${BACKUP_NAME}/axen-shop
+      KEEP_COPIES: ${KEEP_COPIES}
+    entrypoint: ["sh", "/disk.sh", "follow"]
+    volumes:
+      - ./disk.sh:/disk.sh:ro
+      - type: bind
+        source: ${BACKUP_PARENT}
+        target: /backup
+        bind: { propagation: rslave }
+    logging: *logging
+
+  api:
+    image: axen-shop-api:${VERSION}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: ${API_MEMORY}
+    env_file: ["${SHOP_DIR}/shop.env"]
+    environment:
+      PORT: 3000
+      SPRING_PROFILES_ACTIVE: prod
+      JDBC_DATABASE_URL: jdbc:postgresql://db:5432/erp?stringtype=unspecified
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      STORAGE_LOCAL_DIR: /app/var/uploads
+      BACKUP_DIR: /app/backups
+      SUPERSET_URL: ""
+    volumes:
+      - ${SHOP_DIR}/uploads:/app/var/uploads
+      - ${SHOP_DIR}/backups:/app/backups
+      - type: bind
+        source: ${BACKUP_PARENT}
+        target: /second
+        bind: { propagation: rslave }
+    ports:
+      - "127.0.0.1:${API_PORT}:3000"
+    healthcheck:
+      start_period: 10m
+    logging: *logging
+
+  web:
+    image: axen-shop-web:${VERSION}
+    restart: unless-stopped
+    environment:
+      HTTPS_SUFFIX: ${HTTPS_SUFFIX}
+      PLAIN_API: ${PLAIN_API}
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx-api.inc:/etc/nginx/shop/api.inc:ro
+      - ${SHOP_DIR}/tls/live:/tls:ro
+      - ${SHOP_DIR}/status:/status:ro
+    ports:
+      - "${BIND}:${HTTP_PORT}:80"
+      - "${BIND}:${HTTPS_PORT}:443"
+    logging: *logging
