@@ -10,16 +10,6 @@ import com.poscafe.pos.data.local.PosDatabase
 import com.poscafe.pos.data.local.entity.MenuItemEntity
 import com.poscafe.pos.data.local.entity.PosTableEntity
 import com.poscafe.pos.data.repo.AuthRepository
-import com.poscafe.pos.data.repo.BarcodeLookup
-import com.poscafe.pos.data.repo.BlindClose
-import com.poscafe.pos.data.repo.CashSessionRepository
-import com.poscafe.pos.data.repo.CatalogRepository
-import com.poscafe.pos.data.repo.CustomerRepository
-import com.poscafe.pos.data.repo.KitchenVoidRepository
-import com.poscafe.pos.data.repo.MasterDataSync
-import com.poscafe.pos.data.repo.ProductRepository
-import com.poscafe.pos.data.repo.SaleRepository
-import com.poscafe.pos.data.repo.TabRepository
 import com.poscafe.pos.printing.ReceiptPrinter
 import com.poscafe.pos.ui.screens.TerminalViewModel
 import kotlinx.coroutines.cancel
@@ -54,28 +44,7 @@ class KitchenFireTest {
         db = Room.inMemoryDatabaseBuilder(context, PosDatabase::class.java).allowMainThreadQueries().build()
         config = DeviceConfig(context, context.getSharedPreferences("kitchen-fire-test", Context.MODE_PRIVATE))
         val auth = AuthRepository(db.staffDao(), db.opQueueDao(), config)
-        val sync = MasterDataSync(db.opQueueDao(), config, auth)
-        till = TerminalViewModel(
-            db.menuDao(), db.tableDao(), db.registerDao(), db.settingsDao(), db.productDao(), db.productCategoryDao(),
-            db.productPackagingDao(), db.productVariantDao(),
-            KitchenVoidRepository(db.opQueueDao(), db.cashSessionDao(), db.inventoryDao(), config),
-            db.holdDao(), db.customerDao(), CustomerRepository(db.customerDao(), db.opQueueDao(), config), db.staffDao(),
-            db.opQueueDao(), auth,
-            SaleRepository(
-                db.saleDao(), db.opQueueDao(), db.inventoryDao(), config, db, db.settingsDao(), db.menuDao(),
-                db.cashSessionDao(),
-            ),
-            TabRepository(db.tabDao()),
-            CashSessionRepository(
-                db.cashSessionDao(), db.saleDao(), db.refundDao(), db.opQueueDao(), db.registerDao(),
-                db.cashInventoryDao(), db.tabDao(), config, db.settingsDao(), db,
-            ),
-            ReceiptPrinter { _, _ -> if (printerOff) throw IOException("printer is off") else tickets++ },
-            BarcodeLookup(db.productDao(), db.productVariantDao(), db.productPackagingDao(), db.productUomDao()),
-            ProductRepository(db.productDao(), db.productCategoryDao(), sync),
-            CatalogRepository(db.menuDao(), db.tableDao(), sync),
-            config, db.cashInventoryDao(), BlindClose(db.settingsDao(), db.cashSessionDao(), auth),
-        )
+        till = tillViewModel(db, config, auth, ReceiptPrinter { _, _ -> if (printerOff) throw IOException("printer is off") else tickets++ })
         till.selectTable(PosTableEntity("t4", "4", "Table 4", "occupied", 1))
         reach("the table is open") { !till.needsTable.value }
         till.onItemTap(MenuItemEntity("m1", null, "Chips", null, null, 8000.0, null, null, true, 1))

@@ -194,6 +194,10 @@ data class ProductEntity(
     val hasVariants: Boolean = false,
     /** The product's base (stock) unit, `Product.uomId` (v16); pack quantities count it. */
     val uomId: String? = null,
+    /** The till asks for the unit (piece, packet, carton) when the product is tapped (v19). */
+    val askUnitAtTill: Boolean = false,
+    /** The server's `salesPrice` as it was written, null when it has none (v19): what a price change is checked against. */
+    val storedPrice: String? = null,
 )
 
 /**
@@ -211,6 +215,74 @@ data class ProductUomEntity(
     val factor: String,
     val isSales: Boolean,
     val isPurchase: Boolean,
+    /** ADR-S115 (v19): full ones of this unit have the pack price in this company. */
+    val pack: Boolean = false,
+    /** What a till prices one pack at; null without a price of its own. */
+    val salePrice: String? = null,
+    /** The same by variant, `{"<variantId>":"5.4"}`. */
+    val variantPricesJson: String? = null,
+    /** The prices as they are kept, also while full packs have none at the till: what a price change is checked against. */
+    val storedSalePrice: String? = null,
+    val storedVariantPricesJson: String? = null,
+    /** The server sent the stored prices; an older one does not, and a pack price is then not changed from here. */
+    val storedKnown: Boolean = false,
+)
+
+/**
+ * A price list of the company (server `Pricelist`, v19), from the `priceLists` pull scope, a full set on every pull.
+ * [position] keeps the order the server sent them in, which decides between rules that are otherwise equal.
+ */
+@Entity(tableName = "price_lists")
+data class PriceListEntity(
+    @PrimaryKey val id: String,
+    val position: Int,
+    val name: String,
+    val isDefault: Boolean,
+    val currencyCode: String?,
+    val branchId: String?,
+    val customerSiteId: String?,
+    val basePricelistId: String?,
+    val validFrom: String?,
+    val validTo: String?,
+    /** A cashier may choose it for a sale; null: an older server did not say. */
+    val tillSelectable: Boolean?,
+)
+
+/** One rule of a [PriceListEntity]. [value] is the server's decimal text. */
+@Entity(tableName = "price_rules", indices = [Index("priceListId")])
+data class PriceRuleEntity(
+    @PrimaryKey val id: String,
+    val priceListId: String,
+    val position: Int,
+    val scope: String,
+    val productId: String?,
+    val productCategoryId: String?,
+    val partnerId: String?,
+    val partnerCategoryId: String?,
+    val variantId: String?,
+    val uomId: String?,
+    val minQuantity: Double,
+    val branchId: String?,
+    val validFrom: String?,
+    val validTo: String?,
+    val compute: String,
+    val value: String?,
+    val priority: Double,
+)
+
+/**
+ * What a customer may still buy on account, and the price lists they have (v19), from the `customerCredit` pull scope, a
+ * full set on every pull. Amounts are the server's decimal texts as of the last sync.
+ */
+@Entity(tableName = "customer_credit")
+data class CustomerCreditEntity(
+    @PrimaryKey val id: String,
+    val pricelistId: String?,
+    val categoryPricelistId: String?,
+    val creditHold: Boolean,
+    val creditLimit: String?,
+    val exposure: String?,
+    val headroom: String?,
 )
 
 /**
@@ -228,6 +300,9 @@ data class ProductVariantEntity(
     val barcode: String?,
     val price: Double,
     val isActive: Boolean,
+    /** The variant's own price, null when it follows the product (v19); [ownPriceKnown]: the server said so. */
+    val ownPrice: String? = null,
+    val ownPriceKnown: Boolean = false,
 )
 
 /** Retail product category synced from server productCategories scope. */

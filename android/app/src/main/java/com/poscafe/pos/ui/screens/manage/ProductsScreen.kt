@@ -23,17 +23,23 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import android.content.Context
+import com.poscafe.pos.data.DeviceConfig
 import com.poscafe.pos.data.local.dao.MenuDao
 import com.poscafe.pos.data.local.dao.ProductCategoryDao
 import com.poscafe.pos.data.local.dao.ProductDao
 import com.poscafe.pos.data.local.entity.ProductCategoryEntity
 import com.poscafe.pos.data.local.entity.ProductEntity
 import com.poscafe.pos.data.local.entity.TaxEntity
+import com.poscafe.pos.data.repo.PriceChanges
 import com.poscafe.pos.data.repo.ProductRepository
+import com.poscafe.pos.sync.SyncWorker
 import com.poscafe.pos.ui.components.EmptyState
 import com.poscafe.pos.ui.components.Money
 import com.poscafe.pos.ui.components.StatusPill
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -47,7 +53,28 @@ class ProductsViewModel @Inject constructor(
     categoryDao: ProductCategoryDao,
     menuDao: MenuDao,
     private val products: ProductRepository,
+    private val prices: PriceChanges,
+    private val config: DeviceConfig,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
+    /** With a server, the prices of a product that is there already are changed one by one ([PriceChanges]). */
+    val connected: Boolean get() = !config.standalone
+
+    var message by mutableStateOf<String?>(null); private set
+
+    fun clearMessage() { message = null }
+
+    fun pricesOf(productId: String): Flow<List<PriceChanges.Row>> = prices.rows(productId)
+
+    fun changePrice(target: PriceChanges.Target, price: String?) {
+        viewModelScope.launch {
+            message = null
+            runCatching { prices.change(target, price) }
+                .onSuccess { SyncWorker.syncNow(context) }
+                .onFailure { message = it.message }
+        }
+    }
+
     val items: StateFlow<List<ProductEntity>> =
         productDao.all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val categories: StateFlow<List<ProductCategoryEntity>> =
@@ -67,26 +94,33 @@ class ProductsViewModel @Inject constructor(
         active: Boolean,
     ) {
         viewModelScope.launch {
+            message = null
+            val keepsPrice = connected && existing != null
+            // The edit sends the price along: with a change on its way, it would put the old one back.
+            if (keepsPrice && prices.onItsWay(existing!!.id)) {
+                message = "A new price of ${existing.name} is on its way. Change the product when the server has it."
+                return@launch
+            }
+            val row = existing ?: ProductEntity(
+                id = UUID.randomUUID().toString(), code = null, sku = null, barcode = null, name = "", description = null,
+                image = null, salesPrice = 0.0, costPrice = 0.0, categoryId = null, categoryName = null, uomName = null,
+                taxId = null, taxRate = 0.0, taxInclusive = false, isActive = true, isService = false, updatedAt = 0,
+            )
             products.saveProduct(
-                ProductEntity(
-                    id = existing?.id ?: UUID.randomUUID().toString(),
-                    code = existing?.code,
+                row.copy(
                     sku = sku?.trim()?.takeIf { it.isNotBlank() },
                     barcode = barcode?.trim()?.takeIf { it.isNotBlank() },
                     name = name.trim(),
-                    description = existing?.description,
-                    image = existing?.image,
-                    salesPrice = salesPrice,
+                    salesPrice = if (keepsPrice) row.salesPrice else salesPrice,
+                    storedPrice = if (keepsPrice) row.storedPrice else java.math.BigDecimal.valueOf(salesPrice).toPlainString(),
                     costPrice = costPrice,
                     categoryId = category?.id,
                     categoryName = category?.name,
-                    uomName = existing?.uomName,
                     taxId = tax?.id,
                     taxRate = tax?.rate ?: 0.0,
                     // As the pull does: inclusivity follows the chosen tax row.
                     taxInclusive = tax?.isInclusive ?: false,
                     isActive = active,
-                    isService = existing?.isService ?: false,
                     updatedAt = System.currentTimeMillis(),
                 ),
             )
@@ -198,6 +232,22 @@ fun ProductsScreen(onBack: () -> Unit, vm: ProductsViewModel = hiltViewModel()) 
         }
     }
 
+    var pricing by remember { mutableStateOf<ProductEntity?>(null) }
+    pricing?.let { p ->
+        val rows by remember(p.id) { vm.pricesOf(p.id) }.collectAsStateWithLifecycle(emptyList())
+        PricesDialog(p.name, rows, vm.message, onChange = { row, price -> vm.changePrice(row.target, price) }) {
+            pricing = null
+            vm.clearMessage()
+        }
+    }
+    if (pricing == null) vm.message?.let { text ->
+        AlertDialog(
+            onDismissRequest = vm::clearMessage,
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = vm::clearMessage) { Text("OK") } },
+        )
+    }
+
     if (showAddItem || editItem != null) {
         ProductEditorDialog(
             existing = editItem,
@@ -206,6 +256,7 @@ fun ProductsScreen(onBack: () -> Unit, vm: ProductsViewModel = hiltViewModel()) 
             onSave = { name, sku, barcode, sp, cp, cat, tax, active ->
                 vm.save(editItem, name, sku, barcode, sp, cp, cat, tax, active); showAddItem = false; editItem = null
             },
+            onPrices = editItem?.takeIf { vm.connected }?.let { p -> { pricing = p; editItem = null } },
             onDelete = editItem?.let { p -> { vm.delete(p.id); editItem = null } },
             onDismiss = { showAddItem = false; editItem = null },
         )
@@ -227,6 +278,8 @@ private fun ProductEditorDialog(
     categories: List<ProductCategoryEntity>,
     taxes: List<TaxEntity>,
     onSave: (name: String, sku: String?, barcode: String?, salesPrice: Double, costPrice: Double, category: ProductCategoryEntity?, tax: TaxEntity?, active: Boolean) -> Unit,
+    /** Opens the prices; the field here is then only to read. Null: the price is typed here. */
+    onPrices: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -255,9 +308,10 @@ private fun ProductEditorDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = salesPrice, onValueChange = { salesPrice = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Price") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = salesPrice, onValueChange = { salesPrice = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Price") }, enabled = onPrices == null, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = costPrice, onValueChange = { costPrice = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Cost") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
                 }
+                onPrices?.let { OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Change prices…") } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
                     OutlinedTextField(

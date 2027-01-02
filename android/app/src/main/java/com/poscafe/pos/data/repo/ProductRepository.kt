@@ -33,7 +33,9 @@ class ProductRepository @Inject constructor(
             row.description?.let { put("description", it) }
             row.categoryId?.let { put("categoryId", it) }
             row.taxId?.let { put("taxId", it) }
-            put("salesPrice", row.salesPrice)
+            // Not how a price is changed ([PriceChanges]), but the server takes a missing one for "no price".
+            if (row.storedPrice == null && row.salesPrice == 0.0) put("salesPrice", kotlinx.serialization.json.JsonNull)
+            else put("salesPrice", row.salesPrice)
             put("costPrice", row.costPrice)
             row.image?.let { put("image", it) }
             put("isActive", row.isActive)
@@ -71,6 +73,7 @@ class ProductRepository @Inject constructor(
             description = null,
             image = null,
             salesPrice = salesPrice,
+            storedPrice = java.math.BigDecimal.valueOf(salesPrice).toPlainString(),
             costPrice = costPrice,
             categoryId = category?.id,
             categoryName = category?.name,

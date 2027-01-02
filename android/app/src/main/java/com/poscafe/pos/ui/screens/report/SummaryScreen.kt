@@ -90,6 +90,10 @@ internal data class SummaryUi(
     val zone: ZoneId,
     /** The last read failed: no figures, a "Try again" instead. */
     val failed: Boolean = false,
+    /** The figures of all tills can be chosen; [shop] holds them when they are ([wholeShop]). */
+    val shopOffered: Boolean = false,
+    val wholeShop: Boolean = false,
+    val shop: WholeShopUi = WholeShopUi(),
 ) {
     val filterCount: Int get() = listOfNotNull(cashierId, method).size
 }
@@ -102,6 +106,8 @@ internal class SummaryActions(
     val onFilter: (cashierId: String?, method: String?) -> Unit = { _, _ -> },
     val onExport: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    val onScope: (wholeShop: Boolean) -> Unit = {},
+    val onRetryShop: () -> Unit = {},
 )
 
 private enum class SummarySheet { Filters, Period, Range }
@@ -120,7 +126,8 @@ private val CostAmber = Color(0xFFF59E0B)
 fun SummaryScreen(onBack: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
     val context = LocalContext.current
     SummaryContent(
-        SummaryUi(vm.window, vm.cashierId, vm.method, vm.now, vm.before, vm.trend, vm.options, vm.loading, vm.zone, vm.failed),
+        SummaryUi(vm.window, vm.cashierId, vm.method, vm.now, vm.before, vm.trend, vm.options, vm.loading, vm.zone, vm.failed,
+            vm.shopOffered, vm.showShop, vm.shop),
         SummaryActions(
             onBack = onBack,
             onPeriod = vm::choosePeriod,
@@ -128,6 +135,8 @@ fun SummaryScreen(onBack: () -> Unit, vm: SummaryViewModel = hiltViewModel()) {
             onRange = vm::setRange,
             onFilter = vm::filter,
             onRetry = vm::load,
+            onScope = vm::chooseShop,
+            onRetryShop = vm::loadShop,
             onExport = {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/csv"
@@ -156,8 +165,11 @@ internal fun SummaryContent(ui: SummaryUi, actions: SummaryActions) {
                 }
             }
         }
-        item(key = "filters") { Readable { FilterBar(ui, actions) { sheet = SummarySheet.Filters } } }
-        if (now == null) {
+        if (ui.shopOffered) item(key = "scope") { Readable { ScopeChips(ui.wholeShop, actions.onScope) } }
+        if (!ui.wholeShop) item(key = "filters") { Readable { FilterBar(ui, actions) { sheet = SummarySheet.Filters } } }
+        if (ui.wholeShop) {
+            item(key = "shop") { Readable { WholeShopPart(ui.shop, ui.zone, actions.onRetryShop) } }
+        } else if (now == null) {
             if (ui.failed && !ui.loading) {
                 item(key = "failed") { Readable { LoadFailed(actions.onRetry) } }
             } else {
@@ -199,15 +211,15 @@ private fun SummaryHeader(ui: SummaryUi, actions: SummaryActions) {
             Column(Modifier.weight(1f)) {
                 Text("Summary", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "This till · ${shortDates(ui.window.from, ui.window.to, ui.zone)}",
+                    "${if (ui.wholeShop) "Whole shop" else "This till"} · ${shortDates(ui.window.from, ui.window.to, ui.zone)}",
                     color = Color.White.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = actions.onExport, enabled = ui.now != null) {
-                Icon(Icons.Outlined.IosShare, "Export CSV", tint = Color.White.copy(alpha = if (ui.now != null) 1f else 0.5f))
+            IconButton(onClick = actions.onExport, enabled = ui.now != null && !ui.wholeShop) {
+                Icon(Icons.Outlined.IosShare, "Export CSV", tint = Color.White.copy(alpha = if (ui.now != null && !ui.wholeShop) 1f else 0.5f))
             }
         }
     }

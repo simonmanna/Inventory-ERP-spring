@@ -79,6 +79,19 @@ Point the setup screen at the API base including `/api/v1`:
 Enroll in the web back office (Settings → Offline devices, `POST /sync/devices/register`);
 copy the device id, the one-time token and the prefix into the tablet.
 
+### Two addresses: in the shop and outside
+
+A phone can keep a second address (More → Server address): the shop's own server and the one outside. Only one is used at
+a time, and a person changes over with a manager PIN. The device, its token and every operation id stay the same, so the
+servers see one and the same operation and never book it twice. The phone does not change over by itself:
+
+- The change is refused while an operation waits on the phone, or while the shop's server still holds one of this phone
+  (`relayState` `accepted_local` or `pending_hq`, until a pull says `relay.pendingHqPosting` 0). A refund sent outside before
+  its sale has arrived from the shop would be refused there.
+- The main server gives a new token with every pull. A shop server that is itself cut off may not know the newest one and
+  answers 401; the phone then stays where it is, and nothing is lost.
+- The place in the changes (`cursor`) belongs to the server that gave it: the first sync after the change is a full one.
+
 ## Build (no Android Studio needed)
 
 Requires the Android SDK and a JDK 17+ to launch Gradle. The Gradle daemon itself runs
@@ -232,6 +245,29 @@ treated basePrice as MINOR (÷100 on pull, ×100 on push) and sold menu items at
 (`SyncRepository.ensureCatalogUnits`, `CATALOG_UNITS_VERSION`). Sales rung up
 by an old build are not rewritten — that is what was charged; void them in the
 back office if needed.
+
+### Price lists and full packs (ADR-S113, ADR-S115)
+
+`PriceEngine` prices retail lines like the web till and the server; all three pass the examples in
+`contract-tests/sync-protocol/parity/till-prices.json` (`PriceEngineParityTest`). The pull scopes `priceLists` and `customerCredit`
+are full sets; a server that does not know them is asked without. `TillPriceLists` says which lists a till offers and when a
+manager has to approve one: the PIN is checked on the phone and the sale carries `tillApproval`, never the PIN. A product
+marked "ask for the unit" opens piece, packet or carton; the answer only says how many are added. What only the server knows
+(agreements, promotions, prices from the cost) it applies when the sale arrives, and it flags a difference.
+
+### On the customer's account
+
+With the right `pos:credit`, a whole bill can go on the customer's account, offline too: `sale.checkout` with `settleMode: credit`
+and no tenders. The till refuses it on credit hold, without a limit, or above what was left at the last sync less what this
+phone sold on account since (`TillCredit`). A sale that turns out to be over the limit at the server is kept there and waits under
+Sync reviews. Reports show it as *On account*; it is in no drawer.
+
+### Changing prices
+
+Retail products → a product → **Change prices…** sends one `price.change` per price (ADR-S119, `PriceChanges`). It carries the
+price the person saw; the server refuses it when somebody changed that price first. The tills of the phone keep the old price
+until the server sends the new one. A change that a shop server or inbox took is shown as waiting, and the phone asks for the
+answer with the same operation at each sync.
 
 ## Other currencies and cash in whole steps (ADR-S106)
 
@@ -447,6 +483,11 @@ and offers *Try again*. The figures are in `PosSummary` (tested in `PosSummaryTe
 in-memory database), and the screen is tested in `SummaryScreenTest` (phone, small phone, tablet,
 large text, right-to-left, dark, empty and failed). It replaces the old Reports screen. That screen
 also listed purchases, stock in and out, and waste; the web ERP still covers those.
+
+**Whole shop.** Who is signed in with an account that holds `pos:reports` can switch from *This till* to *Whole shop*: the
+figures of all tills, read from the server in use (`/pos/reports/sales-summary`, and `/pos/reports/profit-loss` with
+`sales:cost:read`), and a *Whole shop today* card on the dashboard. They need a connection. When the server is a copy, "Data as of"
+says how far it has come (`GET /server/mode`; an older server answers 404 and nothing is shown).
 
 ## Not built yet
 

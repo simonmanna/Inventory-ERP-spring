@@ -32,6 +32,7 @@ import com.poscafe.pos.CrashLog
 import com.poscafe.pos.data.local.dao.OpQueueDao
 import com.poscafe.pos.data.local.entity.OpQueueEntity
 import com.poscafe.pos.data.repo.AuthRepository
+import com.poscafe.pos.data.repo.PriceChanges
 import com.poscafe.pos.data.repo.SyncRepository
 import com.poscafe.pos.sync.SyncSnapshot
 import com.poscafe.pos.sync.SyncStatus
@@ -42,6 +43,7 @@ import com.poscafe.pos.ui.components.StatCard
 import com.poscafe.pos.ui.components.StatusDot
 import com.poscafe.pos.ui.components.StatusPill
 import com.poscafe.pos.ui.components.relativeTime
+import com.poscafe.pos.ui.components.waitingLine
 import com.poscafe.pos.ui.theme.PosColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -295,7 +297,7 @@ fun SyncScreen(onBack: () -> Unit, vm: SyncViewModel = hiltViewModel()) {
                                 // one is corrected by a new op (held ops wait for a supervisor in the back office).
                                 if (op.retryable) {
                                     TextButton(onClick = { vm.retry(op.opId) }) { Text("Retry") }
-                                } else if (op.failureCode !in HELD_CODES) {
+                                } else if (op.failureCode !in HELD_CODES && op.type != PriceChanges.TYPE) {
                                     TextButton(onClick = { resubmitting = op }) { Text("Resubmit…") }
                                 }
                                 TextButton(onClick = { discarding = op }) {
@@ -323,6 +325,7 @@ private fun failureHint(op: OpQueueEntity): String? = when (op.failureCode) {
     "OPERATION_INCOMPLETE", "PARTIAL_COMMIT" -> "Partly recorded on the server: the back office reconciles it. Do not re-ring."
     "SEQ_REUSED", "OP_ID_REUSED" -> "Duplicate of another op on this till. Discard it unless the back office says otherwise."
     "SUPERSEDED_ALREADY_APPLIED" -> "A supervisor already recovered the original on the server, so this correction was not applied (it would count twice). Discard it."
+    "PRICE_CONFLICT" -> "Somebody else changed this price first. Open the product's prices and enter the price again if you still want it."
     null -> null
     else -> if (op.retryable) "Temporary problem (${op.failureCode}): retry when it is fixed." else null
 }
@@ -404,7 +407,7 @@ private fun ConnectionCard(s: SyncSnapshot, now: Long) {
                     label = "syncTitle",
                 ) { Text(it, style = MaterialTheme.typography.titleSmall) }
                 Text(
-                    "Last synced ${relativeTime(s.lastSyncAt, now)}",
+                    waitingLine(s, now) ?: "Everything is at the server · last contact ${relativeTime(s.lastSyncAt, now)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

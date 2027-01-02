@@ -202,6 +202,19 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
         get() = prefs.getString("serverUrl", null)
         set(v) = prefs.edit().putString("serverUrl", v).apply()
 
+    /**
+     * The second address of this phone, not in use now: the server outside the shop while the shop's own one is used, and
+     * the other way round. Changed over by `SyncRepository.switchAddress`.
+     */
+    var otherServerUrl: String?
+        get() = prefs.getString("otherServerUrl", null)
+        set(v) = prefs.edit().putString("otherServerUrl", v).apply()
+
+    /** The branch this device belongs to, as of the last sync; it decides which price lists the till offers. */
+    var deviceBranchId: String?
+        get() = prefs.getString("deviceBranchId", null)
+        set(v) = prefs.edit().putString("deviceBranchId", v).apply()
+
     var deviceId: String?
         get() = prefs.getString("deviceId", null)
         set(v) = prefs.edit().putString("deviceId", v).apply()
@@ -491,7 +504,8 @@ class DeviceConfig internal constructor(private val context: Context, testPrefs:
 
     fun clearEnrollment() {
         prefs.edit().remove("deviceId").remove("deviceToken").remove("prefix").remove("deviceTokenExpiresAt")
-            .remove("syncProblem").remove("account").remove("enrolledOrganizationId").commit()
+            .remove("syncProblem").remove("account").remove("enrolledOrganizationId")
+            .remove("otherServerUrl").remove("deviceBranchId").commit()
         _syncProblem.value = null
     }
 

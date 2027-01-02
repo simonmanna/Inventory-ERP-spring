@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.poscafe.pos.data.local.dao.ExpenseDao
 import com.poscafe.pos.data.repo.PosReport
 import com.poscafe.pos.data.repo.PosSummary
+import com.poscafe.pos.data.repo.WholeShop
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Option
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Period
 import com.poscafe.pos.ui.screens.report.PosReportViewModel.Preset
@@ -32,6 +33,7 @@ import javax.inject.Inject
 class SummaryViewModel @Inject constructor(
     private val source: PosReportSource,
     private val expenseDao: ExpenseDao,
+    private val wholeShop: WholeShop,
 ) : ViewModel() {
 
     /** The cashiers and payment methods seen in the period, in sales or expenses. */
@@ -54,6 +56,26 @@ class SummaryViewModel @Inject constructor(
 
     /** True when the till's records could not be read: the screen offers to try again. */
     var failed by mutableStateOf(false); private set
+
+    /** The figures of all tills together, from the server; only for who may see them. */
+    val shopOffered: Boolean get() = wholeShop.offered
+    var showShop by mutableStateOf(false); private set
+    internal var shop by mutableStateOf(WholeShopUi()); private set
+    private var shopJob: Job? = null
+
+    fun chooseShop(whole: Boolean) {
+        showShop = whole
+        if (whole) loadShop()
+    }
+
+    fun loadShop() {
+        shopJob?.cancel()
+        shop = WholeShopUi()
+        val w = window
+        shopJob = viewModelScope.launch {
+            shop = wholeShop.figures(w.from, w.to).fold({ WholeShopUi(figures = it) }, { WholeShopUi(error = it.message ?: "No figures") })
+        }
+    }
 
     private var job: Job? = null
 
@@ -90,6 +112,7 @@ class SummaryViewModel @Inject constructor(
     )
 
     fun load() {
+        if (showShop) loadShop()
         job?.cancel()
         job = viewModelScope.launch {
             loading = true

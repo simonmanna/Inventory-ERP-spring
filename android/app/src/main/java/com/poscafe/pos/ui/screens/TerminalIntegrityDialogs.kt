@@ -24,9 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.poscafe.pos.ui.components.ApprovalPinDialog
 import com.poscafe.pos.ui.components.Money
 
-/** Phase I6 terminal dialogs: the product-variant picker and the kitchen-void approval. */
+/** The terminal's dialogs: which variant, which unit, a manager for the price list, and the kitchen-void approval. */
 @Composable
 fun TerminalIntegrityDialogs(vm: TerminalViewModel) {
     vm.variantPick?.let { pick ->
@@ -44,7 +45,7 @@ fun TerminalIntegrityDialogs(vm: TerminalViewModel) {
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(v.name)
-                                Text(Money.format(v.price))
+                                Text(Money.format(vm.tilePrice(pick.product, v)))
                             }
                         }
                     }
@@ -52,6 +53,43 @@ fun TerminalIntegrityDialogs(vm: TerminalViewModel) {
             },
             confirmButton = {},
             dismissButton = { TextButton(onClick = { vm.dismissVariantPick() }) { Text("Cancel") } },
+        )
+    }
+
+    vm.unitPick?.let { pick ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissUnitPick() },
+            shape = MaterialTheme.shapes.extraLarge,
+            title = { Text(pick.product.name, style = MaterialTheme.typography.headlineSmall) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pick.choices.forEach { c ->
+                        OutlinedButton(
+                            onClick = { vm.onUnitPicked(pick.product, c) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(c.name.ifBlank { "Piece" })
+                                Text(Money.format(vm.choicePrice(pick.product, c)))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.dismissUnitPick() }) { Text("Cancel") } },
+        )
+    }
+
+    if (vm.approvalAsked) {
+        ApprovalPinDialog(
+            title = "Manager approval",
+            message = "This customer does not have the price list \"${vm.listChoices.firstOrNull { it.current }?.name ?: ""}\". " +
+                "A manager approves it for this sale.",
+            error = vm.approvalError,
+            onSubmit = vm::approveList,
+            onDismiss = vm::cancelApproval,
         )
     }
 

@@ -136,13 +136,19 @@ class SyncRepository @Inject constructor(
      * a typo can never wipe the till.
      * @return null on success, otherwise why the address was not saved.
      */
-    suspend fun changeServer(url: String): String? = lock.withLock {
+    suspend fun changeServer(url: String): String? {
         val normalized = url.trim().removeSuffix("/") + "/"
-        ServerUrlPolicy.problem(normalized)?.let { return@withLock it }
+        return if (normalized == config.otherServerUrl) switchAddress() else lock.withLock { changeServerLocked(normalized) }
+    }
+
+    private suspend fun changeServerLocked(normalized: String): String? {
+        ServerUrlPolicy.problem(normalized)?.let { return it }
         val previous = config.serverUrl
         config.serverUrl = normalized
-        try {
-            api.pull(cursor = null, scopes = "settings")
+        return try {
+            val answer = api.pull(cursor = null, scopes = "settings")
+            // The server replaced the token with this answer: the old one is only good for another day.
+            answer.deviceToken?.let { config.storeRotatedToken(it, answer.deviceTokenExpiresAt) }
             null
         } catch (e: Exception) {
             config.serverUrl = previous
@@ -151,6 +157,52 @@ class SyncRepository @Inject constructor(
             } else {
                 "Could not reach the server: ${e.message ?: e.javaClass.simpleName}"
             }
+        }
+    }
+
+    /**
+     * Keep the second address of this phone (null: none). The two are the shop's own server and the one outside it; only
+     * one is used at a time ([switchAddress]).
+     */
+    suspend fun saveOtherServer(url: String?): String? = lock.withLock {
+        val normalized = url?.trim()?.takeIf { it.isNotEmpty() }?.let { it.removeSuffix("/") + "/" }
+        if (normalized != null) {
+            ServerUrlPolicy.problem(normalized)?.let { return@withLock it }
+            if (normalized == config.serverUrl) return@withLock "That is the address in use already."
+        }
+        config.otherServerUrl = normalized
+        null
+    }
+
+    /**
+     * Use the other address from now on. It is the same device with the same token at both, and every operation keeps its
+     * id, so nothing can be booked twice. But the two servers hear of work at different times: a refund sent to the one
+     * before its sale has arrived there from the other would be refused. So this is done by a person, and only when
+     * nothing of this phone is on its way: no operation waits here, and the shop server holds none of it.
+     *
+     * The cursor of the last sync belongs to the server that gave it, so the next sync is a full one.
+     * @return null on success, otherwise why this phone stays where it is.
+     */
+    suspend fun switchAddress(): String? = lock.withLock {
+        val next = config.otherServerUrl ?: return@withLock "This phone has only one server address."
+        val previous = config.serverUrl
+        addressBusy()?.let { return@withLock it }
+        changeServerLocked(next)?.let { return@withLock it }
+        // Something was sold while the other server was asked: it goes where everything before it went.
+        addressBusy()?.let { config.serverUrl = previous; return@withLock it }
+        config.otherServerUrl = previous
+        db.syncStateDao().get()?.let { db.syncStateDao().put(it.copy(cursor = null)) }
+        null
+    }
+
+    private suspend fun addressBusy(): String? {
+        val dao = db.opQueueDao()
+        val waiting = dao.queuedNow() + dao.failedNow()
+        return when {
+            waiting > 0 -> "$waiting change${if (waiting == 1) "" else "s"} on this phone must reach the server first. " +
+                "Sync, and clear what was rejected, then change the address."
+            dao.heldByRelay() > 0 -> "The shop's server has not passed on everything from this phone yet. Sync again in a while, then change the address."
+            else -> null
         }
     }
 
@@ -262,15 +314,18 @@ class SyncRepository @Inject constructor(
     }
 
     /**
-     * The pull with the scopes this app applies ([PULL_SCOPES]: the server's default set plus `uomConversions`, the
-     * unit factors that pack barcodes need). A server that does not know a scope answers 400; the default set is
-     * pulled then, as before.
+     * The pull with the scopes this app applies ([PULL_SCOPES]: the server's default set plus those sent only when named).
+     * A server that does not know a scope answers 400; then the set of before the price lists is pulled, then the default.
      */
-    private suspend fun pullScoped(cursor: String?): com.poscafe.pos.data.remote.PullResponse = try {
-        api.pull(cursor = cursor, scopes = PULL_SCOPES.joinToString(","))
-    } catch (e: HttpException) {
-        if (e.code() != 400) throw e
-        api.pull(cursor = cursor)
+    private suspend fun pullScoped(cursor: String?): com.poscafe.pos.data.remote.PullResponse {
+        for (scopes in listOf(PULL_SCOPES, PULL_SCOPES - PRICE_SCOPES)) {
+            try {
+                return api.pull(cursor = cursor, scopes = scopes.joinToString(","))
+            } catch (e: HttpException) {
+                if (e.code() != 400) throw e
+            }
+        }
+        return api.pull(cursor = cursor)
     }
 
     /**
@@ -366,6 +421,8 @@ class SyncRepository @Inject constructor(
             "productPackagings" -> applyProductPackagings(rows)
             "productVariants" -> applyProductVariants(rows)
             "uomConversions" -> applyUomConversions(rows)
+            "priceLists" -> applyPriceLists(rows)
+            "customerCredit" -> applyCustomerCredit(rows)
             "partners" -> applyPartners(rows)
             "reservations" -> applyReservations(rows)
             "conversations" -> applyConversations(rows)
@@ -406,6 +463,9 @@ class SyncRepository @Inject constructor(
         // cannot leave the device holding only the replaced token (which the server honours for 24 h).
         res.deviceToken?.let { config.storeRotatedToken(it, res.deviceTokenExpiresAt) }
         res.serverId?.let { config.serverId = it }
+        config.deviceBranchId = res.deviceBranchId
+        // Counted for all devices of the shop: none left means none of this one's either.
+        if (res.relay?.pendingHqPosting == 0L) db.opQueueDao().clearRelayStates()
         // W5: provisional receipt numbers use the server-issued prefix, never a typed or default one that collides.
         res.devicePrefix?.trim()?.takeIf { it.isNotEmpty() && it != config.prefix }?.let { config.prefix = it }
         res.offlinePolicy?.let {
@@ -464,6 +524,7 @@ class SyncRepository @Inject constructor(
             if (after >= remaining) break
             remaining = after
         }
+        if (remaining == 0) rejected += pushLocked(askAgain = true)
         rejected
     }
 
@@ -473,11 +534,14 @@ class SyncRepository @Inject constructor(
     /** @return number of ops that remain queued or failed after this push. */
     suspend fun push(): Int = guarded { pushLocked() }
 
-    private suspend fun pushLocked(): Int {
+    private suspend fun pushLocked(askAgain: Boolean = false): Int {
         ensureCatalogUnits()
         val deviceId = config.deviceId ?: error("Device not enrolled")
         renumberAfterRestore()
-        val ops = resolveSyncedSessions(dueBatch(System.currentTimeMillis()))
+        // With nothing else to send: what became of the price changes a shop server or inbox took ([askAgain]).
+        val ops = resolveSyncedSessions(dueBatch(System.currentTimeMillis())).ifEmpty {
+            if (askAgain) db.opQueueDao().heldPriceChanges(BATCH) else emptyList()
+        }
         if (ops.isEmpty()) return 0
         // Recorded before sending: a batch that reaches the server but loses its answer still used these numbers.
         config.seqHighWater = maxOf(config.seqHighWater, ops.maxOf { it.deviceSeq })
@@ -511,10 +575,12 @@ class SyncRepository @Inject constructor(
             when (result.status) {
                 "applied", "replayed" -> {
                     db.opQueueDao().mark(op.opId, "pushed", null)
+                    db.opQueueDao().setRelayState(op.opId, result.relayState?.takeIf { it in HELD_STATES })
                     applyMapping(row, result.mapping, result.finalNumbers)
                 }
                 else -> {
                     unresolved += 1
+                    db.opQueueDao().setRelayState(op.opId, null)
                     if (isRetryable(result)) {
                         // The server is still at this op or at one before it: no failed attempt, ask again soon.
                         val busy = result.code == "OPERATION_PENDING"
@@ -1063,6 +1129,8 @@ class SyncRepository @Inject constructor(
                         salesUomId = row.str("salesUomId"),
                         hasVariants = row.bool("hasVariants") ?: false,
                         uomId = row.str("uomId") ?: uom?.str("id"),
+                        askUnitAtTill = row.bool("askUnitAtTill") ?: false,
+                        storedPrice = row.str("salesPrice"),
                     ),
                 ),
             )
@@ -1108,6 +1176,80 @@ class SyncRepository @Inject constructor(
                     factor = row.str("factor")?.takeIf { it.toBigDecimalOrNull() != null } ?: return@mapNotNull null,
                     isSales = row.bool("isSales") ?: false,
                     isPurchase = row.bool("isPurchase") ?: false,
+                    pack = row.bool("pack") ?: false,
+                    salePrice = row.str("salePrice"),
+                    variantPricesJson = (row["variantPrices"] as? JsonObject)?.takeIf { it.isNotEmpty() }?.toString(),
+                    storedSalePrice = row.str("storedSalePrice"),
+                    storedVariantPricesJson = (row["storedVariantPrices"] as? JsonObject)?.takeIf { it.isNotEmpty() }?.toString(),
+                    storedKnown = "storedSalePrice" in row,
+                )
+            },
+        )
+    }
+
+    /**
+     * `priceLists` (a full set on every pull): a wholesale list can hold thousands of rules, so the rows are only written
+     * again when they changed.
+     */
+    private suspend fun applyPriceLists(rows: List<JsonObject>) {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(rows.toString().toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        if (db.settingsDao().byKey(PRICE_LISTS_DIGEST)?.valueJson == digest) return
+        val lists = mutableListOf<PriceListEntity>()
+        val rules = mutableListOf<PriceRuleEntity>()
+        for (row in rows) {
+            val id = row.str("id") ?: continue
+            lists += PriceListEntity(
+                id = id,
+                position = lists.size,
+                name = row.str("name") ?: row.str("code") ?: "",
+                isDefault = row.bool("isDefault") ?: false,
+                currencyCode = row.str("currencyCode"),
+                branchId = row.str("branchId"),
+                customerSiteId = row.str("customerSiteId"),
+                basePricelistId = row.str("basePricelistId"),
+                validFrom = row.str("validFrom"),
+                validTo = row.str("validTo"),
+                tillSelectable = row.bool("tillSelectable"),
+            )
+            for (i in (row["items"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()) {
+                rules += PriceRuleEntity(
+                    id = i.str("id") ?: continue,
+                    priceListId = id,
+                    position = rules.size,
+                    scope = i.str("scope") ?: continue,
+                    productId = i.str("productId"),
+                    productCategoryId = i.str("productCategoryId"),
+                    partnerId = i.str("partnerId"),
+                    partnerCategoryId = i.str("partnerCategoryId"),
+                    variantId = i.str("variantId"),
+                    uomId = i.str("uomId"),
+                    minQuantity = i.num("minQuantity") ?: 0.0,
+                    branchId = i.str("branchId"),
+                    validFrom = i.str("validFrom"),
+                    validTo = i.str("validTo"),
+                    compute = i.str("compute") ?: continue,
+                    value = i.str("value"),
+                    priority = i.num("priority") ?: 0.0,
+                )
+            }
+        }
+        db.priceListDao().replaceAll(lists, rules)
+        db.settingsDao().upsert(SettingEntity(PRICE_LISTS_DIGEST, digest))
+    }
+
+    /** `customerCredit` (a full set on every pull): what each customer may still buy on account, and their price lists. */
+    private suspend fun applyCustomerCredit(rows: List<JsonObject>) {
+        db.customerCreditDao().replaceAll(
+            rows.mapNotNull { row ->
+                CustomerCreditEntity(
+                    id = row.str("id") ?: return@mapNotNull null,
+                    pricelistId = row.str("pricelistId"),
+                    categoryPricelistId = row.str("categoryPricelistId"),
+                    creditHold = row.bool("creditHold") ?: false,
+                    creditLimit = row.str("limit"),
+                    exposure = row.str("exposure"),
+                    headroom = row.str("headroom"),
                 )
             },
         )
@@ -1280,6 +1422,8 @@ class SyncRepository @Inject constructor(
                         barcode = row.str("barcode"),
                         price = row.num("price") ?: 0.0,
                         isActive = row.bool("isActive") ?: true,
+                        ownPrice = row.str("ownPrice"),
+                        ownPriceKnown = "ownPrice" in row,
                     ),
                 ),
             )
@@ -1338,7 +1482,8 @@ class SyncRepository @Inject constructor(
         /** Bump to force one full catalog re-pull after a local price-units fix. */
         // 2: Phase I6 — re-pull taxes/products for inclusivity, units, variants
         // 3: retail scale — re-pull products for their base unit (pack barcodes in sales units)
-        const val CATALOG_UNITS_VERSION = 3
+        // 4: price changes — re-pull products and variants for their stored prices, and whether the till asks for the unit
+        const val CATALOG_UNITS_VERSION = 4
 
         /**
          * Scopes this app pulls: the server's default set (`SyncPullService.SCOPES`) plus `uomConversions`, the
@@ -1348,19 +1493,25 @@ class SyncRepository @Inject constructor(
             "menuItems", "menuCategories", "modifierGroups", "taxes", "posTables", "cashRegisters", "staff", "settings",
             "products", "productCategories", "productPackagings", "partners", "reservations", "conversations",
             "messages", "paymentMethods", "ledgerAccounts", "expenseCategories", "stockLocations", "stockLevels",
-            "suppliers", "productVariants", "uomConversions",
+            "suppliers", "productVariants", "uomConversions", "priceLists", "customerCredit",
         )
+
+        /** The scopes an older server may not know: price lists and customers' credit at the till. */
+        private val PRICE_SCOPES = setOf("priceLists", "customerCredit")
 
         /** The order pulled scopes are applied in. */
         private val APPLY_ORDER = listOf(
             "menuCategories", "taxes", "modifierGroups", "menuItems", "posTables", "cashRegisters", "staff", "settings",
             "products", "productCategories", "productPackagings", "productVariants", "uomConversions", "partners",
+            "priceLists", "customerCredit",
             "reservations", "conversations", "messages", "paymentMethods", "ledgerAccounts", "expenseCategories",
             "stockLocations", "stockLevels", "suppliers",
         )
 
         /** Scopes whose apply replaces the whole local table: a paged snapshot applies them once, all pages together. */
-        private val FULL_SET_SCOPES = setOf("paymentMethods", "ledgerAccounts", "expenseCategories", "stockLocations", "uomConversions")
+        private val FULL_SET_SCOPES = setOf(
+            "paymentMethods", "ledgerAccounts", "expenseCategories", "stockLocations", "uomConversions", "priceLists", "customerCredit",
+        )
 
         /** Downloads of one snapshot page before the sync gives up on a checksum mismatch. */
         const val PAGE_VERIFY_ATTEMPTS = 3
@@ -1378,6 +1529,12 @@ class SyncRepository @Inject constructor(
         private const val BUSY_WAIT_MS = 30_000L
         /** A sale takes the server a second or two, and this app waits 60 s for the answer to a batch. */
         private const val BATCH = 20
+
+        /** Local-only settings row: what the price lists were at the last sync. */
+        private const val PRICE_LISTS_DIGEST = "local.priceListsDigest"
+
+        /** What a shop server or inbox answers for an operation it has not delivered to the main server yet. */
+        private val HELD_STATES = setOf("accepted_local", "pending_hq")
 
         const val PROBLEM_TOKEN_EXPIRED = "token_expired"
         /** A 401 that is not a revocation (Android review H8): the till keeps selling; sync is held until it clears. */

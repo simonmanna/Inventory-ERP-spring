@@ -62,6 +62,8 @@ object AppModule {
     @Provides fun messageDao(db: PosDatabase): MessageDao = db.messageDao()
     @Provides fun conversationReadStateDao(db: PosDatabase): ConversationReadStateDao = db.conversationReadStateDao()
     @Provides fun cashInventoryDao(db: PosDatabase): CashInventoryDao = db.cashInventoryDao()
+    @Provides fun priceListDao(db: PosDatabase): PriceListDao = db.priceListDao()
+    @Provides fun customerCreditDao(db: PosDatabase): CustomerCreditDao = db.customerCreditDao()
 
     /**
      * Retrofit is built once, but the server URL is device config the cashier
@@ -122,15 +124,27 @@ object AppModule {
     @Singleton
     fun lpApi(client: OkHttpClient, config: DeviceConfig): com.poscafe.pos.data.remote.LpApi {
         val json = Json { ignoreUnknownKeys = true }
-        val base = (config.serverUrl ?: "http://localhost:8080/api/v1/").let {
-            if (it.endsWith("/")) it else "$it/"
-        }
+        // The placeholder, as everywhere: with the configured address here its path was added a second time.
+        val base = com.poscafe.pos.data.ApiBase.PLACEHOLDER
         return Retrofit.Builder()
             .baseUrl(base)
             .client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(com.poscafe.pos.data.remote.LpApi::class.java)
+    }
+
+    /** The figures of the whole shop, with the person's own bearer token. */
+    @Provides
+    @Singleton
+    fun wholeShopApi(client: OkHttpClient): com.poscafe.pos.data.remote.WholeShopApi {
+        val json = Json { ignoreUnknownKeys = true }
+        return Retrofit.Builder()
+            .baseUrl(com.poscafe.pos.data.ApiBase.PLACEHOLDER)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(com.poscafe.pos.data.remote.WholeShopApi::class.java)
     }
 
     /** Mobile app shell: the person's own account (sign-in, refresh, device self-enrolment). */
