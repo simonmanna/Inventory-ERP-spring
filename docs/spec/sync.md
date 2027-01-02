@@ -411,6 +411,18 @@ known to have had the present price; otherwise the server's price stays, all oth
 A missing `salesPrice` leaves the price of an existing product as it is (it meant "no price" before); null still means no price and is checked the same way. New clients send `salesPriceWas` and change prices
 with `price.change`, which goes to a person when the prices do not match.
 
+### Products from a device: who may
+
+`product.upsert` and `product.delete` follow the rights of the person, as the product page does (deviation: Nest does not ask here):
+
+| Operation | Right |
+|---|---|
+| Change an existing product | `product:update` |
+| Add a new one | `product:create` or `product:update`, the same rule as on the phone: the new product may have been sold there already |
+| Delete | `product:delete` |
+
+Without it: 403 `PERMISSION_DENIED`, nothing is written, and the operation waits under Sync dead letters. Test: `SyncProductRightsIT`.
+
 ## Notes
 
 - Push ops run in a tenant context built from the verified actor (current role permissions) and through

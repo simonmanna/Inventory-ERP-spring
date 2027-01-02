@@ -22,6 +22,7 @@ import com.inventoryerp.kernel.crud.SqlRows;
 import com.inventoryerp.kernel.crud.TenancyScope;
 import com.inventoryerp.kernel.domain.User;
 import com.inventoryerp.kernel.idempotency.IdempotencyService;
+import com.inventoryerp.kernel.security.Permissions;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
 import com.inventoryerp.kernel.web.JsonConfig;
@@ -1298,6 +1299,11 @@ public class SyncPushService {
             case "product.upsert" -> {
                 String id = requireId(payload);
                 boolean exists = scopedFind(Product.class, id) != null;
+                // A new one with either right, as the phone allows it: it may have been sold there already.
+                if (!TenantContext.has(Permissions.PRODUCT__UPDATE)
+                        && (exists || !TenantContext.has(Permissions.PRODUCT__CREATE))) {
+                    throw missing(exists ? Permissions.PRODUCT__UPDATE : Permissions.PRODUCT__CREATE);
+                }
                 Set<String> keys = new LinkedHashSet<>(List.of("name", "sku", "barcode", "description", "categoryId",
                         "taxId", "salesPrice", "costPrice", "image", "isActive"));
                 String productType = PosSql.truthy(payload.get("productType")) ? str(payload.get("productType")) : null;
@@ -1332,6 +1338,9 @@ public class SyncPushService {
             }
             case "price.change" -> m.putAll(priceChange.apply(payload));
             case "product.delete" -> {
+                if (!TenantContext.has(Permissions.PRODUCT__DELETE)) {
+                    throw missing(Permissions.PRODUCT__DELETE);
+                }
                 String id = requireId(payload);
                 products.remove(id);
                 m.put("id", id);
@@ -1829,6 +1838,10 @@ public class SyncPushService {
     private static SyncStockService.OpContext stockCtx(Device device, Op op) {
         return new SyncStockService.OpContext(op.opId(), op.type(), device.id(), device.branchId(), op.actorUserId(),
                 op.occurredAt());
+    }
+
+    private static ApiException missing(String permission) {
+        return ApiException.forbidden("Missing required permission(s): " + permission);
     }
 
     private Map<String, Object> applyStockCount(SyncStockService.OpContext ctx, Map<String, Object> payload,
