@@ -113,3 +113,42 @@ copy `axen-online-watch.service` (put the folder of the package in place of `@PA
 Install a new shop computer with an empty database, then bring back the last encrypted backup from
 `/srv/axen-online/<shop>/files/backups` (rclone `crypt` with the recovery password, then `docs/OPERATIONS.md` §6). The copy
 is usually newer than that backup: call us before anything is entered, the copy can be used instead.
+
+## Moving a company from the shared server to its own
+
+Rehearse it on a copy of the shared database first, with the real data of that day. The evening itself:
+
+1. Every till has sent its sales (Sync status shows nothing waiting); shifts are closed; take a backup.
+2. Install the shop's computer with the **same version** as the shared server, and stop its program (`axen-shop stop`, then
+   start only the database).
+3. On the shared server, with `SHARED` and `NEW` set to the two databases:
+
+```bash
+axen-move lock CODE        # nobody can work for the company any more
+axen-move take CODE
+axen-move compare CODE     # must say "the same"; write the totals down
+axen-move files CODE /path/of/shared/uploads /path/of/new/uploads
+```
+
+4. Start the shop's program, sign in, compare the totals with the reports, register the tills and phones again.
+5. Connect the online copy (above).
+
+Until the first sale in the shop, `axen-move unlock CODE` undoes everything. Later: stop the shop's program, take a backup
+of both databases, `axen-move back CODE`, then `AFTER_BACK=yes axen-move compare CODE`.
+
+## Further shops
+
+| The shop is | What to install |
+|---|---|
+| Its own company | The same package, its own folder online (`axen-online new <shop>`) with its own UDP port. Companies never share a shop computer |
+| Another shop of a company that has a server | No second main server. The other shop uses the online address, or the branch mode of ADR-S083 when it must sell without internet; office work is then done at the main server |
+
+For each new shop, before the first sale:
+
+- [ ] computer, second disk and battery in place; somebody in the shop can restart it and change the disk
+- [ ] `axen-shop status` shows no `BAD`; the recovery password is kept outside the shop
+- [ ] power cut tried for real; second disk pulled out and put back; a restore done once
+- [ ] every till and phone registered and tried without internet
+- [ ] `axen-online status` shows the copy; the timers on both sides run
+- [ ] the licence file for this computer is in place
+- [ ] port and address online noted in the list of shops, which is kept outside this repository

@@ -2,6 +2,7 @@ package com.inventoryerp.kernel.web;
 
 import com.inventoryerp.kernel.idempotency.CachedBodyFilter;
 import com.inventoryerp.kernel.idempotency.IdempotencyInterceptor;
+import com.inventoryerp.kernel.tenancy.CompanyMoved;
 import com.inventoryerp.shared.web.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
@@ -254,6 +255,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> unhandled(Exception ex, HttpServletRequest req) {
+        if (CompanyMoved.is(ex)) {
+            return respond(req, ex, HttpStatus.FORBIDDEN, nestBody(HttpStatus.FORBIDDEN, CompanyMoved.MESSAGE));
+        }
         if (isLockConflict(ex)) {
             return lockConflictBody(ex, req);
         }
