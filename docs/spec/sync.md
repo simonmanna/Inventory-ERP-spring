@@ -423,6 +423,31 @@ with `price.change`, which goes to a person when the prices do not match.
 
 Without it: 403 `PERMISSION_DENIED`, nothing is written, and the operation waits under Sync dead letters. Test: `SyncProductRightsIT`.
 
+### Entries from a device: who may
+
+The same for the other entries a device makes (deviation: Nest does not ask here). One of the named rights is enough; where the phone opens its screen with another right than the web page, that one counts too. Table in code: `SyncEntryRights`.
+
+| Entry | Add | Change | Delete |
+|---|---|---|---|
+| Customer | `partner:create` or `pos:checkout` (a seller adds the customer of a sale) | `partner:update` | `partner:delete` |
+| Menu category | `menu_categories.create`, `product:create` or `product:update` | `menu_categories.edit` or `product:update` | `menu_categories.delete` or `product:delete` |
+| Menu item | `menu.create`, `product:create` or `product:update` | `menu.edit` or `product:update` | `menu.delete` or `product:delete` |
+| Modifier and accompaniment groups | `product:create` or `product:update` | `product:update` | `product:delete` |
+| Tax | `tax:create` or `tax:update` | `tax:update` | `tax:delete` |
+| Product category | `product_category:create`, `product:create` or `product:update` | `product_category:update` or `product:update` | `product_category:delete` or `product:delete` |
+| Table | `tables:create` or `tables:edit` | `tables:edit` | `tables:delete` |
+| Till | `cash_register:create` or `cash_register:update` | `cash_register:update` | `cash_register:delete` |
+
+| Entry | Right |
+|---|---|
+| `reservation.*` | `tables:reserve` |
+| `stock.in` | `inventory_doc:create` or `purchase_order:receive` |
+| `stock.out` | `inventory_doc:create` |
+| `stock.count` | `inventory_count:count` |
+| `expense.create` | `expense:create` |
+
+Not in the table: sales, cash and drawer entries record what has happened at the till; refunds and voids need an approver's PIN; `setting.set`, prices, transfers, goods receipts, orders, quotes and payments ask for their right themselves. Test: `SyncEntryRightsIT`.
+
 ## Notes
 
 - Push ops run in a tenant context built from the verified actor (current role permissions) and through

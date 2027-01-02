@@ -1018,6 +1018,8 @@ public class SyncPushService {
                 clientIdMap);
         String occurredAt = op.occurredAt();
         Map<String, Object> m = new LinkedHashMap<>();
+        Object row = payload.get("id") != null ? payload.get("id") : payload.get("clientId");
+        SyncEntryRights.check(op.type(), entity -> row != null && scopedFind(entity, String.valueOf(row)) != null);
         switch (op.type()) {
             case "cash_session.open" -> {
                 Map<String, Object> session = cashSessions.open(new CashSessionService.OpenInput(
