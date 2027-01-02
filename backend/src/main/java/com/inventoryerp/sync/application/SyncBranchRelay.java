@@ -10,7 +10,6 @@ import com.inventoryerp.sync.application.SyncBranch.HqResponse;
 import com.inventoryerp.sync.application.SyncBranch.HqUnreachable;
 import com.inventoryerp.sync.application.SyncPushService.Device;
 import com.inventoryerp.sync.application.SyncPushService.Op;
-import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -46,6 +45,9 @@ public class SyncBranchRelay {
 
     private static final Logger log = LoggerFactory.getLogger(SyncBranchRelay.class);
     static final int BATCH = 100;
+    static final Duration VERIFY_EVERY = Duration.ofMinutes(10);
+    /** How often a list that is too long for a pull is read whole. */
+    static final Duration WHOLE_EVERY = Duration.ofMinutes(10);
     static final Set<String> MONEY_OPS = Set.of("sale.checkout", "tab.settle", "sale.refund", "sale.void",
             "cash_session.movement", "expense.create", "payment.receive", "cash_drawer.open", "sale.line_removed");
 
@@ -56,6 +58,11 @@ public class SyncBranchRelay {
     private final TransactionTemplate tx;
     private final ReentrantLock relayLock = new ReentrantLock();
     private volatile boolean feedOk;
+    /** Whether HQ is to be asked if it still knows the ops it answered: at the start, after every break, now and then. */
+    private volatile boolean verifyDue = true;
+    private volatile Instant verifiedAt = Instant.EPOCH;
+    /** When a list that is too long for a pull was last read whole. */
+    private final Map<String, Instant> readWhole = new java.util.concurrent.ConcurrentHashMap<>();
 
     public SyncBranchRelay(SyncBranch branch, SyncBranchMirror mirror, JdbcClient jdbc, IdempotencyService idempotency,
             PlatformTransactionManager transactions) {
@@ -81,6 +88,13 @@ public class SyncBranchRelay {
      */
     public void markRestored() {
         feedOk = false;
+        verifyDue = true;
+    }
+
+    /** HQ was away: it may have come back from a backup, so its feed is read and checked before anything is sent. */
+    private void lostContact() {
+        feedOk = false;
+        verifyDue = true;
     }
 
     // ---------------------------------------------------------------- accept (till → branch)
@@ -289,6 +303,34 @@ public class SyncBranchRelay {
         }
     }
 
+    /**
+     * The next ops to send, in the order they were accepted. One that waits for a retry keeps back what belongs to it
+     * ({@link SyncOrder}): the later ops of its device and shift, and those that name it. Other devices go on.
+     */
+    private List<String> nextInOrder(String org) {
+        SyncOrder order = new SyncOrder();
+        List<String> next = new ArrayList<>();
+        for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT id, \"opId\", \"deviceId\", \"cashSessionId\","
+                + " \"supersedesOpId\", payload->>'clientId' AS \"clientId\", payload->>'partnerId' AS \"partnerId\","
+                + " payload->>'invoiceId' AS \"invoiceId\", payload->>'reservationId' AS \"reservationId\","
+                + " payload->>'transferId' AS \"transferId\", (\"nextAttemptAt\" IS NULL OR \"nextAttemptAt\" <= now()) AS"
+                + " due FROM \"SyncRelayOutbox\" WHERE \"organizationId\" = ? AND \"relayState\" IN ('accepted_local',"
+                + " 'pending_hq') ORDER BY \"relaySeq\"").param(org))) {
+            String device = (String) r.get("deviceId");
+            if (Boolean.TRUE.equals(r.get("due")) && (order.isEmpty() || !order.mustWait(device, java.util.Arrays.asList(
+                    r.get("cashSessionId"), r.get("supersedesOpId"), r.get("partnerId"), r.get("invoiceId"),
+                    r.get("reservationId"), r.get("transferId"))))) {
+                next.add((String) r.get("id"));
+                if (next.size() == BATCH) {
+                    break;
+                }
+            } else {
+                order.hold(device, (String) r.get("opId"), r.get("clientId"), (String) r.get("cashSessionId"));
+            }
+        }
+        return next;
+    }
+
     private boolean relayBatch() {
         String org = branch.organizationId();
         List<Map<String, Object>> rows = inTx(() -> {
@@ -305,11 +347,11 @@ public class SyncBranchRelay {
                 jdbc.sql("UPDATE \"SyncRelayOutbox\" SET \"relaySeq\" = ? WHERE id = ?").params(seq, stale.get("id"))
                         .update();
             }
-            List<Map<String, Object>> due = SqlRows.list(jdbc.sql("SELECT id, \"opId\", \"relaySeq\", \"opType\","
-                    + " \"actorUserId\", \"occurredAt\", payload::text AS payload, \"originChain\"::text AS chain,"
-                    + " \"supersedesOpId\", \"holdCode\" FROM \"SyncRelayOutbox\" WHERE \"organizationId\" = ? AND"
-                    + " \"relayState\" IN ('accepted_local', 'pending_hq') AND (\"nextAttemptAt\" IS NULL OR"
-                    + " \"nextAttemptAt\" <= now()) ORDER BY \"relaySeq\" LIMIT " + BATCH).param(org));
+            String[] ids = nextInOrder(org).toArray(new String[0]);
+            List<Map<String, Object>> due = ids.length == 0 ? List.of() : SqlRows.list(jdbc.sql("SELECT id, \"opId\","
+                    + " \"relaySeq\", \"opType\", \"actorUserId\", \"occurredAt\", payload::text AS payload,"
+                    + " \"originChain\"::text AS chain, \"supersedesOpId\", \"holdCode\" FROM \"SyncRelayOutbox\" WHERE id ="
+                    + " ANY (?) ORDER BY \"relaySeq\"").param(ids));
             for (Map<String, Object> r : due) {
                 jdbc.sql("UPDATE \"SyncRelayOutbox\" SET \"relayState\" = 'pending_hq', attempts = attempts + 1,"
                         + " \"lastAttemptAt\" = now() WHERE id = ?").param(r.get("id")).update();
@@ -347,6 +389,7 @@ public class SyncBranchRelay {
         try {
             res = branch.post("/sync/push", Map.of("deviceId", deviceId == null ? "" : deviceId, "ops", ops), null);
         } catch (HqUnreachable e) {
+            lostContact();
             backoff(rows, e.getMessage());
             recordError(e.getMessage());
             return false;
@@ -368,12 +411,10 @@ public class SyncBranchRelay {
             }
         }
         final int sent = maxSeq;
-        boolean[] retry = {false};
         inTx(() -> {
             for (Map<String, Object> r : rows) {
                 Map<String, Object> result = byOp.get(String.valueOf(r.get("opId")));
                 if (result == null) {
-                    retry[0] = true;
                     backoffOne(r.get("id"), "HQ returned no result for this op");
                     continue;
                 }
@@ -385,7 +426,6 @@ public class SyncBranchRelay {
                             .params(status, num(result.get("httpStatus")), EntityJson.toJson(result), r.get("id"))
                             .update();
                 } else if (Boolean.TRUE.equals(result.get("retryable"))) {
-                    retry[0] = true;
                     jdbc.sql("UPDATE \"SyncRelayOutbox\" SET \"hqStatus\" = 'failed', \"hqHttpStatus\" = ?,"
                             + " \"failureCode\" = ?, \"failureMessage\" = ?, \"nextAttemptAt\" = now() + make_interval("
                             + "secs => LEAST(300, 2 * power(2, GREATEST(attempts - 1, 0)))) WHERE id = ?")
@@ -406,7 +446,7 @@ public class SyncBranchRelay {
                     + " WHERE \"organizationId\" = ?").params(sent, org).update();
             return null;
         });
-        return !retry[0] && rows.size() == BATCH;
+        return rows.size() == BATCH; // what is to be sent again waits for its time and is not in the next batch
     }
 
     private static Integer num(Object v) {
@@ -469,7 +509,13 @@ public class SyncBranchRelay {
             if (!seen.isEmpty()) {
                 path.append("seen=").append(enc(String.join(",", seen)));
             }
-            HqResponse res = branch.get(path.toString());
+            HqResponse res;
+            try {
+                res = branch.get(path.toString());
+            } catch (HqUnreachable e) {
+                lostContact();
+                throw e;
+            }
             if (res.status() != 200) {
                 throw new IllegalStateException("HQ answered " + res.status() + " to the relay feed: "
                         + abbreviate(String.valueOf(res.body())));
@@ -479,11 +525,90 @@ public class SyncBranchRelay {
                 applyFeed(org, body);
                 return null;
             });
-            feedOk = true;
             if (!Boolean.TRUE.equals(body.get("hasMore"))) {
-                return;
+                break;
             }
         }
+        if (verifyDue || verifiedAt.plus(VERIFY_EVERY).isBefore(Instant.now())) {
+            verifyKnown(org);
+        }
+        feedOk = true;
+    }
+
+    /**
+     * ADR-S119: HQ restored from an older backup does not know the latest ops it answered. Its database has no mark of
+     * that, so the newest ones are asked for; when one is missing, all are, and the missing ones are sent again under
+     * their own ids and sequence numbers. What HQ still has is never run twice (its ledger). Then the feed is read from
+     * the start and the master data is downloaded again, because HQ went back in time there too.
+     */
+    private void verifyKnown(String org) {
+        // An op refused because its correction came too late leaves no trace at HQ; it says nothing here.
+        String answered = "\"organizationId\" = ? AND (\"relayState\" = 'hq_posted' OR \"relayState\" = 'hq_rejected' AND"
+                + " \"failureCode\" IS DISTINCT FROM 'SUPERSEDED_ALREADY_APPLIED')";
+        List<String> newest = inTx(() -> jdbc.sql("SELECT \"opId\" FROM \"SyncRelayOutbox\" WHERE " + answered
+                + " ORDER BY \"relayedAt\" DESC NULLS LAST, \"relaySeq\" DESC LIMIT 200").param(org).query(String.class)
+                .list());
+        List<String> lost = unknownAtHq(newest);
+        if (lost == null) {
+            return;
+        }
+        if (!lost.isEmpty()) {
+            List<String> all = inTx(() -> jdbc.sql("SELECT \"opId\" FROM \"SyncRelayOutbox\" WHERE " + answered
+                    + " ORDER BY \"relaySeq\"").param(org).query(String.class).list());
+            List<String> missing = new ArrayList<>();
+            for (int i = 0; i < all.size(); i += 500) {
+                List<String> part = unknownAtHq(all.subList(i, Math.min(all.size(), i + 500)));
+                if (part == null) {
+                    return;
+                }
+                missing.addAll(part);
+            }
+            String[] ids = missing.toArray(new String[0]);
+            boolean posted = inTx(() -> {
+                boolean any = jdbc.sql("SELECT EXISTS (SELECT 1 FROM \"SyncRelayOutbox\" WHERE \"organizationId\" = ? AND"
+                        + " \"opId\" = ANY (?) AND \"relayState\" = 'hq_posted')").params(org, ids).query(Boolean.class)
+                        .single();
+                jdbc.sql("UPDATE \"SyncRelayOutbox\" SET \"relayState\" = 'pending_hq', \"hqStatus\" = NULL,"
+                        + " \"hqHttpStatus\" = NULL, \"hqResult\" = NULL, \"failureCode\" = NULL, \"failureMessage\" = NULL,"
+                        + " \"hqDeadLetterStatus\" = NULL, \"nextAttemptAt\" = NULL, \"relayedAt\" = NULL WHERE"
+                        + " \"organizationId\" = ? AND \"opId\" = ANY (?) AND \"relayState\" IN ('hq_posted', 'hq_rejected')")
+                        .params(org, ids).update();
+                if (any) {
+                    jdbc.sql("UPDATE \"SyncBranchState\" SET \"feedCursor\" = NULL, \"hqCursor\" = NULL, \"lastPullAt\" ="
+                            + " NULL, \"updatedAt\" = now() WHERE \"organizationId\" = ?").param(org).update();
+                }
+                return any;
+            });
+            log.warn("Branch relay: HQ does not know {} operation(s) it had answered{}; they are sent again", ids.length,
+                    posted ? " (it was restored from a backup)" : "");
+        }
+        verifyDue = false;
+        verifiedAt = Instant.now();
+    }
+
+    /** The ids HQ does not know; null when it cannot say (an HQ of an older version). */
+    private List<String> unknownAtHq(List<String> opIds) {
+        if (opIds.isEmpty()) {
+            return List.of();
+        }
+        HqResponse res;
+        try {
+            res = branch.post("/sync/relay/known", Map.of("opIds", opIds), null);
+        } catch (HqUnreachable e) {
+            lostContact();
+            throw e;
+        }
+        if (res.status() == 404) {
+            verifyDue = false;
+            verifiedAt = Instant.now();
+            return null;
+        }
+        if (res.status() != 200 && res.status() != 201 || !(res.map().get("known") instanceof List<?> known)) {
+            throw new IllegalStateException("HQ answered " + res.status() + " to the check of relayed operations: "
+                    + abbreviate(String.valueOf(res.body())));
+        }
+        java.util.Set<Object> there = new java.util.HashSet<>(known);
+        return opIds.stream().filter(id -> !there.contains(id)).toList();
     }
 
     @SuppressWarnings("unchecked")
@@ -521,7 +646,9 @@ public class SyncBranchRelay {
                         + " = ? AND \"opId\" = ? AND \"relayState\" <> 'hq_posted'")
                         .params(num(((Map<String, Object>) r.get("result")).get("httpStatus")),
                                 EntityJson.toJson(r.get("result")), org, opId).update();
-            } else if ("dead_letter".equals(r.get("state")) && !Boolean.TRUE.equals(r.get("retryable"))) {
+            } else if ("dead_letter".equals(r.get("state")) && (!Boolean.TRUE.equals(r.get("retryable"))
+                    // a person closed it at HQ: it is not sent again, and what waits behind it goes on
+                    || List.of("resolved", "discarded").contains(String.valueOf(r.get("deadLetterStatus"))))) {
                 String status = String.valueOf(r.get("deadLetterStatus"));
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("opId", opId);
@@ -542,45 +669,164 @@ public class SyncBranchRelay {
         metaPatch.put("branchDeviceId", body.get("deviceId"));
         metaPatch.put("branchId", body.get("branchId"));
         metaPatch.put("hqServerId", body.get("serverId"));
+        metaPatch.put("deviceTokenTtlDays", body.get("deviceTokenTtlDays"));
+        Integer max = num(body.get("maxDeviceSeq"));
+        if (jdbc.sql("SELECT \"hqSeqHighWater\" FROM \"SyncBranchState\" WHERE \"organizationId\" = ?").param(org)
+                .query(Integer.class).single() > (max == null ? 0 : max)) {
+            verifyDue = true; // HQ has seen less than it had answered
+        }
         jdbc.sql("UPDATE \"SyncBranchState\" SET \"feedCursor\" = ?, \"hqSeqHighWater\" = GREATEST(\"hqSeqHighWater\", ?),"
                 + " meta = meta || ?::jsonb, \"lastFeedAt\" = now(), \"lastHqContactAt\" = now(), \"lastError\" = NULL,"
                 + " \"updatedAt\" = now() WHERE \"organizationId\" = ?")
-                .params(body.get("cursor"), num(body.get("maxDeviceSeq")) == null ? 0 : num(body.get("maxDeviceSeq")),
+                .params(body.get("cursor"), max == null ? 0 : max,
                         EntityJson.toJson(metaPatch), org).update();
     }
 
-    /** HQ's pull scopes into the mirror, with HQ's currency, offline policy and licence for the tills. */
-    public void pullMirror() {
+    /** The pulls of one round: one per group, so that no single answer has to carry everything in time. */
+    private static final List<List<String>> PULL_GROUPS = pullGroups();
+
+    private static List<List<String>> pullGroups() {
+        List<List<String>> own = List.of(List.of("paymentMethods", "ledgerAccounts", "expenseCategories", "stockLocations",
+                "uomConversions", "priceLists", "paymentTerms"), List.of("openPurchaseOrders", "transfers"),
+                List.of("customerCredit"), List.of("openSalesOrders", "openInvoices"));
+        List<String> changes = new ArrayList<>(SyncBranchMirror.mirroredScopes());
+        own.forEach(changes::removeAll);
+        List<List<String>> groups = new ArrayList<>();
+        groups.add(changes);
+        groups.addAll(own);
+        return groups;
+    }
+
+    /**
+     * HQ's pull scopes into the mirror, with HQ's currency, offline policy and licence for the tills. A scope that was
+     * never read comes page by page from a snapshot first (ADR-S119); each one is stored as soon as it is complete, so a
+     * broken connection costs at most the scope that was being read.
+     */
+    public synchronized void pullMirror() {
         String org = branch.organizationId();
-        String cursor = inTx(() -> {
+        if (!(mirrorMeta("currency") instanceof Map<?, ?>)) {
+            pullScopes(org, List.of("paymentTerms"), false); // the currency and the rules, before the first rows
+        }
+        Map<String, Object> cursor = SyncPullService.parseCursor(hqCursor(org));
+        for (String scope : SyncBranchMirror.mirroredScopes()) {
+            if (cursor.get(scope) == null) {
+                readWhole(org, scope);
+            }
+        }
+        RuntimeException failed = null;
+        for (List<String> group : PULL_GROUPS) {
+            try {
+                pullScopes(org, group, true);
+            } catch (HqUnreachable e) {
+                if (!e.slow()) {
+                    throw e;
+                }
+                failed = e;
+            } catch (IllegalStateException e) {
+                failed = e;
+            }
+        }
+        if (failed != null) {
+            throw failed; // the other groups are stored; this one is tried again with the next cycle
+        }
+        inTx(() -> jdbc.sql("UPDATE \"SyncBranchState\" SET \"lastPullAt\" = now() WHERE \"organizationId\" = ?").param(org)
+                .update());
+    }
+
+    private Object mirrorMeta(String key) {
+        return inTx(() -> mirror.meta(key));
+    }
+
+    private String hqCursor(String org) {
+        return inTx(() -> {
             ensureState();
             return jdbc.sql("SELECT \"hqCursor\" FROM \"SyncBranchState\" WHERE \"organizationId\" = ?").param(org)
                     .query(String.class).optional().orElse(null);
         });
-        String path = "/sync/pull?scopes=" + enc(String.join(",", SyncBranchMirror.mirroredScopes()))
-                + (cursor == null ? "" : "&cursor=" + enc(cursor));
-        HqResponse res = branch.get(path);
+    }
+
+    /** One pull of {@code scopes}; {@code keep}: its rows and its cursor are stored, not only what it says of the company. */
+    private void pullScopes(String org, List<String> scopes, boolean keep) {
+        String cursor = keep ? hqCursor(org) : null;
+        HqResponse res = branch.get("/sync/pull?scopes=" + enc(String.join(",", scopes))
+                + (cursor == null ? "" : "&cursor=" + enc(cursor)));
         if (res.status() != 200) {
             throw new IllegalStateException("HQ answered " + res.status() + " to the master-data pull: "
                     + abbreviate(String.valueOf(res.body())));
         }
         Map<String, Object> body = res.map();
+        Map<?, ?> cut = body.get("incomplete") instanceof Map<?, ?> m ? m : Map.of();
         inTx(() -> {
-            if (body.get("data") instanceof Map<?, ?> data) {
+            if (keep && body.get("data") instanceof Map<?, ?> data) {
                 for (Map.Entry<?, ?> e : data.entrySet()) {
-                    mirror.store(org, String.valueOf(e.getKey()), e.getValue());
+                    mirror.store(org, String.valueOf(e.getKey()), e.getValue(), cut.containsKey(e.getKey()));
                 }
+                jdbc.sql("UPDATE \"SyncBranchState\" SET \"hqCursor\" = ? WHERE \"organizationId\" = ?")
+                        .params(body.get("cursor"), org).update();
             }
             Map<String, Object> meta = new LinkedHashMap<>();
             for (String k : List.of("currency", "offlinePolicy", "license", "serverId", "protocolVersion")) {
                 meta.put(k.equals("serverId") ? "hqServerId" : k, body.get(k));
             }
             meta.put("hqServerTime", body.get("serverTime"));
-            jdbc.sql("UPDATE \"SyncBranchState\" SET \"hqCursor\" = ?, meta = meta || ?::jsonb, \"lastPullAt\" = now(),"
-                    + " \"lastHqContactAt\" = now(), \"updatedAt\" = now() WHERE \"organizationId\" = ?")
-                    .params(body.get("cursor"), EntityJson.toJson(meta), org).update();
+            jdbc.sql("UPDATE \"SyncBranchState\" SET meta = meta || ?::jsonb, \"lastHqContactAt\" = now(),"
+                    + " \"updatedAt\" = now() WHERE \"organizationId\" = ?").params(EntityJson.toJson(meta), org).update();
+            mirror.settle(org);
             return null;
         });
+        for (Object scope : cut.keySet()) {
+            // A list too long for one answer: the pull brought its first rows, a snapshot has them all.
+            Instant last = readWhole.get(String.valueOf(scope));
+            if (last == null || last.plus(WHOLE_EVERY).isBefore(Instant.now())) {
+                readWhole(org, String.valueOf(scope));
+            }
+        }
+    }
+
+    /** One scope through a snapshot: every page checked against its checksum, and stored when HQ confirmed the whole. */
+    private void readWhole(String org, String scope) {
+        Map<String, Object> opened = hq(branch.post("/sync/snapshot", Map.of("scopes", scope), null), 201, scope);
+        String path = "/sync/snapshot/" + opened.get("snapshotId");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        List<String> sums = new ArrayList<>();
+        String after = "";
+        do {
+            HqResponse res = branch.get(path + "/page?scope=" + enc(scope) + "&after=" + enc(after));
+            Map<String, Object> page = hq(res, 200, scope);
+            int from = res.text().indexOf("\"rows\":");
+            int to = res.text().lastIndexOf(",\"nextAfter\":");
+            if (from < 0 || to < from || !SyncSnapshotService.sha256(res.text().substring(from + 7, to))
+                    .equals(page.get("pageChecksum"))) {
+                throw new IllegalStateException("A page of " + scope + " arrived damaged");
+            }
+            sums.add((String) page.get("pageChecksum"));
+            for (Object row : (List<?>) page.get("rows")) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> r = (Map<String, Object>) row;
+                rows.add(r);
+            }
+            after = Boolean.TRUE.equals(page.get("hasMore")) ? (String) page.get("nextAfter") : null;
+        } while (after != null);
+        Map<String, Object> done = hq(branch.post(path + "/complete", Map.of("scopes", Map.of(scope, Map.of("rowCount",
+                rows.size(), "checksum", SyncSnapshotService.scopeChecksum(sums)))), null), 201, scope);
+        inTx(() -> {
+            mirror.storeAll(org, scope, rows);
+            Map<String, Object> cursor = SyncPullService.parseCursor(hqCursor(org));
+            cursor.putAll(SyncPullService.parseCursor((String) done.get("cursor")));
+            jdbc.sql("UPDATE \"SyncBranchState\" SET \"hqCursor\" = ?, \"lastHqContactAt\" = now(), \"updatedAt\" = now()"
+                    + " WHERE \"organizationId\" = ?").params(SyncPullService.encodeCursor(cursor), org).update();
+            mirror.settle(org);
+            return null;
+        });
+        readWhole.put(scope, Instant.now());
+    }
+
+    private static Map<String, Object> hq(HqResponse res, int expected, String scope) {
+        if (res.status() != expected) {
+            throw new IllegalStateException("HQ answered " + res.status() + " to the download of " + scope + ": "
+                    + abbreviate(String.valueOf(res.body())));
+        }
+        return res.map();
     }
 
     private static String enc(String s) {
@@ -620,6 +866,20 @@ public class SyncBranchRelay {
         return extra;
     }
 
+    /**
+     * ADR-S119: a till in use stays valid here for as long as HQ would renew it, with or without a connection to HQ. Only
+     * time is renewed: a till HQ revoked is refused as soon as its feed says so, and one that is not used runs out.
+     */
+    public void renew(String deviceId) {
+        inTx(() -> {
+            int days = mirror.meta("deviceTokenTtlDays") instanceof Number n ? n.intValue()
+                    : SyncPolicyService.DEFAULT_TOKEN_TTL_DAYS;
+            return jdbc.sql("UPDATE \"PosDevice\" SET \"tokenExpiresAt\" = now() + make_interval(days => ?) WHERE id = ?"
+                    + " AND \"revokedAt\" IS NULL AND \"tokenExpiresAt\" < now() + make_interval(days => ?) - interval"
+                    + " '1 hour'").params(days, deviceId, days).update();
+        });
+    }
+
     private long pendingCount() {
         return inTx(() -> jdbc.sql("SELECT count(*) FROM \"SyncRelayOutbox\" WHERE \"organizationId\" = ? AND"
                 + " \"relayState\" IN ('accepted_local', 'pending_hq')").param(branch.organizationId())
@@ -653,6 +913,11 @@ public class SyncBranchRelay {
             out.put("outbox", counts);
             out.put("pendingHqPosting", (Long) counts.get("accepted_local") + (Long) counts.get("pending_hq"));
             out.put("rejectedOpen", rejectedOpen);
+            // ADR-S119: the op that keeps back the later ones of its device and shift, when there is one
+            out.put("waiting", SqlRows.one(jdbc.sql("SELECT \"opId\", \"opType\", \"deviceId\", attempts, \"failureCode\","
+                    + " \"failureMessage\", " + iso("\"nextAttemptAt\"") + " AS \"nextAttemptAt\" FROM \"SyncRelayOutbox\""
+                    + " WHERE \"organizationId\" = ? AND \"relayState\" IN ('accepted_local', 'pending_hq') AND"
+                    + " \"nextAttemptAt\" IS NOT NULL ORDER BY \"relaySeq\" LIMIT 1").param(org)));
             out.putAll(st);
             return out;
         });
@@ -666,74 +931,7 @@ public class SyncBranchRelay {
      * {@code GET /sync/branch/shift-report}: a shift's cash as the branch recorded it (C3 operational report from local
      * facts), keyed by the shift's client id; labelled with how many of its ops still wait for HQ.
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> shiftReport(String cashSessionId) {
-        String org = branch.organizationId();
-        return inTx(() -> {
-            BigDecimal opening = BigDecimal.ZERO;
-            BigDecimal sales = BigDecimal.ZERO;
-            BigDecimal in = BigDecimal.ZERO;
-            BigDecimal out = BigDecimal.ZERO;
-            long pending = 0;
-            long rejected = 0;
-            int count = 0;
-            String closedCounted = null;
-            for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT \"opType\", payload::text AS payload,"
-                    + " \"relayState\" FROM \"SyncRelayOutbox\" WHERE \"organizationId\" = ? AND \"cashSessionId\" = ?"
-                    + " AND \"holdCode\" IS NULL ORDER BY \"relaySeq\"").params(org, cashSessionId))) {
-                count++;
-                String state = (String) r.get("relayState");
-                if ("hq_rejected".equals(state)) {
-                    rejected++;
-                    continue;
-                }
-                if (!"hq_posted".equals(state)) {
-                    pending++;
-                }
-                Map<String, Object> p = mirror.parse((String) r.get("payload"));
-                switch ((String) r.get("opType")) {
-                    case "cash_session.open" -> opening = dec(p.get("openingFloat"));
-                    case "sale.checkout" -> {
-                        for (Object t : com.inventoryerp.pos.application.PosSql.list(p.get("tenders"))) {
-                            if (t instanceof Map<?, ?> tm && "cash".equals(tm.get("method"))) {
-                                sales = sales.add(dec(tm.get("amount")));
-                            }
-                        }
-                    }
-                    case "cash_session.movement" -> {
-                        String type = String.valueOf(p.get("movementType"));
-                        if (type.equals("pay_in")) {
-                            in = in.add(dec(p.get("amount")));
-                        } else if (type.equals("pay_out")) {
-                            out = out.add(dec(p.get("amount")));
-                        }
-                    }
-                    case "cash_session.close" -> closedCounted = p.get("closingCounted") == null ? null
-                            : String.valueOf(p.get("closingCounted"));
-                    default -> { }
-                }
-            }
-            Map<String, Object> report = new LinkedHashMap<>();
-            report.put("cashSessionId", cashSessionId);
-            report.put("operations", count);
-            report.put("openingFloat", opening.toPlainString());
-            report.put("cashSales", sales.toPlainString());
-            report.put("payIns", in.toPlainString());
-            report.put("payOuts", out.toPlainString());
-            report.put("expectedCash", opening.add(sales).add(in).subtract(out).toPlainString());
-            report.put("closingCounted", closedCounted);
-            report.put("pendingHqPosting", pending);
-            report.put("rejected", rejected);
-            report.put("note", pending == 0 ? "All operations posted at HQ"
-                    : "Includes " + pending + " operation(s) pending HQ posting");
-            return report;
-        });
-    }
-
-    private static BigDecimal dec(Object v) {
-        if (v == null) {
-            return BigDecimal.ZERO;
-        }
-        return v instanceof BigDecimal b ? b : new BigDecimal(String.valueOf(v));
+        return inTx(() -> new SyncBranchShiftReport(jdbc, mirror, branch.organizationId()).of(cashSessionId));
     }
 }

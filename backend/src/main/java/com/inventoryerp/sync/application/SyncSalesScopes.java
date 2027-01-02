@@ -38,7 +38,10 @@ public class SyncSalesScopes {
 
     public static final List<String> SCOPES = List.of("priceLists", "paymentTerms", "customerCredit", "openSalesOrders",
             "openInvoices");
-    static final int CUSTOMER_LIMIT = 5000;
+    /** Rows of one pull answer; a snapshot has all of them ({@link SyncListLimit}). Not final: tests lower them. */
+    static volatile int customerLimit = 5000;
+    static volatile int orderLimit = 1000;
+    static volatile int invoiceLimit = 2000;
 
     private final JdbcClient jdbc;
     private final CreditService credit;
@@ -60,7 +63,7 @@ public class SyncSalesScopes {
                     + " \"discountPercent\", method::text AS method, \"updatedAt\" FROM \"PaymentTerm\" WHERE"
                     + " \"organizationId\" = ? AND \"isActive\" AND \"deletedAt\" IS NULL ORDER BY \"sortOrder\", name")
                     .param(org())).stream().map(SyncSalesScopes::numbers).toList();
-            case "customerCredit" -> customerCredit(branch);
+            case "customerCredit" -> withExposure(customers(branch), branch);
             case "openSalesOrders" -> openSalesOrders(branch);
             case "openInvoices" -> openInvoices(branch);
             default -> List.of();
@@ -113,7 +116,7 @@ public class SyncSalesScopes {
         return lists;
     }
 
-    private List<Map<String, Object>> customerCredit(String branch) {
+    List<Map<String, Object>> customers(String branch) {
         List<Object> params = new ArrayList<>(List.of(org()));
         String b = customerBranch("p", branch, params);
         List<Map<String, Object>> rows = SqlRows.list(jdbc.sql("SELECT p.id, p.\"pricelistId\", p.\"paymentTermId\","
@@ -122,8 +125,16 @@ public class SyncSalesScopes {
                 + " p.\"salespersonId\", p.\"homeBranchId\", p.\"creditLimit\", p.\"creditHold\", (p.\"creditLimit\" > 0 OR"
                 + " EXISTS (SELECT 1 FROM \"CreditLimit\" l WHERE l.\"organizationId\" = p.\"organizationId\" AND"
                 + " l.\"partnerId\" = p.id)) AS limited FROM \"Partner\" p WHERE p.\"organizationId\" = ? AND"
-                + " p.\"isCustomer\" AND p.\"deletedAt\" IS NULL" + b + " ORDER BY p.name LIMIT " + CUSTOMER_LIMIT)
-                .params(params));
+                + " p.\"isCustomer\" AND p.\"deletedAt\" IS NULL" + b + " ORDER BY p.name, p.id"
+                + SyncListLimit.sql(customerLimit)).params(params));
+        return SyncListLimit.fit("customerCredit", customerLimit, rows);
+    }
+
+    /**
+     * The customers as they are sent. What one owes is worked out for each that has a limit, so a snapshot does it for
+     * the customers of one page only.
+     */
+    List<Map<String, Object>> withExposure(List<Map<String, Object>> rows, String branch) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -163,13 +174,15 @@ public class SyncSalesScopes {
             b = " AND (o.\"branchId\" = ? OR o.\"branchId\" IS NULL)";
             params.add(branch);
         }
-        return SqlRows.list(jdbc.sql("SELECT o.id, o.number, o.status::text AS status, o.\"onHold\", o.\"holdReason\","
+        return SyncListLimit.fit("openSalesOrders", orderLimit, SqlRows.list(jdbc.sql("SELECT o.id, o.number,"
+                + " o.status::text AS status, o.\"onHold\", o.\"holdReason\","
                 + " o.\"partnerId\", p.name AS \"partnerName\", o.\"ownerId\", o.total, o.\"currencyCode\","
                 + " o.\"deliveryStatus\"::text AS \"deliveryStatus\", o.\"invoiceStatus\"::text AS \"invoiceStatus\","
                 + " o.\"requestedDate\", o.\"recordedOffline\", o.\"createdAt\", o.\"updatedAt\" FROM \"SalesOrder\" o"
                 + " LEFT JOIN \"Partner\" p ON p.id = o.\"partnerId\" WHERE o.\"organizationId\" = ? AND o.\"deletedAt\""
                 + " IS NULL AND o.status::text NOT IN ('done', 'cancelled') AND o.\"createdAt\" >= ?" + b
-                + " ORDER BY o.\"createdAt\" DESC LIMIT 1000").params(params)).stream().map(SyncSalesScopes::numbers)
+                + " ORDER BY o.\"createdAt\" DESC, o.id" + SyncListLimit.sql(orderLimit)).params(params)))
+                .stream().map(SyncSalesScopes::numbers)
                 .toList();
     }
 
@@ -181,13 +194,15 @@ public class SyncSalesScopes {
             params.add(branch);
             params.add(branch);
         }
-        return SqlRows.list(jdbc.sql("SELECT d.id, d.\"documentNumber\", d.\"documentType\"::text AS \"documentType\","
+        return SyncListLimit.fit("openInvoices", invoiceLimit, SqlRows.list(jdbc.sql("SELECT d.id,"
+                + " d.\"documentNumber\", d.\"documentType\"::text AS \"documentType\","
                 + " d.\"partnerId\", p.name AS \"partnerName\", d.\"issueDate\", d.\"dueDate\", d.\"totalAmount\","
                 + " d.\"amountResidual\", d.\"currencyId\", d.\"salespersonId\", d.\"branchId\", d.\"updatedAt\" FROM"
                 + " \"Document\" d JOIN \"Partner\" p ON p.id = d.\"partnerId\" WHERE d.\"organizationId\" = ? AND"
                 + " d.\"documentType\"::text IN ('sales_invoice', 'debit_note') AND d.status::text IN ('posted',"
                 + " 'approved', 'issued') AND d.\"amountResidual\" > 0" + b + " ORDER BY d.\"dueDate\" NULLS LAST,"
-                + " d.\"issueDate\" LIMIT 2000").params(params)).stream().map(SyncSalesScopes::numbers).toList();
+                + " d.\"issueDate\", d.id" + SyncListLimit.sql(invoiceLimit)).params(params)))
+                .stream().map(SyncSalesScopes::numbers).toList();
     }
 
     /** Decimal columns as JSON numbers. */

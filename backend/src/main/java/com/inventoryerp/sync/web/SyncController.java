@@ -79,7 +79,7 @@ public class SyncController {
                 "stock.in", "stock.out", "stock.count", "expense.create", "kitchen.void", "cash_drawer.open",
                 "sale.line_removed",
                 "transfer.dispatch", "transfer.receive", "stock.adjust", "grn.receive", "salesOrder.create",
-                "quote.create", "payment.receive", "pos.line_void"}) String type,
+                "quote.create", "payment.receive", "pos.line_void", "price.change"}) String type,
             @NotNull(message = STR) String actorUserId,
             @NotNull(message = "must be a valid ISO 8601 date string")
             @Pattern(regexp = ISO_DATE, message = "must be a valid ISO 8601 date string") String occurredAt,
@@ -111,9 +111,9 @@ public class SyncController {
             + " posTable.upsert, posTable.delete, staff.pinChange, message.send, message.markRead, stock.in, stock.out,"
             + " stock.count, expense.create, kitchen.void, cash_drawer.open, sale.line_removed, transfer.dispatch,"
             + " transfer.receive, stock.adjust, grn.receive, salesOrder.create, quote.create, payment.receive,"
-            + " pos.line_void";
+            + " pos.line_void, price.change";
     // kitchen.void: Phase I6, cash_drawer.open: LP2b, sale.line_removed: AI-0 (ADR-S102), transfer.dispatch..grn.receive:
-    // ADR-S083 O4, salesOrder.create..payment.receive: O5, pos.line_void: R-series (all additive)
+    // ADR-S083 O4, salesOrder.create..payment.receive: O5, pos.line_void: R-series, price.change: ADR-S119 (all additive)
 
     /** {@code SyncPushDto}. */
     public record SyncPushRequest(
@@ -412,6 +412,21 @@ public class SyncController {
         return relayFeed.feed(device, cursor, ids);
     }
 
+    /** ADR-S119: ids of relayed operations. */
+    public record RelayKnownRequest(List<String> opIds) {}
+
+    /** ADR-S119 (Extension, HQ): which relayed ops this server knows, so that a branch finds the ones a restore lost. */
+    @PostMapping("/relay/known")
+    @Public
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> relayKnown(HttpServletRequest request, @RequestBody RelayKnownRequest dto) {
+        Device device = requireDevice(request);
+        if (dto == null || dto.opIds() == null || dto.opIds().size() > 1000 || dto.opIds().contains(null)) {
+            throw ApiException.badRequest("opIds must be a list of at most 1000 ids");
+        }
+        return Map.of("known", relayFeed.known(device, dto.opIds()));
+    }
+
     /** ADR-S083 O7 (Extension, branch node): relay health and outbox counts, for any till of the branch. */
     @GetMapping("/branch/status")
     @Public
@@ -521,7 +536,15 @@ public class SyncController {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "This device's token expired — register the device again");
         }
         devices.touch((String) d.get("id"), version);
+        renewAtBranch(d);
         return d;
+    }
+
+    /** ADR-S119: a branch renews a till in use as HQ does, so that it goes on while HQ cannot be reached. */
+    private void renewAtBranch(Map<?, ?> d) {
+        if (branch.enabled()) {
+            relay.renew((String) d.get("id"));
+        }
     }
 
     /** Push: a lapsed device is accepted with a cut-off; its later ops are dead-lettered (ADR-S083 S2). */
@@ -540,6 +563,9 @@ public class SyncController {
         }
         String version = SyncProtocol.of(request.getHeader(SyncProtocol.HEADER));
         devices.touch((String) d.get("id"), version);
+        if (code == null) {
+            renewAtBranch(d);
+        }
         // ADR-S083 O7: at HQ, a branch node pushes its tills' ops (relay); a branch node itself has no relays below it.
         boolean relaying = !branch.enabled() && relayFeed.isBranch((String) d.get("id"));
         return new Device((String) d.get("id"), (String) d.get("organizationId"), (String) d.get("branchId"), cutoff,

@@ -33,7 +33,7 @@ class SyncOpCatalogTest {
     }
 
     @Test
-    @DisplayName("the catalog classifies exactly the 50 dispatched op types")
+    @DisplayName("the catalog classifies exactly the 51 dispatched op types")
     void catalogMatchesDispatch() throws IOException {
         String push = Files.readString(SRC.resolve("application/SyncPushService.java"));
         String body = push.substring(push.indexOf("private Map<String, Object> runOp("),
@@ -44,7 +44,7 @@ class SyncOpCatalogTest {
             dispatched.addAll(quoted(m.group(1)));
         }
         assertThat(dispatched).containsExactlyInAnyOrderElementsOf(SyncOpCatalog.types());
-        assertThat(SyncOpCatalog.types()).hasSize(50);
+        assertThat(SyncOpCatalog.types()).hasSize(51);
     }
 
     @Test

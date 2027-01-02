@@ -179,6 +179,23 @@ public class SalesProductPricesService implements ProductListPrices {
 
     // ------------------------------------------------------------------ writing
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal own(String productId, String pricelistId, String variantId, String uomId) {
+        String stockUom = str(product(productId).get("uomId"));
+        Map<String, Object> own = lockOwn(productId, pricelistId, blank(variantId) ? null : variantId,
+                blank(uomId) ? stockUom : uomId, stockUom);
+        return own == null ? null : dec(own.get("value"));
+    }
+
+    private Map<String, Object> lockOwn(String productId, String pricelistId, String variant, String uomId,
+            String stockUom) {
+        return ownOf(db.rows("SELECT i.id, i.\"uomId\", i.value FROM \"PricelistItem\" i WHERE"
+                + " i.\"organizationId\" = ? AND i.\"pricelistId\" = ? AND i.\"productId\" = ? AND i.\"variantId\" IS NOT"
+                + " DISTINCT FROM ? AND " + PLAIN + " ORDER BY i.priority DESC, i.\"createdAt\", i.id FOR UPDATE", org(),
+                pricelistId, productId, variant), uomId, stockUom);
+    }
+
     /** {@inheritDoc} Every price goes through {@link SalesPricelistService}, whose checks and audit hold here too. */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
@@ -202,10 +219,8 @@ public class SalesProductPricesService implements ProductListPrices {
             if (p.price() != null && p.price().signum() < 0) {
                 throw ApiException.badRequest("The price on " + list.get("name") + " must not be less than 0");
             }
-            Map<String, Object> own = ownOf(db.rows("SELECT i.id, i.\"uomId\", i.value FROM \"PricelistItem\" i WHERE"
-                    + " i.\"organizationId\" = ? AND i.\"pricelistId\" = ? AND i.\"productId\" = ? AND i.\"variantId\" IS NOT"
-                    + " DISTINCT FROM ? AND " + PLAIN + " ORDER BY i.priority DESC, i.\"createdAt\", i.id FOR UPDATE", org(),
-                    p.pricelistId(), productId, variant), uomId == null ? stockUom : uomId, stockUom);
+            Map<String, Object> own = lockOwn(productId, p.pricelistId(), variant, uomId == null ? stockUom : uomId,
+                    stockUom);
             BigDecimal stored = own == null ? null : dec(own.get("value"));
             if (!ProductVariantService.samePrice(stored, p.was())) {
                 throw ApiException.conflict("The price on " + list.get("name")

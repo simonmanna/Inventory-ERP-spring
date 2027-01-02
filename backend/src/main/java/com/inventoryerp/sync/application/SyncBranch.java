@@ -21,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class SyncBranch {
 
     /** One HQ answer: the HTTP status and the parsed JSON body (empty when there was none). */
-    public record HqResponse(int status, Object body) {
+    public record HqResponse(int status, Object body, String text) {
         @SuppressWarnings("unchecked")
         public Map<String, Object> map() {
             return body instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
@@ -32,6 +32,12 @@ public class SyncBranch {
     public static class HqUnreachable extends RuntimeException {
         HqUnreachable(String message, Throwable cause) {
             super(message, cause);
+        }
+
+        /** HQ was reached but did not answer in time: another, smaller request may well succeed. */
+        boolean slow() {
+            return getCause() instanceof java.net.http.HttpTimeoutException
+                    && !(getCause() instanceof java.net.http.HttpConnectTimeoutException);
         }
     }
 
@@ -139,6 +145,6 @@ public class SyncBranch {
                 parsed = text;
             }
         }
-        return new HqResponse(res.statusCode(), parsed);
+        return new HqResponse(res.statusCode(), parsed, text);
     }
 }

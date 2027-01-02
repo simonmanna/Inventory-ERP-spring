@@ -132,12 +132,28 @@ public class SyncRelayFeedService {
         out.put("branchId", device.branchId());
         out.put("serverId", ledger.serverId());
         out.put("devices", devices);
+        out.put("deviceTokenTtlDays", policy.tokenTtlDays(org)); // ADR-S119: the branch renews its tills by the same rule
         out.put("ops", ops);
         out.put("maxDeviceSeq", maxSeq == null ? 0 : maxSeq);
         out.put("cursor", next);
         out.put("hasMore", more);
         out.put("serverTime", JsonConfig.toJsIso(serverTime));
         return out;
+    }
+
+    /**
+     * ADR-S119: which of {@code opIds} this server knows, applied or refused. A branch whose ops it does not know any more
+     * (this database was restored from an older backup) sends them again.
+     */
+    @Transactional(readOnly = true)
+    public List<String> known(Device device, List<String> opIds) {
+        if (!isBranch(device.id())) {
+            throw ApiException.forbidden("Only a branch server may read the relay feed");
+        }
+        String[] ids = opIds.toArray(new String[0]);
+        return jdbc.sql("SELECT \"opId\" FROM \"SyncAppliedOp\" WHERE \"organizationId\" = ? AND \"opId\" = ANY (?)"
+                + " UNION SELECT \"opId\" FROM \"SyncOpDeadLetter\" WHERE \"organizationId\" = ? AND \"opId\" = ANY (?)")
+                .params(device.organizationId(), ids, device.organizationId(), ids).query(String.class).list();
     }
 
     /** A ledger result in the shape {@code /sync/push} returned it (mapping, final numbers, outcome). */
@@ -151,7 +167,7 @@ public class SyncRelayFeedService {
             Object body = mapper.readerFor(Object.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                     .readValue(resultJson);
             if (body instanceof Map<?, ?> m) {
-                for (String k : List.of("mapping", "finalNumbers", "outcome")) {
+                for (String k : List.of("mapping", "finalNumbers", "outcome", "cashRefund")) {
                     if (m.get(k) != null) {
                         r.put(k, m.get(k));
                     }

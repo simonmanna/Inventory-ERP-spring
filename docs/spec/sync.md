@@ -302,7 +302,114 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
 - **Sync status (S9):** `GET /sync/status`; web Settings → Sync Status. See ADR-S083 "S9 as built".
 - Tests: `SyncLedgerIT`, `SyncO0IT`, `SyncLedgerCoverageIT`, `SyncRevocationIT`, `SyncCashCloseIT`,
   `SyncProtocolContractIT`, `SyncOpCatalogTest`, `SyncInventoryIT`, `SyncSalesIT`, `SyncSeqReuseIT`,
-  `SyncClientParityIT`, `SyncBranchRelayIT`, `SyncReconciliationIT`, `SyncStatusIT`; the `SyncIT` authorization matrix now covers 26 routes.
+  `SyncClientParityIT`, `SyncBranchRelayIT`, `SyncPhoneInboxIT`, `SyncPriceChangeIT`, `SyncReconciliationIT`, `SyncStatusIT`; the `SyncIT` authorization matrix now covers 28 routes.
+
+## The inbox (ADR-S119)
+
+A branch node (`erp.sync.mode=branch`) as the online inbox of a main server that stands in the shop. Additions to O7:
+
+- **Pull answers that are not whole.** `GET /sync/pull` carries at most 500 `openPurchaseOrders`, 500 `transfers`, 5,000 `customerCredit`, 1,000 `openSalesOrders` and
+  2,000 `openInvoices`. When there are more, the answer has the member `incomplete`, e.g. `{"openInvoices": {"sent": 2000}}`; without the member
+  every list is whole. A snapshot (`POST /sync/snapshot`) has all rows of these lists, in pages. A client that is told a list is incomplete must not treat missing rows as
+  closed or deleted. Messages page as before (`messagesHasMore` in the cursor). `openSalesOrders` is by definition the last 90 days.
+- **Order.** A relayed operation does not overtake one that waits for a retry and is of the same device, the same shift, or is named by it. Within one relay push the main server answers
+  such a one with 409 `EARLIER_OPERATION_WAITING`, `retryable: true`.
+- **`POST /sync/relay/known`** (main server, branch devices only): `{"opIds": [...]}`, at most 1,000 → 201 `{"known": [...]}`. The inbox uses it to find what a
+  restore of the main server lost, and sends that again.
+- **`GET /sync/relay/feed`** gains `deviceTokenTtlDays`. A branch server's own token has no end date (`tokenExpiresAt` is null).
+- **`GET /sync/branch/status`** gains `waiting`: the operation that keeps others back (`opId`, `opType`, `deviceId`, `attempts`, `failureCode`, `failureMessage`, `nextAttemptAt`), or null.
+- **`GET /sync/branch/shift-report`**: `cashTabs`, `cashRefunds`, `drawerExpenses` (part of `payOuts`), `otherCashExpenses` (paid in cash from another account, not in `expectedCash`), `otherCurrencies`
+  (`[{currency, expectedCash}]`), `refundsEstimated`, `refundsWithoutAmount`. `expectedCash` is the drawer in the company's currency. A refund is estimated from the bill until the main server has
+  posted it. Tips are not in the report.
+- Push results of `sale.refund` and `sale.void` gain `cashRefund`: what left the drawer, in the company's currency.
+
+## Changing a price from a phone: `price.change` (ADR-S119)
+
+One operation changes one selling price. It is an ordinary operation of `POST /sync/push`, sent to the main server or to
+the online inbox in the same way.
+
+```json
+{
+  "opId": "6a0c…", "deviceSeq": 41, "type": "price.change",
+  "actorUserId": "<user>", "occurredAt": "2027-01-02T09:15:00.000Z",
+  "payload": {
+    "productId": "<product>",
+    "pricelistId": null,
+    "variantId": null,
+    "uomId": null,
+    "price": "8.40",
+    "was": "8.10"
+  }
+}
+```
+
+| Member | Needed | Meaning |
+|---|---|---|
+| `productId` | yes | |
+| `price` | yes, may be `null` | The new price: a decimal as a string (preferred) or a number, 0 or more, at most 12 digits before and 6 after the point. `null` takes the price away (see the table below) |
+| `was` | yes, may be `null` | The price the person saw when they typed the new one: same format, `null` when there was none. This is the version check. A payload without the member is refused |
+| `pricelistId` | no | The pricelist. Absent or `null`: the normal price (Retail) |
+| `variantId` | no | One variant. Absent or `null`: the product |
+| `uomId` | no | The unit the price is for: a pack of the product. Absent, `null` or the stock unit: one stock unit |
+
+No other member is accepted. Prices are in the company's currency, or in the one of the pricelist. A till price list with another
+currency is not sent to a device, so it cannot be changed from there.
+
+**Which price, and what to send as `was`.** Take the value as it was pulled, never a calculated one:
+
+| `pricelistId` | `variantId` | `uomId` | Price | `was` from the pull | `price: null` means |
+|---|---|---|---|---|---|
+| – | – | – | Sales price of the product | `products[].salesPrice` | no price |
+| – | – | pack | Price of the pack | `uomConversions[].storedSalePrice` (row of product and unit) | worked out from the single price |
+| – | set | – | The variant's own price | `productVariants[].ownPrice` (not `price`, which is what it costs in the end) | product price plus the variant's extra |
+| – | set | pack | The variant's pack price | `uomConversions[].storedVariantPrices[variantId]`, missing = `null` | none |
+| set | – or set | – or pack | The product's own price on that list | `value` of the plain rule, none = `null` | what else the list says holds |
+
+`storedSalePrice`, `storedVariantPrices` and `ownPrice` are new members. `salePrice` and `variantPrices` keep their meaning: what a
+till prices with, empty while full packs have no price of their own.
+
+A **plain rule** is the row in `priceLists[].items[]` with `scope: "product"`, `compute: "fixed"`, `minQuantity` 0, this `productId`, the same
+`variantId` and `uomId` (the stock unit may also stand as `null`), and without `partnerId`, `partnerCategoryId`, `branchId`, `validFrom` and
+`validTo`. Any other rule is a special one; `price.change` does not touch it.
+
+**What the main server does.** In one transaction, with the rights the person has at that moment:
+
+1. Rights: `product:update` for a normal price, `sales:pricing:manage` for a price on a list. Without: `403 PERMISSION_DENIED`.
+2. It locks the row and compares the stored price with `was` (8.1 and 8.10 are the same).
+3. Equal: the price is changed through the services the product page uses, so audit and price history are the same. It counts **from the
+   moment it arrives**, not from `occurredAt`; sales already made keep their price.
+4. Different: `409 PRICE_CONFLICT`, nothing is changed. Exception: when the stored price already is the wanted one, there is nothing to decide, and the
+   result is `unchanged`.
+
+**Results** (as for every operation; `hq_…` only through the inbox):
+
+```json
+{ "opId": "6a0c…", "status": "applied", "httpStatus": 201, "error": null, "outcome": { "state": "changed" } }
+{ "opId": "6a0c…", "status": "applied", "httpStatus": 201, "error": null, "outcome": { "state": "unchanged" } }
+{ "opId": "6a0c…", "status": "applied", "httpStatus": 202, "error": null, "relayState": "accepted_local" }
+{ "opId": "6a0c…", "status": "failed", "httpStatus": 409, "code": "PRICE_CONFLICT", "retryable": false,
+  "error": "The price of Tea was changed to 8.25 meanwhile (8.10 was expected, 8.40 was asked for). Nothing was changed." }
+```
+
+- `relayState` `accepted_local` or `pending_hq` means: kept by the inbox, **not yet in force**. Show it as waiting. Send the same operation (same `opId`,
+  same payload) again to ask for the final result; that never runs it twice.
+- A refused change waits under Sync dead letters for a person, who closes it with a note. Whoever still wants the new price sends a **new**
+  operation with the present price as `was` and the refused `opId` as `supersedesOpId`; that closes the old one.
+- Two changes of the same price one after the other: the second has the first one's `price` as `was`. They are applied in this order, also through the inbox.
+- Other refusals: `400` (`BUSINESS_RULE`) for a payload that is not as above or a unit that is no pack of the product, `404` (`BUSINESS_RULE`) for an
+  unknown product, variant or list. None is retryable.
+
+### The price in `product.upsert`
+
+`product.upsert` carries every field of a product, the price too. For a **new** product the price is taken. For one that **exists** it is written only when the phone is
+known to have had the present price; otherwise the server's price stays, all other fields are applied, and the result says `"outcome": {"salesPrice": "kept"}`. It is known when one of these holds:
+
+1. The payload has `salesPriceWas` (optional: decimal, or null for no price), the price the phone had before the edit, and it is the present one. When the member is there, nothing else is looked at.
+2. Without it (phones in use before this rule): the present price was never changed since the history of prices began, or this phone set it, or the phone has read from the server after the last change and
+   before the edit (`occurredAt`), or the last change is longer ago than a device may be without the server (`offlineWindowHours`). For an operation that came through an inbox only the first two count.
+
+A missing `salesPrice` leaves the price of an existing product as it is (it meant "no price" before); null still means no price and is checked the same way. New clients send `salesPriceWas` and change prices
+with `price.change`, which goes to a person when the prices do not match.
 
 ## Notes
 

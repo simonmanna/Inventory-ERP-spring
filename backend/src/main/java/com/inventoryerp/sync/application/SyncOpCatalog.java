@@ -90,6 +90,7 @@ public final class SyncOpCatalog {
         op(m, "staff.pinChange", false);
         op(m, "message.send", false);
         op(m, "message.markRead", false);
+        op(m, "price.change", false); // ADR-S119: one selling price, checked against the price the person saw
         ENTRIES = Collections.unmodifiableMap(m);
     }
 

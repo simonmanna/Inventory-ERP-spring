@@ -82,6 +82,8 @@ public class SyncPullService {
 
     static final long OVERLAP_MS = 5_000;
     static final int MESSAGE_PAGE = 200;
+    /** Purchase orders, and transfers, of one pull answer ({@link SyncListLimit}). Not final: tests lower it. */
+    static volatile int warehouseLimit = 500;
     static final long SEQ_COMMIT_LAG_MS = 2_000;
 
     private final PosDb db;
@@ -190,7 +192,12 @@ public class SyncPullService {
         TOMBSTONES.set(tombstones);
         BRANCH.set(branchId);
         try {
-            return pullInner(cursorRaw, scopesRaw);
+            Map<String, Object> cut = new LinkedHashMap<>();
+            Map<String, Object> body = SyncListLimit.pulling(cut, () -> pullInner(cursorRaw, scopesRaw));
+            if (!cut.isEmpty()) {
+                body.put("incomplete", cut); // ADR-S119: these lists have more rows; a snapshot has all of them
+            }
+            return body;
         } finally {
             TOMBSTONES.remove();
             BRANCH.remove();
@@ -213,7 +220,8 @@ public class SyncPullService {
         BRANCH.set(branchId);
         Object rows;
         try {
-            rows = readScope(scope, null);
+            rows = "customerCredit".equals(scope) && !branchNode() ? salesScopes.customers(branchId)
+                    : readScope(scope, null);
         } finally {
             BRANCH.remove();
         }
@@ -227,6 +235,11 @@ public class SyncPullService {
         return out;
     }
 
+    /** The rows of one snapshot page as they are sent: what is costly to work out is done for these only. */
+    List<Map<String, Object>> finishPage(String scope, List<Map<String, Object>> rows, String branchId) {
+        return "customerCredit".equals(scope) && !branchNode() ? salesScopes.withExposure(rows, branchId) : rows;
+    }
+
     /** A cursor whose watermarks are all {@code at}: deltas after a completed snapshot start there. */
     public static String cursorAt(List<String> scopes, Instant at) {
         Map<String, Object> c = new LinkedHashMap<>();
@@ -235,7 +248,11 @@ public class SyncPullService {
                 c.put(s, JsonConfig.toJsIso(at));
             }
         }
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(EntityJson.toJson(c)
+        return encodeCursor(c);
+    }
+
+    static String encodeCursor(Map<String, Object> cursor) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(EntityJson.toJson(cursor)
                 .getBytes(StandardCharsets.UTF_8));
     }
 
@@ -271,9 +288,8 @@ public class SyncPullService {
             data.put(scope, readScope(scope, since));
             nextCursor.put(scope, JsonConfig.toJsIso(serverTime));
         }
-        String json = EntityJson.toJson(nextCursor);
         return Obj.of("data", data,
-                "cursor", Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8)),
+                "cursor", encodeCursor(nextCursor),
                 "serverTime", JsonConfig.toJsIso(serverTime), "currency", currency());
     }
 
@@ -419,11 +435,18 @@ public class SyncPullService {
             case "staff" -> staff(since);
             case "products" -> {
                 List<Map<String, Object>> rows = changed(Product.class, since, null);
+                // Each category, unit and tax is read once, not once per product.
+                Map<Object, Map<String, Object>> categories = new HashMap<>();
+                Map<Object, Map<String, Object>> units = new HashMap<>();
+                Map<Object, Map<String, Object>> taxes = new HashMap<>();
                 for (Map<String, Object> p : rows) {
-                    p.put("category", pick(db.first(ProductCategory.class, "id = ?", p.get("categoryId")), "id", "name"));
-                    p.put("uom", pick(db.first(UnitOfMeasure.class, "id = ?", p.get("uomId")), "id", "name", "code"));
+                    p.put("category", once(categories, p.get("categoryId"), id -> pick(db.first(ProductCategory.class,
+                            "id = ?", id), "id", "name")));
+                    p.put("uom", once(units, p.get("uomId"), id -> pick(db.first(UnitOfMeasure.class, "id = ?", id), "id",
+                            "name", "code")));
                     // Phase I6: isInclusive lets the device compute the tax the way the server does (additive).
-                    p.put("tax", pick(db.first(Tax.class, "id = ?", p.get("taxId")), "id", "rate", "isInclusive"));
+                    p.put("tax", once(taxes, p.get("taxId"), id -> pick(db.first(Tax.class, "id = ?", id), "id", "rate",
+                            "isInclusive")));
                 }
                 yield rows;
             }
@@ -463,6 +486,17 @@ public class SyncPullService {
                             "notes", "seatedOrderId", "updatedAt")).toList();
             default -> List.of();
         };
+    }
+
+    private static Map<String, Object> once(Map<Object, Map<String, Object>> read, Object id,
+            java.util.function.Function<Object, Map<String, Object>> find) {
+        if (id == null) {
+            return null;
+        }
+        if (!read.containsKey(id)) {
+            read.put(id, find.apply(id));
+        }
+        return read.get(id);
     }
 
     private static Map<String, Object> pick(Map<String, Object> row, String... cols) {
@@ -565,11 +599,13 @@ public class SyncPullService {
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : SqlRows.list(jdbc.sql("SELECT v.id, v.\"productId\", v.sku, v.barcode, v.name,"
-                + " " + ProductVariantService.PRICE_SQL + " AS price, v.\"isActive\", COALESCE(v.\"deletedAt\","
+                + " " + ProductVariantService.PRICE_SQL + " AS price, v.\"salesPrice\" AS \"ownPrice\","
+                + " v.\"isActive\", COALESCE(v.\"deletedAt\","
                 + " p.\"deletedAt\") AS \"deletedAt\", v.\"updatedAt\" FROM \"ProductVariant\" v JOIN \"Product\" p"
                 + " ON p.id = v.\"productId\" AND p.\"organizationId\" = v.\"organizationId\" WHERE " + where
                 + " ORDER BY v.\"updatedAt\" ASC, v.id ASC").params(params))) {
             r.put("price", PosSql.js(r.get("price")));
+            r.put("ownPrice", jsNum(r.get("ownPrice"))); // ADR-S119: what price.change compares with
             out.add(r);
         }
         return out;
@@ -600,12 +636,13 @@ public class SyncPullService {
             branchSql = " AND (po.\"branchId\" = ? OR po.\"branchId\" IS NULL)";
             params.add(branch);
         }
-        List<Map<String, Object>> orders = SqlRows.list(jdbc.sql("SELECT po.id, po.\"orderNumber\", po.\"partnerId\","
+        List<Map<String, Object>> orders = SyncListLimit.fit("openPurchaseOrders", warehouseLimit,
+                SqlRows.list(jdbc.sql("SELECT po.id, po.\"orderNumber\", po.\"partnerId\","
                 + " p.name AS \"partnerName\", po.\"branchId\", po.status::text AS status, po.\"expectedDeliveryDate\","
                 + " po.\"updatedAt\" FROM \"PurchaseOrder\" po LEFT JOIN \"Partner\" p ON p.id = po.\"partnerId\""
                 + " WHERE po.\"organizationId\" = ? AND po.\"deletedAt\" IS NULL AND po.status::text IN ('approved', 'sent',"
-                + " 'acknowledged', 'partially_received')" + branchSql + " ORDER BY po.\"orderDate\" DESC LIMIT 500")
-                .params(params));
+                + " 'acknowledged', 'partially_received')" + branchSql + " ORDER BY po.\"orderDate\" DESC, po.id"
+                + SyncListLimit.sql(warehouseLimit)).params(params)));
         if (orders.isEmpty()) {
             return orders;
         }
@@ -629,11 +666,12 @@ public class SyncPullService {
         List<Object> params = new ArrayList<>(List.of(org()));
         String from = inBranch("t.\"fromLocId\"", params);
         String to = inBranch("t.\"toLocId\"", params);
-        List<Map<String, Object>> transfers = SqlRows.list(jdbc.sql("SELECT t.id, t.\"transferCode\", t.status::text AS"
+        List<Map<String, Object>> transfers = SyncListLimit.fit("transfers", warehouseLimit,
+                SqlRows.list(jdbc.sql("SELECT t.id, t.\"transferCode\", t.status::text AS"
                 + " status, t.\"fromLocId\", t.\"toLocId\", t.\"dispatchedAt\", t.notes, t.\"updatedAt\" FROM"
                 + " \"StockTransfer\" t WHERE t.\"organizationId\" = ? AND t.mode = 'transit' AND t.status::text IN"
                 + " ('approved', 'in_transit', 'partially_received') AND (" + from + " OR " + to + ")"
-                + " ORDER BY t.\"createdAt\" DESC LIMIT 500").params(params));
+                + " ORDER BY t.\"createdAt\" DESC, t.id" + SyncListLimit.sql(warehouseLimit)).params(params)));
         if (transfers.isEmpty()) {
             return transfers;
         }
@@ -704,6 +742,9 @@ public class SyncPullService {
         for (Map<String, Object> r : out) {
             boolean pack = Boolean.TRUE.equals(r.get("pack"));
             r.put("factor", jsNum(r.get("factor")));
+            // ADR-S119: the prices as they are stored, with the pack rule on or off; price.change compares with them
+            r.put("storedSalePrice", jsNum(r.get("salePrice")));
+            r.put("storedVariantPrices", variants.getOrDefault(r.get("productId") + ":" + r.get("uomId"), Map.of()));
             r.put("salePrice", pack && r.get("salePrice") != null ? jsNum(r.get("salePrice")) : null);
             r.put("variantPrices", pack ? variants.getOrDefault(r.get("productId") + ":" + r.get("uomId"), Map.of())
                     : Map.of());
