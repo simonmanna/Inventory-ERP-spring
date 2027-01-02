@@ -59,7 +59,13 @@ data class PullResponse(
     val offlinePolicy: OfflinePolicyView? = null,
     /** POS remediation W5: the server-issued receipt prefix (unique per organisation). Older servers omit it. */
     val devicePrefix: String? = null,
+    /** A shop server or inbox that passes operations on (ADR-S083 O7); the main server sends none. */
+    val relay: RelayView? = null,
 )
+
+/** [pendingHqPosting]: operations it took, from all devices, and has not delivered to the main server yet. */
+@Serializable
+data class RelayView(val mode: String? = null, val pendingHqPosting: Long? = null)
 
 /** ADR-S083 C4: the user offline-session rules the device enforces (org setting, a device policy may only lower it). */
 @Serializable
@@ -123,6 +129,8 @@ data class PushOpResult(
     /** ADR-S083 S1 failure code (BUSINESS_RULE, SERVER_ERROR, DEVICE_REVOKED, …) and whether the same opId may retry. */
     val code: String? = null,
     val retryable: Boolean? = null,
+    /** ADR-S083 O7: `accepted_local` or `pending_hq` (held on the way), `hq_posted` or `hq_rejected` (the main server's answer). */
+    val relayState: String? = null,
 )
 
 @Serializable

@@ -27,6 +27,8 @@ data class SyncSnapshot(
     val lastSyncAt: Long? = null,
     /** Why the last run failed (network/server), cleared on success. In-memory only. */
     val lastError: String? = null,
+    /** When the oldest of the [queued] operations was made; null when none waits. */
+    val waitingSince: Long? = null,
 )
 
 /**
@@ -58,12 +60,12 @@ class SyncStatus @Inject constructor(
         } else {
             combine(
                 combine(connectivity.online, running, ::Pair),
-                opQueue.queuedCount(),
+                combine(opQueue.queuedCount(), opQueue.waitingSince(), ::Pair),
                 opQueue.failedCount(),
                 syncState.observe().map { s -> listOfNotNull(s?.lastPullAt, s?.lastPushAt).maxOrNull() },
                 lastError,
-            ) { (online, run), queued, failed, last, err ->
-                SyncSnapshot(false, online, run, queued, failed, last, err)
+            ) { (online, run), (queued, since), failed, last, err ->
+                SyncSnapshot(false, online, run, queued, failed, last, err, since)
             }.distinctUntilChanged()
         }
 }

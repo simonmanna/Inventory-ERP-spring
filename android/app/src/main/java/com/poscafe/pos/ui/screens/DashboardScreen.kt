@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,6 +100,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.LocalDate
@@ -195,7 +197,22 @@ class DashboardViewModel @Inject constructor(
     opQueue: OpQueueDao,
     settingsDao: SettingsDao,
     blindClose: com.poscafe.pos.data.repo.BlindClose,
+    status: com.poscafe.pos.sync.SyncStatus,
+    private val wholeShop: com.poscafe.pos.data.repo.WholeShop,
 ) : ViewModel() {
+    val sync = status.snapshot.stateIn(viewModelScope, SharingStarted.Eagerly, com.poscafe.pos.sync.SyncSnapshot())
+
+    /** Today in the whole shop, from the server; null while it is not known (no connection, no right). */
+    var shop by mutableStateOf<com.poscafe.pos.data.repo.WholeShop.Figures?>(null); private set
+
+    fun refreshShop() {
+        if (!wholeShop.offered) { shop = null; return }
+        viewModelScope.launch {
+            val today = LocalDate.now()
+            shop = wholeShop.figures(today, today, withProfit = false).getOrNull()
+        }
+    }
+
     /** Blind closing: the day's sales are not shown to a cashier while the shift is open. */
     val hidden = blindClose.hidden
         .stateIn(viewModelScope, SharingStarted.Eagerly, com.poscafe.pos.data.repo.BlindClose.Hidden(cash = true, sales = true))
@@ -243,6 +260,8 @@ fun DashboardScreen(
     val count by vm.todayCount.collectAsStateWithLifecycle()
     val shiftOpen by vm.shiftOpen.collectAsStateWithLifecycle()
     val toSync by vm.toSync.collectAsStateWithLifecycle()
+    val sync by vm.sync.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshShop() }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
     val apps = remember(isRetail, vm.user) { vm.apps(isRetail) }
@@ -279,11 +298,20 @@ fun DashboardScreen(
                         if (shiftOpen == true) "Till is taking money" else "Open one in Point of Sale",
                         if (shiftOpen == true) com.poscafe.pos.ui.theme.PosColors.Green else com.poscafe.pos.ui.theme.PosColors.Warning,
                     )
+                    vm.shop?.takeIf { !hidden.sales }?.let { f ->
+                        KpiCard(
+                            "Whole shop today",
+                            Money.format(f.net),
+                            f.asOf?.let { com.poscafe.pos.ui.screens.report.dataAsOf(it, ZoneId.systemDefault()) }
+                                ?: "${f.receipts} sale${if (f.receipts == 1) "" else "s"} on all tills",
+                            MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     if (!vm.config.standalone) {
                         KpiCard(
                             "To sync",
                             toSync.toString(),
-                            if (toSync == 0) "Everything is uploaded" else "Uploads when online",
+                            com.poscafe.pos.ui.components.waitingLine(sync) ?: "Everything is uploaded",
                             if (toSync == 0) MaterialTheme.colorScheme.primary else com.poscafe.pos.ui.theme.PosColors.Warning,
                             onClick = onOpenSync,
                         )

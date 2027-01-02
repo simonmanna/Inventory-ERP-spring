@@ -102,11 +102,7 @@ fun SyncBanner(onOpenSync: () -> Unit, vm: SyncBannerViewModel = hiltViewModel()
                     fg = accents.onWarningContainer,
                     bg = accents.warningContainer,
                     title = "Offline — keep selling",
-                    subtitle = if (s.queued > 0) {
-                        "${s.queued} waiting · uploads automatically when back online"
-                    } else {
-                        "Everything is saved on this device"
-                    },
+                    subtitle = waitingLine(s) ?: "Everything is saved on this device",
                     action = null,
                     onClick = onOpenSync,
                 )
@@ -115,7 +111,7 @@ fun SyncBanner(onOpenSync: () -> Unit, vm: SyncBannerViewModel = hiltViewModel()
                     fg = accents.onWarningContainer,
                     bg = accents.warningContainer,
                     title = "Can't reach the server — keep selling",
-                    subtitle = "${s.queued} waiting · retrying automatically",
+                    subtitle = waitingLine(s),
                     action = "Details",
                     onClick = onOpenSync,
                 )
@@ -168,6 +164,17 @@ private fun BannerRow(
             action?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = fg, fontWeight = FontWeight.SemiBold) }
         }
     }
+}
+
+/** "3 changes waiting since 14:05 · last contact 5 min ago"; null when nothing waits. */
+fun waitingLine(s: SyncSnapshot, now: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? {
+    if (s.queued == 0) return null
+    val since = s.waitingSince?.let {
+        val at = java.time.Instant.ofEpochMilli(it).atZone(zone)
+        val today = at.toLocalDate() == java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        " since " + at.format(java.time.format.DateTimeFormatter.ofPattern(if (today) "HH:mm" else "d MMM, HH:mm", java.util.Locale.ENGLISH))
+    } ?: ""
+    return "${s.queued} change${if (s.queued == 1) "" else "s"} waiting$since · last contact ${relativeTime(s.lastSyncAt, now)}"
 }
 
 /** "just now" / "5 min ago" / "3 h ago" / "2 d ago" — for last-sync labels. */

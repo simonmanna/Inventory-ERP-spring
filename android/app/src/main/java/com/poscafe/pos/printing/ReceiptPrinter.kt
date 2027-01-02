@@ -71,7 +71,7 @@ class ReceiptPrinter @Inject constructor(private val transport: PrinterTransport
         tenders.forEach { p ->
             // Money in another currency as on the server's receipt: what was handed over, the rate, what it counted for.
             if (p.currency != null && p.tenderAmount != null) t.pair("  ${inCurrency(p.tenderAmount, p.currency, p.rate)}", fmt(p.amount))
-            else t.pair("  ${p.method}", fmt(p.amount))
+            else t.pair("  ${if (p.method == SaleRepository.ON_ACCOUNT) "on account, due later" else p.method}", fmt(p.amount))
         }
         // Review M2: the tip is not part of the bill; it is printed under the payments that carried it.
         sale.tip?.let { t.pair("  tip (${it.method})", fmt(it.amount)) }

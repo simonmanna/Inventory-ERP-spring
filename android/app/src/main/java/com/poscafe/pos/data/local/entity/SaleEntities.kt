@@ -108,6 +108,8 @@ data class LocalHoldEntity(
     val actorUserId: String?,
     val createdAt: Long,
     val syncStatus: String, // local | queued | pushed | deleted
+    /** The price list the cashier chose for it (ADR-S113, v19); null: the customer's usual prices. */
+    val pricelistId: String? = null,
 )
 
 /**
@@ -224,4 +226,9 @@ data class OpQueueEntity(
     val retryable: Boolean = false,
     /** Epoch ms before which a retryable op is not re-sent (backoff); 0 = now. */
     val nextAttemptAt: Long = 0,
+    /**
+     * v19: a shop server or inbox took the op (`accepted_local`, `pending_hq`) and has not delivered it to the main server
+     * yet. Null: the main server has answered, or the op has not been sent.
+     */
+    val relayState: String? = null,
 )

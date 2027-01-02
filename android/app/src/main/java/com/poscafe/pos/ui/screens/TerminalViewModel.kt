@@ -118,6 +118,7 @@ class TerminalViewModel @Inject constructor(
     val config: DeviceConfig,
     cashRefs: com.poscafe.pos.data.local.dao.CashInventoryDao,
     blindClose: BlindClose,
+    private val pricing: TillPricing,
 ) : ViewModel() {
 
     /** ADR-S083 C4: why new sales are refused right now (offline window lapsed, clock wound back), else null. */
@@ -234,6 +235,164 @@ class TerminalViewModel @Inject constructor(
     val openTabTableIds: StateFlow<List<String>> =
         tabRepo.openTableIds().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // ---- prices (ADR-S113, ADR-S115): price lists and full packs, from the last sync ----
+    // Above every init block: the cart is priced with these as soon as it is read.
+
+    private var book by mutableStateOf(TillPricing.Book())
+    /** The products of the cart, as they are in the catalogue now. */
+    private val goods = mutableMapOf<String, ProductEntity>()
+    private val sizes = mutableMapOf<String, ProductVariantEntity>()
+    /** The price lists and the credit of the customer of the sale; null for a walk-in, or one the till knows nothing of. */
+    private var customerCredit by mutableStateOf<CustomerCreditEntity?>(null)
+    private var cartLines by mutableStateOf<List<CartEngine.CartLine>>(emptyList())
+
+    /** The price list the cashier chose for this sale; null: the one its customer has anyway. */
+    var chosenListId by mutableStateOf<String?>(null); private set
+
+    /** The cart, always at the prices of its customer, its price list and its quantities. */
+    var cart: List<CartEngine.CartLine>
+        get() = cartLines
+        private set(lines) { cartLines = lines.map(::priced) }
+
+    private val pricedFor: PriceEngine.Customer?
+        get() = selectedCustomer?.let { c -> PriceEngine.Customer(c.id, customerCredit?.pricelistId, customerCredit?.categoryPricelistId) }
+
+    /** A product at what it costs in this sale; anything else, or a product this till does not know, keeps its price. */
+    private fun priced(line: CartEngine.CartLine): CartEngine.CartLine {
+        if (line.menuItemId != null || line.modifiers.isNotEmpty()) return line
+        val product = line.productId?.let { goods[it] } ?: return line
+        val size = line.variantId?.let { sizes[it] ?: return line }
+        val e = PriceEngine.estimate(
+            TillPricing.goods(product, size, book.units[product.id].orEmpty()), line.quantity,
+            if (book.listsOn) book.lists else emptyList(), TillPricing.today(), pricedFor, chosenListId,
+        )
+        return if (e.net == line.baseUnitPrice) line else line.copy(baseUnitPrice = e.net)
+    }
+
+    /** Looks the products of the cart up again and prices it: after a sync, and for lines that were kept (a hold, a draft). */
+    private suspend fun repriceCart() {
+        for (line in cartLines) {
+            line.productId?.let { id -> pricing.product(id)?.let { goods[id] = it } ?: goods.remove(id) }
+            if (line.productId != null) line.variantId?.let { id -> pricing.variant(id)?.let { sizes[id] = it } ?: sizes.remove(id) }
+        }
+        selectedCustomer?.let { c -> customerCredit = pricing.credit(c.id).first() }
+        dropUnusableList()
+        cart = cartLines
+    }
+
+    /** A list that ran out, or was taken off this till: the sale goes back to the usual prices, and the till says so. */
+    private fun dropUnusableList() {
+        val chosen = chosenListId ?: return
+        if (pricing.lists(book).canPriceOn(chosen)) {
+            if (chosen == automaticLists.id) chosenListId = null
+        } else {
+            chosenListId = null
+            error = "This price list cannot be used any more. The sale has the usual prices again: check the total."
+        }
+    }
+
+    private val automaticLists: AutomaticLists get() = pricing.lists(book).ofCustomer(pricedFor)
+
+    /** The price lists the cashier may choose from, the usual one first; empty when there is nothing to choose. */
+    val listChoices: List<ListChoice>
+        get() = if (isRetailMode.value) TillPriceLists.choices(pricing.tillLists(book), automaticLists, chosenListId) else emptyList()
+
+    /** The chosen list is one this customer does not have: a manager approves it, unless the cashier may change prices. */
+    val listNeedsManager: Boolean
+        get() = TillPriceLists.needsManager(automaticLists, chosenListId) && !auth.currentHas(PRICE_OVERRIDE)
+
+    fun chooseList(id: String?) {
+        chosenListId = TillPriceLists.chosen(id, automaticLists)
+        cart = cartLines
+    }
+
+    /** What one of [product] costs on the list of this sale, for its tile. */
+    fun tilePrice(product: ProductEntity, variant: ProductVariantEntity? = null): Double =
+        TillPricing.tilePrice(
+            product, variant, book.units[product.id].orEmpty(), if (book.listsOn) book.lists else emptyList(),
+            chosenListId ?: automaticLists.id, selectedCustomer?.id, TillPricing.today(),
+        ) ?: variant?.price ?: product.salesPrice
+
+    /** What one of this unit costs in this sale, full packs included. */
+    fun choicePrice(product: ProductEntity, choice: UnitChoice.Choice): Double = PriceEngine.estimate(
+        TillPricing.goods(product, null, book.units[product.id].orEmpty()), choice.quantity,
+        if (book.listsOn) book.lists else emptyList(), TillPricing.today(), pricedFor, chosenListId,
+    ).net * choice.quantity
+
+    /** A manager's answer for the sale as it stands; any change of it ends the answer. */
+    private data class ListApproval(val key: String, val approval: SaleRepository.TillApproval)
+
+    private var listApproval by mutableStateOf<ListApproval?>(null)
+    var approvalAsked by mutableStateOf(false); private set
+    var approvalError by mutableStateOf<String?>(null); private set
+    private var afterApproval: (() -> Unit)? = null
+
+    /** What an approval was given for: the goods, their prices and discounts, the customer and the list. */
+    private fun approvalKey(): String = buildString {
+        append(selectedCustomer?.id).append('|').append(chosenListId).append('|').append(orderDiscountPercent)
+        cartLines.forEach { l ->
+            append('|').append(l.productId ?: l.menuItemId).append(',').append(l.variantId).append(',').append(l.quantity)
+                .append(',').append(l.baseUnitPrice).append(',').append(l.discountPercent)
+        }
+    }
+
+    private val approvalInForce: SaleRepository.TillApproval? get() = listApproval?.takeIf { it.key == approvalKey() }?.approval
+
+    /** Goes on to the payment ([next]), after a manager's PIN when the price list needs one. */
+    fun toPayment(next: () -> Unit) {
+        if (!listNeedsManager || approvalInForce != null) { next(); return }
+        approvalError = null
+        afterApproval = next
+        approvalAsked = true
+    }
+
+    fun cancelApproval() { approvalAsked = false; afterApproval = null }
+
+    fun approveList(pin: String) {
+        viewModelScope.launch {
+            val who = auth.verifyApproval(pin, PRICE_OVERRIDE)
+            val manager = who.getOrNull()
+            if (manager == null) { approvalError = who.exceptionOrNull()?.message ?: "PIN rejected"; return@launch }
+            listApproval = ListApproval(
+                approvalKey(), SaleRepository.TillApproval(manager.userId, listOf("price_list"), java.time.Instant.now().toString()),
+            )
+            approvalAsked = false
+            afterApproval?.invoke()
+            afterApproval = null
+        }
+    }
+
+    // ---- on the customer's account ----
+
+    /** What the customer may still buy on account; read anew when the payment opens. */
+    var credit by mutableStateOf<TillCredit.Standing?>(null); private set
+
+    fun refreshCredit() {
+        val id = selectedCustomer?.id
+        if (id == null) { credit = null; return }
+        viewModelScope.launch { credit = pricing.standing(id).takeIf { selectedCustomer?.id == id } }
+    }
+
+    /** Credit sales are only for who may make them, and only a server can keep an account. */
+    val mayChargeAccount: Boolean get() = !config.standalone && auth.currentHas("pos:credit")
+
+    /** Why [total] cannot go on the customer's account, null when it can. */
+    fun creditProblem(total: Double): String? =
+        if (selectedCustomer == null) "Select a customer to charge on account"
+        else credit?.let { TillCredit.problem(it, java.math.BigDecimal.valueOf(total), Money::format) }
+
+    /** The product asked about: by the piece, the packet or the carton. */
+    data class UnitPick(val product: ProductEntity, val choices: List<UnitChoice.Choice>)
+
+    var unitPick by mutableStateOf<UnitPick?>(null); private set
+
+    fun dismissUnitPick() { unitPick = null }
+
+    fun onUnitPicked(product: ProductEntity, choice: UnitChoice.Choice) {
+        unitPick = null
+        addProduct(product, null, choice.quantity)
+    }
+
     /** Line ids on the current tab already sent to the kitchen. */
     var firedLineIds by mutableStateOf<Set<String>>(emptySet()); private set
 
@@ -310,6 +469,7 @@ class TerminalViewModel @Inject constructor(
                 cart = (tab?.lines ?: emptyList()) + carryover
                 firedLineIds = tab?.firedLineIds ?: emptySet()
                 tab?.partnerId?.let { pid -> selectedCustomer = customers.value.find { it.id == pid } }
+                repriceCart()
             } else {
                 cart = carryover
                 firedLineIds = emptySet()
@@ -381,7 +541,13 @@ class TerminalViewModel @Inject constructor(
     val holds: StateFlow<List<LocalHoldEntity>> =
         holdDao.all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun selectCustomer(customer: CustomerEntity?) { selectedCustomer = customer }
+    fun selectCustomer(customer: CustomerEntity?) {
+        if (customer?.id == selectedCustomer?.id) { selectedCustomer = customer; return }
+        customerCredit = null
+        selectedCustomer = customer
+        chosenListId = TillPriceLists.forNextCustomer(pricing.tillLists(book), chosenListId)
+        viewModelScope.launch { repriceCart() }
+    }
 
     fun createCustomer(name: String, phone: String?) {
         viewModelScope.launch {
@@ -396,7 +562,7 @@ class TerminalViewModel @Inject constructor(
             )
             // Local upsert + customer.upsert op — the op queue is FIFO, so the
             // Partner reaches the server before any sale that references it.
-            selectedCustomer = customerRepo.save(entity, auth.current?.userId)
+            selectCustomer(customerRepo.save(entity, auth.current?.userId))
         }
     }
 
@@ -421,10 +587,12 @@ class TerminalViewModel @Inject constructor(
                     actorUserId = auth.current?.userId,
                     createdAt = System.currentTimeMillis(),
                     syncStatus = "local",
+                    pricelistId = chosenListId,
                 ),
             )
             cart = emptyList()
             selectedCustomer = null
+            chosenListId = null
             orderDiscountPercent = 0.0
             orderDiscountReason = null
         }
@@ -441,8 +609,11 @@ class TerminalViewModel @Inject constructor(
             if (lines.isEmpty()) return@launch
             // Recalled lines join whatever is already rung up (never overwrite a live cart),
             // and the hold is consumed so it can't be recalled — and charged — twice.
+            val fresh = cart.isEmpty()
             cart = cart + lines
             if (selectedCustomer == null) hold.partnerId?.let { pid -> selectedCustomer = customers.value.find { it.id == pid } }
+            if (fresh) chosenListId = hold.pricelistId
+            repriceCart()
             holdDao.softDelete(hold.id)
         }
     }
@@ -451,7 +622,6 @@ class TerminalViewModel @Inject constructor(
         viewModelScope.launch { holdDao.softDelete(hold.id) }
     }
 
-    var cart by mutableStateOf<List<CartEngine.CartLine>>(emptyList()); private set
     var error by mutableStateOf<String?>(null); private set
     var charging by mutableStateOf(false); private set
     var successSale by mutableStateOf<SaleRepository.CompletedSale?>(null); private set
@@ -488,7 +658,7 @@ class TerminalViewModel @Inject constructor(
                 if (cart.isEmpty() && selectedTable.value == null && !saved.isNullOrBlank() && saved != "null") {
                     runCatching { draftJson.decodeFromString(draftSerializer, saved) }.getOrNull()
                         ?.takeIf { it.isNotEmpty() }
-                        ?.let { cart = it }
+                        ?.let { cart = it; repriceCart() }
                 }
                 snapshotFlow { cart to selectedTable.value }.collect { (lines, table) ->
                     if (table != null) return@collect
@@ -499,6 +669,15 @@ class TerminalViewModel @Inject constructor(
                     )
                 }
             }.onFailure { error = "init(cart-draft): ${it.message ?: it.javaClass.simpleName}" }
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            pricing.book.collect {
+                book = it
+                repriceCart()
+            }
         }
     }
 
@@ -574,7 +753,8 @@ class TerminalViewModel @Inject constructor(
             if (variants.isNotEmpty()) {
                 variantPick = VariantPick(product, variants)
             } else {
-                addProduct(product, null)
+                val choices = UnitChoice.of(product, book.units[product.id].orEmpty())
+                if (choices.isNotEmpty()) unitPick = UnitPick(product, choices) else addProduct(product, null)
             }
         }
     }
@@ -584,20 +764,22 @@ class TerminalViewModel @Inject constructor(
         addProduct(product, variant)
     }
 
-    /** Add one unit of [product] (or of its [variant], priced at the variant's effective price). */
-    private fun addProduct(product: ProductEntity, variant: ProductVariantEntity?) {
+    /** Add [quantity] of [product] (or of its [variant]), at what it costs in this sale. */
+    private fun addProduct(product: ProductEntity, variant: ProductVariantEntity?, quantity: Double = 1.0) {
+        goods[product.id] = product
+        variant?.let { sizes[it.id] = it }
         // Never merge into a line already sent to the kitchen: that quantity was fired.
         val existing = cart.find {
             it.productId == product.id && it.variantId == variant?.id && it.note == null && it.lineId !in firedLineIds
         }
         cart = if (existing != null) {
-            cart.map { if (it.lineId == existing.lineId) it.copy(quantity = it.quantity + 1) else it }
+            cart.map { if (it.lineId == existing.lineId) it.copy(quantity = it.quantity + quantity) else it }
         } else {
             cart + CartEngine.CartLine(
                 lineId = UUID.randomUUID().toString(),
                 productId = product.id,
                 name = variant?.let { "${product.name} · ${it.name}" } ?: product.name,
-                quantity = 1.0,
+                quantity = quantity,
                 baseUnitPrice = variant?.price ?: product.salesPrice,
                 variantId = variant?.id,
                 productVariantName = variant?.name,
@@ -643,7 +825,9 @@ class TerminalViewModel @Inject constructor(
         when (val m = barcodes.find(raw)) {
             is ScanMatch.Product -> {
                 onProductTap(m.product)
-                scanFeedback = ScanFeedback(if (m.product.hasVariants) "Pick a variant of ${m.product.name}" else "Added ${m.product.name}", ok = true)
+                val asks = UnitChoice.of(m.product, book.units[m.product.id].orEmpty()).isNotEmpty()
+                val said = if (m.product.hasVariants) "Pick a variant of ${m.product.name}" else if (asks) "Pick the unit of ${m.product.name}" else "Added ${m.product.name}"
+                scanFeedback = ScanFeedback(said, ok = true)
                 productSearchQuery.value = ""
             }
             is ScanMatch.Variant -> {
@@ -748,6 +932,7 @@ class TerminalViewModel @Inject constructor(
      * `salesPrice` is per and the server reads the line's quantity in, so `quantity`, `unitPrice` and `uomId` agree.
      */
     private fun addProductPack(product: ProductEntity, salesQuantity: java.math.BigDecimal, packName: String) {
+        goods[product.id] = product
         cart = cart + CartEngine.CartLine(
             lineId = UUID.randomUUID().toString(),
             productId = product.id,
@@ -890,6 +1075,7 @@ class TerminalViewModel @Inject constructor(
         }
         recordRemoval(cart.map { removed(it, "cleared", 0.0) })
         cart = emptyList()
+        chosenListId = null
         cartRef = UUID.randomUUID().toString()
         orderDiscountPercent = 0.0
         orderDiscountReason = null
@@ -973,9 +1159,11 @@ class TerminalViewModel @Inject constructor(
         onDone: () -> Unit,
         tip: SaleRepository.Tip? = null,
         change: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
+        /** The whole bill goes on the customer's account; [tenders] are empty then. */
+        onAccount: Boolean = false,
     ) {
         val user = auth.current ?: return
-        if (charging || tenders.isEmpty()) return
+        if (charging || (tenders.isEmpty() && !onAccount)) return
         // A spent licence stops new sales, and says so where the cashier is already looking. Note
         // what is *not* blocked: the queue still pushes, so a day sold before the licence lapsed
         // still reaches the server. Takings are never held hostage to billing.
@@ -988,8 +1176,7 @@ class TerminalViewModel @Inject constructor(
         // ADR-S083 C4: past the offline window (or with the clock wound back) the till stops new sales until it
         // syncs; the queue still pushes. Read synchronously from the last pull time the sync status keeps.
         offlineBlock?.let { error = it; return }
-        val billLines = cart.filter { it.lineId in lineIds }
-        if (billLines.isEmpty()) return
+        if (cart.none { it.lineId in lineIds }) return
         val table = if (isRetailMode.value) null else selectedTable.value
         if (needsTable.value) { error = SELECT_TABLE; return }
         session.value?.let { s ->
@@ -1003,6 +1190,25 @@ class TerminalViewModel @Inject constructor(
             charging = true
             try {
                 error = null
+                // A sync, or midnight, may have moved a price since the total was agreed with the customer.
+                val agreed = totalsOf(lineIds).total
+                repriceCart()
+                if (kotlin.math.abs(totalsOf(lineIds).total - agreed) > 0.005) {
+                    error = "The total changed. Check the amount and take the payment again."
+                    return@launch
+                }
+                if (listNeedsManager && approvalInForce == null) {
+                    error = "This price list requires manager approval. Close the payment and charge again."
+                    return@launch
+                }
+                val billLines = cart.filter { it.lineId in lineIds }
+                val customer = selectedCustomer
+                if (onAccount) {
+                    check(mayChargeAccount) { "You do not have permission to sell on account" }
+                    check(customer != null) { "Select a customer to charge on account" }
+                    val standing = pricing.standing(customer.id)
+                    TillCredit.problem(standing, java.math.BigDecimal.valueOf(agreed), Money::format)?.let { throw IllegalStateException(it) }
+                }
                 val sale = sales.checkout(
                     actorUserId = user.userId,
                     lines = billLines,
@@ -1010,15 +1216,18 @@ class TerminalViewModel @Inject constructor(
                     cashSessionLocalId = session.value?.id,
                     tableId = table?.id,
                     orderType = if (table != null) "dine_in" else "takeaway",
-                    partnerId = selectedCustomer?.id,
+                    partnerId = customer?.id,
                     transactionDiscountPercent = orderDiscountPercent,
                     discountReason = orderDiscountReason,
+                    onAccount = onAccount,
+                    pricelistId = chosenListId,
+                    approval = approvalInForce.takeIf { listNeedsManager },
                     // Android review A1 (H1): every billed line is on a printed kitchen ticket already.
                     kitchenFired = table != null && billLines.all { it.lineId in firedLineIds },
                     tip = tip,
                     change = change,
                 )
-                printSale(sale, billLines, tenders, user.displayName)
+                printSale(sale, billLines, if (onAccount) listOf(SaleRepository.onAccount(sale.totals.total)) else tenders, user.displayName)
                 val remaining = cart.filterNot { it.lineId in lineIds }
                 firedLineIds = firedLineIds - lineIds
                 if (remaining.isEmpty()) {
@@ -1029,6 +1238,8 @@ class TerminalViewModel @Inject constructor(
                     orderDiscountReason = null
                     selectedTable.value = null
                     selectedCustomer = null
+                    chosenListId = null
+                    listApproval = null
                     takeaway.value = false
                     successSale = sale
                 } else {
@@ -1083,6 +1294,8 @@ class TerminalViewModel @Inject constructor(
     companion object {
         /** A payment sheet opened later than this after the last sync asks for the rates again. */
         const val RATES_FRESH_MS = 5 * 60_000L
+        /** Changing a price at the till, and so choosing any price list. */
+        const val PRICE_OVERRIDE = "pos:price_override"
         const val SELECT_TABLE = "Select a table first, or choose Takeaway."
         /** Local-only settings row holding the counter cart between PIN locks (never sent to the server). */
         const val CART_DRAFT_KEY = "local.cartDraft"

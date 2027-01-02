@@ -533,6 +533,11 @@ class SyncRepositoryTest {
         var pullExtra: (PullResponse) -> PullResponse = { it }
         var lastPullCursor: String? = "unset"
         val pushed = mutableListOf<PushRequest>()
+        /** Wire op id -> what a shop server or inbox says about it. */
+        val relayStates = mutableMapOf<String, String>()
+        /** Every `scopes` asked for; a server answers 400 to the names in [unknownScopes]. */
+        val pullScopes = mutableListOf<String?>()
+        var unknownScopes = emptySet<String>()
         private val active = AtomicInteger()
         val maxConcurrent = AtomicInteger()
 
@@ -544,6 +549,8 @@ class SyncRepositoryTest {
             failIfNeeded()
             failIfNeeded(pullStatus)
             lastPullCursor = cursor
+            pullScopes += scopes
+            if (scopes.orEmpty().split(",").any { it in unknownScopes }) failIfNeeded(400)
             return pullExtra(PullResponse(data = pullData, cursor = "c2", serverTime = "2026-10-25T00:00:00Z"))
         }
 
@@ -559,7 +566,7 @@ class SyncRepositoryTest {
             return PushResponse(
                 results = body.ops.map { op ->
                     reject[op.opId]?.let { r -> PushOpResult(op.opId, "failed", r.status, r.error, code = r.code, retryable = r.retryable) }
-                        ?: PushOpResult(op.opId, "applied", 201, finalNumbers = finalNumber?.let { mapOf("invoiceNumber" to it) })
+                        ?: PushOpResult(op.opId, "applied", 201, finalNumbers = finalNumber?.let { mapOf("invoiceNumber" to it) }, relayState = relayStates[op.opId])
                 },
                 lastPushSeq = body.ops.maxOf { it.deviceSeq },
                 serverTime = "2026-10-25T00:00:00Z",

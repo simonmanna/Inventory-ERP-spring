@@ -82,6 +82,9 @@ class SaleRepository @Inject constructor(
      */
     data class Tip(val amount: Double, val method: String)
 
+    /** ADR-S113: what a manager approved at this till. The server keeps it as the till's word; the PIN is not sent. */
+    data class TillApproval(val approvedById: String, val kinds: List<String>, val approvedAt: String)
+
     data class CompletedSale(
         val localId: String,
         val provisionalNumber: String,
@@ -175,6 +178,12 @@ class SaleRepository @Inject constructor(
         )
     }
 
+    /** Nothing is paid now: the bill is owed to its last decimal. The phone's own copy names the account as the payment. */
+    private fun payLater(total: Double) = Paid(
+        total = total, tenders = JsonArray(emptyList()), amountTendered = null, change = null,
+        ownTenders = tendersJson(listOf(onAccount(total))), ownChange = null, changeValue = 0.0,
+    )
+
     /** As before the server said how cash is rounded: the legs settle the total to its last decimal. */
     private fun payExactly(total: Double, billTenders: List<Tender>, tenders: List<Tender>, tip: Tip?): Paid {
         require(billTenders.none { it.currency != null }) { "Sync this till before taking other currencies." }
@@ -224,8 +233,18 @@ class SaleRepository @Inject constructor(
          * given as change). Empty for a sale in the company's currency.
          */
         change: List<TillCurrencyEngine.ChangeLeg> = emptyList(),
+        /** The whole sale goes on the account of [partnerId] (`settleMode: credit`); [tenders] are empty then. */
+        onAccount: Boolean = false,
+        /** ADR-S113: the price list the cashier chose, and a manager's word for it when it needed one. */
+        pricelistId: String? = null,
+        approval: TillApproval? = null,
     ): CompletedSale {
         require(lines.isNotEmpty()) { "Cart is empty" }
+        if (onAccount) {
+            require(tenders.isEmpty() && tip == null && change.isEmpty()) { "A sale on account takes no payment" }
+            require(partnerId != null) { "Select a customer to charge on account" }
+            require(cashSessionLocalId != null) { "Open a cash session before selling on account" }
+        }
         CartEngine.taxScale = config.taxScale
         val itemTotals = CartEngine.totals(lines, transactionDiscountPercent)
         val charge = serviceCharge(orderType, itemTotals)
@@ -242,7 +261,8 @@ class SaleRepository @Inject constructor(
         }
         assertRates(tenders, change)
         val terms = terms()
-        val pay = if (terms != null) payByTerms(totals.total, billTenders, change, tenders, tip, terms)
+        val pay = if (onAccount) payLater(totals.total)
+            else if (terms != null) payByTerms(totals.total, billTenders, change, tenders, tip, terms)
             else payExactly(totals.total, billTenders, tenders, tip)
 
         val localId = UUID.randomUUID().toString()
@@ -259,7 +279,16 @@ class SaleRepository @Inject constructor(
             // invoice.
             put("expectedTotal", pay.total)
             // ADR-S106: the rule this till rounded the cash by, for a company that rounds otherwise when the sale arrives
-            terms?.let { put("cashRounding", TillCurrencyEngine.ruleJson(it.rule)) }
+            if (!onAccount) terms?.let { put("cashRounding", TillCurrencyEngine.ruleJson(it.rule)) }
+            if (onAccount) put("settleMode", "credit")
+            pricelistId?.let { put("pricelistId", it) }
+            approval?.let { a ->
+                put("tillApproval", buildJsonObject {
+                    put("approvedById", a.approvedById)
+                    put("kinds", JsonArray(a.kinds.map(::JsonPrimitive)))
+                    put("approvedAt", a.approvedAt)
+                })
+            }
             if (transactionDiscountPercent > 0) put("transactionDiscountPercent", transactionDiscountPercent)
             // R-series (audit P0-1): without a reason the server dead-lettered a discounted offline sale.
             saleDiscountReason(lines, transactionDiscountPercent, discountReason)?.let { put("discountReason", it) }
@@ -383,6 +412,11 @@ class SaleRepository @Inject constructor(
     private fun minorUnit(): Double = config.taxScale.let { s -> if (s < 0) 0.000001 else Math.pow(10.0, -s.toDouble()) }
 
     companion object {
+        /** How a sale on the customer's account is kept and shown on this phone: as one payment of this kind. */
+        const val ON_ACCOUNT = "credit"
+
+        fun onAccount(total: Double) = Tender(method = ON_ACCOUNT, amount = total)
+
         fun tendersJson(legs: List<Tender>): JsonArray = buildJsonArray {
             legs.forEach { t ->
                 add(buildJsonObject {
