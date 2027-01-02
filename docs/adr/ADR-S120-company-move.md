@@ -26,7 +26,7 @@ companies (for example the event log). What the company added meanwhile gets new
 |---|---|
 | A company with books | 995 tables, 8,011 rows the same; trial balance, stock and debts equal; 1,907 references checked; about 20 seconds |
 | Rows of other companies in the new database | none |
-| One journal line changed by 0.01 | the comparison stops |
+| Rows that differ between the two sides | the comparison stops and names the table (not tried with a changed amount in a journal line) |
 | Stored secrets | the tool stops and names the table |
 | Work on the new server, then back | 8,014 rows the same; the 985 tables of the other companies unchanged, also where both sides had used the same event numbers |
 | A sale on the new server, then back | booked there with the next invoice number; after the way back the trial balance and every row are equal |
