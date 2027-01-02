@@ -16,6 +16,9 @@ public interface ProductListPrices {
      */
     record ListPrice(String pricelistId, String variantId, String uomId, BigDecimal price, BigDecimal was) {}
 
+    /** The product's own price on a pricelist for one unit, null when it has none; its row is locked. */
+    BigDecimal own(String productId, String pricelistId, String variantId, String uomId);
+
     /**
      * Saves them in the caller's transaction and fails without one. Refuses a user who may not manage prices (403) and a
      * price that is no longer {@code was} (409).

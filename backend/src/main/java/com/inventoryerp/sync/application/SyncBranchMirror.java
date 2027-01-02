@@ -56,10 +56,13 @@ public class SyncBranchMirror {
         return all;
     }
 
-    /** Stores one scope of an HQ pull (inside the caller's transaction). */
-    void store(String org, String scope, Object rowsIn) {
+    /**
+     * Stores one scope of an HQ pull (inside the caller's transaction) and returns the ids of its rows. {@code cut}: HQ
+     * did not send every row of a full set, so those that are missing stay.
+     */
+    List<String> store(String org, String scope, Object rowsIn, boolean cut) {
         if (!(rowsIn instanceof List<?> rows)) {
-            return;
+            return List.of();
         }
         boolean full = FULL_SETS.contains(scope);
         List<String> kept = new ArrayList<>();
@@ -78,7 +81,7 @@ public class SyncBranchMirror {
                     .params(org, scope, id, EntityJson.toJson(row), deleted, full ? ord++ : 0).update();
             kept.add(id);
         }
-        if (full) {
+        if (full && !cut) {
             if (kept.isEmpty()) {
                 jdbc.sql("DELETE FROM \"SyncBranchMirror\" WHERE \"organizationId\" = ? AND scope = ?").params(org, scope)
                         .update();
@@ -87,6 +90,30 @@ public class SyncBranchMirror {
                         + " = ANY (?))").params(org, scope, kept.toArray(new String[0])).update();
             }
         }
+        return kept;
+    }
+
+    /**
+     * Stores a whole scope as a snapshot had it (ADR-S119). A row HQ does not have any more becomes a tombstone, so that
+     * the tills drop it too: HQ was restored from a backup, or the row went while this server was away.
+     */
+    void storeAll(String org, String scope, List<Map<String, Object>> rows) {
+        List<String> kept = store(org, scope, rows, false);
+        if (!FULL_SETS.contains(scope)) {
+            jdbc.sql("UPDATE \"SyncBranchMirror\" SET deleted = true, \"row\" = \"row\" || jsonb_build_object('deletedAt',"
+                    + " ?::text), \"storedAt\" = now() WHERE \"organizationId\" = ? AND scope = ? AND NOT deleted AND NOT"
+                    + " (\"rowId\" = ANY (?))").params(com.inventoryerp.kernel.web.JsonConfig.toJsIso(Instant.now()), org,
+                            scope, kept.toArray(new String[0])).update();
+        }
+    }
+
+    /**
+     * The last statement of a transaction that stored rows: their time becomes the present one. A till's next pull starts
+     * 5 seconds before its last one, and the rows of a long transaction would be older than that when they appear.
+     */
+    void settle(String org) {
+        jdbc.sql("UPDATE \"SyncBranchMirror\" SET \"storedAt\" = clock_timestamp() WHERE \"organizationId\" = ? AND"
+                + " \"storedAt\" >= now() - interval '1 millisecond'").param(org).update();
     }
 
     /** The rows a till's pull gets for {@code scope}: full sets whole, deltas stored after {@code since}. */

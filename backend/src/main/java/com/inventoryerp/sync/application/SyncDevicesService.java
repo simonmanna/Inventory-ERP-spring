@@ -86,8 +86,9 @@ public class SyncDevicesService {
                 "platform", platform == null ? "android" : platform, "branchId", branchId, "tokenHash", sha256Hex(token),
                 "prefix", prefix, "registeredById", TenantContext.userId()));
         // ADR-S083 S2/C4: issuing server and token expiry (additive columns, not in the Nest entity).
-        db.jdbc().sql("UPDATE \"PosDevice\" SET \"serverId\" = ?, \"tokenExpiresAt\" = " + PosSql.NOW
-                + " + make_interval(days => ?) WHERE id = ?")
+        // A branch server's token has no end date (ADR-S119): it is a server credential, ended by revoking it.
+        db.jdbc().sql("UPDATE \"PosDevice\" SET \"serverId\" = ?, \"tokenExpiresAt\" = CASE WHEN platform = 'branch'"
+                + " THEN NULL ELSE " + PosSql.NOW + " + make_interval(days => ?) END WHERE id = ?")
                 .params(ledger.serverId(), policy.tokenTtlDays(orgId), device.get("id")).update();
         audit.record(AuditInput.of("PosDevice", (String) device.get("id"), "create", null, Obj.of("name", device.get("name"),
                 "platform", device.get("platform"), "prefix", device.get("prefix"))));
@@ -155,7 +156,8 @@ public class SyncDevicesService {
         int ttl = policy.tokenTtlDays(orgId);
         Map<String, Object> extra = new java.util.LinkedHashMap<>();
         // ADR-S083 O7: a branch node's token is a server credential (set in its configuration, revocable here); it is
-        // not rotated on pull, so a branch restored from a backup still authenticates. Its expiry is renewed instead.
+        // not rotated on pull, so a branch restored from a backup still authenticates. It has no end date either
+        // (ADR-S119): one that was away for longer than a till's token lasts must still be able to hand over its ops.
         if (rotate && "branch".equals(db.jdbc().sql("SELECT platform FROM \"PosDevice\" WHERE id = ?").param(id)
                 .query(String.class).optional().orElse(null))) {
             rotate = false;
@@ -172,8 +174,9 @@ public class SyncDevicesService {
             db.jdbc().sql(sql).params(sha256Hex(token), ttl, id).update();
             extra.put("deviceToken", token);
         } else {
-            db.jdbc().sql("UPDATE \"PosDevice\" SET \"lastPullAt\" = " + PosSql.NOW + ", \"tokenExpiresAt\" = "
-                    + PosSql.NOW + " + make_interval(days => ?) WHERE id = ? AND \"revokedAt\" IS NULL")
+            db.jdbc().sql("UPDATE \"PosDevice\" SET \"lastPullAt\" = " + PosSql.NOW + ", \"tokenExpiresAt\" ="
+                    + " CASE WHEN platform = 'branch' THEN NULL ELSE " + PosSql.NOW + " + make_interval(days => ?) END"
+                    + " WHERE id = ? AND \"revokedAt\" IS NULL")
                     .params(ttl, id).update();
         }
         Map<String, Object> row = db.first(PosDevice.class, "id = ?", id);

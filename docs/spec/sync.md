@@ -302,7 +302,26 @@ Spring-only, additive. Every Nest route and member is unchanged. Full rules are 
 - **Sync status (S9):** `GET /sync/status`; web Settings → Sync Status. See ADR-S083 "S9 as built".
 - Tests: `SyncLedgerIT`, `SyncO0IT`, `SyncLedgerCoverageIT`, `SyncRevocationIT`, `SyncCashCloseIT`,
   `SyncProtocolContractIT`, `SyncOpCatalogTest`, `SyncInventoryIT`, `SyncSalesIT`, `SyncSeqReuseIT`,
-  `SyncClientParityIT`, `SyncBranchRelayIT`, `SyncReconciliationIT`, `SyncStatusIT`; the `SyncIT` authorization matrix now covers 26 routes.
+  `SyncClientParityIT`, `SyncBranchRelayIT`, `SyncPhoneInboxIT`, `SyncPriceChangeIT`, `SyncReconciliationIT`, `SyncStatusIT`; the `SyncIT` authorization matrix now covers 28 routes.
+
+## The inbox (ADR-S119)
+
+A branch node (`erp.sync.mode=branch`) as the online inbox of a main server that stands in the shop. Additions to O7:
+
+- **Pull answers that are not whole.** `GET /sync/pull` carries at most 500 `openPurchaseOrders`, 500 `transfers`, 5,000 `customerCredit`, 1,000 `openSalesOrders` and
+  2,000 `openInvoices`. When there are more, the answer has the member `incomplete`, e.g. `{"openInvoices": {"sent": 2000}}`; without the member
+  every list is whole. A snapshot (`POST /sync/snapshot`) has all rows of these lists, in pages. A client that is told a list is incomplete must not treat missing rows as
+  closed or deleted. Messages page as before (`messagesHasMore` in the cursor). `openSalesOrders` is by definition the last 90 days.
+- **Order.** A relayed operation does not overtake one that waits for a retry and is of the same device, the same shift, or is named by it. Within one relay push the main server answers
+  such a one with 409 `EARLIER_OPERATION_WAITING`, `retryable: true`.
+- **`POST /sync/relay/known`** (main server, branch devices only): `{"opIds": [...]}`, at most 1,000 → 201 `{"known": [...]}`. The inbox uses it to find what a
+  restore of the main server lost, and sends that again.
+- **`GET /sync/relay/feed`** gains `deviceTokenTtlDays`. A branch server's own token has no end date (`tokenExpiresAt` is null).
+- **`GET /sync/branch/status`** gains `waiting`: the operation that keeps others back (`opId`, `opType`, `deviceId`, `attempts`, `failureCode`, `failureMessage`, `nextAttemptAt`), or null.
+- **`GET /sync/branch/shift-report`**: `cashTabs`, `cashRefunds`, `drawerExpenses` (part of `payOuts`), `otherCashExpenses` (paid in cash from another account, not in `expectedCash`), `otherCurrencies`
+  (`[{currency, expectedCash}]`), `refundsEstimated`, `refundsWithoutAmount`. `expectedCash` is the drawer in the company's currency. A refund is estimated from the bill until the main server has
+  posted it. Tips are not in the report.
+- Push results of `sale.refund` and `sale.void` gain `cashRefund`: what left the drawer, in the company's currency.
 
 ## Changing a price from a phone: `price.change` (ADR-S119)
 
@@ -380,7 +399,17 @@ A **plain rule** is the row in `priceLists[].items[]` with `scope: "product"`, `
 - Other refusals: `400` (`BUSINESS_RULE`) for a payload that is not as above or a unit that is no pack of the product, `404` (`BUSINESS_RULE`) for an
   unknown product, variant or list. None is retryable.
 
-`product.upsert` still takes a `salesPrice`, without a check. New clients do not change prices with it.
+### The price in `product.upsert`
+
+`product.upsert` carries every field of a product, the price too. For a **new** product the price is taken. For one that **exists** it is written only when the phone is
+known to have had the present price; otherwise the server's price stays, all other fields are applied, and the result says `"outcome": {"salesPrice": "kept"}`. It is known when one of these holds:
+
+1. The payload has `salesPriceWas` (optional: decimal, or null for no price), the price the phone had before the edit, and it is the present one. When the member is there, nothing else is looked at.
+2. Without it (phones in use before this rule): the present price was never changed since the history of prices began, or this phone set it, or the phone has read from the server after the last change and
+   before the edit (`occurredAt`), or the last change is longer ago than a device may be without the server (`offlineWindowHours`). For an operation that came through an inbox only the first two count.
+
+A missing `salesPrice` leaves the price of an existing product as it is (it meant "no price" before); null still means no price and is checked the same way. New clients send `salesPriceWas` and change prices
+with `price.change`, which goes to a person when the prices do not match.
 
 ## Notes
 

@@ -130,6 +130,15 @@ public class SyncPushService {
     private final KitchenWaste kitchenWaste;
     private final PosCashDrawerService cashDrawer;
     private PosLineVoidService lineVoids;
+    private SyncPriceChange priceChange;
+    private SyncProductPrice productPrice;
+
+    /** ADR-S119: {@code price.change} (setter: keeps the constructor unchanged). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void setPriceChange(SyncPriceChange priceChange, SyncProductPrice productPrice) {
+        this.priceChange = priceChange;
+        this.productPrice = productPrice;
+    }
 
     /** R-series: {@code pos.line_void} (setter: keeps the constructor unchanged). */
     @org.springframework.beans.factory.annotation.Autowired
@@ -236,9 +245,21 @@ public class SyncPushService {
         boolean first = pushing.add(device.id());
         boolean wait = !first;
         try {
+            SyncOrder order = new SyncOrder(); // ADR-S119: a till's ops stay in order, also those of one relay push
             for (Op op : ops) {
-                Map<String, Object> result = wait ? resultByNow(device, op)
-                        : applyOp(device, op, clientIdMap, failedClientIds, actorOk);
+                Map<String, Object> result;
+                if (wait) {
+                    result = resultByNow(device, op);
+                } else if (device.relay() && !order.isEmpty() && order.mustWait(originDevice(op), references(op))) {
+                    result = failed(op, 409, "An earlier operation of this device or shift is still to be sent again",
+                            "EARLIER_OPERATION_WAITING", true);
+                } else {
+                    result = applyOp(device, op, clientIdMap, failedClientIds, actorOk);
+                }
+                if (device.relay() && Boolean.TRUE.equals(result.get("retryable"))) {
+                    Map<String, Object> p = op.payload() == null ? Map.of() : op.payload();
+                    order.hold(originDevice(op), op.opId(), p.get("clientId"), sessionOf(p));
+                }
                 wait = wait || "OPERATION_PENDING".equals(result.get("code"));
                 results.add(result);
                 if (metrics != null) {
@@ -343,6 +364,9 @@ public class SyncPushService {
         }
         if ("stock.count".equals(op.type()) && status == 409) {
             return "COUNT_CONFLICT"; // definitive: an open draft count must be finished or cancelled by a person
+        }
+        if ("price.change".equals(op.type()) && status == 409) {
+            return "PRICE_CONFLICT"; // ADR-S119: the price changed meanwhile; a person decides
         }
         if (status == 403) {
             return "PERMISSION_DENIED";
@@ -641,7 +665,24 @@ public class SyncPushService {
         if (body != null && body.get("outcome") != null) {
             r.put("outcome", body.get("outcome"));
         }
+        // ADR-S119 (additive): what a refund took out of the drawer, in the company's currency.
+        if (body != null && body.get("cashRefund") != null) {
+            r.put("cashRefund", body.get("cashRefund"));
+        }
         return r;
+    }
+
+    /** What a refund took out of the drawer in the company's currency, by its drawer movements; null when unknown. */
+    private String cashRefunded(Map<String, Object> refund) {
+        if (refund == null || !(refund.get("payments") instanceof List<?> back)) {
+            return null;
+        }
+        String[] payments = back.stream().filter(Map.class::isInstance).map(p -> ((Map<?, ?>) p).get("paymentId"))
+                .filter(String.class::isInstance).toArray(String[]::new);
+        return jdbc.sql("SELECT coalesce(sum(amount), 0) FROM \"CashMovement\" WHERE \"organizationId\" = ? AND"
+                + " \"movementType\"::text = 'refund' AND \"paymentId\" = ANY (?)")
+                .params(TenantContext.organizationId(), payments).query(BigDecimal.class).single().stripTrailingZeros()
+                .toPlainString();
     }
 
     /** The {@code code} member of an API error body ({@code OPERATION_PENDING}), if any. */
@@ -780,6 +821,21 @@ public class SyncPushService {
         return !origin.equals(relay.id()) && jdbc.sql("SELECT count(*) FROM \"PosDevice\" WHERE id = ? AND"
                 + " \"organizationId\" = ? AND \"branchId\" IS NOT DISTINCT FROM ? AND platform <> 'branch'")
                 .params(origin, relay.organizationId(), relay.branchId()).query(Long.class).single() > 0;
+    }
+
+    /** The shift a payload names. */
+    static String sessionOf(Map<String, Object> payload) {
+        Object session = payload.get("cashSessionId") != null ? payload.get("cashSessionId") : payload.get("sessionId");
+        return session instanceof String s && !s.isEmpty() ? s : null;
+    }
+
+    /** Everything an op names that an earlier op may have created, and the op it corrects. */
+    private static List<String> references(Op op) {
+        List<String> refs = new ArrayList<>(referencedClientIds(op.payload() == null ? Map.of() : op.payload()));
+        if (op.supersedesOpId() != null) {
+            refs.add(op.supersedesOpId());
+        }
+        return refs;
     }
 
     /** Client ids this op depends on (references created by earlier ops). */
@@ -1109,6 +1165,7 @@ public class SyncPushService {
                 Object invId = res != null && res.get("invoiceId") != null ? res.get("invoiceId") : invoiceId;
                 m.put("id", invId);
                 m.put("mapping", mapOf("invoiceId", invId));
+                m.put("cashRefund", cashRefunded(res));
             }
             case "reservation.create" -> {
                 Map<String, Object> dto = new LinkedHashMap<>(payload);
@@ -1247,11 +1304,22 @@ public class SyncPushService {
                 if (productType != null) {
                     keys.add("productType");
                 }
+                BigDecimal salesPrice = decimal(payload.get("salesPrice"));
+                // ADR-S119: an old price on the phone never replaces a newer one; the rest of the op is applied
+                if (exists && (!payload.containsKey("salesPrice") || !productPrice.counts(device, originDevice(op), id,
+                        salesPrice, payload.containsKey("salesPriceWas"), decimal(payload.get("salesPriceWas")),
+                        occurredAt))) {
+                    keys.remove("salesPrice");
+                    salesPrice = null;
+                    if (payload.containsKey("salesPrice")) {
+                        m.put("outcome", mapOf("salesPrice", "kept"));
+                    }
+                }
                 ProductInput fields = new ProductInput(exists ? null : id,
                         exists ? null : str(payload.get("code") != null ? payload.get("code") : deriveCode("P", id)),
                         str(payload.get("name")), str(payload.get("sku")), str(payload.get("barcode")),
                         str(payload.get("description")), str(payload.get("categoryId")), str(payload.get("taxId")),
-                        decimal(payload.get("salesPrice")), decimal(payload.get("costPrice")), str(payload.get("image")),
+                        salesPrice, decimal(payload.get("costPrice")), str(payload.get("image")),
                         payload.get("isActive") == null ? Boolean.TRUE : (Boolean) payload.get("isActive"), productType);
                 if (!exists) {
                     keys.add("id");
@@ -1262,6 +1330,7 @@ public class SyncPushService {
                 m.put("id", id);
                 m.put("mapping", mapOf("productId", id));
             }
+            case "price.change" -> m.putAll(priceChange.apply(payload));
             case "product.delete" -> {
                 String id = requireId(payload);
                 products.remove(id);

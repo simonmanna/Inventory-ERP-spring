@@ -134,6 +134,7 @@ public class SyncSnapshotService {
             }
             rows.add(r);
         }
+        rows = pull.finishPage(scope, rows, device.branchId());
         String next = more ? String.valueOf(rows.getLast().get("id")) : null;
         // ADR-S083 O1: serialize once and serve exactly these bytes (RawValue), so a client can verify the checksum
         // against the raw body — the HTTP mapper's own output of the rows would differ from the hashed bytes.
