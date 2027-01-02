@@ -149,8 +149,13 @@ private data class StockRow(
     val variantId: String? = null,
 )
 
-/** A row is low when at/below its reorder point (or a default floor of 5). */
-private fun StockRow.isLow(): Boolean = onHand <= (reorder ?: 5.0)
+/** An item without a reorder point of its own is low from here down. */
+internal const val LOW_STOCK_DEFAULT = 5.0
+
+/** At or below its reorder point (or the default). The Easy Report's "Low stock" follows the same rule. */
+internal fun isLowStock(onHand: Double, reorder: Double?): Boolean = onHand <= (reorder ?: LOW_STOCK_DEFAULT)
+
+private fun StockRow.isLow(): Boolean = isLowStock(onHand, reorder)
 
 /** Movement-based stock: on-hand is always the sum of movements, never a
  *  stored counter. Sales deduct automatically at checkout. */

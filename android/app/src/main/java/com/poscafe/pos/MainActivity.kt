@@ -213,6 +213,11 @@ class MainActivity : ComponentActivity() {
                                 com.poscafe.pos.ui.screens.report.SummaryScreen(onBack = { nav.popBackStack() })
                             }
                         }
+                        composable("easy-report") {
+                            com.poscafe.pos.ui.screens.report.BlindReports(onBack = { nav.popBackStack() }) {
+                                com.poscafe.pos.ui.screens.report.EasyReportScreen(onBack = { nav.popBackStack() })
+                            }
+                        }
                         composable("backup") { com.poscafe.pos.ui.screens.manage.BackupScreen(onBack = { nav.popBackStack() }) }
                         composable("pos-report") {
                             com.poscafe.pos.ui.screens.report.BlindReports(onBack = { nav.popBackStack() }) {
