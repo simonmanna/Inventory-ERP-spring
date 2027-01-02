@@ -1,3 +1,4 @@
+import { useDeviceAutoSync } from '@/features/pos/use-device-auto-sync';
 import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { PendingCashOperations } from '@/pages/pos/PendingCashOperations';
@@ -1247,6 +1248,7 @@ export function AppShell() {
   const clear = useAuthStore((s) => s.clear);
   const org = useAuthStore((s) => s.organization);
   const setOrganization = useAuthStore((s) => s.setOrganization);
+  useDeviceAutoSync(org?.id, location.pathname.startsWith('/pos/terminal'));
   const [mobileOpen, setMobileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
 

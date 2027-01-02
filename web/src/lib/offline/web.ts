@@ -1,7 +1,6 @@
 /**
  * ADR-S083 O1 — browser wiring of the sync engine: one engine per organization, device registration through the
- * admin's session, and automatic passes. Screens adopt this in O2 (POS) and O3 (read-only cache); nothing calls it
- * yet, so O1 changes no existing behaviour.
+ * admin's session, and automatic passes.
  */
 import { api, getApiBaseUrl } from '@/lib/api';
 import { wipeQueryCache } from '@/lib/query-client';
@@ -43,40 +42,49 @@ export async function registerThisBrowser(organizationId: string, name: string, 
   await requestPersistence();
 }
 
+export interface AutoSyncOptions {
+  intervalMs?: number;
+  /** Ask the server for changes at least this often, also with nothing to send: it keeps the offline window fresh. */
+  staleMs?: number;
+  /** Answers true while something else has to be sent first; the pass then waits for the next round. */
+  hold?: () => Promise<boolean>;
+}
+
 /**
- * Run a pass now, when the connection returns, when the tab becomes visible, after an op is queued (debounced) and
- * every `intervalMs`. Returns a stop function.
+ * Send what waits on this device from any page, not only from an open till: work recorded on the warehouse tablet or
+ * the field sales page would otherwise stay here until somebody records something else. Looks at once, when the
+ * connection returns, when the tab becomes visible and every `intervalMs`, and runs a pass only when something waits
+ * or the last one is older than `staleMs`. Returns a stop function.
  */
-export function startAutoSync(engine: SyncEngine, intervalMs = 30_000): () => void {
-  if (typeof window === 'undefined') return () => undefined;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const run = () => {
-    void engine.sync().catch(() => undefined);
+export function startAutoSync(engine: SyncEngine, opts: AutoSyncOptions = {}): () => void {
+  const { intervalMs = 30_000, staleMs = 5 * 60_000, hold } = opts;
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const waiting = (await engine.store.listOps(['queued', 'in_flight'])).length > 0;
+      const last = (await engine.store.getMeta<number>('lastSyncAt')) ?? 0;
+      if (!waiting && Date.now() - last < staleMs) return;
+      if (await hold?.()) return;
+      await engine.sync();
+    } catch {
+      /* the next round tries again */
+    } finally {
+      running = false;
+    }
   };
-  const soon = () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(run, 500);
-  };
+  const look = () => void run();
   const onVisible = () => {
-    if (document.visibilityState === 'visible') soon();
+    if (document.visibilityState === 'visible') look();
   };
-  window.addEventListener('online', soon);
+  window.addEventListener('online', look);
   document.addEventListener('visibilitychange', onVisible);
-  const interval = setInterval(run, intervalMs);
-  const unsubscribe = engine.subscribe(() => undefined);
-  const enqueue = engine.enqueue.bind(engine);
-  engine.enqueue = async (op, opts) => {
-    const created = await enqueue(op, opts);
-    soon();
-    return created;
-  };
-  soon();
+  const interval = setInterval(look, intervalMs);
+  look();
   return () => {
-    window.removeEventListener('online', soon);
+    window.removeEventListener('online', look);
     document.removeEventListener('visibilitychange', onVisible);
     clearInterval(interval);
-    if (timer) clearTimeout(timer);
-    unsubscribe();
-    engine.enqueue = enqueue;
   };
 }

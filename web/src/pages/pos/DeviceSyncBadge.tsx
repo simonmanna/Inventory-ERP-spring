@@ -37,8 +37,28 @@ function numberOf(op: SyncOp): string {
 }
 
 export default function DeviceSyncBadge() {
-  const { registered, status, ops, syncNow } = usePosSync();
+  const { registered, storageLost, status, ops, syncNow } = usePosSync();
   const [open, setOpen] = useState(false);
+  if (storageLost) {
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}
+          className="inline-flex items-center gap-1 rounded-md bg-red-100 px-2 py-1 text-xs font-medium text-red-800">
+          <AlertTriangle className="h-3.5 w-3.5" /> {tx('Offline data lost')}
+        </button>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{tx('Offline data lost')}</DialogTitle>
+            </DialogHeader>
+            <p className="text-sm">
+              {tx('The browser has deleted the offline data of this till. Sales that were not sent yet are no longer on this device. Compare the paper receipts with the sales list, then have this browser registered again.')}
+            </p>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
   if (!registered) return null;
   const { pending, rejected, held } = attentionOps(ops);
   const recent = [...ops].sort((a, b) => b.deviceSeq - a.deviceSeq).slice(0, 50);

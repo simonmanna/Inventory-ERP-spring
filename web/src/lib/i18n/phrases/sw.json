@@ -21097,5 +21097,7 @@
   "Narrower than 5 cm": "Nyembamba kuliko sentimita 5",
   "Same as a row above": "Sawa na safu iliyo juu",
   "Days the field app works without a connection (1–60)": "Siku programu ya eneo la kazi hufanya kazi bila mtandao (1–60)",
-  "Not sure": "Sina uhakika"
+  "Not sure": "Sina uhakika",
+  "Offline data lost": "",
+  "The browser has deleted the offline data of this till. Sales that were not sent yet are no longer on this device. Compare the paper receipts with the sales list, then have this browser registered again.": ""
 }

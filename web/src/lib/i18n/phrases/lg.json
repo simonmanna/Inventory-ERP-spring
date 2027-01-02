@@ -21097,5 +21097,7 @@
   "Narrower than 5 cm": "Kifunda okusinga sentimita 5",
   "Same as a row above": "Kifaanagana n'olunyiriri oluli waggulu",
   "Days the field app works without a connection (1–60)": "Ennaku app y'ebweru z'ekola nga terina yintaneeti (1–60)",
-  "Not sure": "Sikakasa"
+  "Not sure": "Sikakasa",
+  "Offline data lost": "",
+  "The browser has deleted the offline data of this till. Sales that were not sent yet are no longer on this device. Compare the paper receipts with the sales list, then have this browser registered again.": ""
 }
