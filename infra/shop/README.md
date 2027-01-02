@@ -1,5 +1,14 @@
 # A shop's own server and its online copy
 
+## The server
+
+- `make-package.sh`: on our side, packs one version. `install.sh`: on the shop's computer.
+- `program/`: what runs there. `axen-shop` is the command for everything; `disk.sh` writes and reads the second disk.
+
+How to use it: `docs/runbooks/shop-server.md`. Why it is like this: `docs/adr/ADR-S117-shop-server-package.md`.
+
+## The online copy
+
 Design and proof: `docs/adr/ADR-S116-shop-server.md`. Tools only; no installation uses them yet.
 
 - `replica-publish.sql`: on the main server, what the copy receives. Needs `wal_level = logical`.

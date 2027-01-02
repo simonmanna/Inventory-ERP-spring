@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+# The shop's own server: one command for everything (docs/runbooks/shop-server.md).
+#
+#   axen-shop status                     is everything in order? (also on the page http://<address>/status)
+#   axen-shop backup                     a full copy to the second disk now
+#   axen-shop update <folder>            install a new version; goes back by itself if it does not start
+#   axen-shop undo-update                back to the version and the data from before the last update
+#   axen-shop restore ["2027-01-02 15:04:05"]   the database from the second disk (last moment, or a moment in UTC)
+#   axen-shop use-disk                   a new second disk was connected at the same place
+#   axen-shop certificate <crt> <key>    use a certificate of your own instead of the shop's
+#   axen-shop start | stop | logs [name] | watch
+set -euo pipefail
+DIR=$(dirname "$(dirname "$(readlink -f "$0")")")
+CONF=$DIR/shop.env
+say() { echo "$(date '+%F %T') $*"; }
+die() { say "STOPPED: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run this as root (sudo)"
+[ -s "$CONF" ] || die "$CONF is missing"
+get() { sed -n "s/^$1=//p" "$CONF" | tail -1; }
+put() {  # one value, in place, never half-written
+  { grep -v "^$1=" "$CONF"; echo "$1=$2"; } > "$CONF.part"
+  chmod 600 "$CONF.part"; sync "$CONF.part"; mv "$CONF.part" "$CONF"
+}
+dc() { docker compose --env-file "$CONF" -f "$DIR/program/compose.yml" "$@"; }
+sql() { dc exec -T db psql -v ON_ERROR_STOP=1 -U "$(get FLYWAY_USER)" -d erp -At "$@"; }
+DISK=$(get BACKUP_PARENT)/$(get BACKUP_NAME)/axen-shop
+disk() { dc run --rm --no-deps -T "${MOUNT[@]}" --entrypoint sh log /disk.sh "$@"; }
+MOUNT=()
+have_disk() { [ "$(cat "$DISK/shop-id" 2>/dev/null)" = "$(get SHOP_ID)" ]; }
+ready() { curl -fsS -m 10 "http://127.0.0.1:$(get API_PORT)/api/v1/health/ready" >/dev/null 2>&1; }
+wait_ready() {
+  local end=$(( $(date +%s) + ${1:-900} ))
+  until ready; do [ "$(date +%s)" -lt "$end" ] || return 1; sleep 3; done
+}
+wait_db() {
+  local i
+  for i in $(seq 1 "${1:-200}"); do
+    [ "$(sql -c 'select pg_is_in_recovery()' 2>/dev/null)" = f ] && return 0
+    sleep 3
+  done
+  return 1
+}
+free_mb() { df --output=avail -m "$1" | tail -1 | tr -d ' '; }
+size_mb() { du -sm "$1" | cut -f1; }
+
+# ---- certificate ----------------------------------------------------------------------------------------------------
+make_certificate() {  # the shop's own authority may sign for this one address and name only
+  local t=$DIR/tls a n
+  a=$(get SHOP_ADDRESS); n=$(get SHOP_NAME)
+  mkdir -p "$t/live"; chmod 700 "$t"
+  if [ ! -s "$t/ca.key" ]; then
+    openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -subj "/O=AXEN ERP/CN=AXEN shop server $n" \
+      -keyout "$t/ca.key" -out "$t/ca.crt" -addext "basicConstraints=critical,CA:true,pathlen:0" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -addext "nameConstraints=critical,permitted;IP:$a/255.255.255.255,permitted;DNS:$n" 2>/dev/null
+    chmod 600 "$t/ca.key"
+  fi
+  openssl req -newkey rsa:2048 -nodes -sha256 -subj "/CN=$n" -keyout "$t/server.key" -out "$t/server.csr" 2>/dev/null
+  printf '%s\n' "subjectAltName=IP:$a,DNS:$n" "extendedKeyUsage=serverAuth" "basicConstraints=critical,CA:false" \
+    "keyUsage=critical,digitalSignature,keyEncipherment" > "$t/server.ext"
+  openssl x509 -req -sha256 -days 397 -in "$t/server.csr" -CA "$t/ca.crt" -CAkey "$t/ca.key" \
+    -set_serial "0x$(openssl rand -hex 16)" -extfile "$t/server.ext" -out "$t/server.crt" 2>/dev/null
+  openssl verify -CAfile "$t/ca.crt" "$t/server.crt" >/dev/null
+  cat "$t/server.crt" "$t/ca.crt" > "$t/live/server.crt"; cp "$t/server.key" "$t/live/server.key"; cp "$t/ca.crt" "$t/live/ca.crt"
+  chmod 600 "$t/live/server.key" "$t/server.key"; chmod 755 "$t/live"
+}
+reload_web() { dc exec -T web nginx -s reload >/dev/null 2>&1 || true; }
+own_certificate() {
+  [ -s "${1:-}" ] && [ -s "${2:-}" ] || die "usage: axen-shop certificate <certificate with chain> <key>"
+  [ "$(openssl x509 -in "$1" -noout -pubkey)" = "$(openssl pkey -in "$2" -pubout)" ] || die "certificate and key do not belong together"
+  openssl x509 -in "$1" -noout -checkend 86400 >/dev/null || die "the certificate has expired"
+  cp "$1" "$DIR/tls/live/server.crt"; cp "$2" "$DIR/tls/live/server.key"; chmod 600 "$DIR/tls/live/server.key"
+  put CERTIFICATE own; reload_web; say "certificate in use until $(openssl x509 -in "$1" -noout -enddate | cut -d= -f2)"
+}
+
+# ---- second disk ----------------------------------------------------------------------------------------------------
+save_settings() {  # settings and certificate authority, opened with the recovery password only
+  mkdir -p "$DIR/backups/shop"
+  tar -C "$DIR" -cz shop.env tls | RECOVERY=$(get BACKUP_ENCRYPTION_PASSWORD) \
+    openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:RECOVERY -out "$DIR/backups/shop/settings.part"
+  mv "$DIR/backups/shop/settings.part" "$DIR/backups/shop/settings.enc"
+  ! have_disk || { cp "$DIR/backups/shop/settings.enc" "$DISK/settings.part"; sync; mv "$DISK/settings.part" "$DISK/settings.enc"; }
+}
+save_version() {  # so that a new computer can be set up from the second disk alone
+  local v f; v=$(get VERSION)
+  have_disk && [ ! -e "$DISK/version/$v/complete" ] || return 0
+  f=$DISK/version/$v; mkdir -p "$f"
+  docker save "axen-shop-db:$v" "axen-shop-api:$v" "axen-shop-web:$v" | gzip -1 > "$f/images.tar.gz"
+  cp -R "$DIR/program" "$DIR/install.sh" "$f/"; echo "$v" > "$f/VERSION"
+  (cd "$f" && find images.tar.gz program install.sh VERSION -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+  sync; touch "$f/complete"
+  for f in "$DISK"/version/*; do
+    case "${f##*/}" in "$v"|"$(get VERSION_BEFORE)") ;; *) rm -rf "$f" ;; esac
+  done
+}
+save_uploads() { have_disk && mkdir -p "$DISK/uploads" && cp -au "$DIR/uploads/." "$DISK/uploads/" || true; }
+new_chain() {
+  dc stop -t 20 log >/dev/null 2>&1 || true
+  disk new-chain && dc up -d --no-deps log >/dev/null 2>&1 && disk full
+}
+backup() {
+  have_disk || die "the second disk is not connected"
+  if [ "$(log_state)" = lost ] || [ ! -s "$DISK/current" ]; then new_chain; else disk full; fi
+  save_uploads; save_settings; save_version
+}
+log_state() {  # writing | waiting | lost
+  sql -c "select case when wal_status in ('lost','unreserved') then 'lost' when active then 'writing' else 'waiting' end
+          from pg_replication_slots where slot_name='shop_log'" 2>/dev/null | grep . || echo lost
+}
+use_disk() {
+  mountpoint -q "$(dirname "$DISK")" || [ "$(get SAME_DISK)" = yes ] || die "$(dirname "$DISK") is not a mounted disk"
+  [ ! -e "$DISK/shop-id" ] || have_disk || die "this disk belongs to another shop server: $DISK"
+  prepare_disk; new_chain; backup
+}
+prepare_disk() {
+  mkdir -p "$DISK/erp"; get SHOP_ID > "$DISK/shop-id"
+  docker run --rm -v "$DISK:/d" --entrypoint sh "axen-shop-db:$(get VERSION)" -c 'chown postgres /d /d/shop-id; chmod 755 /d'
+  docker run --rm -u root -v "$DISK/erp:/d" --entrypoint chown "axen-shop-api:$(get VERSION)" app:app /d
+}
+upload() {  # encrypted copies to the online server, when there is a connection
+  local to; to=$(get ONLINE); [ -n "$to" ] || return 0
+  [ "$(awk -v r="[${to%%:*}]" '/^\[/{on=($0==r)} on && /^type/{print $3}' "$DIR/rclone.conf")" = crypt ] ||
+    { say "ONLINE must name an rclone remote of type crypt"; return 1; }
+  docker run --rm -u root -v "$DIR/rclone.conf:/rclone.conf" -v "$DIR/backups:/b:ro" \
+    --entrypoint rclone "axen-shop-api:$(get VERSION)" --config /rclone.conf copy /b "$to" --contimeout 20s --retries 1 \
+    && date +%s > "$DIR/last-upload"
+}
+
+# ---- state ----------------------------------------------------------------------------------------------------------
+state() {  # lines "OK|BAD text"; exit 1 when something is BAD
+  local bad=0 n d i now last
+  ok() { echo "OK  $*"; }; no() { echo "BAD $*"; bad=1; }
+  now=$(date +%s); last=$(cat "$DIR/last-clock" 2>/dev/null || echo 0)
+  if [ "$now" -lt $((last - 3600)) ]; then no "the clock is wrong: it says $(date '+%F %H:%M'), before the last check"; else echo "$now" > "$DIR/last-clock"; ok "clock $(date '+%F %H:%M')"; fi
+  ready && ok "program is running, version $(get VERSION)" || no "program does not answer"
+  curl -fsSk -m 10 -o /dev/null "https://$(get BIND | sed 's/^0.0.0.0$/127.0.0.1/'):$(get HTTPS_PORT)/" 2>/dev/null && ok "the pages can be opened" || no "the pages cannot be opened"
+  n=$(free_mb "$DIR"); [ "$n" -gt 10240 ] && ok "main disk: $((n / 1024)) GB free" || no "main disk: only $((n / 1024)) GB free"
+  if have_disk; then
+    n=$(free_mb "$DISK"); [ "$n" -gt 10240 ] && ok "second disk: $((n / 1024)) GB free" || no "second disk: only $((n / 1024)) GB free"
+    case $(log_state) in
+      writing) ok "every change is written to the second disk" ;;
+      waiting) no "changes are not being written to the second disk" ;;
+      *) no "the log on the second disk has a gap; a new full copy is needed" ;;
+    esac
+    d=$(disk age 2>/dev/null || echo 999999999)
+    [ "$d" -lt 129600 ] && ok "last full copy: $((d / 3600)) hours ago" || no "no full copy in the last 36 hours"
+  else no "the second disk is not connected: new work exists on one disk only"; fi
+  [ -n "$(find "$DIR/backups" "$DISK/erp" -name '*.enc' -path '*full*' -mmin -2160 2>/dev/null | head -1)" ] && ok "the program's own backup is less than 36 hours old" ||
+    no "the program's own backup is older than 36 hours (Admin, Backups)"
+  i=$(openssl x509 -in "$DIR/tls/live/server.crt" -noout -enddate | cut -d= -f2)
+  openssl x509 -in "$DIR/tls/live/server.crt" -noout -checkend 1814400 >/dev/null && ok "certificate until $i" || no "certificate ends on $i"
+  if [ -n "$(get ONLINE)" ]; then
+    d=$(( now - $(cat "$DIR/last-upload" 2>/dev/null || echo 0) ))
+    [ "$d" -lt 172800 ] && ok "last online backup: $((d / 3600)) hours ago" || no "no online backup in the last 2 days"
+  fi
+  return $bad
+}
+write_page() {
+  local s r=0; s=$(state) || r=1
+  { echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="60"><meta name="viewport" content="width=device-width"><title>AXEN shop server</title>'
+    echo '<style>body{font:18px system-ui;margin:2em;max-width:45em}p{padding:.6em 1em;border-left:6px solid #15803d;background:#f0fdf4}p.bad{border-color:#b91c1c;background:#fef2f2;font-weight:600}</style>'
+    [ $r = 0 ] && echo '<h1>Everything is in order</h1>' || echo '<h1>Something needs attention</h1>'
+    sed 's/&/\&amp;/g; s/</\&lt;/g; s/^OK  \(.*\)/<p>\1<\/p>/; s/^BAD \(.*\)/<p class="bad">\1<\/p>/' <<< "$s"
+    echo "<small>Checked $(date '+%F %H:%M')</small>"; } > "$DIR/status/index.part"
+  mv "$DIR/status/index.part" "$DIR/status/index.html"; echo "$s"; return $r
+}
+watch() {  # every 5 minutes, by the timer
+  [ ! -s "$DIR/update.state" ] || finish_update
+  if [ "$(get CERTIFICATE)" = shop ] && ! openssl x509 -in "$DIR/tls/live/server.crt" -noout -checkend 5184000 >/dev/null; then
+    make_certificate; reload_web; say "certificate renewed"
+  fi
+  if have_disk && ready; then
+    if [ "$(log_state)" = lost ] || [ ! -s "$DISK/current" ]; then new_chain || say "no new full copy"
+    elif [ "$(disk age)" -gt 79200 ]; then { disk full && save_uploads && save_settings && save_version; } || say "no new full copy"; fi
+  fi
+  [ -z "$(find "$DIR/last-upload" -mmin -60 2>/dev/null)" ] && { upload || say "no online backup now"; }
+  write_page || true
+}
+
+# ---- update ---------------------------------------------------------------------------------------------------------
+# update.state: "copying" = the old data is being put aside, nothing changed yet; "starting" = the new version runs for
+# the first time. After a power cut `watch` reads it and finishes or goes back.
+go_back() {
+  local old; old=$(get VERSION_BEFORE)
+  [ -n "$old" ] || die "there is nothing to go back to"
+  say "going back to version $old and its data"
+  dc stop -t 60 web api log db >/dev/null 2>&1 || true
+  local p   # each step may be repeated: a power cut can come between any two
+  for p in pg program; do
+    [ -d "$DIR/$p.before" ] || continue
+    [ ! -d "$DIR/$p" ] || { rm -rf "$DIR/$p.failed"; mv "$DIR/$p" "$DIR/$p.failed"; }
+    mv "$DIR/$p.before" "$DIR/$p"
+  done
+  put VERSION "$old"; rm -f "$DIR/update.state"; put VERSION_BEFORE ""
+  dc up -d >/dev/null 2>&1; wait_ready || die "the old version does not start either; see: axen-shop logs api"
+  ! have_disk || new_chain || say "no new full copy"
+  say "version $old is running again; the data of the failed version is in $DIR/pg.failed"
+}
+finish_update() {
+  case $(cat "$DIR/update.state") in
+    copying) say "an update was interrupted before it changed anything"; rm -rf "$DIR/pg.before" "$DIR/program.before"
+      rm -f "$DIR/update.state"; put VERSION_BEFORE ""; dc up -d >/dev/null 2>&1; wait_ready || true ;;
+    swapping) say "an update was interrupted"; [ -d "$DIR/program" ] || mv "$DIR/program.before" "$DIR/program"; go_back ;;
+    starting) say "an update was interrupted while the new version started"; dc up -d >/dev/null 2>&1 || true
+      if wait_ready 900; then rm -f "$DIR/update.state"; say "version $(get VERSION) is running"; else go_back; fi ;;
+  esac
+}
+update() {
+  local b new need t0
+  b=$(readlink -f "${1:-}") && [ -s "$b/VERSION" ] || die "usage: axen-shop update <folder of the new version>"
+  new=$(cat "$b/VERSION"); [ "$new" != "$(get VERSION)" ] || die "version $new is already installed"
+  [ ! -s "$DIR/update.state" ] || die "an earlier update is not finished: run axen-shop watch"
+  (cd "$b" && sha256sum -c --quiet SHA256SUMS) || die "the files of the new version are damaged"
+  have_disk || [ "${2:-}" = --without-second-disk ] || die "connect the second disk first (or add --without-second-disk)"
+  need=$(( $(size_mb "$DIR/pg") + 5000 ))
+  [ "$(free_mb "$DIR")" -gt "$need" ] || die "not enough room on the main disk: $need MB needed"
+  say "loading version $new"; gzip -dc "$b/images.tar.gz" | docker load >/dev/null
+  [ "$(docker run --rm --entrypoint postgres "axen-shop-db:$new" --version | sed 's/.* \([0-9]*\)\..*/\1/')" = "$(cat "$DIR/pg/PG_VERSION")" ] ||
+    die "version $new has another main version of PostgreSQL; this needs its own procedure"
+  ! have_disk || { say "full copy to the second disk"; backup; }
+  t0=$(date +%s); say "stopping; the tills sell offline until the new version is running"
+  echo copying > "$DIR/update.state"; sync "$DIR/update.state"
+  put VERSION_BEFORE "$(get VERSION)"
+  dc stop -t 60 web api log >/dev/null 2>&1; dc stop -t 90 db >/dev/null 2>&1
+  rm -rf "$DIR/pg.before" "$DIR/program.before" "$DIR/pg.failed" "$DIR/program.failed"
+  cp -a --reflink=auto "$DIR/pg" "$DIR/pg.before"; cp -a "$DIR/program" "$DIR/program.before"; sync
+  echo swapping > "$DIR/update.state"; sync "$DIR/update.state"
+  cp -R "$b/program" "$DIR/program.new"; cp "$b/install.sh" "$DIR/install.sh"
+  rm -rf "$DIR/program"; mv "$DIR/program.new" "$DIR/program"
+  put VERSION "$new"
+  echo starting > "$DIR/update.state"; sync "$DIR/update.state"
+  dc up -d >/dev/null 2>&1 || true
+  if wait_ready "${UPDATE_WAIT:-900}"; then
+    rm -f "$DIR/update.state"; say "version $new is running; the shop was without the server for $(( $(date +%s) - t0 )) seconds"
+    ! have_disk || backup || say "no full copy of the new version yet; the next check tries again"
+  else
+    say "version $new does not start:"; dc logs --tail 20 api || true
+    go_back; exit 1
+  fi
+}
+undo_update() {
+  [ -d "$DIR/pg.before" ] || die "there is nothing to go back to"
+  confirm "Everything entered since the last update ($(stat -c %y "$DIR/program" | cut -c1-16)) will be taken out. It stays in $DIR/pg.failed."
+  echo swapping > "$DIR/update.state"; go_back
+}
+confirm() { local a; echo "$1"; [ "${AXEN_YES:-}" = yes ] && return 0; read -r -p "Type YES to go on: " a; [ "$a" = YES ] || die "nothing was changed"; }
+
+# ---- restore --------------------------------------------------------------------------------------------------------
+restore() {
+  local at=${1:-} ts; ts=$(date -u +%Y%m%dT%H%M%SZ)
+  [[ -z $at || $at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || die 'the moment looks like "2027-01-02 15:04:05" (UTC)'
+  have_disk || die "the second disk is not connected"
+  [ ! -s "$DIR/update.state" ] || die "an update is not finished: run axen-shop watch"
+  [ -n "$(disk pick "$at" 2>/dev/null)" ] || die "there is no full copy from before that moment on the second disk"
+  confirm "The database is replaced with the one from the second disk (${at:-last moment}). The present one stays in $DIR/pg.old-$ts."
+  [ ! -s "$DIR/pg/PG_VERSION" ] || dc up -d --no-deps db log >/dev/null 2>&1 || true; sleep 8   # the last changes reach the second disk, if this still works
+  dc stop -t 60 web api >/dev/null 2>&1 || true; sleep 3
+  dc stop -t 30 db log >/dev/null 2>&1 || true
+  rm -rf "$DIR/pg.new"; mkdir "$DIR/pg.new"
+  docker run --rm -v "$DIR/pg.new:/d" --entrypoint chown "axen-shop-db:$(get VERSION)" postgres /d
+  MOUNT=(-v "$DIR/pg.new:/new")
+  disk restore ${at:+"$at"} || { MOUNT=(); rm -rf "$DIR/pg.new"; [ ! -d "$DIR/pg" ] || dc up -d >/dev/null 2>&1; die "not restored; the database is unchanged"; }
+  MOUNT=()
+  [ ! -d "$DIR/pg" ] || mv "$DIR/pg" "$DIR/pg.old-$ts"
+  mv "$DIR/pg.new" "$DIR/pg"
+  dc up -d --no-deps db >/dev/null 2>&1
+  wait_db || { dc logs --tail 15 db; die "the restored database does not open; the previous one is in $DIR/pg.old-$ts"; }
+  for s in restore_command recovery_target_time recovery_target_action recovery_target_timeline; do sql -qc "alter system reset $s"; done
+  sql -qc "select pg_reload_conf()" >/dev/null; rm -rf "$DIR/pg/shop-restore"
+  dc up -d >/dev/null 2>&1; wait_ready || die "the database is restored, but the program does not start; see: axen-shop logs api"
+  new_chain; say "restored; the program is running"
+}
+
+# ---- first start, called by install.sh ------------------------------------------------------------------------------
+app_backups() {  # the program's own nightly backup: encrypted, tested, to both disks
+  local p; p=/second/$(get BACKUP_NAME)/axen-shop/erp
+  sql -q <<SQL
+WITH v AS (SELECT jsonb_build_object('destinations', jsonb_build_array(
+    jsonb_build_object('type','local','path','/app/backups','label','Main disk','enabled',true),
+    jsonb_build_object('type','local','path','$p','label','Second disk','enabled',true)),
+  'includes', jsonb_build_object('envFile',false,'configFiles',false)) AS v),
+u AS (UPDATE "Setting" s SET value = s.value::jsonb || v.v, "updatedAt" = now() FROM v
+  WHERE s."organizationId" IS NULL AND s."scopeType"='organization' AND s."scopeId"='' AND s.key='backup.config' RETURNING 1)
+INSERT INTO "Setting"(id,"organizationId","scopeType","scopeId",key,value,"createdAt","updatedAt")
+SELECT gen_random_uuid()::text, NULL, 'organization','', 'backup.config', v.v, now(), now() FROM v WHERE NOT EXISTS (SELECT 1 FROM u);
+SQL
+}
+
+exec 9> "$DIR/.lock"
+case "${1:-}" in
+  status|logs|start|stop) ;;
+  watch) flock -n 9 || exit 0 ;;
+  *) flock -w 600 9 || die "another axen-shop command is still running" ;;
+esac
+case "${1:-}" in
+  status) state ;;
+  watch) watch ;;
+  backup) backup; write_page >/dev/null || true ;;
+  update) shift; update "$@" ;;
+  undo-update) undo_update ;;
+  restore) restore "${2:-}" ;;
+  use-disk) use_disk ;;
+  certificate) own_certificate "${2:-}" "${3:-}" ;;
+  start) dc up -d ;;
+  stop) dc stop ;;
+  logs) shift; dc logs --tail 200 "$@" ;;
+  _first-start)
+    mkdir -p "$DIR"/{pg,uploads,backups,status}
+    docker run --rm -u root -v "$DIR/uploads:/u" -v "$DIR/backups:/b" --entrypoint chown "axen-shop-api:$(get VERSION)" app:app /u /b
+    make_certificate; prepare_disk
+    dc up -d; wait_ready || die "the program does not start; see: axen-shop logs api"
+    app_backups; dc restart api >/dev/null 2>&1; wait_ready || die "the program does not start; see: axen-shop logs api"
+    new_chain; backup; write_page || true ;;
+  _restore-start)
+    mkdir -p "$DIR"/{uploads,backups,status}
+    cp -a "$DISK/uploads/." "$DIR/uploads/" 2>/dev/null || true
+    docker run --rm -u root -v "$DIR/uploads:/u" -v "$DIR/backups:/b" --entrypoint chown "axen-shop-api:$(get VERSION)" -R app:app /u /b
+    [ -s "$DIR/tls/live/server.crt" ] || make_certificate
+    AXEN_YES=yes restore; backup; write_page || true ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
