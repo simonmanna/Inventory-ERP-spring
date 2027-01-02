@@ -94,7 +94,10 @@ LOG_WAIT_LIMIT=20GB
 CERTIFICATE=shop
 # on: the Android app may use http://$ADDRESS inside the shop; off: https only
 PLAIN_API=on
-# encrypted backups on the online server: an rclone remote of type crypt in $DIR/rclone.conf, e.g. online:shop
+# online server: set by axen-shop connect
+CONNECTED=no
+ONLINE_COPY_CLOCK=false
+# encrypted backups there: an rclone remote of type crypt in $DIR/rclone.conf
 ONLINE=
 BIND=$BIND
 HTTP_PORT=$HTTP

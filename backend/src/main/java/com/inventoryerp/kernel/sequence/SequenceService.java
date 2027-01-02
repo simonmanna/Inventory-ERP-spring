@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -44,6 +45,9 @@ public class SequenceService {
     private final JdbcClient jdbc;
     private final Set<String> ensured = ConcurrentHashMap.newKeySet();
 
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     public SequenceService(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
@@ -51,6 +55,9 @@ public class SequenceService {
     /** Remove sequences left by deleted tenants. */
     @EventListener(ApplicationReadyEvent.class)
     public void cleanupOrphans() {
+        if (readOnly) {
+            return;
+        }
         try {
             jdbc.sql("""
                     DO $cleanup$

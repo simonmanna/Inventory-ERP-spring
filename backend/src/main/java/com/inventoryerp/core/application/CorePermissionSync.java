@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -41,6 +42,9 @@ public class CorePermissionSync {
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
 
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     public CorePermissionSync(JdbcClient jdbc, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txm);
@@ -48,6 +52,9 @@ public class CorePermissionSync {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
+        if (readOnly) {
+            return; // the main server does it, the copy receives it
+        }
         Thread.ofVirtual().name("core-permission-sync").start(() -> {
             try {
                 sync();

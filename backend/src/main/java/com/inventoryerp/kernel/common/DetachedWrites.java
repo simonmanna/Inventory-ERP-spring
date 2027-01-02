@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -52,6 +53,10 @@ public class DetachedWrites {
     /** Transaction resource key of the buffer (static so {@link Savepoints} can rewind it). */
     private static final Object BUFFER_KEY = new Object();
 
+    /** On a read-only copy these writes (audit of a sign-in, events) belong to the main server: they are dropped. */
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     public DetachedWrites(PlatformTransactionManager txm) {
         this.flushTx = new TransactionTemplate(txm);
     }
@@ -70,6 +75,9 @@ public class DetachedWrites {
     }
 
     private void submit(Runnable write, boolean commitOnly) {
+        if (readOnly) {
+            return;
+        }
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             List<Write> collecting = batch.get();
             if (collecting != null) {

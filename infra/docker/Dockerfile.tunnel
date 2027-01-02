@@ -1,0 +1,6 @@
+# The encrypted line between a shop's own server and the online server (ADR-S118): WireGuard plus nginx, which passes
+# only the few ports named in its configuration. Both sides use this image. Nothing on the computer itself changes.
+FROM nginx:1.29-alpine
+RUN apk upgrade --no-cache && apk add --no-cache wireguard-tools-wg iproute2-minimal
+COPY infra/shop/tunnel.sh /tunnel.sh
+ENTRYPOINT ["sh", "/tunnel.sh"]

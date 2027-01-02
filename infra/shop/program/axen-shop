@@ -8,6 +8,7 @@
 #   axen-shop restore ["2027-01-02 15:04:05"]   the database from the second disk (last moment, or a moment in UTC)
 #   axen-shop use-disk                   a new second disk was connected at the same place
 #   axen-shop certificate <crt> <key>    use a certificate of your own instead of the shop's
+#   axen-shop connect <file>             the line to the online server; the file comes from `axen-online new`
 #   axen-shop start | stop | logs [name] | watch
 set -euo pipefail
 DIR=$(dirname "$(dirname "$(readlink -f "$0")")")
@@ -21,7 +22,10 @@ put() {  # one value, in place, never half-written
   { grep -v "^$1=" "$CONF"; echo "$1=$2"; } > "$CONF.part"
   chmod 600 "$CONF.part"; sync "$CONF.part"; mv "$CONF.part" "$CONF"
 }
-dc() { docker compose --env-file "$CONF" -f "$DIR/program/compose.yml" "$@"; }
+dc() {
+  local p=(); [ "$(get CONNECTED)" != yes ] || p=(--profile online)
+  docker compose --env-file "$CONF" -f "$DIR/program/compose.yml" "${p[@]}" "$@"
+}
 sql() { dc exec -T db psql -v ON_ERROR_STOP=1 -U "$(get FLYWAY_USER)" -d erp -At "$@"; }
 DISK=$(get BACKUP_PARENT)/$(get BACKUP_NAME)/axen-shop
 disk() { dc run --rm --no-deps -T "${MOUNT[@]}" --entrypoint sh log /disk.sh "$@"; }
@@ -76,7 +80,9 @@ own_certificate() {
 # ---- second disk ----------------------------------------------------------------------------------------------------
 save_settings() {  # settings and certificate authority, opened with the recovery password only
   mkdir -p "$DIR/backups/shop"
-  tar -C "$DIR" -cz shop.env tls | RECOVERY=$(get BACKUP_ENCRYPTION_PASSWORD) \
+  local parts=(shop.env tls) p
+  for p in tunnel rclone.conf; do [ ! -e "$DIR/$p" ] || parts+=("$p"); done
+  tar -C "$DIR" -cz "${parts[@]}" | RECOVERY=$(get BACKUP_ENCRYPTION_PASSWORD) \
     openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:RECOVERY -out "$DIR/backups/shop/settings.part"
   mv "$DIR/backups/shop/settings.part" "$DIR/backups/shop/settings.enc"
   ! have_disk || { cp "$DIR/backups/shop/settings.enc" "$DISK/settings.part"; sync; mv "$DISK/settings.part" "$DISK/settings.enc"; }
@@ -85,7 +91,7 @@ save_version() {  # so that a new computer can be set up from the second disk al
   local v f; v=$(get VERSION)
   have_disk && [ ! -e "$DISK/version/$v/complete" ] || return 0
   f=$DISK/version/$v; mkdir -p "$f"
-  docker save "axen-shop-db:$v" "axen-shop-api:$v" "axen-shop-web:$v" | gzip -1 > "$f/images.tar.gz"
+  docker save "axen-shop-db:$v" "axen-shop-api:$v" "axen-shop-web:$v" "axen-shop-tunnel:$v" | gzip -1 > "$f/images.tar.gz"
   cp -R "$DIR/program" "$DIR/install.sh" "$f/"; echo "$v" > "$f/VERSION"
   (cd "$f" && find images.tar.gz program install.sh VERSION -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
   sync; touch "$f/complete"
@@ -121,9 +127,52 @@ upload() {  # encrypted copies to the online server, when there is a connection
   local to; to=$(get ONLINE); [ -n "$to" ] || return 0
   [ "$(awk -v r="[${to%%:*}]" '/^\[/{on=($0==r)} on && /^type/{print $3}' "$DIR/rclone.conf")" = crypt ] ||
     { say "ONLINE must name an rclone remote of type crypt"; return 1; }
-  docker run --rm -u root -v "$DIR/rclone.conf:/rclone.conf" -v "$DIR/backups:/b:ro" \
-    --entrypoint rclone "axen-shop-api:$(get VERSION)" --config /rclone.conf copy /b "$to" --contimeout 20s --retries 1 \
-    && date +%s > "$DIR/last-upload"
+  rclone_to copy /shop/backups "$to" && date +%s > "$DIR/last-upload"
+}
+rclone_to() {
+  docker run --rm -u root --network "$(get SHOP_PROJECT)_default" -v "$DIR/rclone.conf:/rclone.conf" -v "$DIR/backups:/shop/backups:ro" \
+    -v "$DIR/uploads:/shop/uploads:ro" -v "$DIR/to-online:/shop/to-online:ro" --entrypoint rclone \
+    "axen-shop-api:$(get VERSION)" --config /rclone.conf --contimeout 20s --timeout 60s --retries 1 --low-level-retries 2 "$@"
+}
+
+# ---- online copy (ADR-S118) -------------------------------------------------------------------------------------------
+publish() {  # what the copy receives; again after every update, for new tables
+  [ "$(get CONNECTED)" = yes ] || return 0
+  sql -q < "$DIR/program/replica-publish.sql" >/dev/null
+  # Only what the program on the copy needs: sign-in keys and switches. No database logins, no recovery password.
+  mkdir -p "$DIR/to-online"; chmod 700 "$DIR/to-online"
+  { grep -E '^(JWT_[A-Z_]+|APP_ENCRYPTION_KEY|LP_EVIDENCE_KEY|METRICS_TOKEN|APP_TIMEZONE|ENABLE_[A-Z_]+|POS_[A-Z_]+|OPENING_BALANCE_[A-Z_]+)=' "$CONF"
+    echo "SHOP_VERSION=$(get VERSION)"; } > "$DIR/to-online/settings.part"
+  mv "$DIR/to-online/settings.part" "$DIR/to-online/settings.env"
+}
+push_files() { [ "$(get CONNECTED)" = yes ] || return 0
+  rclone_to copy /shop/to-online line:shop && rclone_to copy /shop/uploads line:uploads && date +%s > "$DIR/last-contact"; }
+connect() {
+  local f k pw; f=$(readlink -f "${1:-}") && [ -s "$f" ] || die "usage: axen-shop connect <file from axen-online new>"
+  for k in TUNNEL_SHOP TUNNEL_ONLINE TUNNEL_PEER TUNNEL_ENDPOINT TUNNEL_KEY COPY_PASSWORD; do
+    grep -qE "^$k=[A-Za-z0-9+/=.:-]+$" "$f" || die "this file is not complete ($k)"
+  done
+  one() { sed -n "s/^$1=//p" "$f" | tail -1; }
+  mkdir -p "$DIR/tunnel"; chmod 700 "$DIR/tunnel"
+  printf '[Interface]\nPrivateKey = %s\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n' \
+    "$(one TUNNEL_KEY)" "$(one TUNNEL_PEER)" "$(one TUNNEL_ONLINE)" > "$DIR/tunnel/wg.conf"; chmod 600 "$DIR/tunnel/wg.conf"
+  sed "s/\${TUNNEL_SHOP}/$(one TUNNEL_SHOP)/g; s/\${TUNNEL_ONLINE}/$(one TUNNEL_ONLINE)/g" "$DIR/program/tunnel.conf.template" > "$DIR/tunnel/nginx.conf"
+  pw=$(one COPY_PASSWORD)
+  sql -q -v pw="$pw" <<'SQL'
+SELECT 'CREATE ROLE axen_copy' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'axen_copy') \gexec
+ALTER ROLE axen_copy LOGIN REPLICATION BYPASSRLS PASSWORD :'pw';
+GRANT pg_read_all_data TO axen_copy;
+SQL
+  for k in TUNNEL_SHOP TUNNEL_ONLINE TUNNEL_PEER TUNNEL_ENDPOINT; do put $k "$(one $k)"; done
+  printf '[line]\ntype = webdav\nurl = http://tunnel:8080\nvendor = other\n\n[online]\ntype = crypt\nremote = line:backups\npassword = %s\n' \
+    "$(docker run --rm --entrypoint rclone "axen-shop-api:$(get VERSION)" obscure "$(get BACKUP_ENCRYPTION_PASSWORD)" 2>/dev/null)" > "$DIR/rclone.conf"
+  chmod 600 "$DIR/rclone.conf"
+  put ONLINE online:; put ONLINE_COPY_CLOCK true; put CONNECTED yes
+  k=$(dc up -d 2>&1) || { echo "$k" | tail -5 >&2; die "the line cannot be started"; }
+  wait_ready || die "the program does not start; see: axen-shop logs api"
+  publish; save_settings
+  for k in 1 2 3 4 5 6; do push_files 2>/dev/null && { say "connected; now run on the online server: axen-online start"; return 0; }; sleep 5; done
+  say "the line is set up, but the online server does not answer yet; the check every 5 minutes goes on trying"
 }
 
 # ---- state ----------------------------------------------------------------------------------------------------------
@@ -149,6 +198,12 @@ state() {  # lines "OK|BAD text"; exit 1 when something is BAD
     no "the program's own backup is older than 36 hours (Admin, Backups)"
   i=$(openssl x509 -in "$DIR/tls/live/server.crt" -noout -enddate | cut -d= -f2)
   openssl x509 -in "$DIR/tls/live/server.crt" -noout -checkend 1814400 >/dev/null && ok "certificate until $i" || no "certificate ends on $i"
+  if [ "$(get CONNECTED)" = yes ]; then
+    d=$(( now - $(cat "$DIR/last-contact" 2>/dev/null || echo "$now") ))
+    [ "$d" -lt 259200 ] && ok "online server: last reached $((d / 60)) minutes ago" || no "the online server was not reached for $((d / 86400)) days"
+    d=$(sql -c "select count(*) from pg_replication_slots where slot_name like 'erp_copy%' and active" 2>/dev/null || echo 0)
+    [ "$d" -gt 0 ] && ok "the online copy is connected" || ok "the online copy is not connected now"
+  fi
   if [ -n "$(get ONLINE)" ]; then
     d=$(( now - $(cat "$DIR/last-upload" 2>/dev/null || echo 0) ))
     [ "$d" -lt 172800 ] && ok "last online backup: $((d / 3600)) hours ago" || no "no online backup in the last 2 days"
@@ -173,6 +228,7 @@ watch() {  # every 5 minutes, by the timer
     if [ "$(log_state)" = lost ] || [ ! -s "$DISK/current" ]; then new_chain || say "no new full copy"
     elif [ "$(disk age)" -gt 79200 ]; then { disk full && save_uploads && save_settings && save_version; } || say "no new full copy"; fi
   fi
+  push_files >/dev/null 2>&1 || say "the online server cannot be reached now"
   [ -z "$(find "$DIR/last-upload" -mmin -60 2>/dev/null)" ] && { upload || say "no online backup now"; }
   write_page || true
 }
@@ -202,7 +258,7 @@ finish_update() {
       rm -f "$DIR/update.state"; put VERSION_BEFORE ""; dc up -d >/dev/null 2>&1; wait_ready || true ;;
     swapping) say "an update was interrupted"; [ -d "$DIR/program" ] || mv "$DIR/program.before" "$DIR/program"; go_back ;;
     starting) say "an update was interrupted while the new version started"; dc up -d >/dev/null 2>&1 || true
-      if wait_ready 900; then rm -f "$DIR/update.state"; say "version $(get VERSION) is running"; else go_back; fi ;;
+      if wait_ready 900; then rm -f "$DIR/update.state"; publish; say "version $(get VERSION) is running"; else go_back; fi ;;
   esac
 }
 update() {
@@ -231,7 +287,7 @@ update() {
   echo starting > "$DIR/update.state"; sync "$DIR/update.state"
   dc up -d >/dev/null 2>&1 || true
   if wait_ready "${UPDATE_WAIT:-900}"; then
-    rm -f "$DIR/update.state"; say "version $new is running; the shop was without the server for $(( $(date +%s) - t0 )) seconds"
+    rm -f "$DIR/update.state"; publish; say "version $new is running; the shop was without the server for $(( $(date +%s) - t0 )) seconds"
     ! have_disk || backup || say "no full copy of the new version yet; the next check tries again"
   else
     say "version $new does not start:"; dc logs --tail 20 api || true
@@ -300,6 +356,7 @@ case "${1:-}" in
   undo-update) undo_update ;;
   restore) restore "${2:-}" ;;
   use-disk) use_disk ;;
+  connect) connect "${2:-}" ;;
   certificate) own_certificate "${2:-}" "${3:-}" ;;
   start) dc up -d ;;
   stop) dc stop ;;
@@ -317,5 +374,5 @@ case "${1:-}" in
     docker run --rm -u root -v "$DIR/uploads:/u" -v "$DIR/backups:/b" --entrypoint chown "axen-shop-api:$(get VERSION)" -R app:app /u /b
     [ -s "$DIR/tls/live/server.crt" ] || make_certificate
     AXEN_YES=yes restore; backup; write_page || true ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

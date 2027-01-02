@@ -1,4 +1,8 @@
 {
+  "Online copy. Data as of {date}.": "የመስመር ላይ ቅጂ። መረጃው እስከ {date} ድረስ ነው።",
+  "Online copy. It has not received any data yet.": "የመስመር ላይ ቅጂ። እስካሁን ምንም መረጃ አልደረሰውም።",
+  "The shop is not connected. Changes are possible again when it is back.": "ሱቁ አልተገናኘም። ሲገናኝ ለውጥ ማድረግ እንደገና ይቻላል።",
+  "Nothing can be changed here.": "እዚህ ምንም መቀየር አይቻልም።",
   "Starts later": "በኋላ ይጀምራል",
   "Rate entered. It is active now, and the rates before it are inactive.": "ተመኑ ገብቷል። አሁን ንቁ ነው፤ ከእሱ በፊት የነበሩት ተመኖች ንቁ አይደሉም።",
   "Overage": "ትርፍ",

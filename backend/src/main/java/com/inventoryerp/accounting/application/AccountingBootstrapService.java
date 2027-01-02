@@ -3,6 +3,7 @@ package com.inventoryerp.accounting.application;
 import com.inventoryerp.core.application.AccountingBootstrap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,6 +27,9 @@ public class AccountingBootstrapService implements AccountingBootstrap {
         this.accounts = accounts;
     }
 
+    @Value("${app.read-only:false}")
+    private boolean readOnly;
+
     @Override
     public void seedOrganization(String organizationId) {
         CoaSeeder.seedAccountingCore(jdbc, organizationId);
@@ -35,7 +39,9 @@ public class AccountingBootstrapService implements AccountingBootstrap {
     @EventListener(ApplicationReadyEvent.class)
     public void seedCategories() {
         try {
-            CoaSeeder.seedAccountCategories(jdbc);
+            if (!readOnly) {
+                CoaSeeder.seedAccountCategories(jdbc);
+            }
             accounts.reloadCategories();
         } catch (RuntimeException e) {
             log.warn("[AccountingModule] account category seed failed: {}", e.getMessage());

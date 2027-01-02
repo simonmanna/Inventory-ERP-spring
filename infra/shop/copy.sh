@@ -44,7 +44,7 @@ case "${1:-}" in
     shift; drain; d=$(different); [ -z "$d" ] || { echo "the copy differs before the update: $d" >&2; exit 1; }
     copy -c 'ALTER SUBSCRIPTION erp_copy DISABLE'
     "$@"
-    main < "$here/replica-publish.sql"
+    main < "$here/program/replica-publish.sql"
     # Both sides did the same update from the same rows: what it changed on the main server is not sent again. A row
     # inserted by the update would otherwise exist twice, and the copy would stop.
     for _ in $(seq 30); do [ "$(main -c "SELECT active FROM pg_replication_slots WHERE slot_name = 'erp_copy'")" = f ] && break; sleep 1; done
@@ -57,7 +57,7 @@ case "${1:-}" in
     for t in $d; do main -c "ALTER PUBLICATION erp_copy DROP TABLE public.\"$t\""; done
     copy -c 'ALTER SUBSCRIPTION erp_copy ENABLE' -c 'ALTER SUBSCRIPTION erp_copy REFRESH PUBLICATION WITH (copy_data = false)'
     for t in $d; do copy -c 'SET session_replication_role = replica' -c "DELETE FROM public.\"$t\""; done
-    main < "$here/replica-publish.sql"
+    main < "$here/program/replica-publish.sql"
     copy -c 'ALTER SUBSCRIPTION erp_copy REFRESH PUBLICATION'
     for _ in $(seq "${DRAIN_SECONDS:-600}"); do
       [ "$(copy -c "SELECT count(*) FROM pg_subscription_rel WHERE srsubstate <> 'r'")" = 0 ] && break; sleep 1

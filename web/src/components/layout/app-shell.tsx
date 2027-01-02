@@ -173,6 +173,7 @@ import { useModuleCatalog } from '@/lib/use-module-catalog';
 import { featureAvailable, posModeAllows, sectionEnabled, serverModuleAvailable, featureLicensed, switchesOf, type CatalogModule } from '@/lib/features';
 import { usePosSettings, type PosNavVisibility } from '@/features/pos/api';
 import { LicenseBanner } from '@/components/license/LicenseBanner';
+import { CopyBanner } from '@/features/server-mode/CopyBanner';
 import { OfflineDataBanner } from '@/components/offline/OfflineDataBanner';
 import { OwnPasswordDialog } from '@/components/change-password-dialog';
 import { LicenseBlockedDialog } from '@/components/license/LicenseBlockedDialog';
@@ -1745,6 +1746,7 @@ export function AppShell() {
           {/* Above the content, not over it: a licence notice must be impossible
               to miss and equally impossible to be in the way of a sale. */}
           <OfflineDataBanner />
+          <CopyBanner />
           <LicenseBanner />
           <PageSuspense>
             <Outlet />
