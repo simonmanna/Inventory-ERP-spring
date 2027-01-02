@@ -1,7 +1,9 @@
 package com.inventoryerp.kernel.security;
 
+import com.inventoryerp.kernel.tenancy.CompanyMoved;
 import com.inventoryerp.kernel.tenancy.TenantContext;
 import com.inventoryerp.kernel.tenancy.TenantContext.TenantStore;
+import com.inventoryerp.kernel.web.GlobalExceptionHandler;
 import com.inventoryerp.kernel.web.JsonResponses;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -19,6 +21,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.json.JsonMapper;
@@ -81,6 +84,13 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             if (resolve(request, response)) {
                 chain.doFilter(request, response);
             }
+        } catch (RuntimeException | ServletException e) {
+            // Work outside the controllers (filters, the guard's own lookups) does not reach the exception handler.
+            if (!CompanyMoved.is(e) || response.isCommitted()) {
+                throw e;
+            }
+            JsonResponses.write(mapper, response, 403,
+                    GlobalExceptionHandler.nestBody(HttpStatus.FORBIDDEN, CompanyMoved.MESSAGE));
         } finally {
             TenantContext.clear();
             MDC.remove("organizationId");

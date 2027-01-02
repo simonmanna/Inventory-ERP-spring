@@ -40,10 +40,11 @@ public class TenantBindingDataSource extends DelegatingDataSource implements Aut
      * Sets {@code app.org_id} and, from it, {@code app.time_zone}: the company's zone, which SQL cuts days with
      * ({@code company_day}, V864). {@code app.user_id} is the person, or empty when nobody is known; the price history
      * reads it (V887.14). Parameters: the tenant, the person, the tenant again, then the server default for work without a
-     * tenant. Two statements in one round trip; the second one reads the company's row under the tenant the first one set.
+     * tenant. {@code company_here} (V887.18) refuses a company that has moved to its own server ({@link CompanyMoved}).
+     * Two statements in one round trip; the second one reads the company's row under the tenant the first one set.
      */
     static String bindSql(boolean forTransaction) {
-        return "SELECT set_config('app.org_id', ?, " + forTransaction + "), set_config('app.user_id', ?, "
+        return "SELECT set_config('app.org_id', company_here(?), " + forTransaction + "), set_config('app.user_id', ?, "
                 + forTransaction + "); SELECT set_config('app.time_zone',"
                 + " postgres_zone(COALESCE((SELECT timezone FROM \"Organization\" WHERE id = ?), ?)), " + forTransaction
                 + ")";
