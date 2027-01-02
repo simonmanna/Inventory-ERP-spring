@@ -32,6 +32,11 @@ export function markRegistered(storeName: string, deviceId: string): void {
   ls()?.setItem(markerKey(storeName), deviceId);
 }
 
+/** Whether this browser was registered, without opening its database (an unregistered browser has none). */
+export function wasRegistered(storeName: string): boolean {
+  return !!ls()?.getItem(markerKey(storeName));
+}
+
 export function clearRegistered(storeName: string): void {
   ls()?.removeItem(markerKey(storeName));
 }

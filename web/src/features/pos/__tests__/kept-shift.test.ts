@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keepShift, keptShift } from '../kept-shift';
+import { keepOfflineUntil, keepShift, keptShift } from '../kept-shift';
 
 const HOUR = 3_600_000;
 const shift = {
@@ -45,5 +45,14 @@ describe('the open shift a till keeps for a restart without a connection', () =>
   it('ignores a slot it cannot read', () => {
     store.set('pos-open-shift:org:u1', '{broken');
     expect(keptShift('org', 'u1', 'r1')).toBeNull();
+  });
+
+  it('of a registered till lasts as long as the till may sell without the server', () => {
+    keepShift('org', 'u1', shift, 0);
+    keepOfflineUntil('org', 72 * HOUR);
+    expect(keptShift('org', 'u1', 'r1', 60 * HOUR)).toMatchObject({ id: 's1' });
+    expect(keptShift('org', 'u1', 'r1', 73 * HOUR)).toBeNull();
+    keepOfflineUntil('org', null);
+    expect(keptShift('org', 'u1', 'r1', 60 * HOUR)).toBeNull();
   });
 });

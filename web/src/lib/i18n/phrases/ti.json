@@ -21097,5 +21097,7 @@
   "Narrower than 5 cm": "ካብ 5 ሴ.ሜ ንታሕቲ",
   "Same as a row above": "ምስ ኣብ ላዕሊ ዘሎ መስመር ሓደ",
   "Days the field app works without a connection (1–60)": "መተግበሪ ስራሕ ደገ ብዘይ መስመር ዝሰርሓለን መዓልትታት (1–60)",
-  "Not sure": "ርግጸኛ ኣይኮንኩን"
+  "Not sure": "ርግጸኛ ኣይኮንኩን",
+  "Offline data lost": "",
+  "The browser has deleted the offline data of this till. Sales that were not sent yet are no longer on this device. Compare the paper receipts with the sales list, then have this browser registered again.": ""
 }

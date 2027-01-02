@@ -22481,5 +22481,7 @@
   "What each unit is sold for is in the price table above.": "سعر بيع كل وحدة موجود في جدول الأسعار أعلاه.",
   "How is it sold? Choose the unit.": "كيف يُباع؟ اختر الوحدة.",
   "Ask at the till which unit is sold": "اسأل عند البيع عن الوحدة المباعة",
-  "A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.": "عند لمس المنتج في نقطة البيع تُفتح نافذة بكل الوحدات المحددة للبيع، مثل قطعة واحدة أو علبة أو كرتونة. تعمل في نقطة بيع المتجر."
+  "A tap on the product at the till then opens a window with every unit ticked under Sell, for example one piece, a packet or a carton. It works on the shop till.": "عند لمس المنتج في نقطة البيع تُفتح نافذة بكل الوحدات المحددة للبيع، مثل قطعة واحدة أو علبة أو كرتونة. تعمل في نقطة بيع المتجر.",
+  "Offline data lost": "فُقدت بيانات العمل دون اتصال",
+  "The browser has deleted the offline data of this till. Sales that were not sent yet are no longer on this device. Compare the paper receipts with the sales list, then have this browser registered again.": "حذف المتصفح بيانات العمل دون اتصال الخاصة بنقطة البيع هذه. المبيعات التي لم تُرسل بعد لم تعد موجودة على هذا الجهاز. قارن الإيصالات الورقية بقائمة المبيعات، ثم اطلب تسجيل هذا المتصفح من جديد."
 }

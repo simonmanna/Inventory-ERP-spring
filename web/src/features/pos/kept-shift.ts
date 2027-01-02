@@ -16,8 +16,21 @@ export interface KeptShift {
   kept: true;
 }
 
-/** Counted from the server's last word on the shift. */
+/** Counted from the server's last word on the shift, for a till that is not registered for offline work. */
 const MAX_AGE_MS = 24 * 3_600_000;
+
+const untilSlot = (org: string) => `pos-offline-until:${org}`;
+
+/**
+ * Until when a registered till may sell without the server (its offline window, counted from its last sync). Its shift
+ * is kept as long: otherwise a restart on the second day without a connection would stop a till that may still sell.
+ */
+export function keepOfflineUntil(org: string, until: number | null): void {
+  try {
+    if (until === null) localStorage.removeItem(untilSlot(org));
+    else localStorage.setItem(untilSlot(org), String(until));
+  } catch { /* as in keepShift */ }
+}
 
 const slot = (org: string, operator: string) => `pos-open-shift:${org}:${operator}`;
 
@@ -36,12 +49,13 @@ export function keepShift(org: string | undefined, operator: string | undefined,
   } catch { /* storage full or blocked: the till works, it only does not survive a restart offline */ }
 }
 
-/** The kept shift of this operator on this register, unless the server has not confirmed it for a day. */
+/** The kept shift of this operator on this register, unless it is too old: a day, or the end of the till's offline window. */
 export function keptShift(org: string | undefined, operator: string | undefined, registerId?: string, now = Date.now()): KeptShift | null {
   if (!org || !operator) return null;
   try {
     const { at, shift } = JSON.parse(localStorage.getItem(slot(org, operator)) ?? 'null') ?? {};
-    if (!shift?.id || !(now - Number(at) < MAX_AGE_MS)) return null;
+    const until = Math.max(Number(at) + MAX_AGE_MS, Number(localStorage.getItem(untilSlot(org)) ?? 0));
+    if (!shift?.id || !(now < until)) return null;
     return registerId && shift.cashRegisterId !== registerId ? null : shift;
   } catch { return null; }
 }
