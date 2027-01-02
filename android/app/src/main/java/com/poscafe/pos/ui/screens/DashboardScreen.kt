@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Percent
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Receipt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -167,6 +168,7 @@ internal fun dashboardApps(permissions: Set<String>, standalone: Boolean, isReta
     app("expenses", "Expenses", Icons.Outlined.Description, MONEY, AppTarget.Route("expenses"), "expense:create", "expense:read"),
     app("shifts", "Shifts", Icons.AutoMirrored.Outlined.ReceiptLong, MONEY, AppTarget.Route("shift-history"), "cash_session:read", "pos:reports"),
     app("registers", "Registers", Icons.Outlined.PointOfSale, MONEY, AppTarget.Route("registers"), "cash_register:update", "cash_register:create"),
+    app("easy-report", "Easy Report", Icons.Outlined.QuestionAnswer, MONEY, AppTarget.Route("easy-report"), "pos:reports"),
     app("reports", "Summary", Icons.Outlined.BarChart, MONEY, AppTarget.Route("reports"), "pos:reports"),
     app("pos-report", "POS Report", Icons.Outlined.Insights, MONEY, AppTarget.Route("pos-report"), "pos:reports"),
     if (standalone) null else app("inbox", "Inbox", Icons.Outlined.Forum, PEOPLE, AppTarget.Route("messaging")),

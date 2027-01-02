@@ -78,6 +78,14 @@ class HomeSidebarTest {
     }
 
     @Test
+    fun `the easy report sits under Reports`() {
+        show()
+        compose.onNodeWithText("Reports").performClick()
+        compose.onNodeWithText("Easy Report").performClick()
+        assertEquals("easy-report", route)
+    }
+
+    @Test
     fun `tab items switch the home tab`() {
         show()
         compose.onNodeWithText("Receipts").performClick()

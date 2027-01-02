@@ -428,7 +428,7 @@ private fun Footnote() {
 
 /** Cards keep a phone's reading width on a tablet, centred under the full-width header. */
 @Composable
-private fun Readable(content: @Composable () -> Unit) {
+internal fun Readable(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = 720.dp).fillMaxWidth()) { content() }
     }

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Percent
 import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Receipt
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -237,7 +238,13 @@ private fun sidebarSections(standalone: Boolean, isRetail: Boolean): List<Sideba
             route("Expenses", Icons.Outlined.Description, "expenses", "expense:create", "expense:read"),
         ),
     ),
-    SidebarSection("Reports", Icons.Outlined.Insights, listOf(route("POS Report", Icons.Outlined.Insights, "pos-report", "pos:reports"))),
+    SidebarSection(
+        "Reports", Icons.Outlined.Insights,
+        listOf(
+            route("Easy Report", Icons.Outlined.QuestionAnswer, "easy-report", "pos:reports"),
+            route("POS Report", Icons.Outlined.Insights, "pos-report", "pos:reports"),
+        ),
+    ),
     SidebarSection(
         "Catalog", Icons.Outlined.LocalOffer,
         listOf(
