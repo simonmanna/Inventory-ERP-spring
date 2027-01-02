@@ -55,8 +55,11 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         ExpenseCategoryEntity::class,
         StockLocationEntity::class,
         StockLevelEntity::class,
+        PriceListEntity::class,
+        PriceRuleEntity::class,
+        CustomerCreditEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 abstract class PosDatabase : RoomDatabase() {
@@ -87,6 +90,8 @@ abstract class PosDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun conversationReadStateDao(): ConversationReadStateDao
     abstract fun cashInventoryDao(): CashInventoryDao
+    abstract fun priceListDao(): PriceListDao
+    abstract fun customerCreditDao(): CustomerCreditDao
 
     companion object {
         /** v1 → v2: additive only (customers, suppliers, inventory movements) —
@@ -411,13 +416,43 @@ abstract class PosDatabase : RoomDatabase() {
             }
         }
 
+        /** v18 → v19: price lists, pack prices and customer credit at the till; price changes; what a shop server still holds. */
+        private val MIGRATION_18_19_SQL = listOf(
+            "ALTER TABLE `products` ADD COLUMN `askUnitAtTill` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `products` ADD COLUMN `storedPrice` TEXT",
+            "ALTER TABLE `product_uoms` ADD COLUMN `pack` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `product_uoms` ADD COLUMN `salePrice` TEXT",
+            "ALTER TABLE `product_uoms` ADD COLUMN `variantPricesJson` TEXT",
+            "ALTER TABLE `product_uoms` ADD COLUMN `storedSalePrice` TEXT",
+            "ALTER TABLE `product_uoms` ADD COLUMN `storedVariantPricesJson` TEXT",
+            "ALTER TABLE `product_uoms` ADD COLUMN `storedKnown` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `product_variants` ADD COLUMN `ownPrice` TEXT",
+            "ALTER TABLE `product_variants` ADD COLUMN `ownPriceKnown` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `local_holds` ADD COLUMN `pricelistId` TEXT",
+            "ALTER TABLE `op_queue` ADD COLUMN `relayState` TEXT",
+            "CREATE TABLE IF NOT EXISTS `price_lists` (`id` TEXT NOT NULL, `position` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                "`isDefault` INTEGER NOT NULL, `currencyCode` TEXT, `branchId` TEXT, `customerSiteId` TEXT, " +
+                "`basePricelistId` TEXT, `validFrom` TEXT, `validTo` TEXT, `tillSelectable` INTEGER, PRIMARY KEY(`id`))",
+            "CREATE TABLE IF NOT EXISTS `price_rules` (`id` TEXT NOT NULL, `priceListId` TEXT NOT NULL, " +
+                "`position` INTEGER NOT NULL, `scope` TEXT NOT NULL, `productId` TEXT, `productCategoryId` TEXT, " +
+                "`partnerId` TEXT, `partnerCategoryId` TEXT, `variantId` TEXT, `uomId` TEXT, `minQuantity` REAL NOT NULL, " +
+                "`branchId` TEXT, `validFrom` TEXT, `validTo` TEXT, `compute` TEXT NOT NULL, `value` TEXT, " +
+                "`priority` REAL NOT NULL, PRIMARY KEY(`id`))",
+            "CREATE INDEX IF NOT EXISTS `index_price_rules_priceListId` ON `price_rules` (`priceListId`)",
+            "CREATE TABLE IF NOT EXISTS `customer_credit` (`id` TEXT NOT NULL, `pricelistId` TEXT, `categoryPricelistId` TEXT, " +
+                "`creditHold` INTEGER NOT NULL, `creditLimit` TEXT, `exposure` TEXT, `headroom` TEXT, PRIMARY KEY(`id`))",
+        )
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) = MIGRATION_18_19_SQL.forEach(db::execSQL)
+        }
+
         /** Every migration, oldest first. */
         val ALL_MIGRATIONS: Array<Migration>
             get() = arrayOf(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
                 MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
                 MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
-                MIGRATION_16_17, MIGRATION_17_18,
+                MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
             )
 
         /** SQLCipher-encrypted. Passphrase stored in EncryptedSharedPreferences

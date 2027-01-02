@@ -203,6 +203,30 @@ class MoreViewModel @Inject constructor(
         }
     }
 
+    fun saveOtherServer(url: String, pin: String, onDone: () -> Unit) = serverTask(pin) {
+        serverError = sync.saveOtherServer(url)
+        if (serverError == null) onDone()
+    }
+
+    fun switchAddress(pin: String, onDone: () -> Unit) = serverTask(pin) {
+        serverError = sync.switchAddress()
+        if (serverError == null) {
+            SyncWorker.syncNow(context)
+            onDone()
+        }
+    }
+
+    private fun serverTask(pin: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            serverBusy = true; serverError = null
+            try {
+                if (requireDeviceManager(pin)) block()
+            } finally {
+                serverBusy = false
+            }
+        }
+    }
+
     fun reenroll(pin: String) {
         viewModelScope.launch {
             serverBusy = true; serverError = null
@@ -439,6 +463,7 @@ fun MoreScreen(
                 KVRow("Cashier", vm.cashier?.displayName ?: "—")
                 KVRow("Receipt prefix", if (vm.config.hasAssignedPrefix) vm.config.prefix else "${vm.config.prefix} (until the server assigns one)")
                 KVRow("Server", vm.config.serverUrl ?: "—")
+                vm.config.otherServerUrl?.let { KVRow("Other address", it) }
                 KVRow("Device ID", vm.config.deviceId?.take(12)?.plus("…") ?: "—")
                 Spacer(Modifier.height(4.dp))
                 SecondaryButton("Change PIN", { showChangePin = true }, Modifier.fillMaxWidth(), height = 44.dp)
@@ -508,6 +533,9 @@ fun MoreScreen(
             busy = vm.serverBusy,
             error = vm.serverError,
             onSave = { url, pin -> vm.changeServer(url, pin) { showServer = false } },
+            other = vm.config.otherServerUrl?.removeSuffix("/") ?: "",
+            onSaveOther = { url, pin -> vm.saveOtherServer(url, pin) { showServer = false } },
+            onSwitch = { pin -> vm.switchAddress(pin) { showServer = false } },
             onReenroll = { pin -> vm.reenroll(pin) },
             onDismiss = { showServer = false },
         )
@@ -533,16 +561,21 @@ private fun ServerDialog(
     busy: Boolean,
     error: String?,
     onSave: (url: String, pin: String) -> Unit,
+    /** The second address (the shop's server outside, or the one in the shop); "" when there is none. */
+    other: String,
+    onSaveOther: (url: String, pin: String) -> Unit,
+    onSwitch: (pin: String) -> Unit,
     onReenroll: (pin: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var url by remember { mutableStateOf(current) }
+    var second by remember { mutableStateOf(other) }
     var pin by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Server address") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
@@ -562,6 +595,20 @@ private fun ServerDialog(
                 )
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = second,
+                    onValueChange = { second = it },
+                    label = { Text("Second address, in or outside the shop") },
+                    supportingText = { Text("One address is used at a time. Change over when nothing waits to be sent.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (second.trim().removeSuffix("/") != other) {
+                    TextButton(onClick = { onSaveOther(second, pin) }, enabled = !busy && pin.length >= 4) { Text("Save second address") }
+                } else if (other.isNotEmpty()) {
+                    TextButton(onClick = { onSwitch(pin) }, enabled = !busy && pin.length >= 4) { Text("Use the second address") }
+                }
                 TextButton(onClick = { onReenroll(pin) }, enabled = !busy && pin.length >= 4) {
                     Text("Re-enroll this device…")
                 }

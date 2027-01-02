@@ -11,8 +11,14 @@ import com.poscafe.pos.data.local.dao.ExpenseDao
 import com.poscafe.pos.data.local.entity.ExpenseEntity
 import com.poscafe.pos.data.local.entity.LocalRefundEntity
 import com.poscafe.pos.data.local.entity.LocalSaleEntity
+import com.poscafe.pos.data.account.AccountRepository
+import com.poscafe.pos.data.remote.AccountApi
+import com.poscafe.pos.data.remote.WholeShopApi
+import com.poscafe.pos.data.repo.AuthRepository
+import com.poscafe.pos.data.repo.WholeShop
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,7 +64,21 @@ class SummaryViewModelTest {
             db.customerDao(), db.opQueueDao(), config,
         ),
         expenses,
+        WholeShop(shopApi, AccountRepository(NoAccountApi, AuthRepository(db.staffDao(), db.opQueueDao(), config), db.staffDao(), config), config),
     )
+
+    private val shopApi = object : WholeShopApi {
+        override suspend fun mode() = error("not used")
+        override suspend fun sales(auth: String, from: String, to: String, groupBy: String) = error("not used")
+        override suspend fun profit(auth: String, from: String, to: String) = error("not used")
+    }
+
+    private object NoAccountApi : AccountApi {
+        override suspend fun login(body: JsonObject) = error("not used")
+        override suspend fun mfaLogin(body: JsonObject) = error("not used")
+        override suspend fun refresh(body: JsonObject) = error("not used")
+        override suspend fun registerDevice(auth: String, body: JsonObject) = error("not used")
+    }
 
     /** An expense table that fails the way a damaged database file does. */
     private class BrokenExpenses : ExpenseDao {

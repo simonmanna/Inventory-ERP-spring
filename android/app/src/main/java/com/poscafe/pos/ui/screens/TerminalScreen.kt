@@ -209,7 +209,7 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
                         CartPanel(
                             vm = vm,
                             table = if (isRetail) null else selectedTable,
-                            onCharge = { showCheckout = true },
+                            onCharge = { vm.toPayment { showCheckout = true } },
                             showHold = isRetail,
                             onHold = { holdMode.value = HoldDialogMode.Save; showHoldDialog = true },
                             onSplit = { showSplit = true },
@@ -261,7 +261,7 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             Box(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
                 CartPanel(vm = vm, table = vm.selectedTable.collectAsStateWithLifecycle().value, onCharge = {
                     showCartSheet = false
-                    showCheckout = true
+                    vm.toPayment { showCheckout = true }
                 }, showHold = isRetail, onHold = { holdMode.value = HoldDialogMode.Save; showHoldDialog = true },
                     onSplit = { showCartSheet = false; showSplit = true })
             }
@@ -270,7 +270,7 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
 
     val paymentMethods by vm.paymentMethods.collectAsStateWithLifecycle()
     val tipsEnabled by vm.tipsEnabled.collectAsStateWithLifecycle()
-    LaunchedEffect(showCheckout, splitCheckout) { if (showCheckout || splitCheckout) vm.clearError() }
+    LaunchedEffect(showCheckout, splitCheckout) { if (showCheckout || splitCheckout) { vm.clearError(); vm.refreshCredit() } }
     // ADR-S106: the rates grow old while the sheet is open, and a sync brings new ones: look again now and then.
     val desk by vm.desk.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -293,6 +293,9 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             onDismiss = { showCheckout = false },
             desk = desk,
             tipsEnabled = tipsEnabled,
+            account = accountOf(vm, selectedCustomer, vm.totals.total) {
+                vm.settleLines(vm.cart.map { it.lineId }.toSet(), emptyList(), onDone = { showCheckout = false }, onAccount = true)
+            },
             onCharge = { tenders, tip, change ->
                 vm.charge(tenders, onDone = { showCheckout = false }, tip = tip, change = change)
             },
@@ -318,6 +321,9 @@ fun TerminalScreen(vm: TerminalViewModel, onMenu: (() -> Unit)? = null) {
             onDismiss = { splitCheckout = false },
             desk = desk,
             tipsEnabled = tipsEnabled,
+            account = accountOf(vm, selectedCustomer, vm.totalsOf(splitSelection).total) {
+                vm.settleLines(splitSelection, emptyList(), onDone = { splitCheckout = false }, onAccount = true)
+            },
             onCharge = { tenders, tip, change ->
                 vm.settleLines(splitSelection, tenders, onDone = { splitCheckout = false }, tip = tip, change = change)
             },
@@ -783,4 +789,10 @@ fun tableStatusColor(status: String): Color = when (status.lowercase()) {
     "reserved" -> com.poscafe.pos.ui.theme.LocalPosAccents.current.warning
     "needs_bill", "billed" -> MaterialTheme.colorScheme.tertiary
     else -> MaterialTheme.colorScheme.outline
+}
+
+/** The "on account" offer of the payment sheet, null for who may not sell on account. */
+private fun accountOf(vm: TerminalViewModel, customer: CustomerEntity?, total: Double, onCharge: () -> Unit): OnAccount? {
+    if (!vm.mayChargeAccount) return null
+    return OnAccount(customer?.name, vm.credit?.takeIf { customer != null }, vm.creditProblem(total), onCharge)
 }

@@ -9,7 +9,7 @@ How to use it: `docs/runbooks/shop-server.md`. Why it is like this: `docs/adr/AD
 
 ## The online copy
 
-- `online/axen-online`: on the online server, one folder per shop. `online/copy-rights.sql`: what the program may do there.
+- `online/axen-online`: on the online server, one folder per shop. `axen-online inbox` adds the inbox for phones (ADR-S119). `online/copy-rights.sql`: what the program may do there.
 - `tunnel.sh`, `infra/docker/Dockerfile.tunnel`: the encrypted line, the same image on both sides.
 - `program/replica-publish.sql`: what the shop sends. `axen-shop connect` runs it, and every update again.
 - `copy.sh`: compares a copy with the main server, takes over the document counters, and keeps both in step through an

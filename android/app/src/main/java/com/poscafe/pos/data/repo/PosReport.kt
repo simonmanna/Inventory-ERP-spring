@@ -568,6 +568,7 @@ object PosReport {
         "mobile_money" -> "Mobile money"
         "bank" -> "Bank"
         "store_credit" -> "Store credit"
+        SaleRepository.ON_ACCOUNT -> "On account"
         else -> method.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 

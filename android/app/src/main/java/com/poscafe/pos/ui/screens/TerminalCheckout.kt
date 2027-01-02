@@ -111,6 +111,50 @@ internal fun quickCashAmounts(total: Double, decimals: Int = Money.decimals): Li
 internal fun splitShare(total: Double, n: Int, decimals: Int = Money.decimals): Double =
     java.math.BigDecimal.valueOf(total).divide(java.math.BigDecimal(n), decimals.coerceAtLeast(0), java.math.RoundingMode.UP).toDouble()
 
+/**
+ * A sale on the customer's account: who it is for, what they may still buy on account as of the last sync, and why it
+ * cannot be done ([problem]; null when it can).
+ */
+internal class OnAccount(
+    val customer: String?,
+    val standing: TillCredit.Standing?,
+    val problem: String?,
+    val onCharge: () -> Unit,
+)
+
+@Composable
+private fun OnAccountCard(account: OnAccount, charging: Boolean) {
+    var asked by remember { mutableStateOf(false) }
+    Spacer(Modifier.height(16.dp))
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("On account", style = MaterialTheme.typography.titleMedium)
+            account.standing?.let { s ->
+                KVRow("Owes now", Money.format(s.outstanding.toDouble()))
+                s.available?.let { KVRow("Credit left", Money.format(it.toDouble())) }
+            }
+            account.problem?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(
+                onClick = { asked = true },
+                enabled = account.problem == null && !charging,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().testTag("onAccount"),
+            ) { Text(account.customer?.let { "Charge to $it" } ?: "Charge to account") }
+        }
+    }
+    if (asked) {
+        AlertDialog(
+            onDismissRequest = { asked = false },
+            title = { Text("Charge to ${account.customer ?: "the account"}?") },
+            text = { Text("No money is taken now. The customer owes the whole bill.") },
+            confirmButton = { TextButton(onClick = { asked = false; account.onCharge() }) { Text("Charge to account") } },
+            dismissButton = { TextButton(onClick = { asked = false }) { Text("Cancel") } },
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CheckoutSheet(
@@ -125,6 +169,8 @@ internal fun CheckoutSheet(
     desk: PaymentDesk,
     /** Review M2: offer a tip (the server's `tips` capability is on). */
     tipsEnabled: Boolean = false,
+    /** The sale may go on the customer's account; null: not offered. */
+    account: OnAccount? = null,
     onCharge: (tenders: List<SaleRepository.Tender>, tip: SaleRepository.Tip?, change: List<TillCurrencyEngine.ChangeLeg>) -> Unit,
 ) {
     // Split tender: legs accumulate until they cover the total. The common
@@ -485,6 +531,8 @@ internal fun CheckoutSheet(
                     (covered || tile?.requiresReference != true || reference.isNotBlank()),
                 modifier = Modifier.fillMaxWidth(),
             )
+            // All of the bill or nothing: once a payment was taken it is settled with payments.
+            if (legs.isEmpty()) account?.let { OnAccountCard(it, charging) }
         }
     }
 }
@@ -621,6 +669,7 @@ internal fun tenderLabel(method: String): String = when (method) {
     "mobile_money" -> "Mobile money"
     "bank" -> "Bank"
     "store_credit" -> "Store credit"
+    SaleRepository.ON_ACCOUNT -> "On account"
     else -> method
 }
 

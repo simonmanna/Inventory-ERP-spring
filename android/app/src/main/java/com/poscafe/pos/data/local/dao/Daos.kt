@@ -408,6 +408,10 @@ interface ProductDao {
     @Query("SELECT * FROM products WHERE id = :id")
     suspend fun byId(id: String): ProductEntity?
 
+    /** Emits at once, and again whenever a product changed. */
+    @Query("SELECT COUNT(*) FROM products")
+    fun changes(): Flow<Int>
+
     /** Any product (active or not) already carrying this barcode or SKU — a new product must not reuse it. */
     @Query("SELECT * FROM products WHERE barcode = :code OR sku = :code LIMIT 1")
     suspend fun anyByCode(code: String): ProductEntity?
@@ -439,6 +443,12 @@ interface ProductUomDao {
     @Query("SELECT * FROM product_uoms WHERE productId = :productId AND uomId = :uomId LIMIT 1")
     suspend fun forUnit(productId: String, uomId: String): ProductUomEntity?
 
+    @Query("SELECT * FROM product_uoms WHERE productId = :productId")
+    suspend fun forProduct(productId: String): List<ProductUomEntity>
+
+    @Query("SELECT * FROM product_uoms")
+    fun allFlow(): Flow<List<ProductUomEntity>>
+
     @Query("SELECT COUNT(*) FROM product_uoms") suspend fun count(): Int
     @Upsert suspend fun upsertAll(rows: List<ProductUomEntity>)
     @Query("DELETE FROM product_uoms") suspend fun deleteAll()
@@ -446,6 +456,53 @@ interface ProductUomDao {
     /** `uomConversions` is a full set: what the server no longer sends is gone. */
     @Transaction
     suspend fun replaceAll(rows: List<ProductUomEntity>) {
+        deleteAll()
+        if (rows.isNotEmpty()) upsertAll(rows)
+    }
+}
+
+/** The price lists with their rules (ADR-S113), replaced as one set. */
+@Dao
+interface PriceListDao {
+    @Query("SELECT * FROM price_lists ORDER BY position")
+    fun listsFlow(): Flow<List<PriceListEntity>>
+
+    @Query("SELECT * FROM price_lists ORDER BY position")
+    suspend fun lists(): List<PriceListEntity>
+
+    @Query("SELECT * FROM price_rules ORDER BY position")
+    suspend fun rules(): List<PriceRuleEntity>
+
+    @Query("SELECT * FROM price_rules WHERE scope = 'product' AND productId = :productId ORDER BY position")
+    suspend fun rulesOf(productId: String): List<PriceRuleEntity>
+
+    @Upsert suspend fun upsertLists(rows: List<PriceListEntity>)
+    @Upsert suspend fun upsertRules(rows: List<PriceRuleEntity>)
+    @Query("DELETE FROM price_lists") suspend fun deleteLists()
+    @Query("DELETE FROM price_rules") suspend fun deleteRules()
+
+    @Transaction
+    suspend fun replaceAll(lists: List<PriceListEntity>, rules: List<PriceRuleEntity>) {
+        deleteRules()
+        deleteLists()
+        if (rules.isNotEmpty()) upsertRules(rules)
+        if (lists.isNotEmpty()) upsertLists(lists)
+    }
+}
+
+@Dao
+interface CustomerCreditDao {
+    @Query("SELECT * FROM customer_credit WHERE id = :id")
+    suspend fun byId(id: String): CustomerCreditEntity?
+
+    @Query("SELECT * FROM customer_credit WHERE id = :id")
+    fun byIdFlow(id: String): Flow<CustomerCreditEntity?>
+
+    @Upsert suspend fun upsertAll(rows: List<CustomerCreditEntity>)
+    @Query("DELETE FROM customer_credit") suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(rows: List<CustomerCreditEntity>) {
         deleteAll()
         if (rows.isNotEmpty()) upsertAll(rows)
     }
@@ -555,6 +612,45 @@ interface OpQueueDao {
 
     @Query("SELECT * FROM op_queue WHERE status = 'queued' AND type = :type")
     suspend fun queuedOfType(type: String): List<OpQueueEntity>
+
+    /** When the oldest operation that still waits for the server was made; null when none does. */
+    @Query("SELECT MIN(occurredAt) FROM op_queue WHERE status = 'queued'")
+    fun waitingSince(): Flow<Long?>
+
+    /** Sales that have not reached the main server and still may: on this device, or held by a shop server. */
+    @Query(
+        "SELECT payloadJson FROM op_queue WHERE type = 'sale.checkout' AND " +
+            "(status = 'queued' OR (status = 'failed' AND retryable = 1) OR relayState IS NOT NULL)",
+    )
+    suspend fun undeliveredSales(): List<String>
+
+    /** What a shop server took and has not delivered to the main server, as far as this device knows. */
+    @Query("SELECT COUNT(*) FROM op_queue WHERE relayState IS NOT NULL")
+    suspend fun heldByRelay(): Int
+
+    @Query("UPDATE op_queue SET relayState = :state WHERE opId = :opId")
+    suspend fun setRelayState(opId: String, state: String?)
+
+    /** The shop server has delivered everything. A price change stays held until its own answer came. */
+    @Query("UPDATE op_queue SET relayState = NULL WHERE relayState IS NOT NULL AND type <> 'price.change'")
+    suspend fun clearRelayStates()
+
+    /** Price changes that are not in force yet, oldest first: still to be sent, or held on the way. */
+    @Query(
+        "SELECT * FROM op_queue WHERE type = 'price.change' AND (status = 'queued' OR relayState IS NOT NULL OR " +
+            "(status = 'failed' AND retryable = 1)) ORDER BY deviceSeq",
+    )
+    fun openPriceChanges(): Flow<List<OpQueueEntity>>
+
+    @Query(
+        "SELECT * FROM op_queue WHERE type = 'price.change' AND (status = 'queued' OR relayState IS NOT NULL OR " +
+            "(status = 'failed' AND retryable = 1)) ORDER BY deviceSeq",
+    )
+    suspend fun openPriceChangesNow(): List<OpQueueEntity>
+
+    /** Price changes a shop server or inbox took: sent again under their own id to learn the final answer. */
+    @Query("SELECT * FROM op_queue WHERE type = 'price.change' AND status = 'pushed' AND relayState IS NOT NULL ORDER BY deviceSeq LIMIT :limit")
+    suspend fun heldPriceChanges(limit: Int): List<OpQueueEntity>
 
     /** Android review A2 (B3): ops of [type] the server rejected and nobody has resolved yet. */
     @Query("SELECT * FROM op_queue WHERE type = :type AND status = 'failed' ORDER BY deviceSeq")

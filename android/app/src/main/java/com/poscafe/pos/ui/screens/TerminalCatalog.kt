@@ -230,7 +230,7 @@ internal fun RetailCatalog(
                 CatalogCard(
                     imageUrl = resolveAssetUrl(serverUrl, product.image),
                     name = product.name,
-                    priceLabel = Money.format(product.salesPrice),
+                    priceLabel = Money.format(vm.tilePrice(product)),
                     inCartQty = cartQty[product.id] ?: 0,
                     onTap = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -418,6 +418,7 @@ internal fun CartPanel(vm: TerminalViewModel, table: PosTableEntity?, onCharge: 
             )
             Spacer(Modifier.height(8.dp))
         }
+        PriceListChips(vm.listChoices, vm.listNeedsManager, vm::chooseList)
         if (vm.cart.isEmpty()) {
             EmptyState(
                 icon = Icons.Outlined.ReceiptLong,
@@ -517,6 +518,27 @@ internal fun CartPanel(vm: TerminalViewModel, table: PosTableEntity?, onCharge: 
         )
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/** ADR-S113: the price list of this sale; nothing when there is none to choose. */
+@Composable
+internal fun PriceListChips(choices: List<ListChoice>, needsManager: Boolean, onChoose: (String?) -> Unit) {
+    if (choices.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        choices.forEach { c -> CategoryChip(c.name, c.current) { onChoose(c.id) } }
+    }
+    if (needsManager) {
+        Text(
+            "A manager approves this price list at the payment.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+    Spacer(Modifier.height(8.dp))
 }
 
 @Composable

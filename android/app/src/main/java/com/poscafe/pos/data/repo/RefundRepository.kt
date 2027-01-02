@@ -504,6 +504,10 @@ class RefundRepository @Inject constructor(
             val cash = r.cash.takeIf { it.signum() > 0 }?.let { text(it, base) }
             listOfNotNull(cash, tip).takeIf { it.isNotEmpty() }?.let { out += "Hand back ${it.joinToString(" and ")}" }
             for (t in r.others) {
+                if (t.method == SaleRepository.ON_ACCOUNT) {
+                    out += "${text(t.amount, base)} goes back to the customer's account"
+                    continue
+                }
                 val amount = if (t.currency != null && t.tenderAmount != null) text(t.tenderAmount, t.currency) else text(t.amount, base)
                 out += "Return $amount by ${r.wallets[t.accountId] ?: t.method.replace('_', ' ')}"
             }
