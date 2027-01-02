@@ -61,7 +61,7 @@ class TillPricesTest {
         isActive = true, isService = false, updatedAt = 0, uomId = "pc", askUnitAtTill = true,
     )
     private fun unit(id: String, factor: String, sales: Boolean = true, pack: Boolean = true, price: String? = null, variants: String? = null) =
-        ProductUomEntity("tea", id, null, id, factor, sales, false, pack = pack, salePrice = price, variantPricesJson = variants)
+        ProductUomEntity("u-$id", "tea", id, null, id, factor, sales, false, pack = pack, salePrice = price, variantPricesJson = variants)
 
     @Test
     fun `the till asks for the unit of a product that is marked for it`() {
@@ -79,7 +79,7 @@ class TillPricesTest {
         assertEquals(listOf(18.0), TillPricing.packs(units, null).map { it.price })
         assertEquals(listOf(30.0), TillPricing.packs(units, "big").map { it.price })
         assertEquals(listOf<Double?>(null), TillPricing.packs(units, "small").map { it.price })
-        val big = ProductVariantEntity("big", "tea", null, "Big", null, 2.0, true)
+        val big = ProductVariantEntity("big", "tea", "Big", null, null, 2.0, true)
         assertEquals(1.5, PriceEngine.estimate(TillPricing.goods(tea, big, units), 20.0, emptyList(), today).net, 1e-9)
     }
 

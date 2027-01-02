@@ -75,12 +75,12 @@ class TillPriceCartTest {
             db.settingsDao().upsert(SettingEntity("pos.mode", "\"retail\""))
             db.settingsDao().upsert(SettingEntity("pos.capabilities", """{"pricelists":true}"""))
             db.productDao().upsertAll(listOf(tea))
-            db.productUomDao().replaceAll(listOf(ProductUomEntity("tea", "box", null, "Box", "12", true, false, pack = true, salePrice = "96")))
+            db.productUomDao().replaceAll(listOf(ProductUomEntity("u1", "tea", "box", null, "Box", "12", true, false, pack = true, salePrice = "96")))
             db.priceListDao().replaceAll(
                 listOf(list("Retail", 0, default = true), list("Trade", 1), list("Vip", 2)),
                 listOf(rule("r1", "Trade", "9"), rule("r2", "Trade", "84", "box"), rule("r3", "Vip", "7")),
             )
-            db.customerDao().upsertAll(listOf(shop, guest))
+            listOf(shop, guest).forEach { db.customerDao().upsert(it) }
             db.customerCreditDao().replaceAll(listOf(CustomerCreditEntity("shop", "Trade", null, false, "200", "50", "150")))
             db.cashSessionDao().insert(
                 LocalCashSessionEntity("s1", "till-1", "u1", 1_000L, null, 0.0, null, null, "open", "pushed", "s1"),

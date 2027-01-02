@@ -97,7 +97,7 @@ class ProductsViewModel @Inject constructor(
             message = null
             val keepsPrice = connected && existing != null
             // The edit sends the price along: with a change on its way, it would put the old one back.
-            if (keepsPrice && prices.onItsWay(existing!!.id)) {
+            if (keepsPrice && prices.onItsWay(existing.id)) {
                 message = "A new price of ${existing.name} is on its way. Change the product when the server has it."
                 return@launch
             }
