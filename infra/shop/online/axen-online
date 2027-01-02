@@ -4,6 +4,8 @@
 #
 #   axen-online new <shop> <address> <udp port> <http port>   prepares a shop; prints the file for `axen-shop connect`
 #   axen-online start <shop>      makes the copy (also again after an update of the shop, when the package is here)
+#   axen-online inbox <shop> <company code> <branch code>   lets phones outside sell, order and change prices
+#                                 (asks for an administrator of the shop; the shop must be connected)
 #   axen-online status [shop]     how old the copy is
 #   axen-online watch             every 5 minutes, by a timer: notices updates and a broken copy
 #   axen-online stop | logs <shop>
@@ -20,7 +22,7 @@ shop() {
 known() { shop "$1"; [ -s "$CONF" ] || die "there is no shop $1"; }
 get() { sed -n "s/^$1=//p" "$CONF" | tail -1; }
 put() { { grep -v "^$1=" "$CONF"; echo "$1=$2"; } > "$CONF.part"; chmod 600 "$CONF.part"; mv "$CONF.part" "$CONF"; }
-dc() { docker compose --env-file "$CONF" -f "$DIR/program/compose.yml" "$@"; }
+dc() { docker compose --profile inbox --env-file "$CONF" -f "$DIR/program/compose.yml" "$@"; }
 up() { local said; said=$(dc up -d "$@" 2>&1) || { echo "$said" | tail -5 >&2; die "$SHOP: $* cannot be started"; }; }
 copy() { dc exec -T copy-db psql -XAtq -v ON_ERROR_STOP=1 -U erp "$@"; }
 shop_version() { sed -n 's/^SHOP_VERSION=//p' "$DIR/files/shop/settings.env" 2>/dev/null; }
@@ -63,7 +65,8 @@ S
 }
 install_program() {
   rm -rf "$DIR/program"; cp -R "$HERE" "$DIR/program"; chmod -R go+rX "$DIR/program"
-  sed "s/\${TUNNEL_SHOP}/$(get TUNNEL_SHOP)/g; s/\${TUNNEL_ONLINE}/$(get TUNNEL_ONLINE)/g" "$HERE/gate.conf.template" > "$DIR/gate.conf"
+  local cut='/# inbox$/d'; [ ! -s "$DIR/inbox.env" ] || cut='s/ *# inbox$//'
+  sed "$cut; s/\${TUNNEL_SHOP}/$(get TUNNEL_SHOP)/g; s/\${TUNNEL_ONLINE}/$(get TUNNEL_ONLINE)/g" "$HERE/gate.conf.template" > "$DIR/gate.conf"
   chmod 644 "$DIR/gate.conf"
 }
 
@@ -76,7 +79,9 @@ build() {
   up gate files web copy-db
   for i in $(seq 60); do copy -d postgres -c 'select 1' >/dev/null 2>&1 && break; sleep 2; done
   from="host=gate port=5432 dbname=erp user=axen_copy password=$(get SHOP_PASSWORD) connect_timeout=10 keepalives_idle=30 keepalives_interval=10 keepalives_count=4"
-  dc exec -T copy-db psql "$from" -Atqc 'select 1' >/dev/null || die "the shop's database cannot be reached"
+  # A new version starts the online end of the line anew; the shop notices that after up to three minutes.
+  for i in $(seq 60); do dc exec -T copy-db psql "$from" -Atqc 'select 1' >/dev/null 2>&1 && break; sleep 5; done
+  [ "$i" -lt 60 ] || die "the shop's database cannot be reached"
   db=erp_$(date -u +%Y%m%d%H%M%S)
   say "making copy $db"
   copy -d postgres -c "CREATE DATABASE $db TEMPLATE template0"
@@ -93,7 +98,54 @@ build() {
   put COPY_DB "$db"; up copy-api
   for i in $(seq 200); do dc exec -T copy-api wget -qO- http://127.0.0.1:3000/api/v1/health/ready >/dev/null 2>&1 && break; sleep 3; done
   [ "$i" -lt 200 ] || die "the program does not start on the copy; see: axen-online logs $SHOP"
+  [ ! -s "$DIR/inbox.env" ] || start_inbox
   drop_others "$db"; say "the copy is in use: $(mode)"
+}
+start_inbox() {  # its own database beside the copy; the program of a new version brings it up to date
+  local i
+  [ "$(copy -d postgres -c "select count(*) from pg_database where datname = 'inbox'")" = 1 ] ||
+    copy -d postgres -c 'CREATE DATABASE inbox TEMPLATE template0' >/dev/null
+  up inbox-api
+  for i in $(seq 200); do dc exec -T inbox-api wget -qO- http://127.0.0.1:3000/api/v1/health/ready >/dev/null 2>&1 && break; sleep 3; done
+  [ "$i" -lt 200 ] || die "the inbox does not start; see: axen-online logs $SHOP"
+}
+# Reads the answer of the shop on stdin with the database, which knows JSON; values never appear in a command line.
+field() { { printf "select convert_from(decode('"; base64 -w0; printf "', 'base64'), 'UTF8')::jsonb ->> '%s'" "$1"; } | copy -d postgres; }
+text() { local t=${1//\\/\\\\}; printf '"%s"' "${t//\"/\\\"}"; }
+ask() { curl -sS -m 30 -H 'Content-Type: application/json' -H @<(echo "Authorization: Bearer ${token:-none}") "$@"; }
+inbox() {
+  known "${1:-}"; local org=${2:-} branch=${3:-} web mail pw said token='' b
+  [ -n "$org" ] && [ -n "$branch" ] || die "usage: axen-online inbox <shop> <company code> <branch code>"
+  [ -n "$(get COPY_DB)" ] || die "make the copy first: axen-online start $SHOP"
+  [ "$(shop_version)" = "$(get VERSION)" ] && [ "$(get VERSION)" = "$(cat "$HERE/../VERSION" 2>/dev/null)" ] ||
+    die "shop, copy and this package must have the same version: run axen-online start $SHOP first"
+  install_program
+  # After a start that failed: the shop knows this inbox already.
+  if [ -s "$DIR/inbox.env" ]; then say "registered already, starting it"; open_inbox; return 0; fi
+  [[ $(mode) = *'"readOnly":false'* ]] || die "the shop is not connected"
+  web=http://127.0.0.1:$(get HTTP_PORT)/api/v1
+  read -rp "e-mail of an administrator of the shop: " mail; read -rsp "password: " pw; echo
+  said=$(printf '{"organizationCode":%s,"email":%s,"password":%s}' "$(text "$org")" "$(text "$mail")" "$(text "$pw")" | ask -d @- "$web/auth/login"); pw=
+  token=$(field accessToken <<< "$said")
+  [ -n "$token" ] || die "sign-in refused: $(field message <<< "$said") (an account with a second step cannot be used here)"
+  said=$(ask "$web/branches?pageSize=100")
+  b=$({ printf "select (e ->> 'id') || ' ' || (e ->> 'organizationId') from jsonb_array_elements(convert_from(decode('"
+        base64 -w0 <<< "$said"; printf "', 'base64'), 'UTF8')::jsonb -> 'data') e where e ->> 'code' = convert_from(decode('"
+        printf %s "$branch" | base64 -w0; printf "', 'base64'), 'UTF8')"; } | copy -d postgres)
+  [ -n "$b" ] || die "the shop has no branch $branch"
+  said=$(printf '{"name":"Online inbox","platform":"branch","branchId":"%s"}' "${b% *}" | ask -d @- "$web/sync/devices/register")
+  token=$(field deviceToken <<< "$said"); [ -n "$token" ] || die "the shop refused the inbox: $(field message <<< "$said")"
+  ( umask 077; printf 'ERP_SYNC_BRANCH_TOKEN=%s\nERP_SYNC_BRANCH_ORGANIZATION_ID=%s\n' "$token" "${b#* }" > "$DIR/inbox.env" )
+  open_inbox
+}
+open_inbox() { start_inbox; install_program; dc exec -T gate nginx -s reload 2>/dev/null || up gate; say "the inbox is in use"; }
+inbox_state() {  # what waits here for the shop
+  local n
+  n=$(copy -d inbox -c "select (select count(*) from \"SyncRelayOutbox\" where \"relayState\" in ('accepted_local', 'pending_hq')) || ' waiting for the shop' ||
+    coalesce((select ', last contact ' || to_char(\"lastHqContactAt\", 'YYYY-MM-DD HH24:MI') || ' UTC' from \"SyncBranchState\" limit 1), '')" 2>/dev/null) ||
+    { echo "BAD $SHOP: the inbox does not answer"; return 1; }
+  dc exec -T inbox-api wget -qO- http://127.0.0.1:3000/api/v1/health/live >/dev/null 2>&1 || { echo "BAD $SHOP: the inbox does not run, $n"; return 1; }
+  echo "OK  $SHOP: inbox, $n"
 }
 drop_others() {  # older and unfinished copies, here and their places at the shop
   local d
@@ -105,6 +157,9 @@ drop_others() {  # older and unfinished copies, here and their places at the sho
   done
 }
 state() {  # 0 = in order, 1 = needs a person
+  local r=0; copy_state || r=1; [ ! -s "$DIR/inbox.env" ] || inbox_state || r=1; return $r
+}
+copy_state() {
   local db v age; db=$(get COPY_DB); v=$(shop_version)
   [ -n "$db" ] || { echo "BAD $SHOP: no copy yet"; return 1; }
   age=$(copy -d "$db" -c "select extract(epoch from (now() at time zone 'utc') - at)::bigint from \"ServerClock\" where id = 'clock'" 2>/dev/null || true)
@@ -130,9 +185,10 @@ mkdir -p "$ROOT"; exec 9> "$ROOT/.lock"
 case "${1:-}" in
   new) flock 9; shift; new "$@" ;;
   start) flock 9; known "${2:-}"; build ;;
+  inbox) flock 9; shift; inbox "$@" ;;
   watch) flock -n 9 || exit 0; watch ;;
   status) r=0; for d in "$ROOT"/*/online.env; do known "$(basename "$(dirname "$d")")"; [ -n "${2:-}" ] && [ "$SHOP" != "$2" ] || state || r=1; done; exit $r ;;
   stop) known "${2:-}"; dc stop ;;
   logs) known "${2:-}"; dc logs --tail 200 ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
